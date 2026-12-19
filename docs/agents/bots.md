@@ -14,3 +14,11 @@ Branch `feat/runtime-bots`. Nada aqui gasta dinheiro, publica ou mexe na Meta.
 
 Variáveis: `NIGHT_BOTS_CLAUDE_MODEL` e `NIGHT_BOTS_CODEX_MODEL` trocam o modelo (vazio = o padrão da conta).
 Para trocar o motor de um bot, mude `motor:` no BOT.md dele.
+
+## Fase 2: conferência
+
+9. Peça `faz a landing page da oferta 1` de novo. Na pasta da página aparece `verificacao\relatorio.json` e os prints
+   `print-390.png` e `print-1440.png`. Se o bot disser pronto sem rodar a verificação, ele volta sozinho.
+10. No banco: `SELECT volta, veredito, conferencia->'falta', skill_ignorada FROM bots_rodadas ORDER BY inicio DESC LIMIT 6;`
+11. `NIGHT_BOTS_JUIZ=off` desliga o juiz (fica só a regra). O juiz usa a assinatura do outro (Codex ou Claude).
+12. Sem Edge ou Chrome no caminho padrão, defina `NIGHT_BROWSER` com o caminho do navegador.

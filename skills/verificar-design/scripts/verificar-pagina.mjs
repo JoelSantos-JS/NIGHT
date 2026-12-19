@@ -1,0 +1,116 @@
+#!/usr/bin/env node
+// Verificação da página (skill verificar-design). Uso: node verificar-pagina.mjs <pasta-com-index.html>
+// Código de saída: 0 passou, 1 falhou, 2 sem navegador (só a checagem do HTML rodou), 3 erro de uso.
+// Sem dependência própria: o playwright-core vem do NIGHT (variável NIGHT_ROOT, que o NIGHT passa ao bot).
+
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { execFileSync } from 'node:child_process';
+
+export const TELAS = [{ nome: 'celular', largura: 390, altura: 844 }, { nome: 'pc', largura: 1440, altura: 900 }];
+const MODELO = /lorem ipsum|R\$\s*X{2,}|\[inserir|\bTODO\b|\bXXX\b/i;
+
+/** Checagens do HTML, sem navegador. Cada item: { nome, passou, detalhe }. */
+export function checarHtml(html, pasta) {
+  const r = [];
+  const add = (nome, passou, detalhe = '') => r.push({ nome, passou, detalhe });
+  add('title', /<title>\s*[^<\s][^<]*<\/title>/i.test(html), 'a página precisa de <title>');
+  add('viewport', /<meta[^>]+name=["']viewport["']/i.test(html), 'falta <meta name="viewport"> (sem ela o celular mostra a página miniatura)');
+  add('lang', /<html[^>]+lang=["'][^"']+["']/i.test(html), 'falta lang no <html>');
+  const modelo = html.match(MODELO);
+  add('sem texto de modelo', !modelo, modelo ? `sobrou "${modelo[0]}"` : '');
+  const imgs = [...html.matchAll(/<img\b[^>]*>/gi)].map((m) => m[0]);
+  const semAlt = imgs.filter((t) => !/\balt=["'][^"']*["']/i.test(t));
+  add('imagens com alt', semAlt.length === 0, semAlt.length ? `${semAlt.length} imagem(ns) sem alt` : '');
+  const locais = [...html.matchAll(/\b(?:href|src)=["']([^"']+)["']/gi)].map((m) => m[1])
+    .filter((u) => !/^(https?:|mailto:|tel:|data:|#|\/\/|javascript:)/i.test(u));
+  const faltando = locais.filter((u) => !existsSync(path.join(pasta, decodeURI(u.split(/[?#]/)[0]))));
+  add('arquivos locais existem', faltando.length === 0, faltando.length ? `não existem: ${[...new Set(faltando)].join(', ')}` : '');
+  const ids = new Set([...html.matchAll(/\bid=["']([^"']+)["']/gi)].map((m) => m[1]));
+  const ancoras = [...html.matchAll(/\bhref=["']#([^"']+)["']/gi)].map((m) => m[1]).filter((a) => !ids.has(a));
+  add('âncoras têm alvo', ancoras.length === 0, ancoras.length ? `sem alvo: #${[...new Set(ancoras)].join(', #')}` : '');
+  const acoes = (html.match(/<button\b/gi)?.length ?? 0) + (html.match(/<a\b[^>]*class=["'][^"']*(btn|button|cta)/gi)?.length ?? 0);
+  add('tem botão de ação', acoes > 0, acoes ? `${acoes} botão(ões)` : 'nenhum botão ou link de ação (classe btn/button/cta)');
+  return r;
+}
+
+const CANDIDATOS = [
+  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+  'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
+  'C:/Program Files/Google/Chrome/Application/chrome.exe',
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+];
+
+export function acharNavegador(env = process.env) {
+  for (const v of [env.NIGHT_BROWSER, env.NIGHT_PDF_BROWSER]) if (v?.trim()) return v.trim();
+  for (const c of CANDIDATOS) if (existsSync(c)) return c;
+  for (const nome of ['google-chrome', 'chromium', 'chromium-browser', 'microsoft-edge']) {
+    try { return execFileSync('which', [nome], { encoding: 'utf8' }).trim() || null; } catch { /* segue */ }
+  }
+  return null;
+}
+
+function carregarPlaywright() {
+  const raizes = [process.env.NIGHT_ROOT, process.cwd()].filter(Boolean);
+  for (const raiz of raizes) {
+    try { return createRequire(path.join(raiz, 'package.json'))('playwright-core'); } catch { /* próxima */ }
+  }
+  return null;
+}
+
+async function checarNavegador(arquivo, saida, executablePath, pw) {
+  const r = [];
+  const browser = await pw.chromium.launch({ executablePath, headless: true });
+  try {
+    for (const tela of TELAS) {
+      const page = await browser.newPage({ viewport: { width: tela.largura, height: tela.altura } });
+      const erros = [];
+      const falhas = [];
+      page.on('pageerror', (e) => erros.push(String(e.message ?? e)));
+      page.on('console', (m) => { if (m.type() === 'error') erros.push(m.text()); });
+      page.on('requestfailed', (req) => falhas.push(req.url()));
+      const t0 = Date.now();
+      await page.goto(pathToFileURL(arquivo).href, { waitUntil: 'load', timeout: 30_000 });
+      const ms = Date.now() - t0;
+      await page.evaluate(async () => { for (let y = 0; y < document.body.scrollHeight; y += 600) { window.scrollTo(0, y); await new Promise((ok) => setTimeout(ok, 30)); } window.scrollTo(0, 0); });
+      const larguras = await page.evaluate(() => ({ pagina: document.documentElement.scrollWidth, tela: window.innerWidth }));
+      await page.screenshot({ path: path.join(saida, `print-${tela.largura}.png`), fullPage: true });
+      r.push({ nome: `${tela.nome}: sem erro de JavaScript`, passou: erros.length === 0, detalhe: erros.slice(0, 5).join(' | ') });
+      r.push({ nome: `${tela.nome}: tudo carregou`, passou: falhas.length === 0, detalhe: falhas.slice(0, 5).join(', ') });
+      r.push({ nome: `${tela.nome}: cabe na largura`, passou: larguras.pagina <= larguras.tela + 1, detalhe: `página ${larguras.pagina}px, tela ${larguras.tela}px` });
+      r.push({ nome: `${tela.nome}: tempo de carga`, passou: ms < 5000, detalhe: `${ms} ms` });
+      await page.close();
+    }
+  } finally {
+    await browser.close();
+  }
+  return r;
+}
+
+async function main() {
+  const alvo = process.argv[2];
+  if (!alvo) { console.error('uso: node verificar-pagina.mjs <pasta-com-index.html>'); process.exit(3); }
+  const pasta = path.resolve(alvo);
+  const arquivo = path.join(pasta, 'index.html');
+  if (!existsSync(arquivo)) { console.error(`não achei ${arquivo}`); process.exit(3); }
+  const saida = path.join(pasta, 'verificacao');
+  mkdirSync(saida, { recursive: true });
+  const checagens = checarHtml(readFileSync(arquivo, 'utf8'), pasta);
+  const navegador = acharNavegador();
+  const pw = navegador ? carregarPlaywright() : null;
+  let semNavegador = null;
+  if (!navegador) semNavegador = 'não achei Edge nem Chrome (defina NIGHT_BROWSER)';
+  else if (!pw) semNavegador = 'não achei o playwright-core do NIGHT (NIGHT_ROOT)';
+  else checagens.push(...await checarNavegador(arquivo, saida, navegador, pw));
+  const passou = checagens.every((c) => c.passou);
+  const relatorio = { pagina: arquivo, quando: new Date().toISOString(), passou: passou && !semNavegador, semNavegador, checagens };
+  writeFileSync(path.join(saida, 'relatorio.json'), `${JSON.stringify(relatorio, null, 2)}\n`);
+  for (const c of checagens) console.log(`${c.passou ? 'OK ' : 'FALHOU'} ${c.nome}${c.detalhe ? ` (${c.detalhe})` : ''}`);
+  if (semNavegador) console.log(`SEM NAVEGADOR: ${semNavegador}`);
+  console.log(`relatório: ${path.join(saida, 'relatorio.json')}`);
+  process.exit(!passou ? 1 : semNavegador ? 2 : 0);
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) main();

@@ -83,7 +83,7 @@ describe('registro dos bots (BOT.md)', () => {
 
   test('os BOT.md do repositório são válidos e as skills existem', () => {
     const raiz = join(import.meta.dirname, '..');
-    const r = carregarBots(join(raiz, 'bots'), join(raiz, 'openbot', 'skills'));
+    const r = carregarBots(join(raiz, 'bots'), [join(raiz, 'skills'), join(raiz, 'openbot', 'skills')]);
     assert.deepEqual(r.erros, []);
     assert.deepEqual([...r.bots.keys()].sort(), ['chefe', 'design', 'marketing']);
     assert.equal(r.bots.get('chefe')!.autonomia, 'investigar', 'o Chefe não executa');

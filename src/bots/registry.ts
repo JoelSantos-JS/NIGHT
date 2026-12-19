@@ -5,6 +5,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
+import { pastaDaSkill, type OrigemSkills } from './skills.ts';
 
 export const MOTORES = ['claude', 'codex'] as const;
 export type Motor = (typeof MOTORES)[number];
@@ -170,7 +171,7 @@ export interface Registro {
  * Lê todos os bots/<nome>/BOT.md. Um arquivo com erro não derruba os outros. Depois confere o que só dá para
  * conferir com todos lidos: skill que não existe e "pode_falar_com" apontando para bot que não existe.
  */
-export function carregarBots(pastaBots: string, pastaSkills?: string): Registro {
+export function carregarBots(pastaBots: string, pastaSkills?: OrigemSkills): Registro {
   const bots = new Map<string, Bot>();
   const erros: string[] = [];
   if (!existsSync(pastaBots)) return { bots, erros: [`a pasta ${pastaBots} não existe`] };
@@ -187,12 +188,12 @@ export function carregarBots(pastaBots: string, pastaSkills?: string): Registro 
   }
   for (const bot of [...bots.values()]) {
     const faltando = bot.podeFalarCom.filter((b) => !bots.has(b));
-    const semSkill = pastaSkills ? bot.skills.filter((s) => !existsSync(path.join(pastaSkills, s, 'SKILL.md'))) : [];
+    const semSkill = pastaSkills ? bot.skills.filter((s) => !pastaDaSkill(pastaSkills, s)) : [];
     if (faltando.length || semSkill.length) {
       bots.delete(bot.nome);
       const partes = [
         ...(faltando.length ? [`pode_falar_com cita bot que não existe: ${faltando.join(', ')}`] : []),
-        ...(semSkill.length ? [`skill sem SKILL.md em ${pastaSkills}: ${semSkill.join(', ')}`] : []),
+        ...(semSkill.length ? [`skill sem SKILL.md em ${[pastaSkills].flat().join(' nem em ')}: ${semSkill.join(', ')}`] : []),
       ];
       erros.push(`${bot.arquivo}: ${partes.join('; ')}`);
     }

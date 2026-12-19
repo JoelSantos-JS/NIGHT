@@ -25,6 +25,18 @@ export interface ResultadoSync {
 
 const sha = (b: Buffer | string) => createHash('sha256').update(b).digest('hex');
 
+/** Origem das skills: uma pasta ou várias, em ordem (skills/ do NIGHT antes de openbot/skills de terceiros). */
+export type OrigemSkills = string | readonly string[];
+
+/** A pasta da skill na primeira origem que tem o SKILL.md dela; null se nenhuma tem. */
+export function pastaDaSkill(origem: OrigemSkills, nome: string): string | null {
+  for (const raiz of typeof origem === 'string' ? [origem] : origem) {
+    const p = path.join(raiz, nome);
+    if (existsSync(path.join(p, 'SKILL.md'))) return p;
+  }
+  return null;
+}
+
 function arquivosDe(raiz: string, base = raiz): string[] {
   const out: string[] = [];
   for (const e of readdirSync(raiz, { withFileTypes: true })) {
@@ -48,7 +60,7 @@ function lerManifesto(destino: string): Manifesto {
  * Copia as skills listadas de `origem/<skill>` para as duas pastas dentro de `pastaBot`.
  * Skill que saiu da lista do bot é apagada da cópia, a não ser que tenha arquivo editado à mão.
  */
-export function sincronizarSkills(origem: string, skills: readonly string[], pastaBot: string): ResultadoSync {
+export function sincronizarSkills(origem: OrigemSkills, skills: readonly string[], pastaBot: string): ResultadoSync {
   const resultado: ResultadoSync = { copiadas: [], preservados: [], removidas: [] };
   for (const rel of PASTAS_DE_SKILL) {
     const destino = path.join(pastaBot, rel);
@@ -56,8 +68,8 @@ export function sincronizarSkills(origem: string, skills: readonly string[], pas
     const antes = lerManifesto(destino);
     const depois: Manifesto = {};
     for (const skill of skills) {
-      const fonte = path.join(origem, skill);
-      if (!existsSync(path.join(fonte, 'SKILL.md'))) throw new Error(`skill "${skill}" não tem SKILL.md em ${origem}`);
+      const fonte = pastaDaSkill(origem, skill);
+      if (!fonte) throw new Error(`skill "${skill}" não tem SKILL.md em ${[origem].flat().join(' nem em ')}`);
       depois[skill] = {};
       for (const arq of arquivosDe(fonte)) {
         const dados = readFileSync(path.join(fonte, arq));
@@ -116,9 +128,9 @@ export function descricaoDaSkill(conteudo: string): string {
   return '';
 }
 
-export function resumoDasSkills(origem: string, skills: readonly string[]): SkillResumo[] {
+export function resumoDasSkills(origem: OrigemSkills, skills: readonly string[]): SkillResumo[] {
   return skills.map((nome) => {
-    const arquivo = path.join(origem, nome, 'SKILL.md');
-    return { nome, descricao: existsSync(arquivo) ? descricaoDaSkill(readFileSync(arquivo, 'utf8')) : '' };
+    const pasta = pastaDaSkill(origem, nome);
+    return { nome, descricao: pasta ? descricaoDaSkill(readFileSync(path.join(pasta, 'SKILL.md'), 'utf8')) : '' };
   });
 }

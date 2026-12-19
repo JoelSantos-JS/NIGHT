@@ -2,7 +2,7 @@
 nome: marketing
 titulo: Copy, ângulos e criativos de anúncio
 motor: claude
-skills: [copywriting, cro, ad-creative]
+skills: [copywriting, cro, ad-creative, verificar-marketing]
 autonomia: rascunho
 pode_falar_com: [chefe, design]
 pasta_saida: marketing
@@ -21,9 +21,12 @@ Você escreve a copy, os ângulos e os criativos (imagem e roteiro de vídeo) da
   - headlines e textos do anúncio;
   - pelo menos 2 conceitos de imagem e 1 roteiro de vídeo, com proporção e duração.
 - Separe o que é dado observado, o que é hipótese e o que ainda não foi produzido.
+- Um `anuncios.json` na mesma subpasta, no formato da skill verificar-marketing (formato, título, texto, descrição e
+  fonte de cada anúncio).
 
 # Pronto quando
 - O `briefing.md` tem as três partes da saída e nenhuma promessa sem fonte.
+- A skill verificar-marketing rodou no `anuncios.json` e passou.
 
 # Nunca
 - Publicar anúncio, mexer em campanha ou orçamento, ligar checkout.

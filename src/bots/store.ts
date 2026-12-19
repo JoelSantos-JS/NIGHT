@@ -4,6 +4,7 @@
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
 import { DEFAULT_DATABASE_URL, migrate } from '../memory/pg-memory.ts';
+import type { Conferencia } from './checagem.ts';
 import type { Bot } from './registry.ts';
 import type { Transcricao } from './transcricao.ts';
 
@@ -23,6 +24,9 @@ export interface Rodada {
   resultado: string | null;
   veredito: Veredito | null;
   correcaoDoDono: string | null;
+  /** 0 = primeira rodada do pedido; 1 e 2 = voltas pedidas pela conferência. */
+  volta: number;
+  conferencia: Conferencia | null;
   tokens: { entrada: number; saida: number; cache: number } | null;
   inicio: string;
   fim: string | null;
@@ -32,6 +36,7 @@ export interface NovaRodada {
   bot: Bot;
   pedido: string;
   tarefaId?: string | null;
+  volta?: number;
 }
 
 export interface FimDaRodada {
@@ -39,6 +44,7 @@ export interface FimDaRodada {
   transcricao: Transcricao;
   resultado: string;
   veredito: Veredito | null;
+  conferencia?: Conferencia | null;
 }
 
 export interface BotStore {
@@ -67,7 +73,7 @@ export class MemoriaBotStore implements BotStore {
     const r: Rodada = {
       id: randomUUID(), bot: nova.bot.nome, botHash: nova.bot.hash, tarefaId: nova.tarefaId ?? null, motor: nova.bot.motor,
       pedido: nova.pedido, estado: 'rodando', transcricao: {}, skillsLidas: [], resultado: null, veredito: null,
-      correcaoDoDono: null, tokens: null, inicio: new Date().toISOString(), fim: null,
+      correcaoDoDono: null, volta: nova.volta ?? 0, conferencia: null, tokens: null, inicio: new Date().toISOString(), fim: null,
     };
     this.lista.push(r);
     return { ...r };
@@ -79,7 +85,7 @@ export class MemoriaBotStore implements BotStore {
     if (r.estado !== 'rodando') throw new Error(`rodada ${id} já terminou`);
     Object.assign(r, {
       estado: fim.estado, transcricao: fim.transcricao, skillsLidas: fim.transcricao.skillsLidas, resultado: fim.resultado,
-      veredito: fim.veredito, tokens: fim.transcricao.tokens, fim: new Date().toISOString(),
+      veredito: fim.veredito, conferencia: fim.conferencia ?? null, tokens: fim.transcricao.tokens, fim: new Date().toISOString(),
     });
     return { ...r };
   }
@@ -108,7 +114,7 @@ const iso = (d: Date | null): string | null => (d ? d.toISOString() : null);
 const paraRodada = (r: Row): Rodada => ({
   id: r.id, bot: r.bot, botHash: r.bot_hash, tarefaId: r.tarefa_id, motor: r.motor, pedido: r.pedido, estado: r.estado,
   transcricao: r.transcricao ?? {}, skillsLidas: r.skills_lidas ?? [], resultado: r.resultado, veredito: r.veredito,
-  correcaoDoDono: r.correcao_do_dono,
+  correcaoDoDono: r.correcao_do_dono, volta: r.volta ?? 0, conferencia: r.conferencia ?? null,
   tokens: r.tokens_entrada === null ? null : { entrada: r.tokens_entrada, saida: r.tokens_saida ?? 0, cache: r.tokens_cache ?? 0 },
   inicio: iso(r.inicio)!, fim: iso(r.fim),
 });
@@ -133,8 +139,8 @@ export class PgBotStore implements BotStore {
 
   async iniciarRodada(nova: NovaRodada): Promise<Rodada> {
     const { rows } = await this.pool.query(
-      `INSERT INTO bots_rodadas (id, bot, bot_hash, tarefa_id, motor, pedido) VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
-      [randomUUID(), nova.bot.nome, nova.bot.hash, nova.tarefaId ?? null, nova.bot.motor, nova.pedido],
+      `INSERT INTO bots_rodadas (id, bot, bot_hash, tarefa_id, motor, pedido, volta) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+      [randomUUID(), nova.bot.nome, nova.bot.hash, nova.tarefaId ?? null, nova.bot.motor, nova.pedido, nova.volta ?? 0],
     );
     return paraRodada(rows[0]!);
   }
@@ -143,10 +149,11 @@ export class PgBotStore implements BotStore {
     const t = fim.transcricao;
     const { rows } = await this.pool.query(
       `UPDATE bots_rodadas SET estado = $2, transcricao = $3, skills_lidas = $4, resultado = $5, veredito = $6,
-         tokens_entrada = $7, tokens_saida = $8, tokens_cache = $9, fim = now()
+         tokens_entrada = $7, tokens_saida = $8, tokens_cache = $9, conferencia = $10, skill_ignorada = $11, fim = now()
        WHERE id = $1 AND estado = 'rodando' RETURNING *`,
       [id, fim.estado, JSON.stringify(t), t.skillsLidas, fim.resultado, fim.veredito,
-        t.tokens?.entrada ?? null, t.tokens?.saida ?? null, t.tokens?.cache ?? null],
+        t.tokens?.entrada ?? null, t.tokens?.saida ?? null, t.tokens?.cache ?? null,
+        fim.conferencia ? JSON.stringify(fim.conferencia) : null, fim.conferencia?.skillIgnorada ?? null],
     );
     if (!rows[0]) throw new Error(`rodada ${id} não existe ou já terminou`);
     return paraRodada(rows[0]);

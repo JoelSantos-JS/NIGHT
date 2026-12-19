@@ -227,10 +227,13 @@ export async function createNight(opts: CreateNightOptions = {}) {
   // Bots do NIGHT (fase 1): bots/<nome>/BOT.md, skills de openbot/skills, cada bot trabalhando em NIGHT_DATA/bots.
   const raizNight = join(import.meta.dirname, '..', '..');
   const botStore = await PgBotStore.open();
+  // Skills do NIGHT (skills/) antes das de terceiros (openbot/skills, cada uma com a licença dela).
+  const pastasSkills = [join(raizNight, 'skills'), join(raizNight, 'openbot', 'skills')];
   const bots = new BotRunner({
-    registro: carregarBots(join(raizNight, 'bots'), join(raizNight, 'openbot', 'skills')),
+    registro: carregarBots(join(raizNight, 'bots'), pastasSkills),
     store: botStore,
-    pastaSkills: join(raizNight, 'openbot', 'skills'),
+    pastaSkills: pastasSkills,
+    raizNight,
     pastaTrabalho: join(nightPaths().data, 'bots'),
     claudeModelo: process.env.NIGHT_BOTS_CLAUDE_MODEL ?? '',
     codexModelo: process.env.NIGHT_BOTS_CODEX_MODEL ?? '',

@@ -5,11 +5,12 @@ import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import { promptDoBot, pedidoDoBot } from '../src/bots/prompt.ts';
 import { carregarBots } from '../src/bots/registry.ts';
-import { BotRunner, comandoDoBot, type Comando, type Saida } from '../src/bots/runner.ts';
+import { BotRunner, comandoDoBot, mensagemDoFim, type Comando, type Saida } from '../src/bots/runner.ts';
+import type { Juiz } from '../src/bots/checagem.ts';
 import { MemoriaBotStore } from '../src/bots/store.ts';
 
 const RAIZ = join(import.meta.dirname, '..');
-const SKILLS = join(RAIZ, 'openbot', 'skills');
+const SKILLS = [join(RAIZ, 'skills'), join(RAIZ, 'openbot', 'skills')];
 const linha = (o: object) => JSON.stringify(o);
 
 /** CLI falsa: guarda o comando, confere o que o processo veria e devolve a saída escolhida. */
@@ -19,19 +20,19 @@ function falso(saida: (cmd: Comando) => Partial<Saida>) {
     const i = cmd.args.indexOf('--append-system-prompt-file');
     const prompt = i >= 0 ? readFileSync(cmd.args[i + 1]!, 'utf8') : null;
     const pasta = join(cmd.cwd, '.claude', 'skills');
-    const skillsNaPasta = existsSync(pasta) ? ['frontend-design', 'ui-ux-pro-max', 'copywriting', 'cro', 'ad-creative'].filter((s) => existsSync(join(pasta, s, 'SKILL.md'))) : [];
+    const skillsNaPasta = existsSync(pasta) ? ['frontend-design', 'ui-ux-pro-max', 'verificar-design', 'copywriting', 'cro', 'ad-creative', 'verificar-marketing'].filter((s) => existsSync(join(pasta, s, 'SKILL.md'))) : [];
     chamadas.push({ cmd, prompt, skillsNaPasta });
     return { code: 0, stdout: '', stderr: '', morto: false, ...saida(cmd) };
   };
   return { executar, chamadas };
 }
 
-function montar(executar: (cmd: Comando) => Promise<Saida>, codexBin: string | null = 'codex-falso') {
+function montar(executar: (cmd: Comando) => Promise<Saida>, codexBin: string | null = 'codex-falso', juiz: Juiz | null = null) {
   const store = new MemoriaBotStore();
   const trabalho = mkdtempSync(join(tmpdir(), 'night-bots-'));
   const runner = new BotRunner({
     registro: carregarBots(join(RAIZ, 'bots'), SKILLS), store, pastaSkills: SKILLS, pastaTrabalho: trabalho,
-    claudeBin: 'claude-falso', codexBin, executar,
+    claudeBin: 'claude-falso', codexBin, executar, juiz: () => juiz, raizNight: RAIZ,
   });
   return { runner, store, trabalho };
 }
@@ -83,7 +84,8 @@ describe('runtime dos bots', () => {
       stdout: [
         linha({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Skill', input: { skill: 'frontend-design' } }] } }),
         linha({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Write', input: { file_path: 'oferta-3/index.html' } }] } }),
-        linha({ type: 'result', subtype: 'success', result: 'Status: pronto\nResultado: oferta-3/index.html\nProva: abri em 390 px', usage: { input_tokens: 10, output_tokens: 5 } }),
+        linha({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Bash', input: { command: 'node .claude/skills/verificar-design/scripts/verificar-pagina.mjs oferta-3' } }] } }),
+        linha({ type: 'result', subtype: 'success', result: 'Status: pronto\nResultado: oferta-3/index.html\nProva: verificacao/relatorio.json passou', usage: { input_tokens: 10, output_tokens: 5 } }),
       ].join('\n'),
     }));
     const { runner, store, trabalho } = montar(executar);
@@ -92,7 +94,8 @@ describe('runtime dos bots', () => {
       const [ch] = chamadas;
       assert.equal(ch!.cmd.bin, 'claude-falso');
       assert.equal(ch!.cmd.cwd, join(trabalho, 'design'));
-      assert.deepEqual(ch!.skillsNaPasta, ['frontend-design', 'ui-ux-pro-max'], 'as skills do bot, e só elas, na pasta do Claude');
+      assert.deepEqual(ch!.skillsNaPasta, ['frontend-design', 'ui-ux-pro-max', 'verificar-design'], 'as skills do bot, e só elas, na pasta do Claude');
+      assert.equal(ch!.cmd.env.NIGHT_ROOT, RAIZ, 'o script de verificação acha o playwright-core do NIGHT');
       assert.ok(existsSync(join(trabalho, 'design', '.agents', 'skills', 'ui-ux-pro-max', 'SKILL.md')), 'e na do Codex');
       assert.match(ch!.prompt!, /# Papel\nVocê faz a página de vendas/);
       assert.match(ch!.cmd.args[1]!, /Pedido do Joel:\nfaz a landing da oferta 3[\s\S]*<dados_do_night>\nOferta 3: curso de inglês/);
@@ -113,7 +116,13 @@ describe('runtime dos bots', () => {
   test('Codex: lê a última mensagem do arquivo -o e grava a rodada', async () => {
     const { executar } = falso((cmd) => {
       writeFileSync(cmd.args[cmd.args.indexOf('-o') + 1]!, 'Status: pronto\nResultado: briefing.md\nProva: conferi as 3 partes');
-      return { stdout: linha({ type: 'item.completed', item: { type: 'command_execution', command: 'cat .agents/skills/copywriting/SKILL.md' } }) };
+      return {
+        stdout: [
+          linha({ type: 'item.completed', item: { type: 'command_execution', command: 'cat .agents/skills/copywriting/SKILL.md' } }),
+          linha({ type: 'item.completed', item: { type: 'file_change', changes: [{ path: 'oferta-2/anuncios.json' }] } }),
+          linha({ type: 'item.completed', item: { type: 'command_execution', command: 'node .agents/skills/verificar-marketing/scripts/verificar-anuncios.mjs oferta-2' } }),
+        ].join('\n'),
+      };
     });
     const { runner } = montar(executar);
     (runner.bot('marketing') as { motor: string }).motor = 'codex';
@@ -154,7 +163,74 @@ describe('runtime dos bots', () => {
     const r = await runner.pedir('marketing', 'escreve a copy da oferta 2');
     assert.match(r.texto, /^O bot marketing começou/);
     assert.equal(await r.depois, 'O bot marketing tem uma pergunta. falta o preço da oferta Prova: não conferi Não abriu nenhuma skill.');
+
     const nada = await runner.pedir('financeiro', 'x');
     assert.match(nada.texto, /Não tenho o bot financeiro\. Bots: chefe, design, marketing\./);
+  });
+});
+
+describe('conferência no runner (fase 2)', () => {
+  const pronto = (extra: object[] = []) => [
+    ...extra.map(linha),
+    linha({ type: 'result', subtype: 'success', result: 'Status: pronto\nResultado: briefing.md\nProva: conferi' }),
+  ].join('\n');
+
+  test('entrega incompleta volta sozinha com o que falta; na segunda volta passa', async () => {
+    let n = 0;
+    const { executar, chamadas } = falso(() => {
+      n += 1;
+      if (n === 1) return { stdout: pronto() }; // disse pronto sem fazer nada
+      return {
+        stdout: pronto([
+          { type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Skill', input: { skill: 'copywriting' } }] } },
+          { type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Write', input: { file_path: 'x/anuncios.json' } }] } },
+          { type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Bash', input: { command: 'node .claude/skills/verificar-marketing/scripts/verificar-anuncios.mjs x' } }] } },
+        ]),
+      };
+    });
+    const { runner, store } = montar(executar);
+    const r = await runner.rodar('marketing', 'escreve a copy da oferta 2');
+    assert.equal(r.status, 'pronto');
+    assert.equal(r.rodadas, 2);
+    assert.match(chamadas[1]!.cmd.args[1]!, /Conferência do NIGHT \(volta 1\)[\s\S]*A conferência achou que falta: .*SKILL\.md.*sem criar ou rodar nada/);
+    const rodadas = await store.rodadas();
+    assert.equal(rodadas.length, 2);
+    assert.equal(rodadas[0]!.tarefaId, rodadas[1]!.tarefaId, 'mesmo pedido');
+    assert.deepEqual(rodadas.map((x) => x.volta).sort(), [0, 1]);
+    const primeira = rodadas.find((x) => x.volta === 0)!;
+    assert.equal(primeira.veredito, 'continuar');
+    assert.equal(primeira.conferencia!.semProva, true);
+    assert.equal(primeira.conferencia!.skillIgnorada, 'copywriting');
+  });
+
+  test('três rodadas sem passar viram bloqueado, com o que faltou', async () => {
+    const { executar, chamadas } = falso(() => ({ stdout: pronto() }));
+    const { runner } = montar(executar);
+    const r = await runner.rodar('design', 'faz a landing');
+    assert.equal(chamadas.length, 3);
+    assert.equal(r.status, 'bloqueado');
+    assert.equal(r.rodadas, 3);
+    assert.match(mensagemDoFim(runner.bot('design')!, r), /ficou bloqueado \(3 rodadas: a conferência devolveu 2 vezes\).*Faltou: .*verificar-design/);
+  });
+
+  test('o juiz de outro fornecedor pode devolver um pronto; juiz do mesmo fornecedor é ignorado', async () => {
+    const certo = pronto([
+      { type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Skill', input: { skill: 'frontend-design' } }] } },
+      { type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Bash', input: { command: 'node .claude/skills/verificar-design/scripts/verificar-pagina.mjs p' } }] } },
+    ]);
+    const perguntas: string[] = [];
+    const juiz: Juiz = {
+      id: 'juiz:falso', motor: 'codex',
+      perguntar: async (p) => { perguntas.push(p); return perguntas.length === 1 ? '{"veredito":"continuar","falta":["faltou o bônus na página"],"skill_ignorada":null,"sem_prova":false}' : '{"veredito":"pronto","falta":[]}'; },
+    };
+    const { executar, chamadas } = falso(() => ({ stdout: certo }));
+    const r = await montar(executar, 'codex-falso', juiz).runner.rodar('design', 'faz a landing com o bônus');
+    assert.equal(r.status, 'pronto');
+    assert.equal(chamadas.length, 2);
+    assert.match(chamadas[1]!.cmd.args[1]!, /faltou o bônus na página/);
+    assert.match(perguntas[0]!, /<resposta_final>[\s\S]*Status: pronto/);
+    const mesmo: Juiz = { id: 'juiz:mesmo', motor: 'claude', perguntar: async () => { throw new Error('não podia ser chamado'); } };
+    const r2 = await montar(falso(() => ({ stdout: certo })).executar, 'codex-falso', mesmo).runner.rodar('design', 'faz a landing');
+    assert.equal(r2.status, 'pronto');
   });
 });

@@ -292,3 +292,24 @@ Pedido do Joel: cadastrar o NIGHT no OpenBot, ver no NIGHT o que o OpenBot faz e
 - **Limites:** um pedido por bot de cada vez; 30 minutos no máximo; o bot só escreve em `NIGHT_DATA/bots/<pasta>`;
   WebFetch, push, curl e deploy ficam proibidos na linha de comando do Claude.
 - Escrito do zero: nada do código ou dos prompts do OpenBot nem do agentes.chat foi copiado.
+
+## D-024 — Bots, fase 2: conferência de fim de turno e verificação por bot (19/12/2026)
+- **Conferência** (`src/bots/checagem.ts`), ao fim de cada rodada, em duas camadas:
+  - **Regras, sem modelo:** falta o bloco Status / Resultado / Prova; "pronto" sem criar nem rodar nada (sem prova);
+    bot que escreve e não abriu nenhuma skill; "Pronto quando" cita uma verificação (`verificar-…`) e o script dela não
+    rodou; "pronto" com "não conferi".
+  - **Juiz (opcional):** só depois de um "pronto" que passou nas regras, um modelo do OUTRO fornecedor lê o pedido, o
+    "Pronto quando" e a transcrição e devolve JSON. Pela assinatura (Codex julga o Claude e o Claude julga o Codex),
+    sem API paga. `NIGHT_BOTS_JUIZ=off` desliga; erro ou resposta torta do juiz ficam com a regra.
+- **Voltas:** "continuar" devolve o mesmo bot com o que falta (máximo 2 voltas). Na terceira rodada sem passar, o pedido
+  fica **bloqueado** e a mensagem do fim diz o que faltou. Cada volta é uma rodada gravada com o mesmo `tarefa_id`
+  (migração 015: `volta`, `conferencia`, `skill_ignorada`). O Chefe, que só lê, não volta por não abrir o mapa; fica
+  gravado para o Dr. Night.
+- **Skills de verificação do NIGHT** (`skills/`, procuradas antes de `openbot/skills`):
+  - `verificar-design`: checa o HTML e, com Edge ou Chrome, abre a página em 390 px e 1440 px, tira print, pega erro de
+    JavaScript, recurso que não carregou e estouro de largura. Prova em `verificacao/`. Sem navegador sai com código 2.
+  - `verificar-marketing`: `anuncios.json` com tamanho de título e texto por formato (limites do NIGHT no começo do
+    script), fonte de cada promessa e frases proibidas (cura, resultado garantido, depoimento inventado).
+  - `verificar-night`: mapa de onde fica cada coisa (radar, produto, campanha, vídeo, bots), lido pelo Chefe.
+- Os BOT.md do Design e do Marketing agora só ficam prontos com a verificação rodada e passando.
+- A skill irmã que conserta o mapa toda semana entra com as rotinas do Dr. Night (fase 4).

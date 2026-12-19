@@ -6,14 +6,16 @@
 // tempo máximo). A diferença é que aqui o bot trabalha na pasta dele, fora de qualquer repositório.
 
 import { spawn, spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { agentEnv } from '../agents/env.ts';
 import { findClaudeBin, findCodexBin } from '../agents/research.ts';
+import { conferir, juizPara, pedidoDeVolta, type Conferencia, type Juiz } from './checagem.ts';
 import { pedidoDoBot, promptDoBot } from './prompt.ts';
-import type { Bot, Registro } from './registry.ts';
-import { resumoDasSkills, sincronizarSkills } from './skills.ts';
+import type { Bot, Motor, Registro } from './registry.ts';
+import { resumoDasSkills, sincronizarSkills, type OrigemSkills } from './skills.ts';
 import type { BotStore, Rodada, Veredito } from './store.ts';
 import { lerBlocoFinal, lerJsonCodex, lerStreamClaude, type Transcricao } from './transcricao.ts';
 
@@ -40,8 +42,10 @@ export type Executar = (cmd: Comando, sinal: AbortSignal) => Promise<Saida>;
 export interface BotRunnerOptions {
   registro: Registro;
   store: BotStore;
-  /** Onde ficam as pastas das skills (hoje openbot/skills). */
-  pastaSkills: string;
+  /** Onde ficam as pastas das skills, em ordem (skills/ do NIGHT, depois openbot/skills). */
+  pastaSkills: OrigemSkills;
+  /** Raiz do repositório do NIGHT: os scripts das skills de verificação acham o playwright-core por ela. */
+  raizNight?: string;
   /** Pasta de trabalho de todos os bots (NIGHT_DATA/bots); cada um usa <pasta>/<pasta_saida>. */
   pastaTrabalho: string;
   claudeBin?: string;
@@ -53,14 +57,22 @@ export interface BotRunnerOptions {
   mcpConfig?: string | null;
   tempoMaximoMs?: number;
   executar?: Executar;
+  /** Juiz da conferência por motor do bot; null = só as regras. Padrão: juizPara (o outro fornecedor). */
+  juiz?: (motor: Motor) => Juiz | null;
+  /** Voltas que a conferência pode pedir antes de marcar bloqueado (padrão 2: três rodadas no total). */
+  maxVoltas?: number;
 }
 
 export interface ResultadoDaRodada {
   rodada: Rodada;
   transcricao: Transcricao;
+  /** O veredito final (da conferência). */
   status: Veredito | null;
   resultado: string;
   prova: string;
+  conferencia: Conferencia;
+  /** Quantas rodadas o pedido levou (1 a 3). */
+  rodadas: number;
 }
 
 function matarArvore(pid: number): void {
@@ -190,23 +202,46 @@ export class BotRunner {
     return true;
   }
 
-  /** Roda o bot até o fim e grava a rodada. Um bot faz uma coisa por vez. */
+  /**
+   * Roda o bot até o fim, com a conferência: se faltar algo, o bot volta com o que falta (no máximo `maxVoltas`
+   * vezes); depois disso o pedido fica bloqueado. Cada volta é uma rodada gravada, todas com o mesmo tarefa_id.
+   * Um bot faz uma coisa por vez.
+   */
   async rodar(nome: string, pedido: string, opts: { tarefaId?: string | null; dados?: string } = {}): Promise<ResultadoDaRodada> {
     const bot = this.bot(nome);
     if (!bot) throw new Error(`não existe bot "${nome}"; bots: ${this.bots().map((b) => b.nome).join(', ') || 'nenhum'}`);
     if (this.emAndamento.has(nome)) throw new Error(`o bot ${nome} já está trabalhando em outro pedido`);
     const controle = new AbortController();
     this.emAndamento.set(nome, controle);
-    const temp = mkdtempSync(path.join(tmpdir(), `night-bot-${nome}-`));
+    try {
+      const tarefaId = opts.tarefaId ?? randomUUID();
+      const maxVoltas = this.o.maxVoltas ?? 2;
+      const juiz = (this.o.juiz ?? ((m: Motor) => juizPara(m)))(bot.motor);
+      let texto = pedido;
+      for (let volta = 0; ; volta++) {
+        const r = await this.umaRodada(bot, texto, { tarefaId, volta, dados: opts.dados, ultima: volta >= maxVoltas, juiz }, controle.signal);
+        if (r.conferencia.veredito !== 'continuar' || controle.signal.aborted) return { ...r, rodadas: volta + 1 };
+        texto = pedidoDeVolta(pedido, r.transcricao.resultado, r.conferencia, volta + 1);
+      }
+    } finally {
+      this.emAndamento.delete(nome);
+    }
+  }
+
+  private async umaRodada(
+    bot: Bot, pedido: string, o: { tarefaId: string; volta: number; dados?: string; ultima: boolean; juiz: Juiz | null }, sinal: AbortSignal,
+  ): Promise<Omit<ResultadoDaRodada, 'rodadas'>> {
+    const temp = mkdtempSync(path.join(tmpdir(), `night-bot-${bot.nome}-`));
     try {
       const pasta = this.pastaDoBot(bot);
       mkdirSync(pasta, { recursive: true });
       sincronizarSkills(this.o.pastaSkills, bot.skills, pasta);
-      const prompt = promptDoBot(bot, { pasta, skills: resumoDasSkills(this.o.pastaSkills, bot.skills) });
+      const skills = resumoDasSkills(this.o.pastaSkills, bot.skills);
+      const prompt = promptDoBot(bot, { pasta, skills });
       const arquivoPrompt = path.join(temp, 'bot.md');
       const arquivoSaida = path.join(temp, 'ultima-mensagem.txt');
       writeFileSync(arquivoPrompt, prompt);
-      const textoPedido = pedidoDoBot(pedido, opts.dados);
+      const textoPedido = pedidoDoBot(pedido, o.dados);
       const { bin, args } = comandoDoBot(bot, {
         pedido: textoPedido, arquivoPrompt, prompt, pasta, arquivoSaida,
         claudeBin: this.o.claudeBin ?? findClaudeBin(),
@@ -214,10 +249,12 @@ export class BotRunner {
         claudeModelo: this.o.claudeModelo, codexModelo: this.o.codexModelo, mcpConfig: this.o.mcpConfig,
       });
       await this.o.store.registrar(bot);
-      const rodada = await this.o.store.iniciarRodada({ bot, pedido, tarefaId: opts.tarefaId });
+      const rodada = await this.o.store.iniciarRodada({ bot, pedido, tarefaId: o.tarefaId, volta: o.volta });
       let saida: Saida;
       try {
-        saida = await this.executar({ bin, args, cwd: pasta, env: agentEnv() }, controle.signal);
+        // NIGHT_ROOT não é segredo: os scripts de verificação acham o playwright-core do NIGHT por ele.
+        const env = { ...agentEnv(), ...(this.o.raizNight ? { NIGHT_ROOT: this.o.raizNight } : {}) };
+        saida = await this.executar({ bin, args, cwd: pasta, env }, sinal);
       } catch (err) {
         saida = { code: null, stdout: '', stderr: String(err), morto: false };
       }
@@ -228,16 +265,19 @@ export class BotRunner {
       }
       if (saida.stderr.trim()) transcricao.outros.push(...saida.stderr.trim().split(/\r?\n/).slice(-5));
       const falhou = saida.morto || saida.code !== 0 || transcricao.erro || !transcricao.resultado;
+      if (!transcricao.resultado) {
+        transcricao.resultado = saida.morto ? 'interrompido (tempo máximo ou cancelado)'
+          : saida.stderr.trim().split(/\r?\n/).slice(-3).join(' ') || `saiu com código ${saida.code}`;
+      }
+      let conferencia = await conferir({ bot, pedido, skills, transcricao, falhou }, falhou ? null : o.juiz);
+      // Última volta e ainda falta: vai para o painel como bloqueado, com o que faltou.
+      if (conferencia.veredito === 'continuar' && (o.ultima || sinal.aborted)) conferencia = { ...conferencia, veredito: 'bloqueado' };
       const bloco = lerBlocoFinal(transcricao.resultado);
-      const resultado = transcricao.resultado
-        || (saida.morto ? 'interrompido (tempo máximo ou cancelado)' : saida.stderr.trim().split(/\r?\n/).slice(-3).join(' ') || `saiu com código ${saida.code}`);
       const final = await this.o.store.terminarRodada(rodada.id, {
-        estado: falhou ? 'falhou' : 'terminou', transcricao, resultado,
-        veredito: falhou ? (bloco.status ?? 'bloqueado') : bloco.status,
+        estado: falhou ? 'falhou' : 'terminou', transcricao, resultado: transcricao.resultado, veredito: conferencia.veredito, conferencia,
       });
-      return { rodada: final, transcricao, status: final.veredito, resultado: bloco.resultado || resultado, prova: bloco.prova };
+      return { rodada: final, transcricao, status: conferencia.veredito, resultado: bloco.resultado || transcricao.resultado, prova: bloco.prova, conferencia };
     } finally {
-      this.emAndamento.delete(nome);
       rmSync(temp, { recursive: true, force: true });
     }
   }
@@ -264,6 +304,8 @@ export function mensagemDoFim(bot: Bot, r: ResultadoDaRodada): string {
   const estado = r.rodada.estado === 'falhou'
     ? 'não terminou'
     : ({ pronto: 'terminou', continuar: 'parou no meio', perguntar: 'tem uma pergunta', bloqueado: 'ficou bloqueado' } as const)[r.status ?? 'continuar'];
+  const voltas = r.rodadas > 1 ? ` (${r.rodadas} rodadas: a conferência devolveu ${r.rodadas - 1} vez${r.rodadas > 2 ? 'es' : ''})` : '';
+  const falta = r.status === 'bloqueado' && r.conferencia.falta.length ? ` Faltou: ${r.conferencia.falta.join('; ')}.` : '';
   const prova = r.prova ? ` Prova: ${r.prova}` : '';
-  return `O bot ${bot.nome} ${estado}. ${r.resultado}${prova}${skills}`.replace(/\s+/g, ' ').trim();
+  return `O bot ${bot.nome} ${estado}${voltas}. ${r.resultado}${prova}${falta}${skills}`.replace(/\s+/g, ' ').trim();
 }
