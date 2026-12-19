@@ -70,3 +70,12 @@ Para trocar o motor de um bot, mude `motor:` no BOT.md dele.
     entregaram e nas rodadas gravadas. Só lê.
 30. As regras e o que garante cada uma estão em `bots/REGRAS.md`. Para uma regra dura aprovada no painel virar tarefa
     de código, cadastre o projeto NIGHT com a pasta (`a pasta do NIGHT é D:\...\NIGHT`).
+
+## Fase 7: transcrição de vídeos (legendas)
+
+31. Precisa do yt-dlp instalado no PC (`pip install yt-dlp` ou `winget install yt-dlp`; para YouTube, o Deno também).
+    Se ele estiver fora do PATH, ponha o caminho em `NIGHT_YTDLP`.
+32. Cole um link de vídeo do YouTube com legenda. O NIGHT responde "Comecei a transcrição 1" e, depois, o resumo com
+    os pontos e os tempos.
+33. `o que os vídeos falam sobre gancho?` busca na base; `como está a transcrição 1`; `cancela a transcrição 1`.
+34. Vídeo sem legenda fica em espera (o áudio ainda não está ligado).

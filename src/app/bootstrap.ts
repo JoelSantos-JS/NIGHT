@@ -43,14 +43,16 @@ import type { AdSource } from '../radar/collect.ts';
 import { findCodexLiveBin } from './voz-ao-vivo.ts';
 import { OpenBotEspelho } from '../openbot/espelho.ts';
 import { carregarBots } from '../bots/registry.ts';
-import { BotRunner } from '../bots/runner.ts';
+import { BotRunner, executarDeVerdade } from '../bots/runner.ts';
+import { PgTranscricaoStore } from '../transcricao/store.ts';
+import { TranscricaoServico } from '../transcricao/servico.ts';
 import { Orquestra } from '../bots/orquestra.ts';
 import { Agenda } from '../bots/agenda.ts';
 import { DrNight, tiposDoAmbiente } from '../bots/dr/dr.ts';
 import { PgDrStore } from '../bots/dr/store.ts';
 import { PgBotStore } from '../bots/store.ts';
 import { testadorDeProposta } from '../bots/avaliar.ts';
-import { juizPara } from '../bots/checagem.ts';
+import { JuizClaude, juizPara } from '../bots/checagem.ts';
 
 /** Pasta de dados do NIGHT; cada parte fica fora do repositório. */
 export interface NightPaths {
@@ -272,6 +274,14 @@ export async function createNight(opts: CreateNightOptions = {}) {
     },
     avisar: (texto) => console.log(`[dr-night] ${texto}`),
   });
+  // Transcrição de vídeos (fase 7): legendas pelo yt-dlp, resumo pelo Claude (haiku) da assinatura, base no Postgres.
+  const transcricaoStore = await PgTranscricaoStore.open();
+  const transcricoes = new TranscricaoServico({
+    store: transcricaoStore,
+    pasta: join(nightPaths().data, 'transcricoes'),
+    executar: executarDeVerdade(10 * 60_000),
+    resumidor: process.env.NIGHT_TRANSCRICAO_RESUMO === 'off' ? null : new JuizClaude(process.env.NIGHT_TRANSCRICAO_MODEL ?? 'haiku', undefined, 240_000),
+  });
   const agenda = new Agenda(drNight, drStore, join(raizNight, 'bots', 'agenda.json'));
   const router = new NightRouter(llm, async () => (await memory.listProjects()).map((p) => p.name), () => bots.bots().map((b) => b.nome));
   // Pesquisa: modelos menores, Codex primeiro (escolha do Joel), Claude se o Codex falhar ou estiver no limite.
@@ -397,6 +407,7 @@ export async function createNight(opts: CreateNightOptions = {}) {
     openbot,
     bots: orquestra,
     dr: drNight,
+    transcricoes,
     researchers,
     tasks: unlock ? tasks : undefined,
     chatters,
@@ -437,6 +448,7 @@ export async function createNight(opts: CreateNightOptions = {}) {
       offerLinks.close(),
       botStore.close(),
       drStore.close(),
+      transcricaoStore.close(),
       ...(journal === null ? [] : [journal.close()]),
     ]);
   };
@@ -457,5 +469,5 @@ export async function createNight(opts: CreateNightOptions = {}) {
     { nome: 'Bots do NIGHT (bots/)', ok: bots.erros().length === 0 && bots.bots().length > 0, detalhe: bots.erros().length ? `recusados: ${bots.erros().join(' | ')}` : bots.bots().map((b) => b.nome).join(', ') },
     { nome: 'Executa trabalhos nesta janela', ok: Boolean(unlock), detalhe: unlock ? 'sim' : 'outra janela do NIGHT tem a trava' },
   ];
-  return { memory, llm, llmOk, tasks, stuck, runsTasks: Boolean(unlock), night, makeCoordinator, radar: radarStore, connections, openbot, bots: orquestra, dr: drNight, close };
+  return { memory, llm, llmOk, tasks, stuck, runsTasks: Boolean(unlock), night, makeCoordinator, radar: radarStore, connections, openbot, bots: orquestra, dr: drNight, transcricoes, close };
 }

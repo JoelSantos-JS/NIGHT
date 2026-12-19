@@ -37,8 +37,8 @@ do Joel (pacote: ideia → pesquisa → landing → vídeos → campanha → Met
 | 3. Bots conversando | feita | `dc902b8` |
 | 4. Dr. Night | feita | `956fd64` |
 | 5. Testes de skill | feita | `63b23e2` |
-| 6. Regras duras | feita | (ver git log) |
-| 7. Transcrição de vídeos | falta | |
+| 6. Regras duras | feita | `9a24578` |
+| 7. Transcrição de vídeos | primeiro passo feito (legendas) | (ver git log) |
 | 8. Economia de tokens | falta | |
 | VPS e celular (Telegram) | falta | |
 | Bíblia de cada projeto | falta | |
@@ -176,20 +176,32 @@ do Joel (pacote: ideia → pesquisa → landing → vídeos → campanha → Met
 - **Falta da fase 6:** esquema do radar e da campanha (hoje entregam texto, sem arquivo); `regras:provar` mostrar o
   caso real junto da proposta do Dr. Night no painel.
 
-## Fase 7: transcrição de vídeos (falta)
+## Fase 7: transcrição de vídeos (primeiro passo feito: só legendas)
 
-- Trabalho `transcricao` (novo `JobKind`), no molde do `RadarWorker`: validar link → metadados (`yt-dlp -J`) →
-  legendas → áudio (só sem legenda) → STT (Groq com chave, senão faster-whisper local) → tela (OCR, opcional) →
-  limpar com `[mm:ss]` → resumo em português (transcrição cercada como dado) → salvar e apagar temporários.
-- Banco: `transcricoes` e `transcricao_trechos` com busca em português e inglês (SQL no guia; a migração vai ter o
-  próximo número livre, não 016).
-- Roteador: link solto de YouTube, X, Instagram, TikTok vira transcrição antes de `research`; "o que os vídeos falam
-  sobre X" busca na base. MCP: `night_base_videos`, `night_transcricao`. Painel: Base de vídeos.
-- `services/speech`: o `Listener` não serve para vídeo (descarta voz que não é do Joel, corta em 60 s); precisa de
-  `night_speech/transcrever.py` separado.
-- Limites: 90 min por vídeo, uma de cada vez, só conteúdo que o Joel pode acessar (sem login, paywall, DRM).
-- Ordem: só legendas primeiro; depois áudio e STT; depois tela.
-- yt-dlp precisa ser instalado no PC do Joel (pedir o sim antes).
+- `src/transcricao/`: `fonte.ts` (YouTube, X, Instagram, TikTok; link limpo, sem lista, sem usuário e senha no link),
+  `ytdlp.ts` (metadados e legenda com `--ignore-config`, link depois de `--`, nunca baixa vídeo nem áudio; erro em
+  português: sem yt-dlp, login, indisponível), `legendas.ts` (escolhe a manual no idioma original, depois a automática
+  original; lê VTT e SRT; tira a repetição das automáticas; parágrafos de 30 s com `[mm:ss]`), `resumo.ts` (prompt com a
+  transcrição cercada como dado; JSON com resumo, 5 a 10 pontos com tempo, tags e "como usar no NIGHT"), `store.ts`
+  (memória e Postgres), `servico.ts` (uma de cada vez; cada etapa grava `meta.json`, `legenda.*`, `trechos.json`,
+  `resumo.json` e é pulada na retomada; pasta apagada quando fica pronta).
+- Migração 018: `transcricoes` (com `numero`, `estado`, `tags_texto` para a busca) e `transcricao_trechos`, busca em
+  português e inglês; o resumo em português deixa vídeo chinês achável.
+- Roteador (`core/interfaces.ts` ganhou 3 intents): link de vídeo solto, "resume esse vídeo <link>" e "transcreve
+  <link>" viram `video-transcribe` antes da pesquisa; "o que os vídeos falam sobre X", "busca na base de vídeos X" viram
+  `video-base`; "como está/cancela a transcrição N". "Cria um vídeo como esse <link>" continua criação.
+- Coordenador: resposta na hora e o resumo depois (followUp), também pela voz. MCP: `night_base_videos {busca}` e
+  `night_transcricao {numero, de_s, ate_s}`.
+- Bootstrap: `NIGHT_DATA/transcricoes`, resumo pelo Claude haiku da assinatura (`NIGHT_TRANSCRICAO_MODEL`,
+  `NIGHT_TRANSCRICAO_RESUMO=off` desliga), `NIGHT_YTDLP` aponta o yt-dlp.
+- **Precisa do sim do Joel:** instalar o yt-dlp no PC (`pip install yt-dlp` ou `winget install yt-dlp`). Para YouTube o
+  yt-dlp novo pede o Deno instalado. Nada disso foi instalado.
+- **Diferenças do guia:** não entrou no sistema de trabalhos (`JobKind`, `jobs`, limites): é um serviço próprio com
+  fila de um, para não mexer em `core/types.ts` e no runner de trabalhos agora. Revisar se deve virar `JobKind`
+  `transcricao` (retomada depois de reiniciar o NIGHT hoje só acontece quando o link é pedido de novo).
+- **Falta da fase 7:** áudio e STT quando não há legenda (`services/speech/night_speech/transcrever.py`, Groq ou
+  faster-whisper); leitura da tela (RapidOCR); seção "Base de vídeos" no painel; os bots consultarem a base antes de
+  criar (hoje rodam sem MCP); arquivo local.
 
 ## Fase 8: economia de tokens (falta)
 

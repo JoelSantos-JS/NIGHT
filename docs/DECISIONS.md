@@ -390,3 +390,12 @@ Pedido do Joel: cadastrar o NIGHT no OpenBot, ver no NIGHT o que o OpenBot faz e
 - Regra dura aprovada pelo Joel vira tarefa de código com revisão do outro agente; o Dr. Night nunca muda esquema
   sozinho.
 - `bots/REGRAS.md` é a tabela de cada regra e o que a garante.
+
+## D-030 — Transcrição de vídeos, primeiro passo: só legendas (19/12/2026)
+- Link de vídeo (YouTube, X, Instagram, TikTok) vira transcrição com resumo em português numa base pesquisável, em vez
+  de ir para a pesquisa, que não assiste vídeo.
+- Só legenda por enquanto (manual no idioma original, depois a automática): nunca baixa vídeo nem áudio. Sem legenda,
+  fica em espera; o áudio é o próximo passo.
+- yt-dlp com `--ignore-config`: sem cookies nem login. Vídeo que pede login vira espera ("me mande o arquivo").
+- A transcrição vai ao modelo cercada como dado. Uma por vez. Limite de 90 min.
+- Serviço próprio (`src/transcricao/`), fora do sistema de trabalhos por enquanto, para não mexer em `core/types.ts`.

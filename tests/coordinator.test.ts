@@ -1250,3 +1250,29 @@ describe('Dr. Night pelo coordenador (fase 4)', () => {
     assert.deepEqual(decisoes, [[4, 'aprovar']]);
   });
 });
+
+describe('transcrição de vídeos pelo coordenador (fase 7)', () => {
+  const memoriaFalsa = () => ({ recentActivity: async () => [], logRoute: async () => {}, listProjects: async () => [] }) as unknown as Memory;
+  const pedidos: string[] = [];
+  const transcricoes = {
+    pedir: async (u: string) => { pedidos.push(u); return { texto: 'Comecei a transcrição 1 (youtube).', depois: Promise.resolve('Transcrição 1 pronta: "X".') }; },
+    status: async (n: number) => `status ${n}`,
+    cancelar: async (n: number) => `cancelei ${n}`,
+    buscar: async (q: string) => `achei sobre ${q}`,
+    texto: async () => '',
+  };
+  const montar = (t: typeof transcricoes | null = transcricoes) => {
+    const llm = new FakeLlm(() => 'x');
+    return new NightCoordinator(memoriaFalsa(), new NightRouter(llm, async () => []), llm, { transcricoes: t ?? undefined });
+  };
+  test('link de vídeo vira transcrição com o resumo depois; status, cancelar e busca na base', async () => {
+    const r = await montar().handle('resume esse vídeo https://youtu.be/dQw4w9WgXcQ');
+    assert.equal(r.text, 'Comecei a transcrição 1 (youtube).');
+    assert.equal((await r.followUp!).text, 'Transcrição 1 pronta: "X".');
+    assert.deepEqual(pedidos, ['https://www.youtube.com/watch?v=dQw4w9WgXcQ']);
+    assert.equal((await montar().handle('como está a transcrição 3?')).text, 'status 3');
+    assert.equal((await montar().handle('cancela a transcrição 2')).text, 'cancelei 2');
+    assert.equal((await montar().handle('o que os vídeos falam sobre gancho?')).text, 'achei sobre gancho');
+    assert.match((await montar(null).handle('https://youtu.be/dQw4w9WgXcQ')).text, /não está ligada/);
+  });
+});

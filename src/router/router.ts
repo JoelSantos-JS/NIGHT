@@ -7,6 +7,7 @@
 //    classifica em JSON, e a saída é validada. Inválida = conversa.
 // 4. O resto é conversa com o Qwen local. Nada aqui usa cota premium.
 
+import { acharLinkDeVideo } from '../transcricao/fonte.ts';
 import type { Intent, LocalLlm, ModelRouter, OfferEditField, RouteDecision } from '../core/interfaces.ts';
 import type { AgentName, Language } from '../core/types.ts';
 
@@ -621,6 +622,28 @@ function botRoomIntent(text: string, n: string, botNames: string[]): Intent | nu
   return ideia ? { kind: 'bot-room', ideia, convidados } : null;
 }
 
+const TRANSCRICAO_NUM = /\btranscric(?:ao|oes)\s+(?:numero\s+|n\s*)?(\d{1,6})\b/;
+const BASE_VIDEOS = [
+  /\b(?:o que|que|oque)\s+(?:os\s+|meus\s+)?videos?\s+(?:da base\s+)?(?:falam|fala|dizem|diz|ensinam|ensina|mostram)\s+(?:sobre|de|do|da)\s+(.+)$/,
+  /\b(?:busca|procura|pesquisa|acha)\b.{0,15}\bbase de videos\b\s*(?:sobre|por|de|:)?\s*(.+)$/,
+  /^base de videos\s*(?:sobre|:|,)?\s*(.+)$/,
+];
+
+/** Fase 7: transcrição por número, busca na base e link de vídeo. */
+function transcricaoIntent(text: string, n: string): Intent | null {
+  const num = TRANSCRICAO_NUM.exec(n);
+  if (num) return { kind: 'video-transcript', acao: /\b(cancela|cancele|cancelar|para|pare|parar|interrompe|stop|cancel)\b/.test(n) ? 'cancelar' : 'status', numero: Number(num[1]) };
+  for (const re of BASE_VIDEOS) {
+    const m = re.exec(n);
+    if (m?.[1]?.trim()) return { kind: 'video-base', query: original(text, n, m[1].trim()).replace(/[?.!]+$/, '').trim() };
+  }
+  if (NEGATED.test(n) || /\boferta\s+\d/.test(n) || (CODE_VERB.test(n) && CODE_NOUN.test(n))) return null;
+  // "Cria um vídeo como esse <link>" é criação de vídeo, não transcrição.
+  if (/\b(cria|crie|criar|faz|faca|fazer|gera|gere|gerar|monta|monte|edita|edite)\b.{0,20}\b(video|reels?|short)\b/.test(n) && !/\b(transcrev|resum|legenda)/.test(n)) return null;
+  const link = acharLinkDeVideo(text);
+  return link ? { kind: 'video-transcribe', url: link.url } : null;
+}
+
 /** Acha no texto original o trecho que corresponde ao fim da versão normalizada (normalize mantém as posições das letras). */
 function original(text: string, n: string, trecho: string): string {
   const pos = n.lastIndexOf(trecho);
@@ -670,6 +693,9 @@ export function ruleIntent(rawText: string, projectNames: string[], botNames: st
     }
   }
   if (BOT_LIST.test(n) || /\bquadro dos bots\b|\bcomo (esta|ta) o quadro\b/.test(n)) return { kind: 'bot-list' };
+  // Fase 7: transcrição antes de oferta, trabalho e pesquisa (link de vídeo solto ia para a pesquisa, que não assiste).
+  const transcricao = transcricaoIntent(text, n);
+  if (transcricao) return transcricao;
   const negated = NEGATED.test(n) || QUESTION.test(n);
   // M07: "como está a campanha da oferta 2?" vem antes de tudo que fala de oferta e do status genérico.
   const campaignStatus = campaignStatusIntent(n);

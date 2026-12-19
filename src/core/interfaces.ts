@@ -80,6 +80,12 @@ export type Intent =
   /** "O que o Dr. Night achou?" e "Dr. Night, lê as conversas agora" (fase 4). Aprovar proposta só no painel. */
   | { kind: 'dr-status' }
   | { kind: 'dr-run'; rotina: 'leitura' | 'auditoria' | 'semana' }
+  /** Fase 7: link de vídeo (YouTube, X, Instagram, TikTok) vira transcrição com resumo na base de vídeos. */
+  | { kind: 'video-transcribe'; url: string }
+  /** "O que os vídeos falam sobre X?": busca na base de vídeos. */
+  | { kind: 'video-base'; query: string }
+  /** "Como está a transcrição 3", "cancela a transcrição 2". */
+  | { kind: 'video-transcript'; acao: 'status' | 'cancelar'; numero: number }
   /** "Roda o AWS Prep pra mim": acha a pasta, diz como vai rodar e só roda depois do "pode". */
   | { kind: 'run-project'; target: string }
   /** "Procura a pasta X no desktop": só procura e cadastra como projeto. */

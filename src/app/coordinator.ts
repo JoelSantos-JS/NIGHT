@@ -15,6 +15,7 @@ import { FINAL_JOB_STATUSES, FINAL_TASK_STATUSES } from '../core/types.ts';
 import type { ResearchAgent } from '../agents/research.ts';
 import type { OpenBotLike } from '../openbot/tipos.ts';
 import type { BotsLike, DrLike } from '../bots/tipos.ts';
+import type { TranscricoesLike } from '../transcricao/servico.ts';
 import { NIGHT_ROOT, QuotaError, redactKeyLike } from '../agents/research.ts';
 import { buildSharedContext } from '../agents/shared-context.ts';
 import type { ChatAgent } from '../agents/chat.ts';
@@ -247,6 +248,8 @@ export function dropRepeats(reply: string, previous: string[]): string {
   return splitSentences(reply).filter((s) => !said.has(s.toLowerCase())).join(' ').trim();
 }
 
+const SEM_TRANSCRICAO = 'A transcrição de vídeos não está ligada nesta janela.';
+
 const splitSentences = (t: string) => t.split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter(Boolean);
 
 /** Dependências opcionais do coordenador: tudo com um padrão seguro quando não vier. */
@@ -257,6 +260,8 @@ export interface CoordinatorOptions {
   bots?: BotsLike;
   /** Dr. Night (fase 4): lê as rodadas e propõe consertos; aprovar é só pelo painel. */
   dr?: DrLike;
+  /** Transcrição de vídeos e a base de vídeos (fase 7). */
+  transcricoes?: TranscricoesLike;
   /**
    * Agente do OpenBot que recebe uma cópia de cada pedido de trabalho do Joel (pedido dele, 20/11). Padrão:
    * NIGHT_OPENBOT_EXECUTOR ou "NIGHT Executor"; null ou "off" desliga.
@@ -402,6 +407,7 @@ export class NightCoordinator {
     this.openbot = opts.openbot;
     this.bots = opts.bots;
     this.dr = opts.dr;
+    this.transcricoes = opts.transcricoes;
     const executor = opts.openbotExecutor !== undefined ? opts.openbotExecutor : (process.env.NIGHT_OPENBOT_EXECUTOR ?? 'NIGHT Executor');
     this.openbotExecutor = executor && executor.trim().toLowerCase() !== 'off' ? executor.trim() : null;
   }
@@ -409,6 +415,7 @@ export class NightCoordinator {
   private readonly openbot?: OpenBotLike;
   private readonly bots?: BotsLike;
   private readonly dr?: DrLike;
+  private readonly transcricoes?: TranscricoesLike;
   private readonly openbotExecutor: string | null;
   /** Último pedido copiado para o executor (para não mandar duas vezes o mesmo em seguida). */
   private ultimoEspelho: { texto: string; em: number } | null = null;
@@ -489,6 +496,12 @@ export class NightCoordinator {
       const followUp = r.depois?.then((t): Reply => this.lateReply(language, t, 'bot-room', 'bot:chefe'));
       return { ...this.finish(text, language, r.text, 'bot-room', 'rules'), followUp };
     }
+    if (intent.kind === 'video-transcribe') {
+      const r = this.transcricoes ? await this.transcricoes.pedir(intent.url) : { texto: SEM_TRANSCRICAO };
+      await this.memory.logRoute({ text, language, decision, reply: r.texto });
+      const followUp = r.depois?.then((t): Reply => this.lateReply(language, t, 'video-transcribe', 'transcricao'));
+      return { ...this.finish(text, language, r.texto, 'video-transcribe', 'rules'), followUp };
+    }
     if (intent.kind === 'bot-task') {
       const r = await this.botTask(intent, language);
       await this.memory.logRoute({ text, language, decision, reply: r.text });
@@ -565,6 +578,11 @@ export class NightCoordinator {
       case 'openbot-status': out = await this.openbotStatus(language); break;
       case 'bot-list': out = await this.botList(language); break;
       case 'dr-status': out = this.dr ? await this.dr.resumo() : say(language, 'O Dr. Night não está ligado nesta janela.', 'Dr. Night is not on in this window.'); break;
+      case 'video-base': out = this.transcricoes ? await this.transcricoes.buscar(intent.query) : SEM_TRANSCRICAO; break;
+      case 'video-transcript':
+        out = !this.transcricoes ? SEM_TRANSCRICAO
+          : intent.acao === 'cancelar' ? await this.transcricoes.cancelar(intent.numero) : await this.transcricoes.status(intent.numero);
+        break;
       case 'stop-speaking': out = ''; break;
     }
     // Grava depois de agir, com a resposta: é isso que os outros agentes vão ver no contexto.

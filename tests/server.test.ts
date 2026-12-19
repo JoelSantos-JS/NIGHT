@@ -91,7 +91,7 @@ describe('servidor das telas e painel', () => {
     const note = await mcp({ jsonrpc: '2.0', method: 'notifications/initialized' });
     assert.equal(note.status, 202);
     const list = await mcp({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
-    assert.deepEqual(list.json.result.tools.map((t: { name: string }) => t.name), ['night_pedir', 'night_novidades', 'night_trabalhos', 'night_relatar']);
+    assert.deepEqual(list.json.result.tools.map((t: { name: string }) => t.name), ['night_pedir', 'night_novidades', 'night_trabalhos', 'night_relatar', 'night_base_videos', 'night_transcricao']);
     const nope = await mcp({ jsonrpc: '2.0', id: 3, method: 'resources/list' });
     assert.equal(nope.json.error.code, -32601);
   });
