@@ -14,7 +14,7 @@ import type { ConversationTurn, Job, JobKind, Language, Project, Task } from '..
 import { FINAL_JOB_STATUSES, FINAL_TASK_STATUSES } from '../core/types.ts';
 import type { ResearchAgent } from '../agents/research.ts';
 import type { OpenBotLike } from '../openbot/tipos.ts';
-import type { BotsLike } from '../bots/tipos.ts';
+import type { BotsLike, DrLike } from '../bots/tipos.ts';
 import { NIGHT_ROOT, QuotaError, redactKeyLike } from '../agents/research.ts';
 import { buildSharedContext } from '../agents/shared-context.ts';
 import type { ChatAgent } from '../agents/chat.ts';
@@ -255,6 +255,8 @@ export interface CoordinatorOptions {
   openbot?: OpenBotLike;
   /** Bots do próprio NIGHT (bots/<nome>/BOT.md, fase 1): "faz a landing da oferta 3" vai ao Design. */
   bots?: BotsLike;
+  /** Dr. Night (fase 4): lê as rodadas e propõe consertos; aprovar é só pelo painel. */
+  dr?: DrLike;
   /**
    * Agente do OpenBot que recebe uma cópia de cada pedido de trabalho do Joel (pedido dele, 20/11). Padrão:
    * NIGHT_OPENBOT_EXECUTOR ou "NIGHT Executor"; null ou "off" desliga.
@@ -336,7 +338,9 @@ export type Decisao =
   | { tipo: 'video'; numero: number; decisao: 'approve' | 'reject' }
   | { tipo: 'campanha'; numero: number; valorBRL: number }
   | { tipo: 'cancelar-trabalho'; kind: 'radar' | 'video'; numero: number }
-  | { tipo: 'rodar' };
+  | { tipo: 'rodar' }
+  /** Proposta do Dr. Night (fase 4): só pelo painel. */
+  | { tipo: 'proposta'; numero: number; acao: 'aprovar' | 'rejeitar' | 'depois' | 'desfazer' };
 
 const RUN_CONFIRM_MS = 5 * 60_000;
 /** Montagem 'running' parada há mais que isso foi de uma janela que caiu: pode retomar (os efeitos têm chave). */
@@ -397,12 +401,14 @@ export class NightCoordinator {
     this.restoreRecent = opts.restoreRecent ?? true;
     this.openbot = opts.openbot;
     this.bots = opts.bots;
+    this.dr = opts.dr;
     const executor = opts.openbotExecutor !== undefined ? opts.openbotExecutor : (process.env.NIGHT_OPENBOT_EXECUTOR ?? 'NIGHT Executor');
     this.openbotExecutor = executor && executor.trim().toLowerCase() !== 'off' ? executor.trim() : null;
   }
 
   private readonly openbot?: OpenBotLike;
   private readonly bots?: BotsLike;
+  private readonly dr?: DrLike;
   private readonly openbotExecutor: string | null;
   /** Último pedido copiado para o executor (para não mandar duas vezes o mesmo em seguida). */
   private ultimoEspelho: { texto: string; em: number } | null = null;
@@ -470,6 +476,12 @@ export class NightCoordinator {
       await this.memory.logRoute({ text, language, decision, reply: r.text });
       const followUp = r.depois?.then((t): Reply => ({ text: t, language, intent: 'openbot-task', model: 'openbot' }));
       return { ...this.finish(text, language, r.text, 'openbot-task', 'rules'), followUp };
+    }
+    if (intent.kind === 'bot-create' || intent.kind === 'dr-run') {
+      const r = this.drTrabalho(intent, language);
+      await this.memory.logRoute({ text, language, decision, reply: r.text });
+      const followUp = r.depois?.then((t): Reply => this.lateReply(language, t, intent.kind, 'bot:dr-night'));
+      return { ...this.finish(text, language, r.text, intent.kind, 'rules'), followUp };
     }
     if (intent.kind === 'bot-room') {
       const r = await this.botRoom(intent, language);
@@ -552,6 +564,7 @@ export class NightCoordinator {
       case 'find-folder': out = await this.findFolder(intent.target, language); break;
       case 'openbot-status': out = await this.openbotStatus(language); break;
       case 'bot-list': out = await this.botList(language); break;
+      case 'dr-status': out = this.dr ? await this.dr.resumo() : say(language, 'O Dr. Night não está ligado nesta janela.', 'Dr. Night is not on in this window.'); break;
       case 'stop-speaking': out = ''; break;
     }
     // Grava depois de agir, com a resposta: é isso que os outros agentes vão ver no contexto.
@@ -1810,6 +1823,13 @@ export class NightCoordinator {
         out = await this.cancelJob(cancelar, language);
         break;
       }
+      case 'proposta': {
+        // Proposta do Dr. Night: só chega aqui pelo painel (token), nunca por frase.
+        const nome = { aprovar: 'aprovo', rejeitar: 'rejeito', depois: 'deixo para depois', desfazer: 'desfaço' }[d.acao];
+        text = `${nome} a proposta ${d.numero} do Dr. Night (painel)`;
+        const r = this.dr ? await this.dr.decidir(d.numero, d.acao, 'joel') : say(language, 'O Dr. Night não está ligado nesta janela.', 'Dr. Night is not on in this window.');
+        return this.finish(text, language, r, 'dr-status', 'rules');
+      }
       case 'rodar': {
         const pending = this.pendingRun;
         this.pendingRun = null;
@@ -1905,6 +1925,29 @@ export class NightCoordinator {
     const base = lista.length ? `Bots: ${lista.join('; ')}.` : 'Nenhum bot carregado da pasta bots/.';
     const quadro = this.bots.quadro ? ` ${await this.bots.quadro()}` : '';
     return `${base}${quadro}${erros.length ? ` Arquivos recusados: ${erros.join(' | ')}` : ''}`;
+  }
+
+  /** Criar bot e rotina do Dr. Night sob pedido: respondem na hora e o resultado chega depois. */
+  private drTrabalho(intent: Extract<Intent, { kind: 'bot-create' | 'dr-run' }>, language: Language): { text: string; depois?: Promise<string> } {
+    const dr = this.dr;
+    if (!dr) return { text: say(language, 'O Dr. Night não está ligado nesta janela.', 'Dr. Night is not on in this window.') };
+    if (intent.kind === 'bot-create') {
+      return { text: 'O Dr. Night vai escrever o bot e pôr no painel para você aprovar.', depois: dr.criarBot(intent.descricao).catch((e: Error) => `O Dr. Night não conseguiu: ${e.message}`) };
+    }
+    const depois = (async () => {
+      if (intent.rotina === 'auditoria') {
+        const n = (await dr.auditoria()).length;
+        return n ? `Auditoria das rotinas: ${n} proposta(s) no painel.` : 'Auditoria das rotinas: nada a mudar.';
+      }
+      if (intent.rotina === 'semana') return (await dr.semana()) ?? 'Semana do Dr. Night: nada para contar.';
+      const r = await dr.leitura();
+      if (r.pulou) return 'Dr. Night: nenhuma rodada nova desde a última leitura.';
+      const painel = r.propostas.filter((p) => p.estado === 'no_painel');
+      return painel.length
+        ? `Dr. Night leu ${r.rodadas} rodada(s) e pôs ${painel.length} proposta(s) no painel: ${painel.map((p) => `${p.numero}) ${p.proposta.problema}`).join(' ')}`
+        : `Dr. Night leu ${r.rodadas} rodada(s): nada que tenha acontecido 2 vezes.`;
+    })().catch((e: Error) => `O Dr. Night não conseguiu: ${e.message}`);
+    return { text: 'O Dr. Night começou. Te aviso quando terminar.', depois };
   }
 
   /** Sala de ideia: vários bots dão a visão do seu papel e o Chefe junta o plano; nada começa sem o Joel mandar. */

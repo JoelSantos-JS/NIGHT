@@ -105,7 +105,8 @@ export function simular(raiz: string, tipo: TipoProposta, m: Mudanca | null): Si
       depois = antes.replace(m.de, m.texto);
     }
     const apagado = fracaoApagada(antes, depois);
-    if (apagado > LIMITE_APAGAR) return falha(`a mudança apaga ${Math.round(apagado * 100)}% do arquivo (máximo ${LIMITE_APAGAR * 100}%)`, arquivo, antes);
+    // A agenda é uma lista curta de linhas: trocar uma já passaria de 25%; ela tem a validação própria abaixo.
+    if (arquivo !== 'bots/agenda.json' && apagado > LIMITE_APAGAR) return falha(`a mudança apaga ${Math.round(apagado * 100)}% do arquivo (máximo ${LIMITE_APAGAR * 100}%)`, arquivo, antes);
     if (arquivo.endsWith('BOT.md') && depois.length > antes.length * (1 + LIMITE_CRESCER_BOT)) {
       return falha(`o BOT.md cresceria ${Math.round((depois.length / antes.length - 1) * 100)}% (máximo ${LIMITE_CRESCER_BOT * 100}%)`, arquivo, antes);
     }

@@ -44,6 +44,9 @@ import { OpenBotEspelho } from '../openbot/espelho.ts';
 import { carregarBots } from '../bots/registry.ts';
 import { BotRunner } from '../bots/runner.ts';
 import { Orquestra } from '../bots/orquestra.ts';
+import { Agenda } from '../bots/agenda.ts';
+import { DrNight, tiposDoAmbiente } from '../bots/dr/dr.ts';
+import { PgDrStore } from '../bots/dr/store.ts';
 import { PgBotStore } from '../bots/store.ts';
 
 /** Pasta de dados do NIGHT; cada parte fica fora do repositório. */
@@ -232,6 +235,7 @@ export async function createNight(opts: CreateNightOptions = {}) {
   const pastasSkills = [join(raizNight, 'skills'), join(raizNight, 'openbot', 'skills')];
   const bots = new BotRunner({
     registro: carregarBots(join(raizNight, 'bots'), pastasSkills),
+    pastaBots: join(raizNight, 'bots'),
     store: botStore,
     pastaSkills: pastasSkills,
     raizNight,
@@ -242,6 +246,13 @@ export async function createNight(opts: CreateNightOptions = {}) {
   await bots.registrarTodos();
   // Fase 3: o pedido passa pela orquestra, que acorda os bots que o primeiro chamar e junta tudo no fim.
   const orquestra = new Orquestra(bots, botStore);
+  // Fase 4: o Dr. Night lê as rodadas e propõe consertos. Autoaprovação desligada (NIGHT_DR_AUTO liga por tipo).
+  const drStore = await PgDrStore.open();
+  const drNight = new DrNight({
+    bots: botStore, dr: drStore, raiz: raizNight, runner: bots, autoaprovar: tiposDoAmbiente(),
+    avisar: (texto) => console.log(`[dr-night] ${texto}`),
+  });
+  const agenda = new Agenda(drNight, drStore, join(raizNight, 'bots', 'agenda.json'));
   const router = new NightRouter(llm, async () => (await memory.listProjects()).map((p) => p.name), () => bots.bots().map((b) => b.nome));
   // Pesquisa: modelos menores, Codex primeiro (escolha do Joel), Claude se o Codex falhar ou estiver no limite.
   const researchers = [new CodexResearch(), new ClaudeResearch()];
@@ -305,6 +316,8 @@ export async function createNight(opts: CreateNightOptions = {}) {
   const stuck = unlock ? await tasks.reconcile() : [];
   // Trabalhadores de Radar e vídeo: só a janela com a trava executa; a outra só registra pedidos.
   const jobRunners: Partial<Record<'radar' | 'video' | 'lowticket', JobRunner>> = {};
+  // As rotinas do Dr. Night só rodam na janela que tem a trava de execução.
+  if (unlock && process.env.NIGHT_DR !== 'off') agenda.iniciar();
   if (unlock) {
     const narrator = new Narrator(opts.synth ?? synthSemVoz, artifacts, { workDir: paths.videoWork });
     const images = new FlowImagesPorNumero(
@@ -363,6 +376,7 @@ export async function createNight(opts: CreateNightOptions = {}) {
   const coordinatorOptions: CoordinatorOptions = {
     openbot,
     bots: orquestra,
+    dr: drNight,
     researchers,
     tasks: unlock ? tasks : undefined,
     chatters,
@@ -397,10 +411,12 @@ export async function createNight(opts: CreateNightOptions = {}) {
     if (fechado) return;
     fechado = true;
     openbot.parar();
+    agenda.parar();
     await Promise.allSettled([
       radarStore.close(),
       offerLinks.close(),
       botStore.close(),
+      drStore.close(),
       ...(journal === null ? [] : [journal.close()]),
     ]);
   };
@@ -421,5 +437,5 @@ export async function createNight(opts: CreateNightOptions = {}) {
     { nome: 'Bots do NIGHT (bots/)', ok: bots.erros().length === 0 && bots.bots().length > 0, detalhe: bots.erros().length ? `recusados: ${bots.erros().join(' | ')}` : bots.bots().map((b) => b.nome).join(', ') },
     { nome: 'Executa trabalhos nesta janela', ok: Boolean(unlock), detalhe: unlock ? 'sim' : 'outra janela do NIGHT tem a trava' },
   ];
-  return { memory, llm, llmOk, tasks, stuck, runsTasks: Boolean(unlock), night, makeCoordinator, radar: radarStore, connections, openbot, bots: orquestra, close };
+  return { memory, llm, llmOk, tasks, stuck, runsTasks: Boolean(unlock), night, makeCoordinator, radar: radarStore, connections, openbot, bots: orquestra, dr: drNight, close };
 }

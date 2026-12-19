@@ -31,3 +31,12 @@ Para trocar o motor de um bot, mude `motor:` no BOT.md dele.
 15. Digite `abre uma sala sobre a ideia de um curso de inglês para mães`. Quatro bots opinam, o Chefe junta o plano e
     os próximos passos ficam no quadro como "a fazer".
 16. No banco: `SELECT de, para, corpo->>'objetivo', resposta->>'status' FROM bots_mensagens ORDER BY criado_em DESC;`
+
+## Fase 4: Dr. Night
+
+17. Depois de alguns pedidos aos bots, digite `Dr Night, lê as conversas agora`. Se algum problema aconteceu em 2
+    pedidos diferentes, a proposta aparece no painel em Decisões ("Dr. Night: proposta"), com prova e a mudança.
+18. Aprovar grava em `bots/<bot>/BOT.md` (veja no `git status`); Desfazer volta. Rejeitar faz ele não propor de novo.
+19. `cria um bot que acompanha o preço do dólar e me avisa`: o BOT.md novo vai ao painel para aprovar.
+20. `o que o Dr. Night achou?` resume. As rotinas rodam sozinhas (dias úteis 5h, segunda 5h30, sexta 17h) com o NIGHT
+    aberto; `NIGHT_DR=off` desliga. A autoaprovação está desligada.

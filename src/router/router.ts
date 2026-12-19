@@ -590,6 +590,9 @@ const COPY = /\b(copys?|headlines?|chamadas?|textos? (de|do|da|para) (venda|anun
 /** Pedido de trabalho solto, começando pelo verbo: vai ao Chefe, que divide entre os bots. */
 const CHEFE_WORK = /^(por favor\s+|pode\s+|agora\s+)?(faz|faca|cria|crie|monta|monte|prepara|prepare|planeja|planeje|organiza|organize|lanca|lance|bola|bole|estrutura|estruture)\b/;
 const SALA = /\b(abre|abra|abrir|faz|faca|fazer|chama|chame|monta|monte|junta|junte|reune|reuna|marca|marque)\b.{0,25}\b(sala|reuniao|reuniao dos bots)\b|\b(open|start)\b.{0,15}\b(room|meeting)\b|^(sala|reuniao)( de ideia| dos bots)?\s*[:,]/;
+const DR_NIGHT = /\b(dr\.?|doutor|doctor)\s*night\b/;
+const DR_RUN = /\b(le|leia|ler|roda|rode|rodar|faz|faca|fazer|read|run)\b.{0,25}\b(conversas|leitura|auditoria|semana|rodadas)\b/;
+const BOT_CREATE = /^(?:por favor\s+|pode\s+)?(?:cria|crie|criar|monta|monte|faz|faca|create|make)\s+(?:um|uma|a|an)\s+(?:novo\s+|new\s+)?bot\b\s*(?:que|pra|para|de|that|to|for)?\s*(.+)$/;
 const BOT_LIST = /\b(quais|lista|liste|mostra|mostre)\b.{0,20}\bbots\b|\b(status|andamento) dos bots\b|\bcomo (estao|tao|andam) os bots\b|\b(list|show)\b.{0,10}\bbots\b/;
 
 /** "manda pro bot design fazer X", "bot marketing: X", "design, faz X". O nome tem que ser de um bot que existe. */
@@ -656,6 +659,15 @@ export function ruleIntent(rawText: string, projectNames: string[], botNames: st
   if (!NEGATED.test(n)) {
     const sala = botRoomIntent(text, n, botNames);
     if (sala) return sala;
+    // Fase 4: criar bot e o Dr. Night. Aprovar proposta não tem frase: só o botão do painel.
+    if (botNames.includes('dr-night')) {
+      const criar = BOT_CREATE.exec(n);
+      if (criar && criar[1]!.split(' ').length >= 3) return { kind: 'bot-create', descricao: original(text, n, criar[1]!) };
+      if (DR_NIGHT.test(n)) {
+        if (DR_RUN.test(n)) return { kind: 'dr-run', rotina: /auditoria/.test(n) ? 'auditoria' : /semana/.test(n) ? 'semana' : 'leitura' };
+        return { kind: 'dr-status' };
+      }
+    }
   }
   if (BOT_LIST.test(n) || /\bquadro dos bots\b|\bcomo (esta|ta) o quadro\b/.test(n)) return { kind: 'bot-list' };
   const negated = NEGATED.test(n) || QUESTION.test(n);

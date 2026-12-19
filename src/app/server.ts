@@ -91,6 +91,8 @@ export interface ServerDeps {
   tasks?: { on(event: 'update', fn: (u: TaskUpdate) => void): unknown };
   /** Quadro de conexões do painel (banco, modelos, Meta, OpenBot): só "ligado / falta o quê". */
   conexoes?: () => Promise<{ nome: string; ok: boolean; detalhe: string }[]>;
+  /** Dr. Night (fase 4): propostas que esperam o Joel e as aplicadas da semana (para desfazer). */
+  dr?: { pendentes(): Promise<{ abertas: PropostaPainel[]; aplicadas: PropostaPainel[] }> };
   /** Bots do NIGHT (fase 3): quadro e conversa entre eles, só leitura no painel. */
   bots?: { painel(): Promise<{ rodando: string[]; tarefas: unknown[]; mensagens: unknown[] }> };
   /** Espelho do OpenBot: agentes, tarefas mandadas, pendências e o diário das telas. */
@@ -100,6 +102,16 @@ export interface ServerDeps {
     responderAprovacao(agenteId: string, pedidoId: string, decisao: 'accept' | 'decline'): Promise<string>;
     ouvir?(fn: (texto: string) => void): void;
   };
+}
+
+/** O que o painel mostra de uma proposta do Dr. Night. */
+export interface PropostaPainel {
+  numero: number;
+  tipo: string;
+  bot: string | null;
+  estado: string;
+  arquivo: string | null;
+  proposta: { problema: string; provas: string[]; mudanca: { arquivo: string; acao: string; secao?: string; texto: string } | null; viraChecagem?: string | null; metrica?: string | null; conversaComBot?: string | null };
 }
 
 export interface ServerOptions {
@@ -316,7 +328,7 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
   };
   const textoDe = (r: Reply) => (r.detail ? `${r.text}\n\n${r.detail}` : r.text);
 
-  type Acao = { rotulo: string; estilo: 'ok' | 'perigo'; campos: Record<string, string> };
+  type Acao = { rotulo: string; estilo: 'ok' | 'perigo' | 'neutro'; campos: Record<string, string> };
   interface DecisaoPainel { grupo: string; titulo: string; texto: string; pedeValor?: boolean; acoes: Acao[] }
   const aprovarRejeitar = (campos: Record<string, string>): Acao[] => [
     { rotulo: 'Aprovar', estilo: 'ok', campos: { ...campos, decisao: 'approve' } },
@@ -353,6 +365,25 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
     for (const j of (await deps.memory.listJobs({ kind: 'video', status: ['succeeded'] })).slice(0, 5)) {
       lista.push({ grupo: 'Vídeo pronto', titulo: `Vídeo ${j.number}`, texto: 'Aprovar não publica nem gasta.',
         acoes: aprovarRejeitar({ tipo: 'video', numero: String(j.number) }) });
+    }
+    if (deps.dr) {
+      const { abertas, aplicadas } = await deps.dr.pendentes().catch(() => ({ abertas: [], aplicadas: [] }));
+      for (const p of abertas) {
+        const m = p.proposta.mudanca;
+        const mudanca = m ? ` Mudança em ${m.arquivo}${m.secao ? ` (${m.secao})` : ''}: ${m.texto.slice(0, 400)}` : '';
+        const extra = [p.proposta.metrica ? `Mede: ${p.proposta.metrica}.` : '', p.proposta.conversaComBot ? `O bot disse: ${p.proposta.conversaComBot}` : '', p.estado === 'depois' ? '(deixada para depois)' : ''].filter(Boolean).join(' ');
+        lista.push({ grupo: 'Dr. Night: proposta', titulo: `Proposta ${p.numero} (${p.tipo}${p.bot ? `, ${p.bot}` : ''})`,
+          texto: `${p.proposta.problema} Provas: ${p.proposta.provas.slice(0, 3).join('; ')}.${mudanca} ${extra}`.trim(),
+          acoes: [
+            { rotulo: 'Aprovar', estilo: 'ok', campos: { tipo: 'proposta', numero: String(p.numero), acao: 'aprovar' } },
+            { rotulo: 'Rejeitar', estilo: 'perigo', campos: { tipo: 'proposta', numero: String(p.numero), acao: 'rejeitar' } },
+            ...(p.estado === 'depois' ? [] : [{ rotulo: 'Depois', estilo: 'neutro' as const, campos: { tipo: 'proposta', numero: String(p.numero), acao: 'depois' } }]),
+          ] });
+      }
+      for (const p of aplicadas) {
+        lista.push({ grupo: 'Dr. Night: aplicada nesta semana', titulo: `Proposta ${p.numero} em ${p.arquivo ?? '?'}`, texto: p.proposta.problema,
+          acoes: [{ rotulo: 'Desfazer', estilo: 'perigo', campos: { tipo: 'proposta', numero: String(p.numero), acao: 'desfazer' } }] });
+      }
     }
     const ativos = [...await deps.memory.listJobs({ kind: 'radar' }), ...await deps.memory.listJobs({ kind: 'video' })]
       .filter((j) => !FINAL_JOB_STATUSES.includes(j.status));
@@ -592,6 +623,11 @@ export function lerDecisao(c: URLSearchParams): Decisao | string {
     case 'rodar':
       if (!c.get('chave')) return 'falta o pedido de rodar';
       return { tipo };
+    case 'proposta': {
+      const acao = c.get('acao');
+      if (!numeroOk || (acao !== 'aprovar' && acao !== 'rejeitar' && acao !== 'depois' && acao !== 'desfazer')) return 'decisão de proposta incompleta';
+      return { tipo, numero, acao };
+    }
     default:
       return 'tipo de decisão desconhecido';
   }

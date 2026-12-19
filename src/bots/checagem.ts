@@ -71,7 +71,8 @@ export function conferirPorRegras(e: EntradaDaConferencia): Conferencia {
   if (skillIgnorada && e.bot.autonomia !== 'investigar') falta.push(`abra o SKILL.md das suas skills (${e.bot.skills.join(', ')}) e siga a que servir`);
   const usou = t.ferramentas.filter((f) => f.nome !== 'Skill');
   const escreve = e.bot.autonomia !== 'investigar';
-  const fezAlgo = escreve ? usou.some((f) => FAZ.has(f.nome)) : usou.length > 0 || e.bot.skills.length === 0;
+  // Quem só lê fez algo se leu um arquivo ou abriu uma skill; quem escreve, se criou ou rodou algo.
+  const fezAlgo = escreve ? usou.some((f) => FAZ.has(f.nome)) : usou.length > 0 || t.skillsLidas.length > 0 || e.bot.skills.length === 0;
   const semProva = bloco.status === 'pronto' && !fezAlgo;
   if (semProva) falta.push(escreve ? 'você disse pronto sem criar ou rodar nada: faça a entrega de verdade' : 'você disse pronto sem ler nada: confira antes de responder');
   // "Pronto quando" que cita uma verificação (verificar-design...): o comando dela tem que aparecer na transcrição.

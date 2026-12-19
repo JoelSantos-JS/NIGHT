@@ -75,6 +75,11 @@ export type Intent =
   | { kind: 'bot-list' }
   /** "Abre uma sala sobre a ideia X" (fase 3): os bots dão a visão do seu papel e o Chefe junta o plano. */
   | { kind: 'bot-room'; ideia: string; convidados: string[] }
+  /** "Cria um bot que ..." (fase 4): o Dr. Night escreve o BOT.md e ele vai ao painel como proposta. */
+  | { kind: 'bot-create'; descricao: string }
+  /** "O que o Dr. Night achou?" e "Dr. Night, lê as conversas agora" (fase 4). Aprovar proposta só no painel. */
+  | { kind: 'dr-status' }
+  | { kind: 'dr-run'; rotina: 'leitura' | 'auditoria' | 'semana' }
   /** "Roda o AWS Prep pra mim": acha a pasta, diz como vai rodar e só roda depois do "pode". */
   | { kind: 'run-project'; target: string }
   /** "Procura a pasta X no desktop": só procura e cadastra como projeto. */

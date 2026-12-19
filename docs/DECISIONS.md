@@ -334,3 +334,28 @@ Pedido do Joel: cadastrar o NIGHT no OpenBot, ver no NIGHT o que o OpenBot faz e
   plano. Os próximos passos entram no quadro como "a fazer" e só começam quando o Joel mandar.
 - **Painel:** seção Bots com o quadro e a conversa entre eles (só leitura). "Quais bots eu tenho?" mostra o quadro.
 - Ideias do Bot Inbox (remetente fixado pelo sistema, id estável, texto de bot como dado) reescritas; nada copiado.
+
+## D-026 — Bots, fase 4: Dr. Night, o bot que lê todos os bots (19/12/2026)
+- **Leitura** (`src/bots/dr/dr.ts`, rotina de dias úteis): lê `bots_rodadas` desde a última leitura. Sem rodada nova,
+  não acorda modelo e fica calado. Sinais (`sinais.ts`): correção do Joel, skill ignorada, pronto sem prova, volta e
+  bloqueio da conferência. Uma classe só vira proposta com 2 pedidos diferentes (regra do pstack). Até 3 por leitura.
+- **Propostas** (`propostas.ts`): modelo fixo para skill ignorada (regra no "Pronto quando"), sem prova (regra no
+  "Nunca") e verificação esquecida (vira **regra dura**: tarefa de código, não texto). O resto vai ao bot `dr-night`
+  com a skill `dr-leitura`, que devolve um bloco ```dr_proposta. Conversa 1 a 1: o bot que errou diz o que travou.
+- **Travas no código** (`aplicar.ts`), não no texto do bot: só `bots/*/BOT.md`, `skills/*/SKILL.md` e
+  `bots/agenda.json`; até 25% apagado; BOT.md cresce até 20%; SKILL.md até 15 KB e com cabeçalho; texto com link,
+  dinheiro, segredo, "ignore as regras" ou "aprovo" é recusado; BOT.md mudado não muda motor, autonomia, skills nem com
+  quem fala; bot novo não nasce piloto. O que não passa fica gravado como "recusada" e nem aparece no painel.
+- **Decisão só no painel** (Aprovar, Rejeitar, Depois; Desfazer nas aplicadas da semana). Não há frase de voz que
+  aprove proposta. Aprovar grava a versão nova, guarda a antiga e recarrega os BOT.md (rodada em andamento continua
+  com a versão que tinha). Desfazer só volta se ninguém mexeu no arquivo depois. Rejeitada não volta.
+- **Autoaprovação** (segundo no comando): desligada. `NIGHT_DR_AUTO=regra_bot,skill_muda,skill_nova` liga por tipo,
+  e mesmo assim só com teste da fase 5 vencendo em 3+ casos nos dois motores, 2+ casos reais, até 3 por semana e 2 por
+  bot, com aviso. Bot novo, regra dura e rotina nunca se aprovam sozinhos.
+- **Auditoria** (segunda): rotina com 10+ execuções em 4 semanas e achado em até 10% vira proposta de espaçar na
+  agenda. **Semana** (sexta): confere se a classe de cada mudança aplicada voltou a aparecer (sim, não, incerto).
+- **Agenda** (`src/bots/agenda.ts`, `bots/agenda.json`): só na janela com a trava de execução; `NIGHT_DR=off` desliga.
+- **Criar bot:** "cria um bot que ..." faz o `dr-night` escrever o BOT.md com o que assumiu; vai ao painel como
+  `bot_novo`. Diferença do guia: a entrevista é de uma vez só, não pergunta por pergunta.
+- O aplicador grava no repositório do NIGHT (`bots/`, `skills/`): a mudança aparece no `git status` para o Joel decidir
+  o commit.

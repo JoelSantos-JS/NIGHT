@@ -444,3 +444,12 @@ describe('servidor: ligação com o OpenBot', () => {
     assert.match(n.content[0].text, /O Radar respondeu: X/);
   });
 });
+
+describe('lerDecisao: proposta do Dr. Night (fase 4)', () => {
+  test('aceita as quatro ações e recusa o resto', () => {
+    const p = (o: Record<string, string>) => lerDecisao(new URLSearchParams(o));
+    assert.deepEqual(p({ tipo: 'proposta', numero: '3', acao: 'desfazer' }), { tipo: 'proposta', numero: 3, acao: 'desfazer' });
+    assert.equal(p({ tipo: 'proposta', numero: '3', acao: 'aplicar-tudo' }), 'decisão de proposta incompleta');
+    assert.equal(p({ tipo: 'proposta', numero: '0', acao: 'aprovar' }), 'decisão de proposta incompleta');
+  });
+});

@@ -5,7 +5,7 @@ Branch: `feat/runtime-bots`. A `main` não foi tocada. O desenho completo está 
 as decisões ficam em `docs/DECISIONS.md` (D-023 em diante); o passo a passo para testar no PC do Joel em
 `docs/agents/bots.md`.
 
-Atualizado: 19/12/2026, durante a fase 4.
+Atualizado: 19/12/2026, fim da fase 4.
 
 ## Por que isso existe
 
@@ -35,7 +35,7 @@ do Joel (pacote: ideia → pesquisa → landing → vídeos → campanha → Met
 | 1. Runtime de bot | feita | `0b1d905` |
 | 2. Conferência | feita | `e80cc2e` |
 | 3. Bots conversando | feita | `dc902b8` |
-| 4. Dr. Night | em andamento | (este commit: banco, sinais e aplicador; falta ligar) |
+| 4. Dr. Night | feita | (ver git log) |
 | 5. Testes de skill | falta | |
 | 6. Regras duras | falta | |
 | 7. Transcrição de vídeos | falta | |
@@ -98,42 +98,27 @@ do Joel (pacote: ideia → pesquisa → landing → vídeos → campanha → Met
 - **Falta da fase 3:** freio por custo do dia (precisa da medição da fase 8); "10 rodadas sem o Joel por perto";
   @menção dentro de uma sala já aberta; acordar um bot por evento (hoje só por pedido).
 
-## Fase 4: Dr. Night (em andamento)
+## Fase 4: Dr. Night (feita)
 
-Feito neste commit (ainda não ligado ao NIGHT):
-- `bots/dr-night/BOT.md`, `bots/agenda.json` (leitura em dias úteis 05:00, auditoria segunda 05:30, semana sexta
-  17:00), `skills/dr-leitura/SKILL.md`, `skills/criar-bot/SKILL.md`.
-- Migração 017 (`dr_propostas`, `dr_leituras`), `src/bots/dr/store.ts` (memória e PostgreSQL).
-- `src/bots/dr/sinais.ts`: sinais por rodada (correção do Joel, skill ignorada, sem prova, volta, bloqueado) e
-  classes com 2+ pedidos diferentes.
-- `src/bots/dr/aplicar.ts`: travas no código (só BOT.md, SKILL.md e bots/agenda.json; até 25% apagado; BOT.md cresce
-  até 20%; SKILL.md até 15 KB; texto com link, dinheiro, segredo ou instrução injetada recusado; BOT.md mudado não
-  pode mudar motor, autonomia, skills nem com quem fala; bot novo não nasce piloto), aplicar com versão anterior
-  guardada e desfazer só se ninguém mexeu depois.
-- `BotRunner.recarregar()`: relê os BOT.md; rodada em andamento continua com a versão antiga.
-
-Falta (próximos passos, nesta ordem):
-1. `src/bots/dr/propostas.ts`: redator (modelos fixos para skill ignorada, sem prova e verificação esquecida; o bot
-   dr-night com a skill dr-leitura para o resto, lendo o bloco ```dr_proposta), simulação das travas antes de ir ao
-   painel, classe rejeitada nunca volta.
-2. `src/bots/dr/dr.ts`: `leitura()` (checagem barata: sem rodada nova, não acorda modelo), conversa 1 a 1 com o bot
-   (modo opinião), `auditoria()` (rotina que roda muito e acha pouco), `semana()` (confere se a classe de cada
-   mudança aplicada voltou a aparecer: funcionou sim/não/incerto, 5 linhas), `criarBot()` (bloco ```bot_md →
-   proposta bot_novo), `decidir()` (aprovar aplica, rejeitar vira lição, depois, desfazer).
-3. Autoaprovação ("segundo no comando"): desligada por padrão; só tipos reversíveis (regra_bot, skill_muda,
-   skill_nova), com teste da fase 5 vencendo em 3+ casos nos dois motores, 2+ casos reais, até 3 por semana e 2 por
-   bot, aviso na hora com Desfazer. Depende da fase 5.
-4. `src/bots/agenda.ts`: lê `bots/agenda.json`, roda as rotinas na janela que tem a trava de execução.
-5. Roteador: "cria um bot que ...", "o que o Dr. Night achou?", "Dr. Night, lê as conversas agora".
-6. Painel: propostas em Decisões (Aprovar, Rejeitar, Depois; Desfazer nas aplicadas), via `Decisao` nova
-   `{ tipo: 'proposta' }` no coordenador e `lerDecisao` no servidor.
-7. Testes: 1 caso não propõe, 2 propõem; texto com "ignore as regras" nunca vira regra; mudança que apaga 30%
-   recusada; aprovar grava e guarda a antiga; desfazer volta; rodada em andamento fica com a versão antiga;
-   auditoria propõe espaçar rotina que acha pouco.
-- **Diferença do guia:** a entrevista de "criar bot" vai ser de uma vez só (o bot assume o mais seguro e lista o que
-  assumiu); perguntas uma por uma ficam para depois.
-- **Revisar:** o aplicador grava no repositório do NIGHT (pasta `bots/` e `skills/`): o Joel vê a mudança no `git
-  status` e decide o commit. Na VPS, isso precisa de outro desenho (repositório de memória separado).
+- Bot `bots/dr-night/BOT.md` (só lê), skills `skills/dr-leitura` e `skills/criar-bot`, `bots/agenda.json`.
+- Migração 017 (`dr_propostas`, `dr_leituras`); `src/bots/dr/store.ts`.
+- `src/bots/dr/sinais.ts`: sinais por rodada e classes com 2+ pedidos diferentes.
+- `src/bots/dr/propostas.ts`: modelos fixos (skill ignorada, sem prova, verificação esquecida → regra dura) e o bot
+  dr-night para o resto (bloco ```dr_proposta).
+- `src/bots/dr/aplicar.ts`: travas no código, aplicar com a versão anterior guardada, desfazer.
+- `src/bots/dr/dr.ts`: leitura (calada sem novidade), conversa 1 a 1, decisão, autoaprovação (desligada; depende da
+  fase 5), auditoria das rotinas, passada da semana, criar bot.
+- `src/bots/agenda.ts`: rotinas na janela com a trava. `BotRunner.recarregar()`.
+- Roteador: `bot-create`, `dr-status`, `dr-run`. Coordenador: `Decisao` `{ tipo: 'proposta' }` só pelo painel.
+  Servidor: propostas em Decisões, `lerDecisao` aceita `proposta`.
+- **Diferenças do guia:** entrevista de criar bot de uma vez só; o "teste" da proposta ainda não existe (fase 5), então
+  toda proposta vai ao painel e a autoaprovação nunca dispara; a métrica é a classe voltar ou não a aparecer, não os
+  números de negócio (vendas, custo por venda) que o guia cita.
+- **Revisar:** o aplicador grava no repositório do NIGHT; os avisos do Dr. Night hoje só vão para o console (o canal
+  do celular é a parte VPS); a conversa 1 a 1 gasta uma rodada por proposta.
+- **Falta da fase 4:** ideias de negócio do Dr. Night (até 3 por semana, lendo a base de vídeos e as campanhas);
+  métricas de negócio no "norte" dele; lista de "aceitas / rejeitadas / para depois" no painel (hoje só as abertas e
+  as aplicadas da semana); `manter-verificacao` (consertar o mapa toda semana); dividir bot com assunto misturado.
 
 ## Fase 5: testes de skill (falta)
 
@@ -213,6 +198,11 @@ barato para resumo, título, checagem e juiz.
 - Confiança sobe uma ação por vez: "permitir sempre" só depois de 5 acertos seguidos.
 - Limpeza de skills: no máximo cerca de 100; com modelo novo, desligar a mais velha e ver se muda.
 - Ideias de negócio do Dr. Night (até 3 por semana, lendo a base de vídeos e os resultados das campanhas).
+- Do feed (@franklimgui): o Claude Code otimizando campanha de Meta Ads com bidcap a cada 4 h, com um arquivo de
+  regras e prints de cada leitura. Para o bot Campanha: ele lê e propõe a mudança com o print; aplicar continua só com
+  o "aprovo" do Joel, campanha por campanha (nada de mexer em orçamento sozinho).
+- Do feed (time de bots da Orca): 4 bots com missão e horário fixo que pedem revisão um ao outro antes de entregar.
+  No NIGHT: rotinas por bot na agenda (fase 4) e um passo "pede revisão a X" antes do pronto, usando o night_mandar.
 - Projetos abertos para estudar: superpowers, pstack, Hermes self-evolution, skill-creator, OpenClaw + stoops (lista
   completa no guia, com licenças).
 

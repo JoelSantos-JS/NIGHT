@@ -622,3 +622,16 @@ describe('sala de ideia dos bots (fase 3)', () => {
     assert.deepEqual(ruleIntent('como está o quadro?', PROJECTS, BOTS), { kind: 'bot-list' });
   });
 });
+
+describe('Dr. Night e criar bot (fase 4)', () => {
+  const BOTS = ['chefe', 'design', 'dr-night'];
+  test('frases do Dr. Night e de criar bot; aprovar proposta não tem frase', () => {
+    assert.deepEqual(ruleIntent('cria um bot que acompanha o preço do dólar e me avisa', PROJECTS, BOTS), { kind: 'bot-create', descricao: 'acompanha o preço do dólar e me avisa' });
+    assert.deepEqual(ruleIntent('o que o Dr. Night achou?', PROJECTS, BOTS), { kind: 'dr-status' });
+    assert.deepEqual(ruleIntent('Dr Night, lê as conversas agora', PROJECTS, BOTS), { kind: 'dr-run', rotina: 'leitura' });
+    assert.deepEqual(ruleIntent('doutor night roda a auditoria', PROJECTS, BOTS), { kind: 'dr-run', rotina: 'auditoria' });
+    assert.equal(ruleIntent('cria um bot', PROJECTS, BOTS), null);
+    assert.notEqual(ruleIntent('aprova a proposta 3 do dr night', PROJECTS, BOTS)?.kind, 'approval');
+    assert.notEqual(ruleIntent('cria um bot que acompanha o dólar todo dia', PROJECTS, ['chefe'])?.kind, 'bot-create', 'sem o dr-night carregado');
+  });
+});

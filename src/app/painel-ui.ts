@@ -562,7 +562,7 @@ function desenharDecisoes(retorno) {
       acoes.append(cc);
     }
     for (const a of d.acoes) {
-      const b = el('button', 'btn ' + (a.estilo === 'perigo' ? 'btn-perigo' : 'btn-ok'), a.rotulo);
+      const b = el('button', 'btn' + (a.estilo === 'perigo' ? ' btn-perigo' : a.estilo === 'neutro' ? '' : ' btn-ok'), a.rotulo);
       b.onclick = async () => {
         b.disabled = true;
         const extra = d.pedeValor ? { valor: valor.value, confirmo: confirmo.checked ? 'sim' : '' } : {};

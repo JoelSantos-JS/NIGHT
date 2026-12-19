@@ -1219,3 +1219,34 @@ describe('bots do NIGHT pelo coordenador (fase 1)', () => {
     assert.equal(r.text, 'Os bots do NIGHT não estão ligados nesta janela.');
   });
 });
+
+describe('Dr. Night pelo coordenador (fase 4)', () => {
+  const memoriaFalsa = () => ({ recentActivity: async () => [], logRoute: async () => {}, listProjects: async () => [] }) as unknown as Memory;
+  const BOTS = { bots: () => [{ nome: 'dr-night', titulo: 'Dr' }], rodando: () => [], erros: () => [], pedir: async () => ({ texto: '' }) };
+  const decisoes: [number, string][] = [];
+  const dr = {
+    resumo: async () => 'Dr. Night: nada para você agora.',
+    leitura: async () => ({ propostas: [{ numero: 4, estado: 'no_painel', proposta: { problema: 'design sem skill' } }], rodadas: 7, pulou: false }),
+    auditoria: async () => [],
+    semana: async () => null,
+    criarBot: async (d: string) => `bot criado: ${d}`,
+    decidir: async (n: number, a: string) => { decisoes.push([n, a]); return `decidi ${a} ${n}`; },
+  };
+  const montar = () => {
+    const llm = new FakeLlm(() => 'x');
+    return new NightCoordinator(memoriaFalsa(), new NightRouter(llm, async () => [], () => ['dr-night']), llm, { bots: BOTS, dr });
+  };
+  test('status, leitura sob pedido e criar bot', async () => {
+    assert.equal((await montar().handle('o que o Dr. Night achou?')).text, 'Dr. Night: nada para você agora.');
+    const r = await montar().handle('Dr Night, lê as conversas agora');
+    assert.equal(r.text, 'O Dr. Night começou. Te aviso quando terminar.');
+    assert.equal((await r.followUp!).text, 'Dr. Night leu 7 rodada(s) e pôs 1 proposta(s) no painel: 4) design sem skill');
+    const c = await montar().handle('cria um bot que acompanha o preço do dólar');
+    assert.equal((await c.followUp!).text, 'bot criado: acompanha o preço do dólar');
+  });
+  test('proposta só se decide pelo painel', async () => {
+    const r = await montar().decidir({ tipo: 'proposta', numero: 4, acao: 'aprovar' });
+    assert.equal(r.text, 'decidi aprovar 4');
+    assert.deepEqual(decisoes, [[4, 'aprovar']]);
+  });
+});

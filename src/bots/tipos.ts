@@ -12,3 +12,13 @@ export interface BotsLike {
   /** Resumo das tarefas abertas no quadro. */
   quadro?(): Promise<string>;
 }
+
+/** O que o coordenador usa do Dr. Night (fase 4). */
+export interface DrLike {
+  resumo(): Promise<string>;
+  leitura(): Promise<{ propostas: { numero: number; estado: string; proposta: { problema: string } }[]; rodadas: number; pulou: boolean }>;
+  auditoria(): Promise<unknown[]>;
+  semana(): Promise<string | null>;
+  criarBot(descricao: string): Promise<string>;
+  decidir(numero: number, acao: 'aprovar' | 'rejeitar' | 'depois' | 'desfazer', por?: 'joel'): Promise<string>;
+}
