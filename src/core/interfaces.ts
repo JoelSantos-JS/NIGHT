@@ -69,6 +69,10 @@ export type Intent =
   | { kind: 'research'; query: string }
   | { kind: 'openbot-task'; agent: string; task: string }   // "manda pro Radar do OpenBot pesquisar X"
   | { kind: 'openbot-status' }                             // "o que o OpenBot fez?"
+  /** Fase 1 dos bots: "faz a landing da oferta 3" vai ao bot Design; "manda pro bot marketing …" vai direto. */
+  | { kind: 'bot-task'; bot: string; task: string }
+  /** "Quais bots eu tenho?", "status dos bots": lista os bots, o que está rodando e os BOT.md recusados. */
+  | { kind: 'bot-list' }
   /** "Roda o AWS Prep pra mim": acha a pasta, diz como vai rodar e só roda depois do "pode". */
   | { kind: 'run-project'; target: string }
   /** "Procura a pasta X no desktop": só procura e cadastra como projeto. */

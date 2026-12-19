@@ -1,0 +1,164 @@
+// Gravação da rodada (fase 1 do guia): o Claude roda com --output-format stream-json e o Codex com --json, e as
+// duas saídas viram o mesmo resumo: mensagens, ferramentas usadas, arquivos lidos e escritos, skills lidas e
+// tokens. É isso que vai para bots_rodadas e que o Dr. Night lê depois.
+
+export interface UsoDeFerramenta {
+  nome: string;
+  /** Arquivo, comando ou skill que a ferramenta usou (cortado em 300 letras). */
+  alvo: string;
+}
+
+export interface Tokens {
+  entrada: number;
+  saida: number;
+  /** Lidos do cache (mais baratos). */
+  cache: number;
+}
+
+export interface Transcricao {
+  mensagens: string[];
+  ferramentas: UsoDeFerramenta[];
+  arquivosLidos: string[];
+  arquivosEscritos: string[];
+  skillsLidas: string[];
+  /** A resposta final do bot. */
+  resultado: string;
+  tokens: Tokens | null;
+  /** Linhas que não eram JSON (aviso da CLI, erro): só as últimas. */
+  outros: string[];
+  erro: boolean;
+}
+
+const LIMITE_MENSAGEM = 2000;
+const LIMITE_FERRAMENTAS = 300;
+const SKILL_NO_CAMINHO = /(?:\.claude|\.agents)[\\/]skills[\\/]([a-z0-9-]+)[\\/]SKILL\.md/gi;
+
+const corta = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 3)}...` : s);
+
+function nova(): Transcricao {
+  return { mensagens: [], ferramentas: [], arquivosLidos: [], arquivosEscritos: [], skillsLidas: [], resultado: '', tokens: null, outros: [], erro: false };
+}
+
+function addUnico(lista: string[], v: string) {
+  if (v && !lista.includes(v)) lista.push(v);
+}
+
+function skillsEm(texto: string, t: Transcricao) {
+  for (const m of texto.matchAll(SKILL_NO_CAMINHO)) addUnico(t.skillsLidas, m[1]!.toLowerCase());
+}
+
+function ferramenta(t: Transcricao, nome: string, alvo: string) {
+  if (t.ferramentas.length < LIMITE_FERRAMENTAS) t.ferramentas.push({ nome, alvo: corta(alvo, 300) });
+}
+
+function linhasJson(saida: string, t: Transcricao): Record<string, any>[] {
+  const out: Record<string, any>[] = [];
+  for (const linha of saida.split(/\r?\n/)) {
+    const l = linha.trim();
+    if (!l) continue;
+    try {
+      const v = JSON.parse(l);
+      if (v && typeof v === 'object') out.push(v as Record<string, any>);
+    } catch {
+      t.outros.push(corta(l, 300));
+    }
+  }
+  t.outros = t.outros.slice(-20);
+  return out;
+}
+
+/** Saída do `claude -p --output-format stream-json --verbose`. */
+export function lerStreamClaude(saida: string): Transcricao {
+  const t = nova();
+  for (const ev of linhasJson(saida, t)) {
+    if (ev.type === 'assistant' && Array.isArray(ev.message?.content)) {
+      for (const parte of ev.message.content) {
+        if (parte?.type === 'text' && typeof parte.text === 'string' && parte.text.trim()) {
+          t.mensagens.push(corta(parte.text.trim(), LIMITE_MENSAGEM));
+        } else if (parte?.type === 'tool_use') {
+          const nome = String(parte.name ?? '?');
+          const input = (parte.input ?? {}) as Record<string, unknown>;
+          const caminho = typeof input.file_path === 'string' ? input.file_path : typeof input.path === 'string' ? input.path : '';
+          if (nome === 'Skill') {
+            const skill = String(input.skill ?? input.command ?? input.name ?? '').replace(/^\//, '').toLowerCase();
+            addUnico(t.skillsLidas, skill);
+            ferramenta(t, nome, skill);
+            continue;
+          }
+          if (nome === 'Read' || nome === 'NotebookRead') addUnico(t.arquivosLidos, caminho);
+          if (nome === 'Write' || nome === 'Edit' || nome === 'MultiEdit' || nome === 'NotebookEdit') addUnico(t.arquivosEscritos, caminho);
+          const alvo = caminho || (typeof input.command === 'string' ? input.command : typeof input.pattern === 'string' ? input.pattern : JSON.stringify(input));
+          skillsEm(alvo, t);
+          ferramenta(t, nome, alvo);
+        }
+      }
+    } else if (ev.type === 'result') {
+      if (typeof ev.result === 'string') t.resultado = ev.result.trim();
+      t.erro = ev.is_error === true || (typeof ev.subtype === 'string' && ev.subtype !== 'success');
+      const u = ev.usage ?? {};
+      t.tokens = {
+        entrada: num(u.input_tokens) + num(u.cache_creation_input_tokens),
+        saida: num(u.output_tokens),
+        cache: num(u.cache_read_input_tokens),
+      };
+    }
+  }
+  if (!t.resultado && t.mensagens.length) t.resultado = t.mensagens[t.mensagens.length - 1]!;
+  return t;
+}
+
+/** Saída do `codex exec --json` (um evento por linha: item.completed, turn.completed...). */
+export function lerJsonCodex(saida: string): Transcricao {
+  const t = nova();
+  const tokens: Tokens = { entrada: 0, saida: 0, cache: 0 };
+  let temTokens = false;
+  for (const ev of linhasJson(saida, t)) {
+    if (ev.type === 'item.completed' && ev.item && typeof ev.item === 'object') {
+      const item = ev.item as Record<string, any>;
+      const tipo = String(item.type ?? item.item_type ?? '');
+      if (tipo === 'agent_message' || tipo === 'assistant_message') {
+        if (typeof item.text === 'string' && item.text.trim()) t.mensagens.push(corta(item.text.trim(), LIMITE_MENSAGEM));
+      } else if (tipo === 'command_execution') {
+        const cmd = String(item.command ?? '');
+        skillsEm(cmd, t);
+        for (const m of cmd.matchAll(/(?:^|\s)(?:cat|type|Get-Content|sed -n \S+|head(?: -n? ?\d+)?|less)\s+["']?([^\s"';|&]+)/g)) addUnico(t.arquivosLidos, m[1]!);
+        ferramenta(t, 'comando', cmd);
+      } else if (tipo === 'file_change') {
+        for (const c of Array.isArray(item.changes) ? item.changes : []) {
+          if (typeof c?.path === 'string') addUnico(t.arquivosEscritos, c.path);
+        }
+        ferramenta(t, 'arquivo', (Array.isArray(item.changes) ? item.changes : []).map((c: any) => c?.path).filter(Boolean).join(', '));
+      } else if (tipo === 'mcp_tool_call') {
+        ferramenta(t, `mcp:${item.server ?? '?'}/${item.tool ?? '?'}`, JSON.stringify(item.arguments ?? {}));
+      } else if (tipo === 'error') {
+        t.erro = true;
+        t.outros.push(corta(String(item.message ?? ''), 300));
+      }
+    } else if (ev.type === 'turn.completed' && ev.usage) {
+      temTokens = true;
+      tokens.entrada += num(ev.usage.input_tokens) - num(ev.usage.cached_input_tokens);
+      tokens.cache += num(ev.usage.cached_input_tokens);
+      tokens.saida += num(ev.usage.output_tokens);
+    } else if (ev.type === 'turn.failed' || ev.type === 'error') {
+      t.erro = true;
+      const msg = ev.error?.message ?? ev.message;
+      if (msg) t.outros.push(corta(String(msg), 300));
+    }
+  }
+  if (temTokens) t.tokens = { ...tokens, entrada: Math.max(0, tokens.entrada) };
+  t.resultado = t.mensagens[t.mensagens.length - 1] ?? '';
+  return t;
+}
+
+const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+
+/** Lê o bloco Status / Resultado / Prova do fim da resposta. Sem ele, status null: a fase 2 trata como "continuar". */
+export function lerBlocoFinal(resposta: string): { status: 'pronto' | 'continuar' | 'perguntar' | 'bloqueado' | null; resultado: string; prova: string } {
+  const pega = (rotulo: string) => {
+    const m = new RegExp(`^\\s*\\**${rotulo}\\**\\s*:\\s*(.+)$`, 'im').exec(resposta);
+    return m?.[1]?.trim() ?? '';
+  };
+  const s = pega('Status').toLowerCase().replace(/[^a-z]/g, '');
+  const status = s === 'pronto' || s === 'continuar' || s === 'perguntar' || s === 'bloqueado' ? s : null;
+  return { status, resultado: pega('Resultado'), prova: pega('Prova') };
+}

@@ -581,7 +581,51 @@ function openbotTaskIntent(text: string, n: string): Intent | null {
 }
 
 /** Só as regras, sem modelo. null = nenhuma regra reconheceu. */
-export function ruleIntent(rawText: string, projectNames: string[]): Intent | null {
+// ---------- Bots do NIGHT (fase 1 do guia): bots/<nome>/BOT.md ----------
+
+/** "faz", "cria", "monta"... pedido de trabalho, não pergunta. */
+const BOT_WORK_VERB = /\b(faz|faca|fazer|cria|crie|criar|monta|monte|montar|gera|gere|gerar|escreve|escreva|escrever|melhora|melhore|melhorar|refaz|refaca|refazer|ajusta|ajuste|ajustar|prepara|prepare|preparar|desenha|desenhe|redesenha|make|build|create|write|design|improve|redo|draft)\b/;
+const LANDING = /\b(landing( ?pages?)?|paginas? de vendas?|paginas? de captura|sales ?pages?|squeeze ?pages?)\b/;
+const COPY = /\b(copys?|headlines?|chamadas?|textos? (de|do|da|para) (venda|anuncio|pagina|vsl)|angulos?( de venda)?|criativos?|roteiros? (de|do|para) (anuncio|criativo|reels?|ads?)|ad copy|ad creatives?|hooks?|ganchos?)\b/;
+/** Pedido de trabalho solto, começando pelo verbo: vai ao Chefe, que divide entre os bots. */
+const CHEFE_WORK = /^(por favor\s+|pode\s+|agora\s+)?(faz|faca|cria|crie|monta|monte|prepara|prepare|planeja|planeje|organiza|organize|lanca|lance|bola|bole|estrutura|estruture)\b/;
+const BOT_LIST = /\b(quais|lista|liste|mostra|mostre)\b.{0,20}\bbots\b|\b(status|andamento) dos bots\b|\bcomo (estao|tao|andam) os bots\b|\b(list|show)\b.{0,10}\bbots\b/;
+
+/** "manda pro bot design fazer X", "bot marketing: X", "design, faz X". O nome tem que ser de um bot que existe. */
+function botAddressIntent(text: string, n: string, botNames: string[]): Intent | null {
+  if (!botNames.length || /\bopen ?bot\b/.test(n)) return null;
+  const nomes = botNames.map((b) => escapeRe(normalize(b))).join('|');
+  const enviar = new RegExp(`^(?:por favor\\s+)?(?:manda|mande|pede|peca|pedir|fala|diz|passa|passe)\\s+(?:pro|pra|para o|para a|ao|a|o)\\s+(?:bot\\s+)?(${nomes})\\b[\\s,:;-]*(.+)$`);
+  const vocativo = new RegExp(`^(?:bot\\s+)(${nomes})\\b[\\s,:;-]+(.+)$|^(${nomes})\\s*[,:]\\s*(.+)$`);
+  const m = enviar.exec(n) ?? vocativo.exec(n);
+  if (!m) return null;
+  const bot = m[1] ?? m[3]!;
+  // A tarefa sai do texto original (com acento e maiúscula), no mesmo ponto em que começa na versão normalizada.
+  const resto = (m[2] ?? m[4] ?? '').trim();
+  const task = original(text, n, resto).replace(/^(?:pra|para)\s+/i, '').trim();
+  if (!task) return null;
+  return { kind: 'bot-task', bot: botNames.find((b) => normalize(b) === bot) ?? bot, task };
+}
+
+/** Acha no texto original o trecho que corresponde ao fim da versão normalizada (normalize mantém as posições das letras). */
+function original(text: string, n: string, trecho: string): string {
+  const pos = n.lastIndexOf(trecho);
+  if (pos < 0) return trecho;
+  // normalize() tira acento letra a letra e junta espaços: a posição só bate quando o texto não tinha espaço duplo.
+  const simples = text.normalize('NFC').replace(/\s+/g, ' ').trim();
+  return simples.length === n.length ? simples.slice(pos) : trecho;
+}
+
+/** "faz a landing da oferta 3" → design; "escreve a copy da oferta 2" → marketing; "monta o lançamento de X" → chefe. */
+function botWorkIntent(text: string, n: string, botNames: string[], negated: boolean): Intent | null {
+  if (negated || !botNames.length) return null;
+  const tem = (b: string) => botNames.includes(b);
+  if (BOT_WORK_VERB.test(n) && LANDING.test(n) && tem('design')) return { kind: 'bot-task', bot: 'design', task: text.trim() };
+  if (BOT_WORK_VERB.test(n) && COPY.test(n) && tem('marketing')) return { kind: 'bot-task', bot: 'marketing', task: text.trim() };
+  return null;
+}
+
+export function ruleIntent(rawText: string, projectNames: string[], botNames: string[] = []): Intent | null {
   const text = stripWakeWord(rawText);
   const n = normalize(text);
   if (!n) return null;
@@ -595,7 +639,10 @@ export function ruleIntent(rawText: string, projectNames: string[]): Intent | nu
   if (!NEGATED.test(n)) {
     const openbot = openbotTaskIntent(text, n);
     if (openbot) return openbot;
+    const bot = botAddressIntent(text, n, botNames);
+    if (bot) return bot;
   }
+  if (BOT_LIST.test(n)) return { kind: 'bot-list' };
   const negated = NEGATED.test(n) || QUESTION.test(n);
   // M07: "como está a campanha da oferta 2?" vem antes de tudo que fala de oferta e do status genérico.
   const campaignStatus = campaignStatusIntent(n);
@@ -641,6 +688,9 @@ export function ruleIntent(rawText: string, projectNames: string[]): Intent | nu
   // F07: status do trabalho antes do status genérico de tarefas de código.
   const jobStatus = jobStatusIntent(n);
   if (jobStatus) return jobStatus;
+  // Bots (fase 1): landing vai ao Design e copy/criativo ao Marketing, antes de "rodar projeto" e de pesquisa.
+  const botWork = botWorkIntent(text, n, botNames, negated);
+  if (botWork) return botWork;
   // Rodar/achar pasta vem antes da pesquisa: "procura a pasta X" não é pesquisa na internet.
   // "O Ollama roda no Windows?" é pergunta; "você pode rodar o X?" e "roda o X pra mim?" são pedido.
   const askingToDo = !/\?\s*$/.test(text) || /\b(voce|pode|poderia|consegue|pra mim|para mim|can you|could you|for me|please)\b/.test(n);
@@ -671,6 +721,10 @@ export function ruleIntent(rawText: string, projectNames: string[]): Intent | nu
   if (STATUS.test(n)) return { kind: 'status', taskHint: project };
   if (DELEGATE.test(n) || (CODE_VERB.test(n) && CODE_NOUN.test(n))) {
     return { kind: 'coding-task', projectHint: project, objective: text.trim(), agent: agentIn(n) };
+  }
+  // Pedido de trabalho que nenhuma regra pegou vai ao Chefe, que divide entre os bots (e não ao chat sem ferramenta).
+  if (!negated && botNames.includes('chefe') && CHEFE_WORK.test(n) && n.split(' ').length >= 4) {
+    return { kind: 'bot-task', bot: 'chefe', task: text.trim() };
   }
   return null;
 }
@@ -707,12 +761,14 @@ export class NightRouter implements ModelRouter {
   constructor(
     private readonly llm: LocalLlm,
     private readonly projectNames: () => Promise<string[]>,
+    /** Bots carregados de bots/ (fase 1); sem eles, nenhuma regra de bot vale. */
+    private readonly botNames: () => string[] = () => [],
   ) {}
 
   async route(rawText: string, _language: Language): Promise<RouteDecision> {
     const text = stripWakeWord(rawText);
     const names = await this.projectNames();
-    const byRule = ruleIntent(text, names);
+    const byRule = ruleIntent(text, names, this.botNames());
     // Pesquisa: a regra só reconhece; quem gasta cota e grava o modelo de verdade é o coordenador.
     if (byRule) return { intent: byRule, model: 'rules', reason: 'regra fixa', usedPremiumQuota: false };
 

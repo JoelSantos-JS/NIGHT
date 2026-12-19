@@ -14,6 +14,7 @@ import type { Job, Project } from '../src/core/types.ts';
 import type { JobRunner } from '../src/jobs/runner.ts';
 import type { Memory } from '../src/core/interfaces.ts';
 import type { OpenBotLike } from '../src/openbot/tipos.ts';
+import type { BotsLike } from '../src/bots/tipos.ts';
 import { PgMemory } from '../src/memory/pg-memory.ts';
 import { scoreCandidate } from '../src/radar/score.ts';
 import { PgRadarStore } from '../src/radar/store.ts';
@@ -1156,5 +1157,51 @@ describe('ligação com o OpenBot pelo coordenador', () => {
   test('f) sem a opção openbot, a ligação não está ligada', async () => {
     const r = await montar().handle(frase);
     assert.equal(r.text, 'A ligação com o OpenBot não está ligada neste NIGHT.');
+  });
+});
+
+describe('bots do NIGHT pelo coordenador (fase 1)', () => {
+  const memoriaFalsa = () => ({
+    recentActivity: async () => [],
+    logRoute: async () => {},
+    listProjects: async () => [],
+  }) as unknown as Memory;
+
+  class BotsFalsos implements BotsLike {
+    pedidos: { nome: string; pedido: string }[] = [];
+    bots() { return [{ nome: 'chefe', titulo: 'Chefe' }, { nome: 'design', titulo: 'Páginas' }]; }
+    rodando() { return ['design']; }
+    erros() { return ['bots/x/BOT.md: falta o campo "motor"']; }
+    async pedir(nome: string, pedido: string) {
+      this.pedidos.push({ nome, pedido });
+      return { texto: `O bot ${nome} começou.`, depois: Promise.resolve(`O bot ${nome} terminou.`) };
+    }
+  }
+
+  const montar = (bots?: BotsLike) => {
+    const llm = new FakeLlm(() => 'resposta do modelo local');
+    const nomes = () => bots?.bots().map((b) => b.nome) ?? [];
+    return new NightCoordinator(memoriaFalsa(), new NightRouter(llm, async () => [], nomes), llm, bots ? { bots } : {});
+  };
+
+  test('landing vai ao bot Design e o fim chega no followUp', async () => {
+    const bots = new BotsFalsos();
+    const r = await montar(bots).handle('faz a landing page da oferta 3');
+    assert.equal(r.intent, 'bot-task');
+    assert.equal(r.text, 'O bot design começou.');
+    assert.deepEqual(bots.pedidos, [{ nome: 'design', pedido: 'faz a landing page da oferta 3' }]);
+    const fim = await r.followUp!;
+    assert.equal(fim.text, 'O bot design terminou.');
+    assert.equal(fim.model, 'bot:design');
+  });
+
+  test('"quais bots" lista, marca quem está trabalhando e mostra o BOT.md recusado', async () => {
+    const r = await montar(new BotsFalsos()).handle('quais bots eu tenho?');
+    assert.equal(r.text, 'Bots: chefe (Chefe); design (Páginas, trabalhando agora). Arquivos recusados: bots/x/BOT.md: falta o campo "motor"');
+  });
+
+  test('sem bots ligados, avisa em vez de cair no chat', async () => {
+    const r = await montar().handle('quais bots eu tenho?');
+    assert.equal(r.text, 'Os bots do NIGHT não estão ligados nesta janela.');
   });
 });

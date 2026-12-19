@@ -14,6 +14,7 @@ import type { ConversationTurn, Job, JobKind, Language, Project, Task } from '..
 import { FINAL_JOB_STATUSES, FINAL_TASK_STATUSES } from '../core/types.ts';
 import type { ResearchAgent } from '../agents/research.ts';
 import type { OpenBotLike } from '../openbot/tipos.ts';
+import type { BotsLike } from '../bots/tipos.ts';
 import { NIGHT_ROOT, QuotaError, redactKeyLike } from '../agents/research.ts';
 import { buildSharedContext } from '../agents/shared-context.ts';
 import type { ChatAgent } from '../agents/chat.ts';
@@ -252,6 +253,8 @@ const splitSentences = (t: string) => t.split(/(?<=[.!?])\s+/).map((s) => s.trim
 export interface CoordinatorOptions {
   /** Agentes do OpenBot pela API local de automação ("manda pro Radar do OpenBot …"). */
   openbot?: OpenBotLike;
+  /** Bots do próprio NIGHT (bots/<nome>/BOT.md, fase 1): "faz a landing da oferta 3" vai ao Design. */
+  bots?: BotsLike;
   /**
    * Agente do OpenBot que recebe uma cópia de cada pedido de trabalho do Joel (pedido dele, 20/11). Padrão:
    * NIGHT_OPENBOT_EXECUTOR ou "NIGHT Executor"; null ou "off" desliga.
@@ -393,11 +396,13 @@ export class NightCoordinator {
     this.campaignReader = opts.campaignReader;
     this.restoreRecent = opts.restoreRecent ?? true;
     this.openbot = opts.openbot;
+    this.bots = opts.bots;
     const executor = opts.openbotExecutor !== undefined ? opts.openbotExecutor : (process.env.NIGHT_OPENBOT_EXECUTOR ?? 'NIGHT Executor');
     this.openbotExecutor = executor && executor.trim().toLowerCase() !== 'off' ? executor.trim() : null;
   }
 
   private readonly openbot?: OpenBotLike;
+  private readonly bots?: BotsLike;
   private readonly openbotExecutor: string | null;
   /** Último pedido copiado para o executor (para não mandar duas vezes o mesmo em seguida). */
   private ultimoEspelho: { texto: string; em: number } | null = null;
@@ -465,6 +470,12 @@ export class NightCoordinator {
       await this.memory.logRoute({ text, language, decision, reply: r.text });
       const followUp = r.depois?.then((t): Reply => ({ text: t, language, intent: 'openbot-task', model: 'openbot' }));
       return { ...this.finish(text, language, r.text, 'openbot-task', 'rules'), followUp };
+    }
+    if (intent.kind === 'bot-task') {
+      const r = await this.botTask(intent, language);
+      await this.memory.logRoute({ text, language, decision, reply: r.text });
+      const followUp = r.depois?.then((t): Reply => this.lateReply(language, t, 'bot-task', `bot:${intent.bot}`));
+      return { ...this.finish(text, language, r.text, 'bot-task', 'rules'), followUp };
     }
     if (intent.kind === 'research') {
       // O route_log desta vai depois, com o modelo que de fato respondeu e o uso de cota.
@@ -534,6 +545,7 @@ export class NightCoordinator {
       }
       case 'find-folder': out = await this.findFolder(intent.target, language); break;
       case 'openbot-status': out = await this.openbotStatus(language); break;
+      case 'bot-list': out = this.botList(language); break;
       case 'stop-speaking': out = ''; break;
     }
     // Grava depois de agir, com a resposta: é isso que os outros agentes vão ver no contexto.
@@ -1870,6 +1882,22 @@ export class NightCoordinator {
         return r.depois?.catch(() => undefined);
       })
       .catch((err: unknown) => console.warn(`[openbot] cópia para o executor falhou: ${redactKeyLike(String((err as Error)?.message ?? err))}`));
+  }
+
+  /** Pedido para um bot do NIGHT: a oferta citada vai junto, como no OpenBot; a resposta final chega em `depois`. */
+  private async botTask(intent: Extract<Intent, { kind: 'bot-task' }>, language: Language): Promise<{ text: string; depois?: Promise<string> }> {
+    if (!this.bots) return { text: say(language, 'Os bots do NIGHT não estão ligados nesta janela.', 'NIGHT bots are not on in this window.') };
+    const r = await this.bots.pedir(intent.bot, await this.comOfertaJunto(intent.task));
+    return { text: r.texto, depois: r.depois };
+  }
+
+  private botList(language: Language): string {
+    if (!this.bots) return say(language, 'Os bots do NIGHT não estão ligados nesta janela.', 'NIGHT bots are not on in this window.');
+    const rodando = new Set(this.bots.rodando());
+    const lista = this.bots.bots().map((b) => `${b.nome} (${b.titulo}${rodando.has(b.nome) ? ', trabalhando agora' : ''})`);
+    const erros = this.bots.erros();
+    const base = lista.length ? `Bots: ${lista.join('; ')}.` : 'Nenhum bot carregado da pasta bots/.';
+    return erros.length ? `${base} Arquivos recusados: ${erros.join(' | ')}` : base;
   }
 
   private async openbotStatus(language: Language): Promise<string> {

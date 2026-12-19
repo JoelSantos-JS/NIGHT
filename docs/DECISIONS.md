@@ -274,3 +274,21 @@ Pedido do Joel: cadastrar o NIGHT no OpenBot, ver no NIGHT o que o OpenBot faz e
 - `NIGHT_OPENBOT_EXECUTOR` muda o nome do agente; `off` desliga. Sem o agente importado, a cópia não vai (aviso no log).
 - Roteador no mesmo dia: "use o radar e pesquise …" e a transcrição "Logtics"/"Lowtickets" abrem o Radar; "verifique
   por que … com o OpenBot" vai para o status do OpenBot, que agora lista as tarefas que falharam e o motivo.
+
+## D-023 — Bots do próprio NIGHT, fase 1: runtime (19/12/2026)
+- **Pedido do Joel:** os bots são dele e o NIGHT vira produto dele, sem depender do OpenBot (licença não comercial).
+  Começa pela fase 1 do guia "Night: o que falta para os bots rodarem sozinhos": cada bot é `bots/<nome>/BOT.md`.
+- **Por que o Claude e o Codex ignoravam as skills:** o MCP do NIGHT só tem as 4 ferramentas de repasse, e as CLIs eram
+  abertas sem a ferramenta `Skill` e sem as skills na pasta. Agora `src/bots/runner.ts` abre a CLI sempre do mesmo
+  jeito: o BOT.md vira instrução de sistema (`--append-system-prompt-file` no Claude, `developer_instructions` no
+  Codex), as skills do bot são copiadas para `.claude/skills` e `.agents/skills` da pasta dele, a ferramenta `Skill`
+  fica ligada e nada da máquina entra (`--setting-sources project`, `--strict-mcp-config`, ambiente pelo `agentEnv`).
+- **Gravação:** cada rodada vai para `bots_rodadas` (migração 014) com mensagens, ferramentas, arquivos, skills lidas,
+  tokens e o bloco final `Status / Resultado / Prova`. É o que a conferência (fase 2) e o Dr. Night (fase 4) leem.
+- **Roteamento:** "faz a landing da oferta N" vai ao Design; copy, headline e criativo ao Marketing; "manda pro bot X …"
+  ou "X: …" vai direto ao bot X; pedido de trabalho solto que começa pelo verbo ("monta o lançamento de …") vai ao
+  Chefe, que só divide e não executa. Conversa continua no chat. As regras antigas (campanha, vídeo, OpenBot, código)
+  continuam na frente. A oferta citada vai junto, marcada como dado, como no OpenBot.
+- **Limites:** um pedido por bot de cada vez; 30 minutos no máximo; o bot só escreve em `NIGHT_DATA/bots/<pasta>`;
+  WebFetch, push, curl e deploy ficam proibidos na linha de comando do Claude.
+- Escrito do zero: nada do código ou dos prompts do OpenBot nem do agentes.chat foi copiado.

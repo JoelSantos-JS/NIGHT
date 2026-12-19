@@ -41,6 +41,9 @@ import { BrowserAdLibrarySource } from '../radar/browser-source.ts';
 import type { AdSource } from '../radar/collect.ts';
 import { findCodexLiveBin } from './voz-ao-vivo.ts';
 import { OpenBotEspelho } from '../openbot/espelho.ts';
+import { carregarBots } from '../bots/registry.ts';
+import { BotRunner } from '../bots/runner.ts';
+import { PgBotStore } from '../bots/store.ts';
 
 /** Pasta de dados do NIGHT; cada parte fica fora do repositório. */
 export interface NightPaths {
@@ -221,7 +224,19 @@ export async function createNight(opts: CreateNightOptions = {}) {
   const memory = await PgMemory.open();
   const llm = new OllamaLlm();
   const llmOk = await llm.available();
-  const router = new NightRouter(llm, async () => (await memory.listProjects()).map((p) => p.name));
+  // Bots do NIGHT (fase 1): bots/<nome>/BOT.md, skills de openbot/skills, cada bot trabalhando em NIGHT_DATA/bots.
+  const raizNight = join(import.meta.dirname, '..', '..');
+  const botStore = await PgBotStore.open();
+  const bots = new BotRunner({
+    registro: carregarBots(join(raizNight, 'bots'), join(raizNight, 'openbot', 'skills')),
+    store: botStore,
+    pastaSkills: join(raizNight, 'openbot', 'skills'),
+    pastaTrabalho: join(nightPaths().data, 'bots'),
+    claudeModelo: process.env.NIGHT_BOTS_CLAUDE_MODEL ?? '',
+    codexModelo: process.env.NIGHT_BOTS_CODEX_MODEL ?? '',
+  });
+  await bots.registrarTodos();
+  const router = new NightRouter(llm, async () => (await memory.listProjects()).map((p) => p.name), () => bots.bots().map((b) => b.nome));
   // Pesquisa: modelos menores, Codex primeiro (escolha do Joel), Claude se o Codex falhar ou estiver no limite.
   const researchers = [new CodexResearch(), new ClaudeResearch()];
   // Pesquisa no PC (D-017): lê arquivos sem internet. Claude primeiro (o Codex está com a cota semanal no fim).
@@ -341,6 +356,7 @@ export async function createNight(opts: CreateNightOptions = {}) {
   openbot.iniciar();
   const coordinatorOptions: CoordinatorOptions = {
     openbot,
+    bots,
     researchers,
     tasks: unlock ? tasks : undefined,
     chatters,
@@ -378,6 +394,7 @@ export async function createNight(opts: CreateNightOptions = {}) {
     await Promise.allSettled([
       radarStore.close(),
       offerLinks.close(),
+      botStore.close(),
       ...(journal === null ? [] : [journal.close()]),
     ]);
   };
@@ -395,6 +412,7 @@ export async function createNight(opts: CreateNightOptions = {}) {
     { nome: 'Meta: conta de anúncios (campanha)', ok: metaAdAccount !== null, detalhe: metaAdAccount ?? 'falta NIGHT_META_AD_ACCOUNT' },
     { nome: 'OpenBot (automação)', ok: openbot.estado().ligado, detalhe: openbot.estado().motivo ?? `agentes: ${openbot.estado().agentes.map((a) => a.nome).join(', ')}` },
     { nome: 'OpenBot (telas)', ok: existsSync(join(process.env.LOCALAPPDATA ?? '', 'Programs', 'OpenBot', 'OpenBot.exe')), detalhe: 'telas pelo servidor MCP; pacote com pnpm night:telas' },
+    { nome: 'Bots do NIGHT (bots/)', ok: bots.erros().length === 0 && bots.bots().length > 0, detalhe: bots.erros().length ? `recusados: ${bots.erros().join(' | ')}` : bots.bots().map((b) => b.nome).join(', ') },
     { nome: 'Executa trabalhos nesta janela', ok: Boolean(unlock), detalhe: unlock ? 'sim' : 'outra janela do NIGHT tem a trava' },
   ];
   return { memory, llm, llmOk, tasks, stuck, runsTasks: Boolean(unlock), night, makeCoordinator, radar: radarStore, connections, openbot, close };

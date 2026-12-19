@@ -573,3 +573,41 @@ describe('OpenBot: pergunta não vira tarefa mandada (revisão de 20/11)', () =>
     }
   });
 });
+
+describe('regras dos bots do NIGHT (fase 1)', () => {
+  const BOTS = ['chefe', 'design', 'marketing'];
+  const r = (t: string) => ruleIntent(t, PROJECTS, BOTS);
+  test('landing vai ao Design e copy/criativo ao Marketing', () => {
+    assert.deepEqual(r('faz a landing da oferta 3'), { kind: 'bot-task', bot: 'design', task: 'faz a landing da oferta 3' });
+    assert.deepEqual(r('Cria a página de vendas do curso'), { kind: 'bot-task', bot: 'design', task: 'Cria a página de vendas do curso' });
+    assert.equal((r('escreve a copy da oferta 2') as { bot: string }).bot, 'marketing');
+    assert.equal((r('cria 3 criativos para a oferta 1') as { bot: string }).bot, 'marketing');
+    assert.equal((r('make a sales page for offer 2') as { bot: string }).bot, 'design');
+  });
+  test('endereçado pelo nome, com a tarefa no texto original', () => {
+    assert.deepEqual(r('manda pro bot design melhorar o topo da página'), { kind: 'bot-task', bot: 'design', task: 'melhorar o topo da página' });
+    assert.deepEqual(r('Marketing: escreve 5 headlines'), { kind: 'bot-task', bot: 'marketing', task: 'escreve 5 headlines' });
+    assert.deepEqual(r('bot chefe, organiza o lançamento'), { kind: 'bot-task', bot: 'chefe', task: 'organiza o lançamento' });
+  });
+  test('trabalho solto começando pelo verbo vai ao Chefe; pergunta e negação não', () => {
+    assert.equal((r('monta o lançamento do curso de inglês para iniciantes') as { bot: string }).bot, 'chefe');
+    assert.equal(r('como faço uma landing page?'), null);
+    assert.equal(r('não faz a landing ainda'), null);
+    assert.equal(r('faz um resumo'), null, 'curto demais para o Chefe');
+  });
+  test('as regras antigas continuam ganhando', () => {
+    assert.equal(r('monta a campanha da oferta 2')?.kind, 'campaign-draft');
+    assert.equal(r('cria um vídeo sobre café')?.kind, 'video-create');
+    assert.equal(r('manda pro Radar do OpenBot pesquisar café')?.kind, 'openbot-task');
+    assert.equal(r('corrige o bug do login no Soaken')?.kind, 'coding-task');
+    assert.equal(r('gera o produto da oferta 2')?.kind, 'product-create');
+  });
+  test('sem bots carregados, nenhuma regra de bot vale', () => {
+    assert.equal(ruleIntent('faz a landing da oferta 3', PROJECTS), null);
+    assert.equal(ruleIntent('monta o lançamento do curso de inglês para iniciantes', PROJECTS), null);
+  });
+  test('lista dos bots', () => {
+    assert.deepEqual(r('quais bots eu tenho?'), { kind: 'bot-list' });
+    assert.deepEqual(r('status dos bots'), { kind: 'bot-list' });
+  });
+});

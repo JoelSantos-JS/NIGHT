@@ -1,0 +1,124 @@
+// Skills nas pastas que cada CLI lê (fase 1 do guia). O Claude Code acha skills em <pasta>/.claude/skills e o
+// Codex em <pasta>/.agents/skills; o NIGHT copia as skills do bot para as duas antes de cada rodada.
+// Um manifesto guarda o hash de cada arquivo copiado: se alguém editou a cópia à mão, o NIGHT não sobrescreve e
+// avisa, para a edição não sumir em silêncio.
+
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import type { SkillResumo } from './prompt.ts';
+
+/** As duas pastas, relativas à pasta de trabalho do bot. */
+export const PASTAS_DE_SKILL = ['.claude/skills', '.agents/skills'] as const;
+const MANIFESTO = '.night-skills.json';
+/** Arquivos que não vão junto. */
+const IGNORAR = new Set(['__pycache__', '.DS_Store', 'evals']);
+
+type Manifesto = Record<string, Record<string, string>>; // skill -> arquivo relativo -> sha256
+
+export interface ResultadoSync {
+  copiadas: string[];
+  /** Arquivos que o NIGHT não sobrescreveu porque a cópia foi editada à mão. */
+  preservados: string[];
+  removidas: string[];
+}
+
+const sha = (b: Buffer | string) => createHash('sha256').update(b).digest('hex');
+
+function arquivosDe(raiz: string, base = raiz): string[] {
+  const out: string[] = [];
+  for (const e of readdirSync(raiz, { withFileTypes: true })) {
+    if (IGNORAR.has(e.name)) continue;
+    const p = path.join(raiz, e.name);
+    if (e.isDirectory()) out.push(...arquivosDe(p, base));
+    else if (e.isFile()) out.push(path.relative(base, p).split(path.sep).join('/'));
+  }
+  return out.sort();
+}
+
+function lerManifesto(destino: string): Manifesto {
+  try {
+    return JSON.parse(readFileSync(path.join(destino, MANIFESTO), 'utf8')) as Manifesto;
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Copia as skills listadas de `origem/<skill>` para as duas pastas dentro de `pastaBot`.
+ * Skill que saiu da lista do bot é apagada da cópia, a não ser que tenha arquivo editado à mão.
+ */
+export function sincronizarSkills(origem: string, skills: readonly string[], pastaBot: string): ResultadoSync {
+  const resultado: ResultadoSync = { copiadas: [], preservados: [], removidas: [] };
+  for (const rel of PASTAS_DE_SKILL) {
+    const destino = path.join(pastaBot, rel);
+    mkdirSync(destino, { recursive: true });
+    const antes = lerManifesto(destino);
+    const depois: Manifesto = {};
+    for (const skill of skills) {
+      const fonte = path.join(origem, skill);
+      if (!existsSync(path.join(fonte, 'SKILL.md'))) throw new Error(`skill "${skill}" não tem SKILL.md em ${origem}`);
+      depois[skill] = {};
+      for (const arq of arquivosDe(fonte)) {
+        const dados = readFileSync(path.join(fonte, arq));
+        const alvo = path.join(destino, skill, arq);
+        const hashNovo = sha(dados);
+        const hashAntigo = antes[skill]?.[arq];
+        if (existsSync(alvo)) {
+          const atual = sha(readFileSync(alvo));
+          // Editado à mão: a cópia não bate com o que o NIGHT escreveu da última vez.
+          if (atual !== hashNovo && (hashAntigo === undefined || atual !== hashAntigo)) {
+            resultado.preservados.push(`${rel}/${skill}/${arq}`);
+            depois[skill][arq] = hashAntigo ?? atual;
+            continue;
+          }
+        }
+        mkdirSync(path.dirname(alvo), { recursive: true });
+        writeFileSync(alvo, dados);
+        depois[skill][arq] = hashNovo;
+      }
+      if (rel === PASTAS_DE_SKILL[0]) resultado.copiadas.push(skill);
+    }
+    for (const [skill, arquivos] of Object.entries(antes)) {
+      if (skills.includes(skill)) continue;
+      const editado = Object.entries(arquivos).some(([arq, h]) => {
+        const alvo = path.join(destino, skill, arq);
+        return existsSync(alvo) && sha(readFileSync(alvo)) !== h;
+      });
+      if (editado) {
+        resultado.preservados.push(`${rel}/${skill}`);
+        depois[skill] = arquivos;
+        continue;
+      }
+      rmSync(path.join(destino, skill), { recursive: true, force: true });
+      if (rel === PASTAS_DE_SKILL[0]) resultado.removidas.push(skill);
+    }
+    writeFileSync(path.join(destino, MANIFESTO), `${JSON.stringify(depois, null, 2)}\n`);
+  }
+  return resultado;
+}
+
+/** A "description" do cabeçalho do SKILL.md (uma linha, entre aspas ou não, ou um bloco com > ou |). */
+export function descricaoDaSkill(conteudo: string): string {
+  const linhas = conteudo.replace(/^\uFEFF/, '').split(/\r?\n/);
+  if (linhas[0]?.trim() !== '---') return '';
+  for (let i = 1; i < linhas.length && linhas[i]!.trim() !== '---'; i++) {
+    const m = /^description:\s*(.*)$/.exec(linhas[i]!);
+    if (!m) continue;
+    const v = m[1]!.trim();
+    if (v === '>' || v === '|' || v === '>-' || v === '|-') {
+      const bloco: string[] = [];
+      for (let j = i + 1; j < linhas.length && /^\s+\S/.test(linhas[j]!); j++) bloco.push(linhas[j]!.trim());
+      return bloco.join(' ');
+    }
+    return v.replace(/^(['"])(.*)\1$/, '$2').replace(/\\"/g, '"');
+  }
+  return '';
+}
+
+export function resumoDasSkills(origem: string, skills: readonly string[]): SkillResumo[] {
+  return skills.map((nome) => {
+    const arquivo = path.join(origem, nome, 'SKILL.md');
+    return { nome, descricao: existsSync(arquivo) ? descricaoDaSkill(readFileSync(arquivo, 'utf8')) : '' };
+  });
+}
