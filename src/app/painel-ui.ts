@@ -26,6 +26,7 @@ const ICONES: Record<string, string> = {
   video: '<rect x="4" y="6" width="16" height="12" rx="2"/><path d="M11 10v4l3-2-3-2Z"/>',
   decisoes: '<path d="M5 12l4 4 10-10"/>',
   conexoes: '<path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1"/><path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/>',
+  bots: '<circle cx="7" cy="8" r="3"/><circle cx="17" cy="8" r="3"/><path d="M3 19a4 4 0 0 1 8 0"/><path d="M13 19a4 4 0 0 1 8 0"/><path d="M10 8h4"/>',
   openbot: '<rect x="4" y="6" width="16" height="13" rx="3"/><path d="M12 3v3"/><path d="M9 12h.01"/><path d="M15 12h.01"/><path d="M9 16h6"/>',
   enviar: '<path d="M5 12h14"/><path d="M13 6l6 6-6 6"/>',
   mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/><path d="M9 21h6"/>',
@@ -47,6 +48,7 @@ export function paginaPainel(token: string): string {
     <button class="trilho-btn ativo" data-secao="agentes" title="Agentes" aria-label="Agentes">${svg('radar')}</button>
     <button class="trilho-btn" data-secao="decisoes" title="Decisões" aria-label="Decisões">${svg('decisoes')}<span class="contador" id="contador" hidden></span></button>
     <button class="trilho-btn" data-secao="conexoes" title="Conexões" aria-label="Conexões">${svg('conexoes')}</button>
+    <button class="trilho-btn" data-secao="bots" title="Bots" aria-label="Bots">${svg('bots')}<span class="contador" id="contador-bots" hidden></span></button>
     <button class="trilho-btn" data-secao="openbot" title="OpenBot" aria-label="OpenBot">${svg('openbot')}<span class="contador" id="contador-openbot" hidden></span></button>
   </nav>
   <aside class="lista" aria-label="Agentes">
@@ -201,6 +203,8 @@ pre{white-space:pre-wrap;overflow-x:auto}
 const JS = `
 const AGENTES_COR = { night:'#000', radar:'#1f8a70', produto:'#b4672a', campanha:'#b23a6f', codigo:'#4a58c9', video:'#7a4bc2' };
 // Servidor antigo ainda não manda \`openbot\`: o painel mostra o OpenBot como desligado, sem quebrar.
+const BOTS_VAZIO = { rodando:[], tarefas:[], mensagens:[] };
+const ESTADO_TAREFA = { todo:'a fazer', working:'trabalhando', blocked:'bloqueada', review:'em revisão', done:'feita' };
 const OPENBOT_VAZIO = { ligado:false, motivo:'O NIGHT ainda não lê o OpenBot.', agentes:[], tarefas:[], pendentes:[], relatos:[] };
 const STATUS_OPENBOT = { queued:'na fila', starting:'começando', running:'rodando', completed:'pronta', failed:'falhou', interrupted:'interrompida', cancelled:'cancelada' };
 const STATUS_CLASSE = { completed:'st-ok', failed:'st-erro', interrupted:'st-erro', cancelled:'st-erro', running:'st-andamento', starting:'st-andamento' };
@@ -447,6 +451,10 @@ function desenhar() {
   const ob = estado.openbot || OPENBOT_VAZIO;
   const nOb = Array.isArray(ob.pendentes) ? ob.pendentes.length : 0;
   const co = $('#contador-openbot'); co.hidden = nOb === 0; co.textContent = String(nOb);
+  // Servidor antigo não manda \`bots\`: a seção mostra vazio, sem quebrar.
+  const bo = estado.bots || BOTS_VAZIO;
+  const nBo = (Array.isArray(bo.tarefas) ? bo.tarefas : []).filter((t) => t.estado === 'blocked').length;
+  const cb = $('#contador-bots'); cb.hidden = nBo === 0; cb.textContent = String(nBo);
   document.querySelectorAll('.trilho-btn').forEach((b) => b.classList.toggle('ativo', b.dataset.secao === secao));
   // A atualização de 5 em 5 s redesenha tudo: sem isso o chat pulava para o fim (e as outras seções para o topo)
   // enquanto o Joel lia (21/11). Mesma tela: volta para onde estava; só desce se já estava no fim ou mandou mensagem.
@@ -460,6 +468,7 @@ function desenhar() {
   if (secao === 'agentes') desenharAgente();
   else if (secao === 'decisoes') desenharDecisoes();
   else if (secao === 'openbot') desenharOpenBot();
+  else if (secao === 'bots') desenharBots();
   else desenharConexoes();
   vista.dataset.lugar = lugar;
   const depois = vista.querySelector('.rolagem');
@@ -565,6 +574,48 @@ function desenharDecisoes(retorno) {
     }
     c.append(acoes); miolo.append(c);
   }
+  vista.append(rol);
+}
+
+/** Bots do NIGHT (fase 3): o quadro e a conversa entre eles. Só leitura: quem manda é o Joel, pela conversa. */
+function desenharBots() {
+  const bo = estado.bots || BOTS_VAZIO;
+  const tarefas = Array.isArray(bo.tarefas) ? bo.tarefas : [];
+  const mensagens = Array.isArray(bo.mensagens) ? bo.mensagens : [];
+  const rodando = Array.isArray(bo.rodando) ? bo.rodando : [];
+  cabeca('Bots', null, rodando.length ? rodando.join(', ') + ' trabalhando' : 'parados');
+  const vista = $('#vista'); vista.replaceChildren();
+  const rol = el('div', 'rolagem'); const miolo = el('div', 'miolo'); rol.append(miolo);
+
+  const bq = el('div', 'bloco');
+  bq.append(el('h2', null, 'Quadro'));
+  if (!tarefas.length) bq.append(el('p', 'vazio', 'Nenhuma tarefa de bot ainda. Peça "faz a landing da oferta N" ou "abre uma sala sobre ...".'));
+  for (const t of tarefas) {
+    const item = el('div', 'openbot-item');
+    const topo = el('div', 'openbot-topo');
+    topo.append(el('span', 'openbot-agente', t.dono), el('span', 'status', ESTADO_TAREFA[t.estado] || t.estado), el('span', 'hora', horaCurta(t.atualizadoEm)));
+    item.append(topo, el('p', 'openbot-texto', t.titulo));
+    if (t.motivo) item.append(el('p', 'vazio', t.motivo));
+    bq.append(item);
+  }
+  miolo.append(bq);
+
+  const bm = el('div', 'bloco');
+  bm.append(el('h2', null, 'Conversa entre bots'));
+  if (!mensagens.length) bm.append(el('p', 'vazio', 'Nenhum bot pediu nada a outro ainda.'));
+  for (const m of mensagens) {
+    const item = el('div', 'openbot-item');
+    const topo = el('div', 'openbot-topo');
+    topo.append(el('span', 'openbot-agente', m.de + ' → ' + m.para), el('span', 'hora', horaCurta(m.criadoEm)));
+    item.append(topo, el('p', 'openbot-texto', (m.corpo && m.corpo.objetivo) || ''));
+    if (m.resposta) {
+      const d = el('details');
+      d.append(el('summary', null, 'Resposta (' + (m.resposta.status || 'sem status') + ')'), el('div', 'resposta', m.resposta.resultado + (m.resposta.prova ? ' | Prova: ' + m.resposta.prova : '')));
+      item.append(d);
+    }
+    bm.append(item);
+  }
+  miolo.append(bm);
   vista.append(rol);
 }
 

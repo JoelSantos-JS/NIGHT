@@ -22,3 +22,12 @@ Para trocar o motor de um bot, mude `motor:` no BOT.md dele.
 10. No banco: `SELECT volta, veredito, conferencia->'falta', skill_ignorada FROM bots_rodadas ORDER BY inicio DESC LIMIT 6;`
 11. `NIGHT_BOTS_JUIZ=off` desliga o juiz (fica só a regra). O juiz usa a assinatura do outro (Codex ou Claude).
 12. Sem Edge ou Chrome no caminho padrão, defina `NIGHT_BROWSER` com o caminho do navegador.
+
+## Fase 3: bots conversando
+
+13. Digite `bot chefe, organiza o lançamento da oferta 1: página, copy e plano de teste`. O Chefe divide e chama os
+    outros; a mensagem do fim diz quem trabalhou e o que cada um entregou.
+14. Abra o painel na seção Bots (o ícone com duas pessoas): o quadro e a conversa entre os bots.
+15. Digite `abre uma sala sobre a ideia de um curso de inglês para mães`. Quatro bots opinam, o Chefe junta o plano e
+    os próximos passos ficam no quadro como "a fazer".
+16. No banco: `SELECT de, para, corpo->>'objetivo', resposta->>'status' FROM bots_mensagens ORDER BY criado_em DESC;`

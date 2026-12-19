@@ -471,6 +471,12 @@ export class NightCoordinator {
       const followUp = r.depois?.then((t): Reply => ({ text: t, language, intent: 'openbot-task', model: 'openbot' }));
       return { ...this.finish(text, language, r.text, 'openbot-task', 'rules'), followUp };
     }
+    if (intent.kind === 'bot-room') {
+      const r = await this.botRoom(intent, language);
+      await this.memory.logRoute({ text, language, decision, reply: r.text });
+      const followUp = r.depois?.then((t): Reply => this.lateReply(language, t, 'bot-room', 'bot:chefe'));
+      return { ...this.finish(text, language, r.text, 'bot-room', 'rules'), followUp };
+    }
     if (intent.kind === 'bot-task') {
       const r = await this.botTask(intent, language);
       await this.memory.logRoute({ text, language, decision, reply: r.text });
@@ -545,7 +551,7 @@ export class NightCoordinator {
       }
       case 'find-folder': out = await this.findFolder(intent.target, language); break;
       case 'openbot-status': out = await this.openbotStatus(language); break;
-      case 'bot-list': out = this.botList(language); break;
+      case 'bot-list': out = await this.botList(language); break;
       case 'stop-speaking': out = ''; break;
     }
     // Grava depois de agir, com a resposta: é isso que os outros agentes vão ver no contexto.
@@ -1891,13 +1897,21 @@ export class NightCoordinator {
     return { text: r.texto, depois: r.depois };
   }
 
-  private botList(language: Language): string {
+  private async botList(language: Language): Promise<string> {
     if (!this.bots) return say(language, 'Os bots do NIGHT não estão ligados nesta janela.', 'NIGHT bots are not on in this window.');
     const rodando = new Set(this.bots.rodando());
     const lista = this.bots.bots().map((b) => `${b.nome} (${b.titulo}${rodando.has(b.nome) ? ', trabalhando agora' : ''})`);
     const erros = this.bots.erros();
     const base = lista.length ? `Bots: ${lista.join('; ')}.` : 'Nenhum bot carregado da pasta bots/.';
-    return erros.length ? `${base} Arquivos recusados: ${erros.join(' | ')}` : base;
+    const quadro = this.bots.quadro ? ` ${await this.bots.quadro()}` : '';
+    return `${base}${quadro}${erros.length ? ` Arquivos recusados: ${erros.join(' | ')}` : ''}`;
+  }
+
+  /** Sala de ideia: vários bots dão a visão do seu papel e o Chefe junta o plano; nada começa sem o Joel mandar. */
+  private async botRoom(intent: Extract<Intent, { kind: 'bot-room' }>, language: Language): Promise<{ text: string; depois?: Promise<string> }> {
+    if (!this.bots?.sala) return { text: say(language, 'A sala de ideia dos bots não está ligada nesta janela.', 'The bots idea room is not on in this window.') };
+    const r = await this.bots.sala(intent.ideia, intent.convidados.length ? intent.convidados : undefined);
+    return { text: r.texto, depois: r.depois };
   }
 
   private async openbotStatus(language: Language): Promise<string> {

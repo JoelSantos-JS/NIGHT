@@ -4,7 +4,7 @@ titulo: Chefe dos bots (divide o pedido e junta as respostas)
 motor: claude
 skills: [verificar-night]
 autonomia: investigar
-pode_falar_com: [design, marketing]
+pode_falar_com: [radar, produto, design, marketing, video, campanha]
 pasta_saida: chefe
 ---
 

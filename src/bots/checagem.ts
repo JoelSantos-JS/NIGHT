@@ -37,6 +37,8 @@ export interface EntradaDaConferencia {
   transcricao: Transcricao;
   /** A rodada terminou com erro de processo (código != 0, tempo esgotado). */
   falhou: boolean;
+  /** 'opiniao' (sala de ideia): só se confere o bloco final; não há entrega para provar. */
+  modo?: 'entrega' | 'opiniao';
 }
 
 /** Um juiz recebe o prompt e devolve texto (que deve ser JSON). */
@@ -60,6 +62,9 @@ export function conferirPorRegras(e: EntradaDaConferencia): Conferencia {
   if (e.falhou) return { ...base, veredito: 'bloqueado', falta: [`a rodada não terminou: ${t.resultado.slice(0, 200)}`] };
   if (bloco.status === 'perguntar' || bloco.status === 'bloqueado') return { ...base, veredito: bloco.status, falta: [] };
   if (!bloco.status) falta.push('termine a resposta com o bloco Status / Resultado / Prova');
+  if (e.modo === 'opiniao') {
+    return { ...base, veredito: falta.length ? 'continuar' : (bloco.status ?? 'continuar'), falta };
+  }
   const leuAlguma = e.bot.skills.some((s) => t.skillsLidas.includes(s));
   const skillIgnorada = e.bot.skills.length && !leuAlguma ? e.bot.skills[0]! : null;
   // Bot que escreve tem que abrir a skill antes; o que só lê (Chefe) fica gravado para o Dr. Night, sem voltar.
@@ -146,7 +151,7 @@ export function lerVeredito(texto: string, skillsDoBot: readonly string[], id: s
 /** As duas camadas juntas. O juiz só entra quando as regras deixaram passar um "pronto". */
 export async function conferir(e: EntradaDaConferencia, juiz?: Juiz | null): Promise<Conferencia> {
   const regras = conferirPorRegras(e);
-  if (regras.veredito !== 'pronto' || !juiz || juiz.motor === e.bot.motor) return regras;
+  if (regras.veredito !== 'pronto' || !juiz || juiz.motor === e.bot.motor || e.modo === 'opiniao') return regras;
   try {
     const v = lerVeredito(await juiz.perguntar(promptDoJuiz(e)), e.bot.skills, juiz.id);
     return v ?? regras;

@@ -47,6 +47,39 @@ export interface FimDaRodada {
   conferencia?: Conferencia | null;
 }
 
+export const ESTADOS_TAREFA = ['todo', 'working', 'blocked', 'review', 'done'] as const;
+export type EstadoTarefa = (typeof ESTADOS_TAREFA)[number];
+
+/** Tarefa do quadro. Só o "checker" (a conferência do NIGHT) move de review para done. */
+export interface TarefaBot {
+  id: string;
+  titulo: string;
+  dono: string;
+  estado: EstadoTarefa;
+  pai: string | null;
+  motivo: string | null;
+  criadoEm: string;
+  atualizadoEm: string;
+}
+
+export interface MensagemBot {
+  id: string;
+  tarefaId: string | null;
+  de: string;
+  para: string;
+  corpo: Record<string, unknown>;
+  resposta: { status: string | null; resultado: string; prova: string } | null;
+  criadoEm: string;
+}
+
+/** Quem pode mover para onde. "done" só pelo checker, e só a partir de "review". */
+export function podeMover(de: EstadoTarefa, para: EstadoTarefa, por: string): string | null {
+  if (para === 'done' && por !== 'checker') return 'só a conferência (checker) marca uma tarefa como done';
+  if (para === 'done' && de !== 'review') return 'a tarefa tem que estar em review antes de done';
+  if (de === 'done') return 'tarefa done não volta';
+  return null;
+}
+
 export interface BotStore {
   /** Grava (ou atualiza) o bot como está no BOT.md agora. */
   registrar(bot: Bot): Promise<void>;
@@ -57,6 +90,18 @@ export interface BotStore {
   rodadas(filtro?: { bot?: string; limite?: number }): Promise<Rodada[]>;
   /** O que o Joel corrigiu depois da entrega: é o sinal mais forte para o Dr. Night. */
   corrigir(id: string, correcao: string): Promise<void>;
+
+  /** Cria a tarefa; com id já existente, devolve a que existe (criada=false). */
+  criarTarefa(t: { titulo: string; dono: string; pai?: string | null; id?: string; estado?: EstadoTarefa }): Promise<{ tarefa: TarefaBot; criada: boolean }>;
+  moverTarefa(id: string, estado: EstadoTarefa, por: string, motivo?: string | null): Promise<TarefaBot>;
+  tarefa(id: string): Promise<TarefaBot | null>;
+  /** Mais nova primeiro. */
+  tarefas(filtro?: { pai?: string; dono?: string; estados?: EstadoTarefa[]; limite?: number }): Promise<TarefaBot[]>;
+  /** Com id já existente, não grava de novo (criada=false). */
+  criarMensagem(m: { id: string; tarefaId: string | null; de: string; para: string; corpo: Record<string, unknown> }): Promise<{ mensagem: MensagemBot; criada: boolean }>;
+  responderMensagem(id: string, resposta: NonNullable<MensagemBot['resposta']>): Promise<void>;
+  /** Mais nova primeiro. bot = mensagens de ou para ele. */
+  mensagens(filtro?: { tarefaId?: string; bot?: string; limite?: number }): Promise<MensagemBot[]>;
   close(): Promise<void>;
 }
 
@@ -105,6 +150,57 @@ export class MemoriaBotStore implements BotStore {
     r.correcaoDoDono = correcao;
   }
 
+  private readonly quadro: TarefaBot[] = [];
+  private readonly caixa: MensagemBot[] = [];
+
+  async criarTarefa(t: { titulo: string; dono: string; pai?: string | null; id?: string; estado?: EstadoTarefa }) {
+    const existe = t.id ? this.quadro.find((x) => x.id === t.id) : undefined;
+    if (existe) return { tarefa: { ...existe }, criada: false };
+    if (!this.bots.has(t.dono)) throw new Error(`bot "${t.dono}" não registrado`);
+    const agora = new Date().toISOString();
+    const tarefa: TarefaBot = { id: t.id ?? randomUUID(), titulo: t.titulo, dono: t.dono, estado: t.estado ?? 'todo', pai: t.pai ?? null, motivo: null, criadoEm: agora, atualizadoEm: agora };
+    this.quadro.push(tarefa);
+    return { tarefa: { ...tarefa }, criada: true };
+  }
+
+  async moverTarefa(id: string, estado: EstadoTarefa, por: string, motivo: string | null = null): Promise<TarefaBot> {
+    const t = this.quadro.find((x) => x.id === id);
+    if (!t) throw new Error(`tarefa ${id} não existe`);
+    const erro = podeMover(t.estado, estado, por);
+    if (erro) throw new Error(erro);
+    Object.assign(t, { estado, motivo, atualizadoEm: new Date().toISOString() });
+    return { ...t };
+  }
+
+  async tarefa(id: string): Promise<TarefaBot | null> {
+    const t = this.quadro.find((x) => x.id === id);
+    return t ? { ...t } : null;
+  }
+
+  async tarefas(f: { pai?: string; dono?: string; estados?: EstadoTarefa[]; limite?: number } = {}): Promise<TarefaBot[]> {
+    return this.quadro.filter((t) => (f.pai === undefined || t.pai === f.pai) && (!f.dono || t.dono === f.dono) && (!f.estados || f.estados.includes(t.estado)))
+      .reverse().slice(0, f.limite ?? 50).map((t) => ({ ...t }));
+  }
+
+  async criarMensagem(m: { id: string; tarefaId: string | null; de: string; para: string; corpo: Record<string, unknown> }) {
+    const existe = this.caixa.find((x) => x.id === m.id);
+    if (existe) return { mensagem: { ...existe }, criada: false };
+    const mensagem: MensagemBot = { ...m, resposta: null, criadoEm: new Date().toISOString() };
+    this.caixa.push(mensagem);
+    return { mensagem: { ...mensagem }, criada: true };
+  }
+
+  async responderMensagem(id: string, resposta: NonNullable<MensagemBot['resposta']>): Promise<void> {
+    const m = this.caixa.find((x) => x.id === id);
+    if (!m) throw new Error(`mensagem ${id} não existe`);
+    m.resposta = resposta;
+  }
+
+  async mensagens(f: { tarefaId?: string; bot?: string; limite?: number } = {}): Promise<MensagemBot[]> {
+    return this.caixa.filter((m) => (!f.tarefaId || m.tarefaId === f.tarefaId) && (!f.bot || m.de === f.bot || m.para === f.bot))
+      .reverse().slice(0, f.limite ?? 50).map((m) => ({ ...m }));
+  }
+
   async close(): Promise<void> {}
 }
 
@@ -117,6 +213,12 @@ const paraRodada = (r: Row): Rodada => ({
   correcaoDoDono: r.correcao_do_dono, volta: r.volta ?? 0, conferencia: r.conferencia ?? null,
   tokens: r.tokens_entrada === null ? null : { entrada: r.tokens_entrada, saida: r.tokens_saida ?? 0, cache: r.tokens_cache ?? 0 },
   inicio: iso(r.inicio)!, fim: iso(r.fim),
+});
+const paraTarefa = (r: Row): TarefaBot => ({
+  id: r.id, titulo: r.titulo, dono: r.dono, estado: r.estado, pai: r.pai, motivo: r.motivo, criadoEm: iso(r.criado_em)!, atualizadoEm: iso(r.atualizado_em)!,
+});
+const paraMensagem = (r: Row): MensagemBot => ({
+  id: r.id, tarefaId: r.tarefa_id, de: r.de, para: r.para, corpo: r.corpo, resposta: r.resposta, criadoEm: iso(r.criado_em)!,
 });
 
 export class PgBotStore implements BotStore {
@@ -175,6 +277,66 @@ export class PgBotStore implements BotStore {
   async corrigir(id: string, correcao: string): Promise<void> {
     const r = await this.pool.query('UPDATE bots_rodadas SET correcao_do_dono = $2 WHERE id = $1', [id, correcao]);
     if (r.rowCount === 0) throw new Error(`rodada ${id} não existe`);
+  }
+
+  async criarTarefa(t: { titulo: string; dono: string; pai?: string | null; id?: string; estado?: EstadoTarefa }) {
+    const { rows } = await this.pool.query(
+      `INSERT INTO bots_tarefas (id, titulo, dono, estado, pai) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (id) DO NOTHING RETURNING *`,
+      [t.id ?? randomUUID(), t.titulo.slice(0, 500), t.dono, t.estado ?? 'todo', t.pai ?? null],
+    );
+    if (rows[0]) return { tarefa: paraTarefa(rows[0]), criada: true };
+    return { tarefa: (await this.tarefa(t.id!))!, criada: false };
+  }
+
+  async moverTarefa(id: string, estado: EstadoTarefa, por: string, motivo: string | null = null): Promise<TarefaBot> {
+    const atual = await this.tarefa(id);
+    if (!atual) throw new Error(`tarefa ${id} não existe`);
+    const erro = podeMover(atual.estado, estado, por);
+    if (erro) throw new Error(erro);
+    const { rows } = await this.pool.query(
+      `UPDATE bots_tarefas SET estado = $2, motivo = $3, atualizado_em = now() WHERE id = $1 AND estado = $4 RETURNING *`,
+      [id, estado, motivo, atual.estado],
+    );
+    if (!rows[0]) throw new Error(`tarefa ${id} mudou enquanto eu movia; leia de novo`);
+    return paraTarefa(rows[0]);
+  }
+
+  async tarefa(id: string): Promise<TarefaBot | null> {
+    const { rows } = await this.pool.query('SELECT * FROM bots_tarefas WHERE id = $1', [id]);
+    return rows[0] ? paraTarefa(rows[0]) : null;
+  }
+
+  async tarefas(f: { pai?: string; dono?: string; estados?: EstadoTarefa[]; limite?: number } = {}): Promise<TarefaBot[]> {
+    const { rows } = await this.pool.query(
+      `SELECT * FROM bots_tarefas WHERE ($1::text IS NULL OR pai = $1) AND ($2::text IS NULL OR dono = $2)
+         AND ($3::text[] IS NULL OR estado = ANY($3)) ORDER BY criado_em DESC, id LIMIT $4`,
+      [f.pai ?? null, f.dono ?? null, f.estados ?? null, f.limite ?? 50],
+    );
+    return rows.map(paraTarefa);
+  }
+
+  async criarMensagem(m: { id: string; tarefaId: string | null; de: string; para: string; corpo: Record<string, unknown> }) {
+    const { rows } = await this.pool.query(
+      `INSERT INTO bots_mensagens (id, tarefa_id, de, para, corpo) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (id) DO NOTHING RETURNING *`,
+      [m.id, m.tarefaId, m.de, m.para, JSON.stringify(m.corpo)],
+    );
+    if (rows[0]) return { mensagem: paraMensagem(rows[0]), criada: true };
+    const existente = await this.pool.query('SELECT * FROM bots_mensagens WHERE id = $1', [m.id]);
+    return { mensagem: paraMensagem(existente.rows[0]), criada: false };
+  }
+
+  async responderMensagem(id: string, resposta: NonNullable<MensagemBot['resposta']>): Promise<void> {
+    const r = await this.pool.query('UPDATE bots_mensagens SET resposta = $2, respondido_em = now() WHERE id = $1', [id, JSON.stringify(resposta)]);
+    if (r.rowCount === 0) throw new Error(`mensagem ${id} não existe`);
+  }
+
+  async mensagens(f: { tarefaId?: string; bot?: string; limite?: number } = {}): Promise<MensagemBot[]> {
+    const { rows } = await this.pool.query(
+      `SELECT * FROM bots_mensagens WHERE ($1::text IS NULL OR tarefa_id = $1) AND ($2::text IS NULL OR de = $2 OR para = $2)
+       ORDER BY criado_em DESC, id LIMIT $3`,
+      [f.tarefaId ?? null, f.bot ?? null, f.limite ?? 50],
+    );
+    return rows.map(paraMensagem);
   }
 
   async close(): Promise<void> {

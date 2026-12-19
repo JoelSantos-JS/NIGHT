@@ -63,6 +63,15 @@ export interface BotRunnerOptions {
   maxVoltas?: number;
 }
 
+export interface OpcoesDaRodada {
+  /** Tarefa do quadro (ou id do pedido): todas as voltas ficam com ele. */
+  tarefaId?: string | null;
+  /** Dados que vão junto marcados como dado (oferta etc.). */
+  dados?: string;
+  /** 'opiniao' = sala de ideia: só leitura, sem pedido a outro bot, a conferência só olha o bloco final. */
+  modo?: 'entrega' | 'opiniao';
+}
+
 export interface ResultadoDaRodada {
   rodada: Rodada;
   transcricao: Transcricao;
@@ -207,8 +216,10 @@ export class BotRunner {
    * vezes); depois disso o pedido fica bloqueado. Cada volta é uma rodada gravada, todas com o mesmo tarefa_id.
    * Um bot faz uma coisa por vez.
    */
-  async rodar(nome: string, pedido: string, opts: { tarefaId?: string | null; dados?: string } = {}): Promise<ResultadoDaRodada> {
-    const bot = this.bot(nome);
+  async rodar(nome: string, pedido: string, opts: OpcoesDaRodada = {}): Promise<ResultadoDaRodada> {
+    const original = this.bot(nome);
+    // Opinião (sala de ideia): o bot só lê, mesmo que normalmente escreva.
+    const bot = original && opts.modo === 'opiniao' && original.autonomia !== 'investigar' ? { ...original, autonomia: 'investigar' as const } : original;
     if (!bot) throw new Error(`não existe bot "${nome}"; bots: ${this.bots().map((b) => b.nome).join(', ') || 'nenhum'}`);
     if (this.emAndamento.has(nome)) throw new Error(`o bot ${nome} já está trabalhando em outro pedido`);
     const controle = new AbortController();
@@ -219,7 +230,7 @@ export class BotRunner {
       const juiz = (this.o.juiz ?? ((m: Motor) => juizPara(m)))(bot.motor);
       let texto = pedido;
       for (let volta = 0; ; volta++) {
-        const r = await this.umaRodada(bot, texto, { tarefaId, volta, dados: opts.dados, ultima: volta >= maxVoltas, juiz }, controle.signal);
+        const r = await this.umaRodada(bot, texto, { tarefaId, volta, dados: opts.dados, ultima: volta >= maxVoltas, juiz, modo: opts.modo ?? 'entrega' }, controle.signal);
         if (r.conferencia.veredito !== 'continuar' || controle.signal.aborted) return { ...r, rodadas: volta + 1 };
         texto = pedidoDeVolta(pedido, r.transcricao.resultado, r.conferencia, volta + 1);
       }
@@ -229,7 +240,7 @@ export class BotRunner {
   }
 
   private async umaRodada(
-    bot: Bot, pedido: string, o: { tarefaId: string; volta: number; dados?: string; ultima: boolean; juiz: Juiz | null }, sinal: AbortSignal,
+    bot: Bot, pedido: string, o: { tarefaId: string; volta: number; dados?: string; ultima: boolean; juiz: Juiz | null; modo: 'entrega' | 'opiniao' }, sinal: AbortSignal,
   ): Promise<Omit<ResultadoDaRodada, 'rodadas'>> {
     const temp = mkdtempSync(path.join(tmpdir(), `night-bot-${bot.nome}-`));
     try {
@@ -237,7 +248,12 @@ export class BotRunner {
       mkdirSync(pasta, { recursive: true });
       sincronizarSkills(this.o.pastaSkills, bot.skills, pasta);
       const skills = resumoDasSkills(this.o.pastaSkills, bot.skills);
-      const prompt = promptDoBot(bot, { pasta, skills });
+      // Na sala de ideia o bot não manda pedido a outro bot: quem junta é o Chefe.
+      const contatos = o.modo === 'opiniao' ? [] : bot.podeFalarCom.flatMap((n) => {
+        const c = this.bot(n);
+        return c ? [{ nome: c.nome, titulo: c.titulo }] : [];
+      });
+      const prompt = promptDoBot(bot, { pasta, skills, contatos });
       const arquivoPrompt = path.join(temp, 'bot.md');
       const arquivoSaida = path.join(temp, 'ultima-mensagem.txt');
       writeFileSync(arquivoPrompt, prompt);
@@ -269,7 +285,7 @@ export class BotRunner {
         transcricao.resultado = saida.morto ? 'interrompido (tempo máximo ou cancelado)'
           : saida.stderr.trim().split(/\r?\n/).slice(-3).join(' ') || `saiu com código ${saida.code}`;
       }
-      let conferencia = await conferir({ bot, pedido, skills, transcricao, falhou }, falhou ? null : o.juiz);
+      let conferencia = await conferir({ bot, pedido, skills, transcricao, falhou, modo: o.modo }, falhou ? null : o.juiz);
       // Última volta e ainda falta: vai para o painel como bloqueado, com o que faltou.
       if (conferencia.veredito === 'continuar' && (o.ultima || sinal.aborted)) conferencia = { ...conferencia, veredito: 'bloqueado' };
       const bloco = lerBlocoFinal(transcricao.resultado);
@@ -286,7 +302,7 @@ export class BotRunner {
    * Para a conversa: responde na hora que o bot começou e devolve em `depois` a mensagem do fim.
    * Erro de pedido (bot que não existe, bot ocupado) volta na hora, sem `depois`.
    */
-  async pedir(nome: string, pedido: string, opts: { tarefaId?: string | null; dados?: string } = {}): Promise<{ texto: string; depois?: Promise<string> }> {
+  async pedir(nome: string, pedido: string, opts: OpcoesDaRodada = {}): Promise<{ texto: string; depois?: Promise<string> }> {
     const bot = this.bot(nome);
     if (!bot) return { texto: `Não tenho o bot ${nome}. Bots: ${this.bots().map((b) => b.nome).join(', ') || 'nenhum'}.` };
     if (this.emAndamento.has(nome)) return { texto: `O bot ${nome} já está trabalhando em outro pedido. Espere ele terminar ou peça "cancela o bot ${nome}".` };

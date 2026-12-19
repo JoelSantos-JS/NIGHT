@@ -48,4 +48,34 @@ describe('bots no PostgreSQL (migração 014)', () => {
     assert.equal((await store.rodadas()).length, 2);
     assert.deepEqual((await store.rodadas({ bot: 'design' })).map((x) => x.id), [r.id]);
   });
+
+  test('quadro e caixa: id estável não duplica, done só pelo checker depois de review', async () => {
+    const bots = carregarBots(join(RAIZ, 'bots')).bots;
+    for (const b of bots.values()) await store.registrar(b);
+    const { tarefa: pai } = await store.criarTarefa({ titulo: 'lança a oferta 2', dono: 'chefe' });
+    const a = await store.criarTarefa({ id: 'p1', titulo: 'landing', dono: 'design', pai: pai.id });
+    const b = await store.criarTarefa({ id: 'p1', titulo: 'outra coisa', dono: 'design', pai: pai.id });
+    assert.equal(a.criada, true);
+    assert.equal(b.criada, false);
+    assert.equal(b.tarefa.titulo, 'landing');
+    await store.moverTarefa('p1', 'working', 'design');
+    await assert.rejects(store.moverTarefa('p1', 'done', 'design'), /só a conferência/);
+    await assert.rejects(store.moverTarefa('p1', 'done', 'checker'), /review antes/);
+    await store.moverTarefa('p1', 'review', 'design');
+    const feita = await store.moverTarefa('p1', 'done', 'checker');
+    assert.equal(feita.estado, 'done');
+    await assert.rejects(store.moverTarefa('p1', 'working', 'design'), /não volta/);
+    await store.moverTarefa(pai.id, 'blocked', 'freio', 'teto de rodadas');
+    assert.deepEqual((await store.tarefas({ estados: ['blocked'] })).map((t) => [t.id, t.motivo]), [[pai.id, 'teto de rodadas']]);
+    assert.deepEqual((await store.tarefas({ pai: pai.id })).map((t) => t.id), ['p1']);
+    const m1 = await store.criarMensagem({ id: 'p1', tarefaId: 'p1', de: 'chefe', para: 'design', corpo: { objetivo: 'landing' } });
+    const m2 = await store.criarMensagem({ id: 'p1', tarefaId: 'p1', de: 'chefe', para: 'design', corpo: { objetivo: 'repetido' } });
+    assert.equal(m1.criada, true);
+    assert.equal(m2.criada, false);
+    assert.deepEqual(m2.mensagem.corpo, { objetivo: 'landing' });
+    await store.responderMensagem('p1', { status: 'pronto', resultado: 'index.html', prova: 'relatorio.json' });
+    const [m] = await store.mensagens({ bot: 'design' });
+    assert.deepEqual(m!.resposta, { status: 'pronto', resultado: 'index.html', prova: 'relatorio.json' });
+    assert.equal((await store.mensagens({ bot: 'radar' })).length, 0);
+  });
 });

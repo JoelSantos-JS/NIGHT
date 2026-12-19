@@ -313,3 +313,24 @@ Pedido do Joel: cadastrar o NIGHT no OpenBot, ver no NIGHT o que o OpenBot faz e
   - `verificar-night`: mapa de onde fica cada coisa (radar, produto, campanha, vídeo, bots), lido pelo Chefe.
 - Os BOT.md do Design e do Marketing agora só ficam prontos com a verificação rodada e passando.
 - A skill irmã que conserta o mapa toda semana entra com as rotinas do Dr. Night (fase 4).
+
+## D-025 — Bots, fase 3: bots conversando, quadro e sala de ideia (19/12/2026)
+- **Mais bots:** Radar (leitura de mercado, só lê), Produto (estrutura do produto), Campanha (plano de teste, só lê,
+  nunca chama a Meta) e Vídeo (só roteiro: o render continua parado). Chefe fala com todos; o grafo está no
+  `pode_falar_com` de cada BOT.md. Seções opcionais `# Pode` e `# Pergunta antes` (ficha de cargo).
+- **Mensagem entre bots:** o bot pede trabalho a outro num bloco ```night_mandar no fim da resposta (para, objetivo,
+  arquivos, decisões, dúvidas, próximo portão, espera_resposta). Quem lê o bloco é o NIGHT: o remetente é sempre o bot
+  que o NIGHT rodou (ninguém se passa por outro) e destinatário fora do grafo é recusado pelo código. Até 3 pedidos por
+  resposta. O texto chega a quem recebe marcado como pedido de bot, não ordem do Joel.
+- **Quadro** (migração 016): cada pedido do Joel é uma tarefa; cada pedido entre bots é uma tarefa filha e uma mensagem,
+  com id estável (o mesmo pedido repetido não duplica). Estados todo, working, blocked, review, done; só a conferência
+  ("checker") move de review para done.
+- **Orquestra** (`src/bots/orquestra.ts`): roda o bot, acorda quem ele chamou, devolve as respostas a quem pediu para
+  fechar o trabalho e junta tudo numa mensagem. Freios no código: 50 rodadas por pedido do Joel, profundidade 3, ninguém
+  pede a quem está acima na cadeia (sem laço), a resposta de fechamento não delega de novo, e quem está esperando
+  resposta do Joel não acorda ninguém.
+- **Sala de ideia:** "abre uma sala sobre a ideia X" (ou "reunião dos bots: X @design @marketing"). Radar, Produto,
+  Marketing e Design dão a visão do seu papel ao mesmo tempo, só lendo; cada um pode fazer uma réplica; o Chefe junta o
+  plano. Os próximos passos entram no quadro como "a fazer" e só começam quando o Joel mandar.
+- **Painel:** seção Bots com o quadro e a conversa entre eles (só leitura). "Quais bots eu tenho?" mostra o quadro.
+- Ideias do Bot Inbox (remetente fixado pelo sistema, id estável, texto de bot como dado) reescritas; nada copiado.

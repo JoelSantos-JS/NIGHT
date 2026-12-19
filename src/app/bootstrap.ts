@@ -43,6 +43,7 @@ import { findCodexLiveBin } from './voz-ao-vivo.ts';
 import { OpenBotEspelho } from '../openbot/espelho.ts';
 import { carregarBots } from '../bots/registry.ts';
 import { BotRunner } from '../bots/runner.ts';
+import { Orquestra } from '../bots/orquestra.ts';
 import { PgBotStore } from '../bots/store.ts';
 
 /** Pasta de dados do NIGHT; cada parte fica fora do repositório. */
@@ -239,6 +240,8 @@ export async function createNight(opts: CreateNightOptions = {}) {
     codexModelo: process.env.NIGHT_BOTS_CODEX_MODEL ?? '',
   });
   await bots.registrarTodos();
+  // Fase 3: o pedido passa pela orquestra, que acorda os bots que o primeiro chamar e junta tudo no fim.
+  const orquestra = new Orquestra(bots, botStore);
   const router = new NightRouter(llm, async () => (await memory.listProjects()).map((p) => p.name), () => bots.bots().map((b) => b.nome));
   // Pesquisa: modelos menores, Codex primeiro (escolha do Joel), Claude se o Codex falhar ou estiver no limite.
   const researchers = [new CodexResearch(), new ClaudeResearch()];
@@ -359,7 +362,7 @@ export async function createNight(opts: CreateNightOptions = {}) {
   openbot.iniciar();
   const coordinatorOptions: CoordinatorOptions = {
     openbot,
-    bots,
+    bots: orquestra,
     researchers,
     tasks: unlock ? tasks : undefined,
     chatters,
@@ -418,5 +421,5 @@ export async function createNight(opts: CreateNightOptions = {}) {
     { nome: 'Bots do NIGHT (bots/)', ok: bots.erros().length === 0 && bots.bots().length > 0, detalhe: bots.erros().length ? `recusados: ${bots.erros().join(' | ')}` : bots.bots().map((b) => b.nome).join(', ') },
     { nome: 'Executa trabalhos nesta janela', ok: Boolean(unlock), detalhe: unlock ? 'sim' : 'outra janela do NIGHT tem a trava' },
   ];
-  return { memory, llm, llmOk, tasks, stuck, runsTasks: Boolean(unlock), night, makeCoordinator, radar: radarStore, connections, openbot, close };
+  return { memory, llm, llmOk, tasks, stuck, runsTasks: Boolean(unlock), night, makeCoordinator, radar: radarStore, connections, openbot, bots: orquestra, close };
 }

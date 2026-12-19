@@ -162,6 +162,7 @@ describe('servidor das telas e painel', () => {
     assert.match(r.body, /<meta name="color-scheme" content="dark">/);
     assert.match(r.body, /<link rel="icon" href="\/icone\.svg"/);
     assert.match(r.body, /const TOKEN = "[0-9a-f]{48}"/);
+    assert.match(r.body, /data-secao="bots"/, 'seção dos bots (quadro e conversa)');
     assert.doesNotMatch(r.body, /Oferta <b>1<\/b>/, 'dados só chegam pela API e entram por textContent');
     const icone = await http(server.port, 'GET', '/icone.svg');
     assert.equal(icone.status, 200);
@@ -184,6 +185,7 @@ describe('servidor das telas e painel', () => {
     assert.deepEqual(campanha.acoes[0].campos, { tipo: 'campanha', numero: '2' });
     assert.equal(e.decisoes.find((d: { grupo: string }) => d.grupo === 'Oferta para decidir').titulo, 'Oferta 1 (versão 1)');
     assert.deepEqual(e.conexoes, [{ nome: 'Meta & teste', ok: false, detalhe: 'falta conta' }]);
+    assert.equal(e.bots, null, 'sem bots ligados, o painel mostra a seção vazia');
     jobs = [];
   });
 

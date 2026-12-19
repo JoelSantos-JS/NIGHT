@@ -17,6 +17,9 @@ export type Autonomia = (typeof AUTONOMIAS)[number];
 /** As seções que todo BOT.md tem: é com elas que o prompt e a conferência trabalham. */
 export const SECOES = ['Papel', 'Entradas', 'Saída', 'Pronto quando', 'Nunca'] as const;
 export type Secao = (typeof SECOES)[number];
+/** Seções opcionais (ficha de cargo): o que faz sem perguntar e o que volta para o Joel. */
+export const SECOES_OPCIONAIS = ['Pode', 'Pergunta antes'] as const;
+export type SecaoOpcional = (typeof SECOES_OPCIONAIS)[number];
 
 export interface Bot {
   nome: string;
@@ -27,7 +30,7 @@ export interface Bot {
   podeFalarCom: string[];
   pastaSaida: string;
   /** Texto de cada seção, sem o título. */
-  secoes: Record<Secao, string>;
+  secoes: Record<Secao, string> & Partial<Record<SecaoOpcional, string>>;
   /** Corpo inteiro (depois do cabeçalho), como está no arquivo. */
   corpo: string;
   arquivo: string;
@@ -73,14 +76,14 @@ export function lerCabecalho(texto: string, arquivo = 'BOT.md'): { campos: Recor
 const tirarAspas = (s: string): string => s.trim().replace(/^(['"])(.*)\1$/, '$2').trim();
 
 /** Divide o corpo pelas seções "# Título". Texto antes da primeira seção é recusado: não teria lugar no prompt. */
-export function lerSecoes(corpo: string, arquivo = 'BOT.md'): Record<Secao, string> {
+export function lerSecoes(corpo: string, arquivo = 'BOT.md'): Record<Secao, string> & Partial<Record<SecaoOpcional, string>> {
   const achadas = new Map<string, string[]>();
   let atual: string[] | null = null;
   for (const linha of corpo.split(/\r?\n/)) {
     const titulo = /^#\s+(.+?)\s*$/.exec(linha)?.[1];
     if (titulo) {
-      const secao = SECOES.find((s) => normalizar(s) === normalizar(titulo));
-      if (!secao) throw new BotInvalido(arquivo, `seção desconhecida "# ${titulo}"; use: ${SECOES.join(', ')}`);
+      const secao = [...SECOES, ...SECOES_OPCIONAIS].find((s) => normalizar(s) === normalizar(titulo));
+      if (!secao) throw new BotInvalido(arquivo, `seção desconhecida "# ${titulo}"; use: ${[...SECOES, ...SECOES_OPCIONAIS].join(', ')}`);
       if (achadas.has(secao)) throw new BotInvalido(arquivo, `a seção "# ${secao}" aparece duas vezes`);
       atual = [];
       achadas.set(secao, atual);
@@ -89,11 +92,15 @@ export function lerSecoes(corpo: string, arquivo = 'BOT.md'): Record<Secao, stri
     if (atual) atual.push(linha);
     else if (linha.trim()) throw new BotInvalido(arquivo, 'há texto antes da primeira seção (# Papel)');
   }
-  const secoes = {} as Record<Secao, string>;
+  const secoes = {} as Record<Secao, string> & Partial<Record<SecaoOpcional, string>>;
   for (const s of SECOES) {
     const texto = achadas.get(s)?.join('\n').trim();
     if (!texto) throw new BotInvalido(arquivo, `falta a seção "# ${s}" (ou ela está vazia)`);
     secoes[s] = texto;
+  }
+  for (const s of SECOES_OPCIONAIS) {
+    const texto = achadas.get(s)?.join('\n').trim();
+    if (texto) secoes[s] = texto;
   }
   return secoes;
 }

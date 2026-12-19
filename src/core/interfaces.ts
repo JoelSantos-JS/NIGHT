@@ -73,6 +73,8 @@ export type Intent =
   | { kind: 'bot-task'; bot: string; task: string }
   /** "Quais bots eu tenho?", "status dos bots": lista os bots, o que está rodando e os BOT.md recusados. */
   | { kind: 'bot-list' }
+  /** "Abre uma sala sobre a ideia X" (fase 3): os bots dão a visão do seu papel e o Chefe junta o plano. */
+  | { kind: 'bot-room'; ideia: string; convidados: string[] }
   /** "Roda o AWS Prep pra mim": acha a pasta, diz como vai rodar e só roda depois do "pode". */
   | { kind: 'run-project'; target: string }
   /** "Procura a pasta X no desktop": só procura e cadastra como projeto. */

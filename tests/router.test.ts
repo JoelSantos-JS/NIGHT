@@ -611,3 +611,14 @@ describe('regras dos bots do NIGHT (fase 1)', () => {
     assert.deepEqual(r('status dos bots'), { kind: 'bot-list' });
   });
 });
+
+describe('sala de ideia dos bots (fase 3)', () => {
+  const BOTS = ['chefe', 'design', 'marketing', 'radar', 'produto'];
+  test('abre a sala com a ideia e os convidados por @', () => {
+    assert.deepEqual(ruleIntent('abre uma sala sobre a ideia de um app de receitas', PROJECTS, BOTS), { kind: 'bot-room', ideia: 'um app de receitas', convidados: [] });
+    assert.deepEqual(ruleIntent('reunião dos bots: curso de inglês para mães @design @marketing @fantasma', PROJECTS, BOTS),
+      { kind: 'bot-room', ideia: 'curso de inglês para mães', convidados: ['design', 'marketing'] });
+    assert.equal(ruleIntent('abre uma sala sobre x', PROJECTS)?.kind, 'run-project', 'sem bots, não vira sala');
+    assert.deepEqual(ruleIntent('como está o quadro?', PROJECTS, BOTS), { kind: 'bot-list' });
+  });
+});

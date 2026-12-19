@@ -589,6 +589,7 @@ const LANDING = /\b(landing( ?pages?)?|paginas? de vendas?|paginas? de captura|s
 const COPY = /\b(copys?|headlines?|chamadas?|textos? (de|do|da|para) (venda|anuncio|pagina|vsl)|angulos?( de venda)?|criativos?|roteiros? (de|do|para) (anuncio|criativo|reels?|ads?)|ad copy|ad creatives?|hooks?|ganchos?)\b/;
 /** Pedido de trabalho solto, começando pelo verbo: vai ao Chefe, que divide entre os bots. */
 const CHEFE_WORK = /^(por favor\s+|pode\s+|agora\s+)?(faz|faca|cria|crie|monta|monte|prepara|prepare|planeja|planeje|organiza|organize|lanca|lance|bola|bole|estrutura|estruture)\b/;
+const SALA = /\b(abre|abra|abrir|faz|faca|fazer|chama|chame|monta|monte|junta|junte|reune|reuna|marca|marque)\b.{0,25}\b(sala|reuniao|reuniao dos bots)\b|\b(open|start)\b.{0,15}\b(room|meeting)\b|^(sala|reuniao)( de ideia| dos bots)?\s*[:,]/;
 const BOT_LIST = /\b(quais|lista|liste|mostra|mostre)\b.{0,20}\bbots\b|\b(status|andamento) dos bots\b|\bcomo (estao|tao|andam) os bots\b|\b(list|show)\b.{0,10}\bbots\b/;
 
 /** "manda pro bot design fazer X", "bot marketing: X", "design, faz X". O nome tem que ser de um bot que existe. */
@@ -605,6 +606,16 @@ function botAddressIntent(text: string, n: string, botNames: string[]): Intent |
   const task = original(text, n, resto).replace(/^(?:pra|para)\s+/i, '').trim();
   if (!task) return null;
   return { kind: 'bot-task', bot: botNames.find((b) => normalize(b) === bot) ?? bot, task };
+}
+
+/** "abre uma sala sobre a ideia de um app de receitas", "reunião dos bots: curso de inglês @design @marketing". */
+function botRoomIntent(text: string, n: string, botNames: string[]): Intent | null {
+  if (!botNames.length || !SALA.test(n)) return null;
+  const convidados = [...text.matchAll(/@([\p{L}0-9-]+)/gu)].map((m) => normalize(m[1]!)).filter((b) => botNames.includes(b));
+  const semMencao = text.replace(/@[\p{L}0-9-]+/gu, ' ').replace(/\s+/g, ' ').trim();
+  const depois = semMencao.match(/(?::|\b(?:sobre|da ideia|pra ideia|para a ideia|com a ideia|de ideia|about|on)\b)\s*(?:a ideia\s+(?:de\s+)?|de\s+)?(.+)$/i)?.[1]?.trim() ?? '';
+  const ideia = depois.replace(/^(?:de|do|da)\s+/i, '').replace(/[.!?]+$/, '').trim();
+  return ideia ? { kind: 'bot-room', ideia, convidados } : null;
 }
 
 /** Acha no texto original o trecho que corresponde ao fim da versão normalizada (normalize mantém as posições das letras). */
@@ -642,7 +653,11 @@ export function ruleIntent(rawText: string, projectNames: string[], botNames: st
     const bot = botAddressIntent(text, n, botNames);
     if (bot) return bot;
   }
-  if (BOT_LIST.test(n)) return { kind: 'bot-list' };
+  if (!NEGATED.test(n)) {
+    const sala = botRoomIntent(text, n, botNames);
+    if (sala) return sala;
+  }
+  if (BOT_LIST.test(n) || /\bquadro dos bots\b|\bcomo (esta|ta) o quadro\b/.test(n)) return { kind: 'bot-list' };
   const negated = NEGATED.test(n) || QUESTION.test(n);
   // M07: "como está a campanha da oferta 2?" vem antes de tudo que fala de oferta e do status genérico.
   const campaignStatus = campaignStatusIntent(n);

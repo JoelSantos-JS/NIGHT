@@ -1200,6 +1200,20 @@ describe('bots do NIGHT pelo coordenador (fase 1)', () => {
     assert.equal(r.text, 'Bots: chefe (Chefe); design (Páginas, trabalhando agora). Arquivos recusados: bots/x/BOT.md: falta o campo "motor"');
   });
 
+  test('sala de ideia passa a ideia e os convidados; quadro entra na lista', async () => {
+    const bots = new BotsFalsos() as BotsFalsos & { salas: unknown[] };
+    bots.salas = [];
+    const comSala = Object.assign(bots, {
+      sala: async (ideia: string, convidados?: string[]) => { bots.salas.push([ideia, convidados]); return { texto: 'Abri a sala.', depois: Promise.resolve('Plano pronto.') }; },
+      quadro: async () => 'Quadro: design a fazer: landing.',
+    });
+    const r = await montar(comSala).handle('abre uma reunião sobre planner digital @design');
+    assert.equal(r.intent, 'bot-room');
+    assert.deepEqual(bots.salas, [['planner digital', ['design']]]);
+    assert.equal((await r.followUp!).text, 'Plano pronto.');
+    assert.match((await montar(comSala).handle('quais bots eu tenho?')).text, /Quadro: design a fazer: landing\./);
+  });
+
   test('sem bots ligados, avisa em vez de cair no chat', async () => {
     const r = await montar().handle('quais bots eu tenho?');
     assert.equal(r.text, 'Os bots do NIGHT não estão ligados nesta janela.');

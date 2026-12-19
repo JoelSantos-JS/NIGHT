@@ -91,6 +91,8 @@ export interface ServerDeps {
   tasks?: { on(event: 'update', fn: (u: TaskUpdate) => void): unknown };
   /** Quadro de conexões do painel (banco, modelos, Meta, OpenBot): só "ligado / falta o quê". */
   conexoes?: () => Promise<{ nome: string; ok: boolean; detalhe: string }[]>;
+  /** Bots do NIGHT (fase 3): quadro e conversa entre eles, só leitura no painel. */
+  bots?: { painel(): Promise<{ rodando: string[]; tarefas: unknown[]; mensagens: unknown[] }> };
   /** Espelho do OpenBot: agentes, tarefas mandadas, pendências e o diário das telas. */
   openbot?: {
     estado(): EstadoOpenBot;
@@ -387,6 +389,7 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
       conexoes: deps.conexoes ? await deps.conexoes() : [],
       conversas: Object.fromEntries(conversas),
       openbot: deps.openbot?.estado() ?? null,
+      bots: deps.bots ? await deps.bots.painel().catch(() => null) : null,
     };
   }
 
