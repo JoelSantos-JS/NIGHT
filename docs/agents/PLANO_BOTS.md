@@ -28,6 +28,13 @@ do Joel (pacote: ideia → pesquisa → landing → vídeos → campanha → Met
   Toda fase termina com os dois passando e testes novos.
 - Commits no nome do Joel, sem linha de coautor.
 
+## Onde parou (19/12/2026, 14:47)
+
+O Joel pediu para parar aqui. Tudo está na branch `feat/runtime-bots`, com push (último commit da Fase 7 completa:
+`f9c7a77`); a `main` não mudou e nada foi mesclado. A VPS e o celular (Telegram) não começaram e esperam o sim dele.
+Nada foi instalado no PC dele (yt-dlp, Deno). Antes de mesclar: revisão do Codex e do outro Claude com os riscos do fim
+deste arquivo, e um teste no PC com os logins reais (CLIs, voz em várias sessões, Claude abrindo imagens).
+
 ## Estado por fase
 
 | Fase | Estado | Commit |
@@ -38,7 +45,7 @@ do Joel (pacote: ideia → pesquisa → landing → vídeos → campanha → Met
 | 4. Dr. Night | feita | `956fd64` |
 | 5. Testes de skill | feita | `63b23e2` |
 | 6. Regras duras | feita | `9a24578` |
-| 7. Transcrição de vídeos | feita: legenda, áudio e imagem (`caa8298` e o seguinte) | (ver git log) |
+| 7. Transcrição de vídeos | feita: legenda, áudio e imagem | `caa8298`, `f9c7a77` |
 | 8. Economia de tokens | feita a primeira parte | `a91f7a9` |
 | VPS e celular (Telegram) | falta | |
 | Bíblia de cada projeto | falta | |
