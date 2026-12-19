@@ -693,6 +693,10 @@ export function ruleIntent(rawText: string, projectNames: string[], botNames: st
     }
   }
   if (BOT_LIST.test(n) || /\bquadro dos bots\b|\bcomo (esta|ta) o quadro\b/.test(n)) return { kind: 'bot-list' };
+  // Fase 8: medição de tokens.
+  if (/\b(quanto|quantos|uso|usei|gasto|gastei|gastou|gastaram|consumo|consumi)\b.{0,30}\btokens?\b|\btokens?\b.{0,20}\b(gast|us|consum)/.test(n) && !/\bapi key|chave\b/.test(n)) {
+    return { kind: 'token-usage', dias: /\b(hoje|today)\b/.test(n) ? 1 : /\bmes\b|\bmonth\b/.test(n) ? 30 : 7 };
+  }
   // Fase 7: transcrição antes de oferta, trabalho e pesquisa (link de vídeo solto ia para a pesquisa, que não assiste).
   const transcricao = transcricaoIntent(text, n);
   if (transcricao) return transcricao;

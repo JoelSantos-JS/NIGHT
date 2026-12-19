@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { agentEnv } from '../agents/env.ts';
 import { findClaudeBin, findCodexBin } from '../agents/research.ts';
+import { contarUso, usoDoClaude, usoDoCodex } from '../agents/uso.ts';
 import type { SkillResumo } from './prompt.ts';
 import type { Bot, Motor } from './registry.ts';
 import type { Veredito } from './store.ts';
@@ -195,7 +196,8 @@ function rodar(bin: string, args: string[], cwd: string, tempoMs: number): Promi
 export class JuizClaude implements Juiz {
   readonly motor = 'claude' as const;
   readonly id: string;
-  constructor(private readonly modelo = process.env.NIGHT_BOTS_JUIZ_CLAUDE_MODEL ?? 'haiku', private readonly bin = findClaudeBin(), private readonly tempoMs = 120_000) {
+  /** `origem`: com que nome o gasto entra na medição de tokens (juiz, transcricao, resumo-conversa). */
+  constructor(private readonly modelo = process.env.NIGHT_BOTS_JUIZ_CLAUDE_MODEL ?? 'haiku', private readonly bin = findClaudeBin(), private readonly tempoMs = 120_000, private readonly origem = 'juiz') {
     this.id = `juiz:claude:${modelo}`;
   }
   async perguntar(prompt: string): Promise<string> {
@@ -204,6 +206,8 @@ export class JuizClaude implements Juiz {
       const r = await rodar(this.bin, ['-p', prompt, '--model', this.modelo, '--tools', '', '--setting-sources', 'project',
         '--strict-mcp-config', '--output-format', 'json', '--no-session-persistence'], pasta, this.tempoMs);
       const parsed = JSON.parse(r.stdout) as { result?: string; is_error?: boolean };
+      const uso = usoDoClaude(parsed);
+      if (uso) contarUso({ origem: this.origem, modelo: `claude:${this.modelo}`, ...uso });
       if (parsed.is_error || !parsed.result) throw new Error(`juiz Claude falhou (código ${r.code})`);
       return parsed.result;
     } finally {
@@ -224,8 +228,10 @@ export class JuizCodex implements Juiz {
     const pasta = mkdtempSync(path.join(tmpdir(), 'night-juiz-'));
     const saida = path.join(pasta, 'veredito.txt');
     try {
-      await rodar(this.bin, ['exec', '--model', this.modelo, '-c', 'model_reasoning_effort="low"', '--sandbox', 'read-only',
+      const r = await rodar(this.bin, ['exec', '--json', '--model', this.modelo, '-c', 'model_reasoning_effort="low"', '--sandbox', 'read-only',
         '--skip-git-repo-check', '--ephemeral', '-C', pasta, '-o', saida, prompt], pasta, this.tempoMs);
+      const uso = usoDoCodex(r.stdout);
+      if (uso) contarUso({ origem: 'juiz', modelo: `codex:${this.modelo}`, ...uso });
       const texto = existsSync(saida) ? readFileSync(saida, 'utf8').trim() : '';
       if (!texto) throw new Error('juiz Codex não respondeu');
       return texto;

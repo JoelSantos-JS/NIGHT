@@ -4,6 +4,7 @@
 // Segurança: as duas rodam só leitura, numa pasta temporária vazia, sem ferramentas de escrita.
 // O texto das páginas é dado não confiável; o prompt manda só responder.
 
+import { contarUso, usoDoClaude, usoDoCodex } from './uso.ts';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
@@ -103,11 +104,13 @@ export class CodexResearch implements ResearchAgent {
     const t = performance.now();
     try {
       const r = await runCli(this.bin, [
-        'exec', '--model', this.model,
+        'exec', '--json', '--model', this.model,
         '-c', 'web_search="live"', '-c', 'model_reasoning_effort="low"',
         '--sandbox', 'read-only', '--skip-git-repo-check', '--ephemeral',
         '-C', dir, '-o', out, researchPrompt(question, language, context),
       ], dir, this.timeoutMs);
+      const uso = usoDoCodex(r.stdout);
+      if (uso) contarUso({ origem: 'pesquisa', modelo: this.id, ...uso });
       if (r.code !== 0) {
         const tail = (r.stderr || r.stdout).trim().split('\n').slice(-3).join(' ');
         if (LIMIT_RE.test(tail)) throw new QuotaError(`Codex no limite de uso: ${tail}`);
@@ -142,10 +145,14 @@ export class ClaudeResearch implements ResearchAgent {
         '--tools', 'WebSearch,WebFetch', // nada de Bash/Edit/Write nesta sessão
         '--allowedTools', 'WebSearch', 'WebFetch',
         '--disallowedTools', 'Bash', 'Edit', 'Write', 'NotebookEdit',
+        // Sem bagagem (fase 8): nenhum servidor MCP e nenhuma configuração do usuário (a pasta temporária não tem).
+        '--strict-mcp-config', '--setting-sources', 'project',
         '--output-format', 'json', '--no-session-persistence',
       ], dir, this.timeoutMs);
       let parsed: { result?: string; is_error?: boolean } = {};
       try { parsed = JSON.parse(r.stdout); } catch { /* cai no erro abaixo */ }
+      const uso = usoDoClaude(parsed);
+      if (uso) contarUso({ origem: 'pesquisa', modelo: this.id, ...uso });
       const answer = (parsed.result ?? '').trim();
       if (r.code !== 0 || parsed.is_error || !answer) {
         const tail = (answer || r.stderr || r.stdout).trim().slice(-300);
@@ -214,10 +221,14 @@ export class ClaudeLocalResearch implements ResearchAgent {
       '--tools', 'Read,Grep,Glob',
       '--allowedTools', 'Read', 'Grep', 'Glob',
       '--disallowedTools', 'Bash', 'Edit', 'Write', 'NotebookEdit', 'WebSearch', 'WebFetch', ...negados,
+      // Sem servidor MCP (fase 8). As configurações da pasta do Joel ficam: ela é a pasta dele.
+      '--strict-mcp-config',
       '--output-format', 'json', '--no-session-persistence',
     ], root, this.timeoutMs);
     let parsed: { result?: string; is_error?: boolean } = {};
     try { parsed = JSON.parse(r.stdout); } catch { /* cai no erro abaixo */ }
+    const uso = usoDoClaude(parsed);
+    if (uso) contarUso({ origem: 'pesquisa-pc', modelo: this.id, ...uso });
     const answer = (parsed.result ?? '').trim();
     if (r.code !== 0 || parsed.is_error || !answer) {
       const tail = (answer || r.stderr || r.stdout).trim().slice(-300);
@@ -247,11 +258,13 @@ export class CodexLocalResearch implements ResearchAgent {
     try {
       // Sandbox só leitura (sem rede) e busca na web desligada: lê a pasta e responde.
       const r = await runCli(this.bin, [
-        'exec', '--model', this.model,
+        'exec', '--json', '--model', this.model,
         '-c', 'web_search="disabled"', '-c', 'model_reasoning_effort="low"',
         '--sandbox', 'read-only', '--skip-git-repo-check', '--ephemeral',
         '-C', root, '-o', out, localResearchPrompt(question, language, root, context),
       ], root, this.timeoutMs);
+      const uso = usoDoCodex(r.stdout);
+      if (uso) contarUso({ origem: 'pesquisa-pc', modelo: this.id, ...uso });
       if (r.code !== 0) {
         const tail = (r.stderr || r.stdout).trim().split('\n').slice(-3).join(' ');
         if (LIMIT_RE.test(tail)) throw new QuotaError(`Codex no limite de uso: ${tail}`);

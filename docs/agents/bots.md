@@ -79,3 +79,12 @@ Para trocar o motor de um bot, mude `motor:` no BOT.md dele.
     os pontos e os tempos.
 33. `o que os vídeos falam sobre gancho?` busca na base; `como está a transcrição 1`; `cancela a transcrição 1`.
 34. Vídeo sem legenda fica em espera (o áudio ainda não está ligado).
+
+## Fase 8: economia de tokens
+
+35. Use o NIGHT normalmente por uns dias e pergunte "quanto gastei de token essa semana?": aparece o gasto por origem
+    (chat, pesquisa, cada bot, juiz) e quanto veio do cache. No banco: `SELECT * FROM uso_tokens ORDER BY id DESC LIMIT 20;`
+36. Converse mais de 20 mensagens: o resumo da conversa passa a ir junto (veja o "Contexto importante" pedindo ao
+    NIGHT "o que a gente decidiu até agora?"). `NIGHT_RESUMO_CONVERSA=off` desliga.
+37. Se a conversa com o Claude começar a falhar logo depois de atualizar, me conte: as flags novas são
+    `--strict-mcp-config` e `--setting-sources project`.

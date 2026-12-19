@@ -11,6 +11,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { agentEnv } from '../agents/env.ts';
+import { contarUso } from '../agents/uso.ts';
 import { findClaudeBin, findCodexBin } from '../agents/research.ts';
 import { conferir, juizPara, pedidoDeVolta, type Conferencia, type Juiz } from './checagem.ts';
 import { pedidoDoBot, promptDoBot } from './prompt.ts';
@@ -300,6 +301,7 @@ export class BotRunner {
         transcricao.resultado = saida.morto ? 'interrompido (tempo máximo ou cancelado)'
           : saida.stderr.trim().split(/\r?\n/).slice(-3).join(' ') || `saiu com código ${saida.code}`;
       }
+      if (transcricao.tokens) contarUso({ origem: `bot:${bot.nome}`, modelo: bot.motor, ...transcricao.tokens });
       let conferencia = await conferir({ bot, pedido, skills, transcricao, falhou, modo: o.modo }, falhou ? null : o.juiz);
       if (!falhou) conferencia = regrasDuras(bot, pasta, transcricao, conferencia, inicio, o.modo);
       // Última volta e ainda falta: vai para o painel como bloqueado, com o que faltou.

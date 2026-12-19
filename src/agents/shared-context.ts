@@ -22,9 +22,10 @@ const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1).trim
 const hhmm = (iso: string) => new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Bahia' });
 
 /** Texto curto e determinístico. `selfId` é quem vai receber ("codex:gpt-6-luna"). */
-export async function buildSharedContext(memory: Memory, selfId: string, language: Language): Promise<string> {
+export async function buildSharedContext(memory: Memory, selfId: string, language: Language, o: { semConversa?: boolean } = {}): Promise<string> {
   const pt = language !== 'en';
-  const [activity, tasks] = await Promise.all([memory.recentActivity(ACTIVITY_ITEMS), memory.listTasks()]);
+  // A conversa já manda o histórico: a "conversa recente" aqui repetiria o mesmo texto (fase 8).
+  const [activity, tasks] = await Promise.all([o.semConversa ? Promise.resolve([]) : memory.recentActivity(ACTIVITY_ITEMS), memory.listTasks()]);
   const open = tasks.filter((t) => !FINAL_TASK_STATUSES.includes(t.status));
 
   const lines: string[] = [

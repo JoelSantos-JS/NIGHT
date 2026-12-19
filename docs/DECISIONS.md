@@ -399,3 +399,11 @@ Pedido do Joel: cadastrar o NIGHT no OpenBot, ver no NIGHT o que o OpenBot faz e
 - yt-dlp com `--ignore-config`: sem cookies nem login. Vídeo que pede login vira espera ("me mande o arquivo").
 - A transcrição vai ao modelo cercada como dado. Uma por vez. Limite de 90 min.
 - Serviço próprio (`src/transcricao/`), fora do sistema de trabalhos por enquanto, para não mexer em `core/types.ts`.
+
+## D-031 — Economia de tokens, primeira parte (19/12/2026)
+- Medir antes: toda chamada às CLIs grava tokens de entrada, saída e cache em `uso_tokens`. Medir nunca derruba a
+  chamada.
+- Conversa com prefixo estável (persona, resumo, histórico com âncora de 8 em 8, e só no fim o contexto que muda) para
+  a CLI reaproveitar o cache. A "conversa recente" saiu do contexto da conversa porque repetia o histórico.
+- Conversa e pesquisa do Claude sem servidor MCP e sem configuração do usuário.
+- Resumo da conversa a cada 20 falas e 20 min depois da última, no modelo barato, com seções fixas e a conversa como dado.

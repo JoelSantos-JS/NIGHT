@@ -80,6 +80,8 @@ export type Intent =
   /** "O que o Dr. Night achou?" e "Dr. Night, lê as conversas agora" (fase 4). Aprovar proposta só no painel. */
   | { kind: 'dr-status' }
   | { kind: 'dr-run'; rotina: 'leitura' | 'auditoria' | 'semana' }
+  /** Fase 8: "quanto gastei de token essa semana?" — tokens por origem e quanto veio do cache. */
+  | { kind: 'token-usage'; dias: number }
   /** Fase 7: link de vídeo (YouTube, X, Instagram, TikTok) vira transcrição com resumo na base de vídeos. */
   | { kind: 'video-transcribe'; url: string }
   /** "O que os vídeos falam sobre X?": busca na base de vídeos. */

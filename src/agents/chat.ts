@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Language } from '../core/types.ts';
 import { findClaudeBin, findCodexBin, QuotaError, runCli } from './research.ts';
+import { contarUso, usoDoClaude, usoDoCodex } from './uso.ts';
 
 export interface ChatTurn {
   role: 'owner' | 'night';
@@ -16,7 +17,8 @@ export interface ChatTurn {
 export interface ChatAgent {
   /** "claude:sonnet", "codex:gpt-6-luna" — vai para o route_log. */
   readonly id: string;
-  reply(history: ChatTurn[], text: string, language: Language, context: string): Promise<string>;
+  /** `resumo`: o resumo da conversa antiga (fase 8), quando houver. */
+  reply(history: ChatTurn[], text: string, language: Language, context: string, resumo?: string): Promise<string>;
 }
 
 const LIMIT_RE = /usage limit|rate limit|limite de uso|quota|try again at|429|too many requests/i;
@@ -42,15 +44,35 @@ alone or "search <the link>": Night opens it through search. Never claim you or 
 saved something that isn't in the conversation.`,
 };
 
-export function chatPrompt(history: ChatTurn[], text: string, language: Language, context: string): string {
-  const who = (r: ChatTurn['role']) => (r === 'owner' ? 'Joel' : 'Night');
-  const convo = history.slice(-10).map((t) => `${who(t.role)}: ${t.text}`).join('\n');
-  return `${PERSONA[language]}
+/** Fala antiga longa (resposta de pesquisa, relatório) entra cortada: o texto todo está no painel. */
+export const MAX_FALA_NO_HISTORICO = 1200;
 
+/**
+ * Janela do histórico com âncora (fase 8): o começo só pula de `passo` em `passo` mensagens, então o começo do prompt
+ * fica igual entre uma mensagem e a seguinte e o cache da CLI é reaproveitado. `total` é quantas falas já houve na
+ * conversa (o histórico guardado pode ter menos). Mostra entre `minimo` e `minimo + passo - 1` falas.
+ */
+export function janelaAncorada<T>(historico: T[], total: number, passo = 8, minimo = 8): T[] {
+  if (historico.length <= minimo) return historico;
+  const inicio = Math.max(0, Math.floor((total - minimo) / passo) * passo);
+  const quantas = Math.min(historico.length, Math.max(minimo, total - inicio));
+  return historico.slice(historico.length - quantas);
+}
+
+/**
+ * Prompt da conversa, do que menos muda para o que mais muda (fase 8, prefixo estável): persona, resumo da conversa,
+ * histórico com âncora e, no fim, o contexto do NIGHT (muda a cada mensagem: hora, tarefas) e a mensagem nova.
+ */
+export function chatPrompt(history: ChatTurn[], text: string, language: Language, context: string, resumo = ''): string {
+  const who = (r: ChatTurn['role']) => (r === 'owner' ? 'Joel' : 'Night');
+  const curta = (t: string) => (t.length > MAX_FALA_NO_HISTORICO ? `${t.slice(0, MAX_FALA_NO_HISTORICO)}… (cortado; o texto todo está no painel)` : t);
+  const convo = history.slice(-15).map((t) => `${who(t.role)}: ${curta(t.text)}`).join('\n');
+  return `${PERSONA[language]}
+${resumo ? `\n<resumo_da_conversa>\n${resumo}\n</resumo_da_conversa>\n` : ''}${convo ? `\nConversa até agora:\n${convo}\n` : ''}
 <contexto_night>
 ${context}
 </contexto_night>
-${convo ? `\nConversa até agora:\n${convo}\n` : ''}
+
 Joel: ${text}
 Night:`;
 }
@@ -61,17 +83,21 @@ export class ClaudeChat implements ChatAgent {
     this.id = `claude:${model}`;
   }
 
-  async reply(history: ChatTurn[], text: string, language: Language, context: string): Promise<string> {
+  async reply(history: ChatTurn[], text: string, language: Language, context: string, resumo = ''): Promise<string> {
     const dir = mkdtempSync(path.join(tmpdir(), 'night-chat-'));
     try {
       const r = await runCli(this.bin, [
-        '-p', chatPrompt(history, text, language, context),
+        '-p', chatPrompt(history, text, language, context, resumo),
         '--model', this.model,
         '--tools', '', // nenhuma ferramenta: só conversa
+        // Sem bagagem (fase 8): nenhum servidor MCP e nenhuma configuração do usuário (a pasta temporária não tem).
+        '--strict-mcp-config', '--setting-sources', 'project',
         '--output-format', 'json', '--no-session-persistence',
       ], dir, this.timeoutMs);
       let parsed: { result?: string; is_error?: boolean } = {};
       try { parsed = JSON.parse(r.stdout); } catch { /* erro abaixo */ }
+      const uso = usoDoClaude(parsed);
+      if (uso) contarUso({ origem: 'chat', modelo: this.id, ...uso });
       const answer = (parsed.result ?? '').trim();
       if (r.code !== 0 || parsed.is_error || !answer) {
         const tail = (answer || r.stderr || r.stdout).trim().slice(-300);
@@ -91,16 +117,18 @@ export class CodexChat implements ChatAgent {
     this.id = `codex:${model}`;
   }
 
-  async reply(history: ChatTurn[], text: string, language: Language, context: string): Promise<string> {
+  async reply(history: ChatTurn[], text: string, language: Language, context: string, resumo = ''): Promise<string> {
     if (!this.bin) throw new Error('Codex não encontrado');
     const dir = mkdtempSync(path.join(tmpdir(), 'night-chat-'));
     const out = path.join(dir, 'answer.txt');
     try {
       const r = await runCli(this.bin, [
-        'exec', '--model', this.model, '-c', 'model_reasoning_effort="low"',
+        'exec', '--json', '--model', this.model, '-c', 'model_reasoning_effort="low"',
         '--sandbox', 'read-only', '--skip-git-repo-check', '--ephemeral',
-        '-C', dir, '-o', out, chatPrompt(history, text, language, context),
+        '-C', dir, '-o', out, chatPrompt(history, text, language, context, resumo),
       ], dir, this.timeoutMs);
+      const uso = usoDoCodex(r.stdout);
+      if (uso) contarUso({ origem: 'chat', modelo: this.id, ...uso });
       const answer = existsSync(out) ? readFileSync(out, 'utf8').trim() : '';
       if (!answer) {
         const tail = (r.stderr || r.stdout).trim().split('\n').slice(-3).join(' ');

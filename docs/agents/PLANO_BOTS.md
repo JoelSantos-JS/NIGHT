@@ -38,8 +38,8 @@ do Joel (pacote: ideia → pesquisa → landing → vídeos → campanha → Met
 | 4. Dr. Night | feita | `956fd64` |
 | 5. Testes de skill | feita | `63b23e2` |
 | 6. Regras duras | feita | `9a24578` |
-| 7. Transcrição de vídeos | primeiro passo feito (legendas) | (ver git log) |
-| 8. Economia de tokens | falta | |
+| 7. Transcrição de vídeos | primeiro passo feito (legendas) | `caa8298` |
+| 8. Economia de tokens | feita a primeira parte | (ver git log) |
 | VPS e celular (Telegram) | falta | |
 | Bíblia de cada projeto | falta | |
 | Voz por bot (pedido de 19/12) | feita | `da74f49` |
@@ -203,15 +203,31 @@ do Joel (pacote: ideia → pesquisa → landing → vídeos → campanha → Met
   faster-whisper); leitura da tela (RapidOCR); seção "Base de vídeos" no painel; os bots consultarem a base antes de
   criar (hoje rodam sem MCP); arquivo local.
 
-## Fase 8: economia de tokens (falta)
+## Fase 8: economia de tokens (primeira parte feita)
 
-Em ordem: (1) medir: ler `usage` das CLIs e gravar por chamada (`uso_tokens`); os bots já gravam tokens em
-`bots_rodadas`, falta o chat, a pesquisa e o código; (2) prefixo estável em `src/agents/chat.ts` (persona → resumo →
-histórico com âncora → contexto que muda por último) e tirar a "conversa recente" duplicada do contexto; (3) CLI sem
-bagagem em `chat.ts` e `research.ts` (`--strict-mcp-config`, `--setting-sources`); (4) checagem barata antes de toda
-rotina (o Dr. Night já faz); (5) resumo da conversa a cada 20 mensagens e 20 min depois que o Joel para; (6) cortar
-saídas grandes com id para reabrir; (7) ferramentas por bot (MCP da Meta só no Radar e na Campanha); (8) modelo
-barato para resumo, título, checagem e juiz.
+- **Medir:** `src/agents/uso.ts` (`contarUso`, `aoUsar`, leitura do `usage` do Claude e do `turn.completed` do Codex
+  com `exec --json`) e migração 019 `uso_tokens` (`src/agents/uso-store.ts`). Contam: conversa (`chat`), pesquisa
+  (`pesquisa`, `pesquisa-pc`), bots (`bot:<nome>`), juiz, transcrição e resumo da conversa. "Quanto gastei de token
+  essa semana?" (intent `token-usage`; "hoje" = 1 dia, "mês" = 30) mostra por origem e quanto veio do cache.
+- **Prefixo estável** (`src/agents/chat.ts`): persona → resumo da conversa → histórico → contexto do NIGHT (muda a cada
+  mensagem) → mensagem nova. O histórico usa uma janela com âncora (`janelaAncorada`): o começo só pula de 8 em 8
+  falas, então o começo do prompt fica igual entre mensagens. Fala antiga com mais de 1200 caracteres entra cortada.
+  O contexto da conversa não traz mais a "conversa recente" (ia duas vezes).
+- **CLI sem bagagem:** conversa e pesquisa do Claude com `--strict-mcp-config` e `--setting-sources project` (pasta
+  temporária, sem configuração); pesquisa no PC com `--strict-mcp-config` (as configurações da pasta do Joel ficam).
+- **Resumo da conversa:** a cada 20 falas e 20 min depois da última, o Claude haiku reescreve um resumo com seções
+  fixas (Objetivo, Decisões, Estado, Próximo passo, Arquivos e links, Contexto importante), com a conversa cercada como
+  dado. Resposta sem as seções é ignorada. `NIGHT_RESUMO_CONVERSA=off` desliga.
+- Já existiam e contam como fase 8: checagem barata antes das rotinas do Dr. Night; freios de rodada entre bots; bots
+  sem MCP; juiz e resumo no modelo barato.
+- **Não testado aqui:** os números reais de cache (medir uma semana e comparar); se `--setting-sources project` e
+  `--strict-mcp-config` funcionam na versão do Claude do PC na conversa (os bots já usam os mesmos); se o Codex com
+  `--json` continua gravando a resposta no `-o`.
+- **Revisar:** `core/interfaces.ts` ganhou o intent `token-usage`; o histórico guardado do coordenador passou de 12 para
+  24 falas (a janela mostra de 8 a 15); o resumo vive na memória do coordenador e não volta depois de reiniciar.
+- **Falta da fase 8:** persona no prompt de sistema (`--system-prompt` troca o prompt grande do Claude Code; não pus sem
+  testar a flag no PC); desligar o MCP do Codex na conversa e na pesquisa; guardar o resumo no banco (`chat_resumo`);
+  saída longa com id para reabrir; modo script para passo repetitivo; caderno por bot; mostrar o uso no painel.
 
 ## VPS e celular (falta)
 

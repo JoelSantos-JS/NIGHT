@@ -45,6 +45,8 @@ import { OpenBotEspelho } from '../openbot/espelho.ts';
 import { carregarBots } from '../bots/registry.ts';
 import { BotRunner, executarDeVerdade } from '../bots/runner.ts';
 import { PgTranscricaoStore } from '../transcricao/store.ts';
+import { aoUsar } from '../agents/uso.ts';
+import { PgUsoStore } from '../agents/uso-store.ts';
 import { TranscricaoServico } from '../transcricao/servico.ts';
 import { Orquestra } from '../bots/orquestra.ts';
 import { Agenda } from '../bots/agenda.ts';
@@ -274,13 +276,16 @@ export async function createNight(opts: CreateNightOptions = {}) {
     },
     avisar: (texto) => console.log(`[dr-night] ${texto}`),
   });
+  // Fase 8: toda chamada às CLIs conta os tokens; o banco guarda (uso_tokens). Medir nunca derruba a chamada.
+  const usoStore = await PgUsoStore.open();
+  const pararDeMedir = aoUsar((u) => { usoStore.gravar(u).catch(() => {}); });
   // Transcrição de vídeos (fase 7): legendas pelo yt-dlp, resumo pelo Claude (haiku) da assinatura, base no Postgres.
   const transcricaoStore = await PgTranscricaoStore.open();
   const transcricoes = new TranscricaoServico({
     store: transcricaoStore,
     pasta: join(nightPaths().data, 'transcricoes'),
     executar: executarDeVerdade(10 * 60_000),
-    resumidor: process.env.NIGHT_TRANSCRICAO_RESUMO === 'off' ? null : new JuizClaude(process.env.NIGHT_TRANSCRICAO_MODEL ?? 'haiku', undefined, 240_000),
+    resumidor: process.env.NIGHT_TRANSCRICAO_RESUMO === 'off' ? null : new JuizClaude(process.env.NIGHT_TRANSCRICAO_MODEL ?? 'haiku', undefined, 240_000, 'transcricao'),
   });
   const agenda = new Agenda(drNight, drStore, join(raizNight, 'bots', 'agenda.json'));
   const router = new NightRouter(llm, async () => (await memory.listProjects()).map((p) => p.name), () => bots.bots().map((b) => b.nome));
@@ -408,6 +413,9 @@ export async function createNight(opts: CreateNightOptions = {}) {
     bots: orquestra,
     dr: drNight,
     transcricoes,
+    uso: usoStore,
+    // Resumo da conversa pelo Claude haiku da assinatura (fase 8). NIGHT_RESUMO_CONVERSA=off desliga.
+    resumidorConversa: process.env.NIGHT_RESUMO_CONVERSA === 'off' ? undefined : new JuizClaude(process.env.NIGHT_RESUMO_MODEL ?? 'haiku', undefined, 120_000, 'resumo-conversa'),
     researchers,
     tasks: unlock ? tasks : undefined,
     chatters,
@@ -449,6 +457,7 @@ export async function createNight(opts: CreateNightOptions = {}) {
       botStore.close(),
       drStore.close(),
       transcricaoStore.close(),
+      Promise.resolve(pararDeMedir()).then(() => usoStore.close()),
       ...(journal === null ? [] : [journal.close()]),
     ]);
   };
