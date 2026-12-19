@@ -1,0 +1,5 @@
+[
+  { "rotina": "dr-leitura", "dias": [1, 2, 3, 4, 5], "hora": "05:00" },
+  { "rotina": "dr-auditoria", "dias": [1], "hora": "05:30" },
+  { "rotina": "dr-semana", "dias": [5], "hora": "17:00" }
+]

@@ -14,7 +14,7 @@ import { agentEnv } from '../agents/env.ts';
 import { findClaudeBin, findCodexBin } from '../agents/research.ts';
 import { conferir, juizPara, pedidoDeVolta, type Conferencia, type Juiz } from './checagem.ts';
 import { pedidoDoBot, promptDoBot } from './prompt.ts';
-import type { Bot, Motor, Registro } from './registry.ts';
+import { carregarBots, type Bot, type Motor, type Registro } from './registry.ts';
 import { resumoDasSkills, sincronizarSkills, type OrigemSkills } from './skills.ts';
 import type { BotStore, Rodada, Veredito } from './store.ts';
 import { lerBlocoFinal, lerJsonCodex, lerStreamClaude, type Transcricao } from './transcricao.ts';
@@ -41,6 +41,8 @@ export type Executar = (cmd: Comando, sinal: AbortSignal) => Promise<Saida>;
 
 export interface BotRunnerOptions {
   registro: Registro;
+  /** Pasta bots/: com ela, recarregar() relê os BOT.md (o Dr. Night chama depois de aplicar uma mudança). */
+  pastaBots?: string;
   store: BotStore;
   /** Onde ficam as pastas das skills, em ordem (skills/ do NIGHT, depois openbot/skills). */
   pastaSkills: OrigemSkills;
@@ -173,21 +175,31 @@ export function comandoDoBot(bot: Bot, o: {
 export class BotRunner {
   private readonly emAndamento = new Map<string, AbortController>();
   private readonly executar: Executar;
+  private registro: Registro;
 
   constructor(private readonly o: BotRunnerOptions) {
     this.executar = o.executar ?? executarDeVerdade(o.tempoMaximoMs ?? TEMPO_MAXIMO_MS);
+    this.registro = o.registro;
   }
 
   bots(): Bot[] {
-    return [...this.o.registro.bots.values()];
+    return [...this.registro.bots.values()];
   }
 
   bot(nome: string): Bot | null {
-    return this.o.registro.bots.get(nome) ?? null;
+    return this.registro.bots.get(nome) ?? null;
   }
 
   erros(): string[] {
-    return this.o.registro.erros;
+    return this.registro.erros;
+  }
+
+  /**
+   * Relê os BOT.md. Rodada em andamento continua com a versão que já tinha (o objeto Bot dela não muda): a mudança
+   * vale a partir da próxima rodada.
+   */
+  recarregar(): void {
+    if (this.o.pastaBots) this.registro = carregarBots(this.o.pastaBots, this.o.pastaSkills);
   }
 
   rodando(): string[] {
