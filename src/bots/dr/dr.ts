@@ -37,6 +37,11 @@ export interface DrOptions {
    * NIGHT_DR_TESTAR=on liga no bootstrap (gasta cota).
    */
   testar?: Testador | null;
+  /**
+   * Regra dura aprovada vira tarefa de código no NIGHT (fase 6), feita numa pasta separada e revisada pelo outro
+   * agente; o merge continua esperando o Joel. Devolve a frase para o painel.
+   */
+  tarefaDeCodigo?: (objetivo: string) => Promise<string>;
   /** Aviso ao Joel (painel, Telegram): só o que precisa dele ou o que mudou sozinho. */
   avisar?: (texto: string) => void;
   agora?: () => Date;
@@ -178,6 +183,16 @@ export class DrNight {
     if (acao === 'depois') {
       await this.o.dr.atualizar(p.id, { estado: 'depois' });
       return `A proposta ${numero} ficou para depois.`;
+    }
+    if (p.tipo === 'regra_dura' && por === 'joel' && this.o.tarefaDeCodigo) {
+      await this.o.dr.atualizar(p.id, { estado: 'aprovada', aprovadaPor: por, decidido: true });
+      let tarefa: string;
+      try {
+        tarefa = await this.o.tarefaDeCodigo(objetivoDaRegraDura(p));
+      } catch (err) {
+        tarefa = `Não consegui criar a tarefa de código: ${(err as Error).message}.`;
+      }
+      return `Aprovei a proposta ${numero}. ${tarefa}`;
     }
     if (!TIPOS_QUE_APLICAM.has(p.tipo) || !p.proposta.mudanca) {
       await this.o.dr.atualizar(p.id, { estado: 'aprovada', aprovadaPor: por, decidido: true });
@@ -332,4 +347,17 @@ export class DrNight {
 
 export function tiposDoAmbiente(valor = process.env.NIGHT_DR_AUTO ?? ''): TipoProposta[] {
   return valor.split(',').map((x) => x.trim()).filter((x): x is TipoProposta => TIPOS_REVERSIVEIS.has(x as TipoProposta));
+}
+
+/** O pedido da tarefa de código de uma regra dura: a regra, o caso real e onde ela entra. */
+export function objetivoDaRegraDura(p: Proposta): string {
+  return [
+    `Regra dura dos bots do NIGHT (proposta ${p.numero} do Dr. Night, aprovada pelo Joel): ${p.proposta.viraChecagem ?? p.proposta.problema}`,
+    `Problema: ${p.proposta.problema}`,
+    p.proposta.provas.length ? `Casos reais (ids em bots_rodadas): ${p.proposta.provas.slice(0, 5).join('; ')}` : '',
+    `Bot: ${p.bot ?? 'vários'}. Faça a regra virar checagem que falha: no esquema bots/${p.bot ?? '<bot>'}/saida.schema.json quando`,
+    'for sobre o arquivo entregue, ou em src/bots/regras.ts (runner) quando for sobre o que o bot rodou. A mensagem de erro',
+    'diz o conserto. Escreva um teste com o caso real em que o erro aconteceu (o teste tem que falhar sem a regra). Atualize',
+    'bots/REGRAS.md. Não mude BOT.md, motor, autonomia nem permissões.',
+  ].filter(Boolean).join('\n');
 }

@@ -2,7 +2,8 @@
 // Usado pelo modo texto, pelo modo voz e pelo teste de voz.
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { DeepSeekAdvisor } from '../advisor/deepseek-client.ts';
 import { PgAdvisorJournal } from '../advisor/journal.ts';
 import { AdvisorService } from '../advisor/service.ts';
@@ -256,6 +257,19 @@ export async function createNight(opts: CreateNightOptions = {}) {
     testar: process.env.NIGHT_DR_TESTAR === 'on'
       ? testadorDeProposta({ raiz: raizNight, pastaResultados: join(nightPaths().data, 'dr', 'testes'), juiz: (m) => juizPara(m) })
       : null,
+    // Regra dura aprovada vira tarefa de código no próprio NIGHT, revisada pelo outro agente (o merge espera o Joel).
+    tarefaDeCodigo: async (objetivo) => {
+      const projetos = await memory.listProjects();
+      const night = projetos.find((p) => p.repoPath && resolve(p.repoPath) === resolve(raizNight)) ?? projetos.find((p) => /^night$/i.test(p.name));
+      if (!night?.repoPath) return 'Para virar tarefa de código, cadastre o projeto NIGHT com a pasta dele ("a pasta do NIGHT é ...").';
+      const task = await memory.createTask({
+        id: randomUUID().slice(0, 8), projectId: night.id, objective: objetivo, scope: 'bots/, src/bots/, tests/',
+        status: unlock ? 'queued' : 'captured', primaryAgent: 'claude', reviewAgent: 'codex',
+        worktreePath: null, branch: null, baseRef: null, resultSummary: null, approvalState: 'none',
+      });
+      if (unlock) await tasks.enqueue(task.id);
+      return `Virou a tarefa de código ${task.id} no ${night.name}: o Claude faz numa pasta separada, o Codex revisa e o merge espera você.`;
+    },
     avisar: (texto) => console.log(`[dr-night] ${texto}`),
   });
   const agenda = new Agenda(drNight, drStore, join(raizNight, 'bots', 'agenda.json'));

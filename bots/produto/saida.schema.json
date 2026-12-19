@@ -1,0 +1,26 @@
+{
+  "$comment": "Regras duras do bot produto (fase 6).",
+  "entregas": [
+    {
+      "arquivo": "**/produto.md",
+      "proibido": [
+        {
+          "padrao": "\\b(cura|curar|curou|tratamento definitivo)\\b",
+          "conserto": "tire a promessa de cura: o anúncio de saúde não pode prometer cura (regra da Meta e da lei)"
+        },
+        {
+          "padrao": "\\b(resultado|retorno|lucro|renda)s?\\s+garantid[oa]s?\\b|\\bgarantid[oa]s?\\s+(resultado|lucro)\\b|100% garantid",
+          "conserto": "tire o \"garantido\": fale do que o produto entrega, sem garantir resultado"
+        },
+        {
+          "padrao": "\\b(fique rico|dinheiro f[aá]cil|ganhe \\S+ por dia)\\b",
+          "conserto": "tire a promessa de dinheiro fácil"
+        },
+        {
+          "padrao": "\\bemagre\\w*\\s+\\d+\\s?(kg|quilos)",
+          "conserto": "tire o número de quilos: promessa de peso não passa"
+        }
+      ]
+    }
+  ]
+}

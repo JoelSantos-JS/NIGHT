@@ -37,12 +37,12 @@ do Joel (pacote: ideia → pesquisa → landing → vídeos → campanha → Met
 | 3. Bots conversando | feita | `dc902b8` |
 | 4. Dr. Night | feita | `956fd64` |
 | 5. Testes de skill | feita | `63b23e2` |
-| 6. Regras duras | falta | |
+| 6. Regras duras | feita | (ver git log) |
 | 7. Transcrição de vídeos | falta | |
 | 8. Economia de tokens | falta | |
 | VPS e celular (Telegram) | falta | |
 | Bíblia de cada projeto | falta | |
-| Voz por bot (pedido de 19/12) | feita | (ver git log) |
+| Voz por bot (pedido de 19/12) | feita | `da74f49` |
 
 ## Fase 1: runtime de bot (feita)
 
@@ -151,15 +151,30 @@ do Joel (pacote: ideia → pesquisa → landing → vídeos → campanha → Met
 - **Falta da fase 5:** casos para as outras skills e bots (chefe, radar, produto, campanha, vídeo); 20+20 frases de
   gatilho; reescrita da descrição com até 5 tentativas; repetições com média e desvio.
 
-## Fase 6: regras duras (falta)
+## Fase 6: regras duras (feita)
 
-- `bots/<bot>/saida.schema.json` e validação no runner antes de aceitar; erro que diz o conserto.
-- `bots/REGRAS.md`: cada regra e o que a garante (validador, teste, verificação, só texto).
-- Toda checagem nova testada contra uma rodada real em que o erro aconteceu (`bots_rodadas`).
-- Exemplos: depoimento sem fonte no briefing; comandos de publicação bloqueados no runner; limites de formato no
-  esquema; `check_media.py` obrigatório no vídeo; campanha sempre pausada (já é código, manter teste).
-- O Dr. Night propõe "regra_dura" quando a regra já está no texto e foi esquecida: hoje isso fica no painel para virar
-  tarefa de código; ligar ao fluxo de tarefas de código (`src/agents/scheduler.ts`) com revisão.
+- `src/bots/regras.ts`: esquema de entrega por bot (`bots/<bot>/saida.schema.json`, JSON Schema pequeno sem
+  dependência: type, required, properties, additionalProperties, items, min/max, enum, pattern, mais `x-conserto` e
+  `x-proibido`), `validarEntrega` (só os arquivos que a rodada mudou), e `comandosDePublicacao` (git push, deploy,
+  npm publish, scp/ssh, curl que envia, Meta) lido da gravação de qualquer motor.
+- Runner (`regrasDuras` em `src/bots/runner.ts`): comando de publicação bloqueia a entrega; esquema que falha devolve
+  o "pronto" ao bot com até 3 consertos escritos (volta da conferência), `por: 'regras-duras'`, lista completa em
+  `conferencia.regras`. Esquema quebrado recusa o bot ao carregar.
+- Esquemas: marketing (limites 40/125/30, `fonte` obrigatória, sem cura, garantia, dinheiro fácil, quilos, depoimento
+  com nome, também no briefing.md), design (texto de modelo, formulário para fora, script de site desconhecido,
+  promessas), produto e video (promessas).
+- `bots/REGRAS.md`: cada regra e o que a garante. `pnpm regras:provar [bot]`: passa os esquemas nos arquivos que os
+  bots já entregaram e procura publicação nas rodadas gravadas (só lê).
+- Dr. Night: regra dura aprovada pelo Joel vira tarefa de código no projeto NIGHT (`DrOptions.tarefaDeCodigo`,
+  ligada no bootstrap): o Claude faz numa worktree, o Codex revisa, o merge espera o Joel. Precisa do projeto NIGHT
+  cadastrado com a pasta.
+- **Diferenças do guia:** `check_media.py` não entrou porque o bot de vídeo ainda não renderiza (só roteiro); "prova
+  contra o caso real" é o script mais os testes com casos montados como os reais, porque aqui não há rodadas reais.
+- **Revisar:** o padrão de depoimento (aspas seguidas de travessão e nome) pode pegar citação legítima; o de `vercel`
+  pega qualquer comando com essa palavra (menos `vercel.json`). A regra de script externo no design só aceita jsdelivr,
+  unpkg, cdnjs e Google Fonts.
+- **Falta da fase 6:** esquema do radar e da campanha (hoje entregam texto, sem arquivo); `regras:provar` mostrar o
+  caso real junto da proposta do Dr. Night no painel.
 
 ## Fase 7: transcrição de vídeos (falta)
 

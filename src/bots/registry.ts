@@ -5,6 +5,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
+import { lerSaida } from './regras.ts';
 import { pastaDaSkill, type OrigemSkills } from './skills.ts';
 
 export const MOTORES = ['claude', 'codex'] as const;
@@ -207,6 +208,8 @@ export function carregarBots(pastaBots: string, pastaSkills?: OrigemSkills): Reg
     if (!existsSync(arquivo)) continue;
     try {
       const bot = lerBot(arquivo);
+      // Esquema de entrega quebrado recusa o bot: rodar sem as regras duras seria pior que não rodar.
+      lerSaida(path.dirname(arquivo));
       bots.set(bot.nome, bot);
     } catch (err) {
       erros.push((err as Error).message);

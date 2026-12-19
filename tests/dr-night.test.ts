@@ -349,3 +349,26 @@ describe('Dr. Night: teste da fase 5 antes do painel', () => {
     assert.equal(q!.teste, null);
   });
 });
+
+describe('Dr. Night: regra dura vira tarefa de código (fase 6)', () => {
+  test('aprovada pelo Joel, vira tarefa de código com o caso real; o arquivo do bot não muda', async () => {
+    const falta = ['rode a verificação verificar-design (o script da skill) e ponha o resultado na Prova'];
+    const casos = [rodada('design', 'ra', { veredito: 'bloqueado', falta }), rodada('design', 'rb', { veredito: 'bloqueado', falta })];
+    const raiz = raizTemporaria();
+    const antes = readFileSync(join(raiz, 'bots/design/BOT.md'), 'utf8');
+    const objetivos: string[] = [];
+    const dr = new DrNight({
+      bots: lojaCom(casos), dr: new MemoriaDrStore(), raiz, redator: null,
+      tarefaDeCodigo: async (o) => { objetivos.push(o); return 'Virou a tarefa de código abc12345 no NIGHT.'; },
+    });
+    const [p] = (await dr.leitura()).propostas;
+    assert.equal(p!.tipo, 'regra_dura');
+    assert.match(await dr.decidir(p!.numero, 'aprovar'), /Aprovei a proposta \d+\. Virou a tarefa de código abc12345/);
+    assert.equal(objetivos.length, 1);
+    assert.match(objetivos[0]!, /Regra dura dos bots do NIGHT \(proposta \d+[\s\S]*bots\/design\/saida\.schema\.json[\s\S]*teste com o caso real[\s\S]*Não mude BOT\.md/);
+    assert.equal(readFileSync(join(raiz, 'bots/design/BOT.md'), 'utf8'), antes);
+    const quebra = new DrNight({ bots: lojaCom([rodada('design', 'rc', { veredito: 'bloqueado', falta }), rodada('design', 'rd', { veredito: 'bloqueado', falta })]), dr: new MemoriaDrStore(), raiz, redator: null, tarefaDeCodigo: async () => { throw new Error('sem banco'); } });
+    const [q] = (await quebra.leitura()).propostas;
+    assert.match(await quebra.decidir(q!.numero, 'aprovar'), /Não consegui criar a tarefa de código: sem banco/);
+  });
+});

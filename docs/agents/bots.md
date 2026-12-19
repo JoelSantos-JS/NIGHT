@@ -60,3 +60,13 @@ Para trocar o motor de um bot, mude `motor:` no BOT.md dele.
     para mães". O Dr. Night diz quem vai chamar; o painel abre a voz de cada bot e cada um fala quando terminar de
     pensar (alguns minutos). Diga "encerra a reunião" para fechar antes.
 27. Se as vozes falarem uma por cima da outra, ou alguma não tocar, me conte: isso não deu para testar aqui sem o login.
+
+## Fase 6: regras duras
+
+28. Peça ao marketing anúncios com uma promessa de "resultado garantido". A conferência devolve ao bot com o conserto
+    escrito ("tem 'resultado garantido': tire o garantido...") e ele refaz. No banco, `conferencia->>'por'` fica
+    `regras-duras`.
+29. `pnpm regras:provar` (ou `pnpm regras:provar marketing`): mostra o que as regras pegam nos arquivos que os bots já
+    entregaram e nas rodadas gravadas. Só lê.
+30. As regras e o que garante cada uma estão em `bots/REGRAS.md`. Para uma regra dura aprovada no painel virar tarefa
+    de código, cadastre o projeto NIGHT com a pasta (`a pasta do NIGHT é D:\...\NIGHT`).

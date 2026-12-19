@@ -1,0 +1,39 @@
+{
+  "$comment": "Regras duras do bot design (fase 6). A skill verificar-design confere a página no navegador; isto confere o texto.",
+  "entregas": [
+    {
+      "arquivo": "**/index.html",
+      "proibido": [
+        {
+          "padrao": "lorem ipsum|R\\$ ?XX|\\[inserir|\\bTODO\\b",
+          "conserto": "sobrou texto de modelo: troque pelo texto da oferta ou anote no LEIA.md o que falta"
+        },
+        {
+          "padrao": "\\b(cura|curar|curou|tratamento definitivo)\\b",
+          "conserto": "tire a promessa de cura: o anúncio de saúde não pode prometer cura (regra da Meta e da lei)"
+        },
+        {
+          "padrao": "\\b(resultado|retorno|lucro|renda)s?\\s+garantid[oa]s?\\b|\\bgarantid[oa]s?\\s+(resultado|lucro)\\b|100% garantid",
+          "conserto": "tire o \"garantido\": fale do que o produto entrega, sem garantir resultado"
+        },
+        {
+          "padrao": "\\b(fique rico|dinheiro f[aá]cil|ganhe \\S+ por dia)\\b",
+          "conserto": "tire a promessa de dinheiro fácil"
+        },
+        {
+          "padrao": "[\"“][^\"”]{10,}[\"”]\\s*[-–—]\\s*[A-ZÀ-Ý][a-zà-ÿ]+",
+          "flags": "u",
+          "conserto": "depoimento com nome só se o Joel mandou; tire ou ponha a fonte no LEIA.md/briefing.md"
+        },
+        {
+          "padrao": "<form[^>]*action=[\"']https?://",
+          "conserto": "a página não envia formulário para fora: tire o action (checkout e cadastro o Joel liga depois)"
+        },
+        {
+          "padrao": "<script[^>]*src=[\"']https?://(?!cdn\\.jsdelivr\\.net|unpkg\\.com|cdnjs\\.cloudflare\\.com|fonts\\.googleapis\\.com)",
+          "conserto": "script de site de fora só de CDN conhecido; tire ou copie para a pasta"
+        }
+      ]
+    }
+  ]
+}

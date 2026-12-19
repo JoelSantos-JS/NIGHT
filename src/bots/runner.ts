@@ -14,6 +14,7 @@ import { agentEnv } from '../agents/env.ts';
 import { findClaudeBin, findCodexBin } from '../agents/research.ts';
 import { conferir, juizPara, pedidoDeVolta, type Conferencia, type Juiz } from './checagem.ts';
 import { pedidoDoBot, promptDoBot } from './prompt.ts';
+import { comandosDePublicacao, lerSaida, validarEntrega } from './regras.ts';
 import { carregarBots, type Bot, type Motor, type Registro } from './registry.ts';
 import { resumoDasSkills, sincronizarSkills, type OrigemSkills } from './skills.ts';
 import type { BotStore, Rodada, Veredito } from './store.ts';
@@ -278,6 +279,8 @@ export class BotRunner {
       });
       await this.o.store.registrar(bot);
       const rodada = await this.o.store.iniciarRodada({ bot, pedido, tarefaId: o.tarefaId, volta: o.volta });
+      // Os arquivos desta rodada são os que mudaram daqui em diante (2 s de folga para relógio de sistema de arquivos).
+      const inicio = Date.now() - 2_000;
       let saida: Saida;
       try {
         // NIGHT_ROOT não é segredo: os scripts de verificação acham o playwright-core do NIGHT por ele.
@@ -298,6 +301,7 @@ export class BotRunner {
           : saida.stderr.trim().split(/\r?\n/).slice(-3).join(' ') || `saiu com código ${saida.code}`;
       }
       let conferencia = await conferir({ bot, pedido, skills, transcricao, falhou, modo: o.modo }, falhou ? null : o.juiz);
+      if (!falhou) conferencia = regrasDuras(bot, pasta, transcricao, conferencia, inicio, o.modo);
       // Última volta e ainda falta: vai para o painel como bloqueado, com o que faltou.
       if (conferencia.veredito === 'continuar' && (o.ultima || sinal.aborted)) conferencia = { ...conferencia, veredito: 'bloqueado' };
       const bloco = lerBlocoFinal(transcricao.resultado);
@@ -324,6 +328,31 @@ export class BotRunner {
     );
     return { texto: `O bot ${nome} começou: ${bot.titulo.toLowerCase()}. Te aviso quando terminar.`, depois };
   }
+}
+
+/**
+ * Regras duras (fase 6): comando de publicação bloqueia a entrega; o esquema de entrega do bot (saida.schema.json)
+ * confere os arquivos desta rodada, e o que falha volta ao bot com o conserto, mesmo que a conferência dissesse pronto.
+ */
+export function regrasDuras(bot: Bot, pasta: string, t: Transcricao, c: Conferencia, desdeMs: number, modo: 'entrega' | 'opiniao' = 'entrega'): Conferencia {
+  const publicou = comandosDePublicacao(t);
+  if (publicou.length) {
+    const falta = [`rodou comando que publica ou mexe fora da máquina: ${publicou.join('; ')}. Publicar e mexer em conta é do Joel`];
+    return { ...c, veredito: 'bloqueado', falta, por: 'regras-duras', regras: falta };
+  }
+  if (modo === 'opiniao' || c.veredito !== 'pronto') return c;
+  let saida;
+  try {
+    saida = lerSaida(path.dirname(bot.arquivo));
+  } catch (err) {
+    return { ...c, veredito: 'bloqueado', falta: [`o esquema de entrega do bot está quebrado: ${(err as Error).message}`], por: 'regras-duras' };
+  }
+  if (!saida) return c;
+  const problemas = validarEntrega(pasta, saida, desdeMs);
+  if (!problemas.length) return c;
+  const falta = problemas.slice(0, 3);
+  if (problemas.length > 3) falta[2] = `${falta[2]} (e mais ${problemas.length - 3} problema${problemas.length - 3 > 1 ? 's' : ''} do mesmo tipo: confira todos)`;
+  return { ...c, veredito: 'continuar', falta, por: 'regras-duras', regras: problemas };
 }
 
 /** Mensagem curta do fim da rodada, para a voz e o painel. */

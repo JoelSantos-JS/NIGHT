@@ -26,8 +26,10 @@ export interface Conferencia {
   skillIgnorada: string | null;
   /** A resposta diz que fez e nenhuma ferramenta fez. */
   semProva: boolean;
-  /** Quem decidiu: 'regras' ou o id do juiz. */
+  /** Quem decidiu: 'regras', 'regras-duras' (fase 6) ou o id do juiz. */
   por: string;
+  /** Regras duras que falharam (esquema de entrega, comando de publicação), com o conserto. */
+  regras?: string[];
 }
 
 export interface EntradaDaConferencia {

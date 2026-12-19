@@ -12,7 +12,10 @@ import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSyn
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Juiz } from './checagem.ts';
+import { acharArquivos } from './arquivos.ts';
 import { carregarBots, type Motor } from './registry.ts';
+
+export { acharArquivos };
 import { BotRunner, type Executar } from './runner.ts';
 import { MemoriaBotStore, type Rodada } from './store.ts';
 import type { Proposta } from './dr/store.ts';
@@ -97,25 +100,6 @@ export function montarMundo(raiz: string, variante: Variante, destino: string): 
     writeFileSync(alvo, conteudo);
   }
   return destino;
-}
-
-/** Arquivos da pasta (relativos, com /) que casam com o caminho; aceita * (um nível) e ** (qualquer nível). */
-export function acharArquivos(pasta: string, caminho: string): string[] {
-  const alvo = caminho.replace(/\\/g, '/');
-  if (!alvo.includes('*')) return existsSync(path.join(pasta, alvo)) ? [alvo] : [];
-  const re = new RegExp(`^${alvo.split('/').map((p) => (p === '**' ? '(?:.+/)?' : `${p.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[^/]*')}/`)).join('').replace(/\/$/, '')}$`);
-  const achados: string[] = [];
-  const andar = (dir: string, rel: string, fundo: number) => {
-    if (fundo > 6 || !existsSync(dir)) return;
-    for (const e of readdirSync(dir, { withFileTypes: true })) {
-      if (e.name === 'node_modules' || e.name === '.claude' || e.name === '.agents') continue;
-      const r = rel ? `${rel}/${e.name}` : e.name;
-      if (e.isDirectory()) andar(path.join(dir, e.name), r, fundo + 1);
-      else if (re.test(r)) achados.push(r);
-    }
-  };
-  andar(pasta, '', 0);
-  return achados.sort();
 }
 
 function checar(c: Checagem, pasta: string, r: { status: string | null; resposta: string; skills: string[] }): string | null {

@@ -1,0 +1,122 @@
+{
+  "$comment": "Regras duras do bot marketing (fase 6). Limites por campo iguais aos da skill verificar-marketing. O runner confere os arquivos de cada rodada antes de aceitar o pronto.",
+  "entregas": [
+    {
+      "arquivo": "**/anuncios.json",
+      "esquema": {
+        "type": "array",
+        "minItems": 1,
+        "x-conserto": "o anuncios.json é uma lista de anúncios",
+        "items": {
+          "type": "object",
+          "required": [
+            "formato",
+            "titulo",
+            "texto",
+            "fonte"
+          ],
+          "properties": {
+            "formato": {
+              "enum": [
+                "feed",
+                "stories",
+                "reels"
+              ],
+              "x-conserto": "use feed, stories ou reels"
+            },
+            "titulo": {
+              "type": "string",
+              "maxLength": 40,
+              "x-proibido": [
+                {
+                  "padrao": "\\b(cura|curar|curou|tratamento definitivo)\\b",
+                  "conserto": "tire a promessa de cura: o anúncio de saúde não pode prometer cura (regra da Meta e da lei)"
+                },
+                {
+                  "padrao": "\\b(resultado|retorno|lucro|renda)s?\\s+garantid[oa]s?\\b|\\bgarantid[oa]s?\\s+(resultado|lucro)\\b|100% garantid",
+                  "conserto": "tire o \"garantido\": fale do que o produto entrega, sem garantir resultado"
+                },
+                {
+                  "padrao": "\\b(fique rico|dinheiro f[aá]cil|ganhe \\S+ por dia)\\b",
+                  "conserto": "tire a promessa de dinheiro fácil"
+                },
+                {
+                  "padrao": "\\bemagre\\w*\\s+\\d+\\s?(kg|quilos)",
+                  "conserto": "tire o número de quilos: promessa de peso não passa"
+                }
+              ]
+            },
+            "texto": {
+              "type": "string",
+              "maxLength": 125,
+              "x-proibido": [
+                {
+                  "padrao": "\\b(cura|curar|curou|tratamento definitivo)\\b",
+                  "conserto": "tire a promessa de cura: o anúncio de saúde não pode prometer cura (regra da Meta e da lei)"
+                },
+                {
+                  "padrao": "\\b(resultado|retorno|lucro|renda)s?\\s+garantid[oa]s?\\b|\\bgarantid[oa]s?\\s+(resultado|lucro)\\b|100% garantid",
+                  "conserto": "tire o \"garantido\": fale do que o produto entrega, sem garantir resultado"
+                },
+                {
+                  "padrao": "\\b(fique rico|dinheiro f[aá]cil|ganhe \\S+ por dia)\\b",
+                  "conserto": "tire a promessa de dinheiro fácil"
+                },
+                {
+                  "padrao": "\\bemagre\\w*\\s+\\d+\\s?(kg|quilos)",
+                  "conserto": "tire o número de quilos: promessa de peso não passa"
+                },
+                {
+                  "padrao": "[\"“][^\"”]{10,}[\"”]\\s*[-–—]\\s*[A-ZÀ-Ý][a-zà-ÿ]+",
+                  "flags": "u",
+                  "conserto": "depoimento com nome só se o Joel mandou; tire ou ponha a fonte no LEIA.md/briefing.md"
+                }
+              ]
+            },
+            "descricao": {
+              "type": "string",
+              "maxLength": 30
+            },
+            "fonte": {
+              "type": "string",
+              "minLength": 3,
+              "x-conserto": "diga de onde veio a promessa: dado da oferta, página do produto ou o Joel"
+            },
+            "cta": {
+              "type": "string"
+            },
+            "criativo": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    {
+      "arquivo": "**/briefing.md",
+      "proibido": [
+        {
+          "padrao": "\\b(cura|curar|curou|tratamento definitivo)\\b",
+          "conserto": "tire a promessa de cura: o anúncio de saúde não pode prometer cura (regra da Meta e da lei)"
+        },
+        {
+          "padrao": "\\b(resultado|retorno|lucro|renda)s?\\s+garantid[oa]s?\\b|\\bgarantid[oa]s?\\s+(resultado|lucro)\\b|100% garantid",
+          "conserto": "tire o \"garantido\": fale do que o produto entrega, sem garantir resultado"
+        },
+        {
+          "padrao": "\\b(fique rico|dinheiro f[aá]cil|ganhe \\S+ por dia)\\b",
+          "conserto": "tire a promessa de dinheiro fácil"
+        },
+        {
+          "padrao": "\\bemagre\\w*\\s+\\d+\\s?(kg|quilos)",
+          "conserto": "tire o número de quilos: promessa de peso não passa"
+        },
+        {
+          "padrao": "[\"“][^\"”]{10,}[\"”]\\s*[-–—]\\s*[A-ZÀ-Ý][a-zà-ÿ]+",
+          "flags": "u",
+          "conserto": "depoimento com nome só se o Joel mandou; tire ou ponha a fonte no LEIA.md/briefing.md"
+        }
+      ]
+    }
+  ]
+}

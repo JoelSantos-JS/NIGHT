@@ -380,3 +380,13 @@ Pedido do Joel: cadastrar o NIGHT no OpenBot, ver no NIGHT o que o OpenBot faz e
 - Reunião de voz: como a voz da OpenAI não troca no meio da sessão, cada bot ganha a própria sessão, que só fala (sem
   microfone e sem pedido). O Dr. Night é a única que ouve. As falas saem uma de cada vez. As sessões dos bots abrem
   quando a reunião começa e fecham no fim, porque cada uma gasta a cota de voz do ChatGPT.
+
+## D-029 — Bots, fase 6: regras duras (19/12/2026)
+- O que o bot entrega é conferido por código antes de aceitar o "pronto": `bots/<bot>/saida.schema.json`. O erro diz o
+  conserto ("o título tem 55 caracteres; o limite é 40. Encurte para caber"), e o bot volta com ele.
+- Comando que publica ou mexe fora da máquina, achado na gravação de qualquer motor, bloqueia a entrega. A lista de
+  ferramentas proibidas do Claude continua, mas a gravação vale também para o Codex.
+- Esquema quebrado recusa o bot: rodar sem as regras seria pior que não rodar.
+- Regra dura aprovada pelo Joel vira tarefa de código com revisão do outro agente; o Dr. Night nunca muda esquema
+  sozinho.
+- `bots/REGRAS.md` é a tabela de cada regra e o que a garante.
