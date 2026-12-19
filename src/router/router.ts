@@ -639,9 +639,11 @@ function transcricaoIntent(text: string, n: string): Intent | null {
   }
   if (NEGATED.test(n) || /\boferta\s+\d/.test(n) || (CODE_VERB.test(n) && CODE_NOUN.test(n))) return null;
   // "Cria um vídeo como esse <link>" é criação de vídeo, não transcrição.
-  if (/\b(cria|crie|criar|faz|faca|fazer|gera|gere|gerar|monta|monte|edita|edite)\b.{0,20}\b(video|reels?|short)\b/.test(n) && !/\b(transcrev|resum|legenda)/.test(n)) return null;
+  if (/\b(cria|crie|criar|faz|faca|fazer|gera|gere|gerar|monta|monte|edita|edite)\b.{0,20}\b(video|reels?|short)\b/.test(n) && !/\b(transcrev|resum|legenda|analis|assist|olh|ve o video|ver o video)/.test(n)) return null;
   const link = acharLinkDeVideo(text);
-  return link ? { kind: 'video-transcribe', url: link.url } : null;
+  // "Analisa", "vê", "olha", "assiste", "criativo", "o que aparece": além de ouvir, o NIGHT vê o vídeo.
+  const ver = /\b(analis\w*|ve|veja|ver|vendo|olha|olhe|olhar|assiste|assista|assistir|criativos?|anuncios?|aparece|imagem|imagens|cena|cenas|tela)\b/.test(n);
+  return link ? { kind: 'video-transcribe', url: link.url, ver } : null;
 }
 
 /** Acha no texto original o trecho que corresponde ao fim da versão normalizada (normalize mantém as posições das letras). */

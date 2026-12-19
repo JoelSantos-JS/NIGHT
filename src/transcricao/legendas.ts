@@ -5,6 +5,8 @@ export interface Trecho {
   inicio: number;
   fim: number;
   texto: string;
+  /** 'fala' (padrão) ou 'tela' (o que o NIGHT viu no quadro). */
+  tipo?: 'fala' | 'tela';
 }
 
 export interface Escolha {
@@ -96,4 +98,4 @@ export function paragrafos(trechos: Trecho[], segundos = 30): Trecho[] {
   return out;
 }
 
-export const textoComTempo = (ps: Trecho[]) => ps.map((p) => `[${mmss(p.inicio)}] ${p.texto}`).join('\n\n');
+export const textoComTempo = (ps: Trecho[]) => ps.map((p) => `[${p.tipo === 'tela' ? 'tela ' : ''}${mmss(p.inicio)}] ${p.texto}`).join('\n\n');

@@ -67,3 +67,28 @@ export async function baixarLegenda(executar: Executar, url: string, e: Escolha,
   if (!arquivo) throw new FalhaDoYtDlp('outro', 'O yt-dlp terminou mas não gravou a legenda.');
   return path.join(pasta, arquivo);
 }
+
+/** Baixa só o áudio (quando não há legenda e ninguém pediu para ver o vídeo). */
+export async function baixarAudio(executar: Executar, url: string, pasta: string, sinal: AbortSignal): Promise<string> {
+  return baixarMidia(executar, url, pasta, sinal, 'audio', ['-f', 'ba/b']);
+}
+
+/** Baixa o vídeo em qualidade baixa (até 480p; basta para ver o que aparece e ler o texto da tela), com o áudio. */
+export async function baixarVideo(executar: Executar, url: string, pasta: string, sinal: AbortSignal): Promise<string> {
+  return baixarMidia(executar, url, pasta, sinal, 'video',
+    ['-f', 'bv*[height<=480]+ba/b[height<=480]/wv*+ba/w/b', '--merge-output-format', 'mp4']);
+}
+
+async function baixarMidia(executar: Executar, url: string, pasta: string, sinal: AbortSignal, nome: string, formato: string[]): Promise<string> {
+  const ja = existsSync(pasta) ? readdirSync(pasta).find((f) => new RegExp(`^${nome}\\.(?!part$|ytdl$)[a-z0-9]+$`, 'i').test(f)) : undefined;
+  if (ja) return path.join(pasta, ja);
+  const s = await executar({
+    bin: binYtDlp(),
+    args: ['--ignore-config', '--no-playlist', '--no-warnings', '--max-filesize', '400M', ...formato, '-o', path.join(pasta, `${nome}.%(ext)s`), '--', url],
+    cwd: pasta, env: process.env,
+  }, sinal);
+  if (s.code !== 0) throw explicar(s.stderr, s.code);
+  const arquivo = readdirSync(pasta).find((f) => new RegExp(`^${nome}\\.(?!part$|ytdl$)[a-z0-9]+$`, 'i').test(f));
+  if (!arquivo) throw new FalhaDoYtDlp('outro', `O yt-dlp terminou mas não gravou o ${nome === 'video' ? 'vídeo' : 'áudio'}.`);
+  return path.join(pasta, arquivo);
+}

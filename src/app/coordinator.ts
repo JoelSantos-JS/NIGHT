@@ -518,7 +518,7 @@ export class NightCoordinator {
       return { ...this.finish(text, language, r.text, 'bot-room', 'rules'), followUp };
     }
     if (intent.kind === 'video-transcribe') {
-      const r = this.transcricoes ? await this.transcricoes.pedir(intent.url) : { texto: SEM_TRANSCRICAO };
+      const r = this.transcricoes ? await this.transcricoes.pedir(intent.url, { ver: intent.ver }) : { texto: SEM_TRANSCRICAO };
       await this.memory.logRoute({ text, language, decision, reply: r.texto });
       const followUp = r.depois?.then((t): Reply => this.lateReply(language, t, 'video-transcribe', 'transcricao'));
       return { ...this.finish(text, language, r.texto, 'video-transcribe', 'rules'), followUp };

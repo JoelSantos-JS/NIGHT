@@ -38,8 +38,8 @@ do Joel (pacote: ideia → pesquisa → landing → vídeos → campanha → Met
 | 4. Dr. Night | feita | `956fd64` |
 | 5. Testes de skill | feita | `63b23e2` |
 | 6. Regras duras | feita | `9a24578` |
-| 7. Transcrição de vídeos | primeiro passo feito (legendas) | `caa8298` |
-| 8. Economia de tokens | feita a primeira parte | (ver git log) |
+| 7. Transcrição de vídeos | feita: legenda, áudio e imagem (`caa8298` e o seguinte) | (ver git log) |
+| 8. Economia de tokens | feita a primeira parte | `a91f7a9` |
 | VPS e celular (Telegram) | falta | |
 | Bíblia de cada projeto | falta | |
 | Voz por bot (pedido de 19/12) | feita | `da74f49` |
@@ -199,9 +199,31 @@ do Joel (pacote: ideia → pesquisa → landing → vídeos → campanha → Met
 - **Diferenças do guia:** não entrou no sistema de trabalhos (`JobKind`, `jobs`, limites): é um serviço próprio com
   fila de um, para não mexer em `core/types.ts` e no runner de trabalhos agora. Revisar se deve virar `JobKind`
   `transcricao` (retomada depois de reiniciar o NIGHT hoje só acontece quando o link é pedido de novo).
-- **Falta da fase 7:** áudio e STT quando não há legenda (`services/speech/night_speech/transcrever.py`, Groq ou
-  faster-whisper); leitura da tela (RapidOCR); seção "Base de vídeos" no painel; os bots consultarem a base antes de
-  criar (hoje rodam sem MCP); arquivo local.
+- **Fase 7 completa (pedido do Joel em 19/12): ouvir e ver o vídeo.**
+  - Ouvir: sem legenda, o NIGHT baixa só o áudio (ou tira do vídeo, se já baixou), converte para WAV 16 kHz mono com
+    o ffmpeg e manda ao `services/speech/night_speech/transcrever.py` (novo; faster-whisper local, modelo
+    `NIGHT_TRANSCRICAO_WHISPER`, padrão small, o mesmo da voz). Trecho de baixa confiança fica marcado com "(?)", não
+    apagado. Groq só com `NIGHT_TRANSCRICAO_STT=groq` (pago: cerca de US$ 0,04 por hora de áudio no
+    whisper-large-v3-turbo; o áudio sai do PC). `src/transcricao/stt.ts`.
+  - Ver: baixa o vídeo em até 480p (`src/transcricao/ytdlp.ts`), mede formato e cortes de cena com o ffprobe e o ffmpeg
+    (reaproveita `src/video/reference.ts`), escolhe até 24 quadros (os 3 primeiros segundos, logo depois de cada corte
+    e espaçados no resto; `src/transcricao/midia.ts`) e manda ao Claude haiku da assinatura, só com a ferramenta Read
+    (`src/transcricao/visao.ts`, `NIGHT_VISAO_MODEL`). Volta, por quadro, a cena e o texto escrito na tela.
+  - Juntar: o resumo recebe a fala e o que foi visto (os dois como dado) e, quando viu, devolve a leitura do criativo:
+    gancho dos 3 primeiros segundos, ritmo, texto na tela e chamada. Base: `texto_tela`, `visual` (formato, cortes por
+    minuto, quadros, criativo) e `motor_stt` (migração 020); trechos `tela` entram na busca e no `night_transcricao`.
+  - Quando vê: `NIGHT_TRANSCRICAO_VER=auto` (padrão) vê vídeos de até 3 min e qualquer um quando o Joel pede
+    ("analisa", "vê", "olha", "assiste", "criativo", "o que aparece"); `on` sempre; `off` nunca. Pedir para ver um vídeo
+    já transcrito sem imagem refaz com a imagem.
+  - Testes com o ffmpeg de verdade (vídeo gerado: corte, quadros de 512 px, áudio 16 kHz) e com yt-dlp, Whisper e
+    visão falsos. `services/speech/tests/test_transcrever.py` testa o Python sem o modelo.
+  - **Não testado aqui:** yt-dlp, Whisper e o Claude com imagens de verdade (precisa do PC). O Claude haiku abrir as
+    imagens com Read pela CLI é a aposta: se não ler, trocar `NIGHT_VISAO_MODEL` para sonnet. Tempo do Whisper small
+    no CPU para vídeo longo.
+  - **Custo:** tudo pela assinatura e de graça no PC, menos o Groq (desligado). Cada vídeo visto gasta uma chamada de
+    visão com até 24 imagens pequenas (aparece no uso de tokens como `visao`).
+- **Falta da fase 7:** arquivo local mandado pelo Joel (hoje só link); seção "Base de vídeos" no painel; os bots
+  consultarem a base antes de criar; Gemini com vídeo direto (precisa de chave; não pus); separar quem fala.
 
 ## Fase 8: economia de tokens (primeira parte feita)
 

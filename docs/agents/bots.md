@@ -88,3 +88,12 @@ Para trocar o motor de um bot, mude `motor:` no BOT.md dele.
     NIGHT "o que a gente decidiu até agora?"). `NIGHT_RESUMO_CONVERSA=off` desliga.
 37. Se a conversa com o Claude começar a falhar logo depois de atualizar, me conte: as flags novas são
     `--strict-mcp-config` e `--setting-sources project`.
+
+## Fase 7 completa: ouvir e ver
+
+38. Vídeo sem legenda: o NIGHT ouve o áudio com o Whisper do serviço de voz (o mesmo da voz ao vivo; precisa estar
+    instalado em `services/speech/.venv`). Precisa do ffmpeg no PATH (ou `NIGHT_FFMPEG` e `NIGHT_FFPROBE`).
+39. Mande `analisa esse criativo <link>`: o NIGHT baixa o vídeo em baixa qualidade, olha os quadros (o gancho e cada
+    corte) com o Claude e o resumo vem com gancho, ritmo, texto na tela e chamada.
+40. Vídeo de até 3 min é visto sozinho; mais longo só quando você pede. `NIGHT_TRANSCRICAO_VER=off` desliga.
+41. Se o Claude não conseguir abrir as imagens, ponha `NIGHT_VISAO_MODEL=sonnet` e me conte.

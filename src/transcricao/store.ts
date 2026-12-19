@@ -5,7 +5,19 @@ import pg from 'pg';
 import { DEFAULT_DATABASE_URL, migrate } from '../memory/pg-memory.ts';
 import type { Fonte } from './fonte.ts';
 import type { Trecho } from './legendas.ts';
-import type { Ponto } from './resumo.ts';
+import type { Criativo, Ponto } from './resumo.ts';
+
+/** O que o NIGHT viu no vídeo. */
+export interface Visual {
+  formato?: string;
+  largura?: number;
+  altura?: number;
+  cortes?: number;
+  cortesPorMinuto?: number;
+  quadros?: number;
+  olho?: string;
+  criativo?: Criativo | null;
+}
 
 export type EstadoTranscricao = 'trabalhando' | 'pronta' | 'espera' | 'falhou' | 'cancelada';
 
@@ -23,6 +35,11 @@ export interface Transcricao {
   idioma: string | null;
   origemTexto: 'legenda' | 'legenda-auto' | 'stt' | null;
   texto: string;
+  /** "[tela mm:ss] cena | texto: ..." quando o NIGHT viu o vídeo. */
+  textoTela: string;
+  visual: Visual;
+  /** Quem ouviu o áudio (faster-whisper:small, groq...), quando não havia legenda. */
+  motorStt: string | null;
   resumoPt: string;
   pontos: Ponto[];
   tags: string[];
@@ -36,7 +53,8 @@ export interface Achado {
   trechos: Trecho[];
 }
 
-export type Conteudo = Pick<Transcricao, 'titulo' | 'autor' | 'duracaoS' | 'idioma' | 'origemTexto' | 'texto' | 'resumoPt' | 'pontos' | 'tags' | 'uso'>;
+export type Conteudo = Pick<Transcricao, 'titulo' | 'autor' | 'duracaoS' | 'idioma' | 'origemTexto' | 'texto' | 'resumoPt' | 'pontos' | 'tags' | 'uso'>
+  & Partial<Pick<Transcricao, 'textoTela' | 'visual' | 'motorStt'>>;
 
 export interface TranscricaoStore {
   porExterno(fonte: string, externalId: string): Promise<Transcricao | null>;
@@ -65,7 +83,7 @@ export class MemoriaTranscricaoStore implements TranscricaoStore {
     if (velha) { velha.estado = 'trabalhando'; velha.erro = null; return velha; }
     const t: Transcricao = {
       id: randomUUID(), numero: ++this.seq, ...l, estado: 'trabalhando', erro: null, titulo: '', autor: null, duracaoS: null, idioma: null,
-      origemTexto: null, texto: '', resumoPt: '', pontos: [], tags: [], uso: '', criadoEm: new Date().toISOString(),
+      origemTexto: null, texto: '', textoTela: '', visual: {}, motorStt: null, resumoPt: '', pontos: [], tags: [], uso: '', criadoEm: new Date().toISOString(),
     };
     this.itens.set(t.id, t);
     return t;
@@ -76,7 +94,7 @@ export class MemoriaTranscricaoStore implements TranscricaoStore {
   }
   async salvar(id: string, c: Conteudo, trechos: Trecho[]) {
     const t = this.itens.get(id)!;
-    Object.assign(t, c, { estado: 'pronta', erro: null });
+    Object.assign(t, { textoTela: '', visual: {}, motorStt: null }, c, { estado: 'pronta', erro: null });
     this.partes.set(id, trechos);
     return t;
   }
@@ -85,7 +103,7 @@ export class MemoriaTranscricaoStore implements TranscricaoStore {
     if (!ps.length) return [];
     const nota = (s: string) => { const w = palavras(s); return ps.filter((p) => w.some((x) => x.startsWith(p))).length; };
     return [...this.itens.values()].filter((t) => t.estado === 'pronta')
-      .map((t) => ({ t, n: nota(`${t.titulo} ${t.resumoPt} ${t.tags.join(' ')} ${t.uso} ${t.texto}`) }))
+      .map((t) => ({ t, n: nota(`${t.titulo} ${t.resumoPt} ${t.tags.join(' ')} ${t.uso} ${t.texto} ${t.textoTela}`) }))
       .filter((x) => x.n > 0).sort((a, b) => b.n - a.n).slice(0, limite)
       .map(({ t }) => ({ transcricao: t, trechos: (this.partes.get(t.id) ?? []).map((p) => ({ p, n: nota(p.texto) })).filter((x) => x.n > 0).sort((a, b) => b.n - a.n).slice(0, 3).map((x) => x.p).sort((a, b) => a.inicio - b.inicio) }));
   }
@@ -96,6 +114,7 @@ export class MemoriaTranscricaoStore implements TranscricaoStore {
 const deLinha = (r: any): Transcricao => ({
   id: r.id, numero: r.numero, fonte: r.fonte, externalId: r.external_id, url: r.url, estado: r.estado, erro: r.erro, titulo: r.titulo,
   autor: r.autor, duracaoS: r.duracao_s, idioma: r.idioma, origemTexto: r.origem_texto, texto: r.texto, resumoPt: r.resumo_pt,
+  textoTela: r.texto_tela ?? '', visual: r.visual ?? {}, motorStt: r.motor_stt ?? null,
   pontos: r.pontos ?? [], tags: r.tags ?? [], uso: r.uso, criadoEm: new Date(r.criado_em).toISOString(),
 });
 
@@ -134,12 +153,14 @@ export class PgTranscricaoStore implements TranscricaoStore {
       await cli.query('BEGIN');
       const { rows } = await cli.query(
         `UPDATE transcricoes SET estado = 'pronta', erro = NULL, titulo = $2, autor = $3, duracao_s = $4, idioma = $5, origem_texto = $6,
-           texto = $7, resumo_pt = $8, pontos = $9, tags = $10, tags_texto = $12, uso = $11 WHERE id = $1 RETURNING *`,
-        [id, c.titulo, c.autor, c.duracaoS, c.idioma, c.origemTexto, c.texto, c.resumoPt, JSON.stringify(c.pontos), c.tags, c.uso, c.tags.join(' ')]);
+           texto = $7, resumo_pt = $8, pontos = $9, tags = $10, tags_texto = $12, uso = $11,
+           texto_tela = $13, visual = $14, motor_stt = $15 WHERE id = $1 RETURNING *`,
+        [id, c.titulo, c.autor, c.duracaoS, c.idioma, c.origemTexto, c.texto, c.resumoPt, JSON.stringify(c.pontos), c.tags, c.uso, c.tags.join(' '),
+          c.textoTela ?? '', JSON.stringify(c.visual ?? {}), c.motorStt ?? null]);
       await cli.query('DELETE FROM transcricao_trechos WHERE transcricao_id = $1', [id]);
       for (const [i, t] of trechos.entries()) {
         await cli.query('INSERT INTO transcricao_trechos (transcricao_id, idx, inicio_s, fim_s, tipo, texto) VALUES ($1, $2, $3, $4, $5, $6)',
-          [id, i, t.inicio, t.fim, 'fala', t.texto]);
+          [id, i, t.inicio, t.fim, t.tipo ?? 'fala', t.texto]);
       }
       await cli.query('COMMIT');
       return deLinha(rows[0]);
@@ -158,16 +179,16 @@ export class PgTranscricaoStore implements TranscricaoStore {
     const out: Achado[] = [];
     for (const r of rows) {
       const { rows: ts } = await this.pool.query(
-        `SELECT inicio_s, fim_s, texto FROM transcricao_trechos WHERE transcricao_id = $2 AND search @@ (${q})
+        `SELECT inicio_s, fim_s, texto, tipo FROM transcricao_trechos WHERE transcricao_id = $2 AND search @@ (${q})
          ORDER BY ts_rank(search, ${q}) DESC LIMIT 3`, [texto, r.id]);
-      out.push({ transcricao: deLinha(r), trechos: ts.map((t) => ({ inicio: t.inicio_s, fim: t.fim_s, texto: t.texto })).sort((a, b) => a.inicio - b.inicio) });
+      out.push({ transcricao: deLinha(r), trechos: ts.map((t) => ({ inicio: t.inicio_s, fim: t.fim_s, texto: t.texto, tipo: t.tipo })).sort((a, b) => a.inicio - b.inicio) });
     }
     return out;
   }
   async trechos(id: string, deS = 0, ateS = 1e9) {
     const { rows } = await this.pool.query(
-      'SELECT inicio_s, fim_s, texto FROM transcricao_trechos WHERE transcricao_id = $1 AND fim_s >= $2 AND inicio_s <= $3 ORDER BY idx', [id, deS, ateS]);
-    return rows.map((t) => ({ inicio: t.inicio_s, fim: t.fim_s, texto: t.texto }));
+      'SELECT inicio_s, fim_s, texto, tipo FROM transcricao_trechos WHERE transcricao_id = $1 AND fim_s >= $2 AND inicio_s <= $3 ORDER BY idx', [id, deS, ateS]);
+    return rows.map((t) => ({ inicio: t.inicio_s, fim: t.fim_s, texto: t.texto, tipo: t.tipo }));
   }
   async recentes(limite = 20) {
     const { rows } = await this.pool.query('SELECT * FROM transcricoes ORDER BY numero DESC LIMIT $1', [limite]);

@@ -175,7 +175,9 @@ describe('transcrição: o trabalho', () => {
 describe('transcrição: roteador', () => {
   const r = (t: string) => ruleIntent(t, [], ['design', 'marketing', 'chefe']);
   test('link de vídeo solto vira transcrição, não pesquisa; outros pedidos continuam onde estavam', () => {
-    assert.deepEqual(r('https://youtu.be/dQw4w9WgXcQ'), { kind: 'video-transcribe', url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' });
+    assert.deepEqual(r('https://youtu.be/dQw4w9WgXcQ'), { kind: 'video-transcribe', url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', ver: false });
+    assert.deepEqual(r('analisa esse criativo https://www.tiktok.com/@loja/video/7311111111111111111'), { kind: 'video-transcribe', url: 'https://www.tiktok.com/@loja/video/7311111111111111111', ver: true });
+    assert.equal((r('faz uma análise desse vídeo https://youtu.be/dQw4w9WgXcQ') as { ver?: boolean })?.ver, true);
     assert.equal(r('resume esse vídeo https://x.com/a/status/123456789')?.kind, 'video-transcribe');
     assert.equal(r('transcreve https://www.instagram.com/reel/C1abcDEF/')?.kind, 'video-transcribe');
     assert.equal(r('https://exemplo.com/artigo')?.kind, 'research');

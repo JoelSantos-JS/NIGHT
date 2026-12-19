@@ -9,7 +9,11 @@ import { lerLink } from './fonte.ts';
 import { escolherLegenda, lerLegenda, mmss, paragrafos, textoComTempo, type Trecho } from './legendas.ts';
 import { lerResumo, promptDoResumo, type Resumidor, type Resumo } from './resumo.ts';
 import type { Transcricao, TranscricaoStore } from './store.ts';
-import { baixarLegenda, FalhaDoYtDlp, metadados, type Metadados } from './ytdlp.ts';
+import { baixarAudio, baixarLegenda, baixarVideo, FalhaDoYtDlp, metadados, type Metadados } from './ytdlp.ts';
+import { acharNaPasta, cortes, extrairQuadros, instantesDosQuadros, paraWav, sondar } from './midia.ts';
+import type { Ouvinte } from './stt.ts';
+import type { Olho, QuadroVisto } from './visao.ts';
+import type { Visual } from './store.ts';
 
 export interface TranscricaoOptions {
   store: TranscricaoStore;
@@ -19,11 +23,26 @@ export interface TranscricaoOptions {
   resumidor: Resumidor | null;
   /** Limite de duração (padrão 90 min). */
   maxSegundos?: number;
+  /** Quem ouve o áudio quando não há legenda (Whisper do serviço de voz). Sem ele, vídeo sem legenda fica em espera. */
+  ouvinte?: Ouvinte | null;
+  /** Quem vê os quadros (modelo com visão pela assinatura). Sem ele, o NIGHT não vê o vídeo. */
+  olho?: Olho | null;
+  /**
+   * Ver o vídeo: 'auto' (padrão) vê vídeos curtos (até `maxVerS`, criativos e reels) e qualquer um quando o Joel pede
+   * ("analisa", "vê o vídeo", "criativo"); 'on' vê sempre; 'off' nunca.
+   */
+  ver?: 'auto' | 'on' | 'off';
+  maxVerS?: number;
+}
+
+export interface OpcoesDoPedido {
+  /** O Joel pediu para ver o vídeo (não só a fala). */
+  ver?: boolean;
 }
 
 /** O que o coordenador, a voz e o MCP usam. */
 export interface TranscricoesLike {
-  pedir(texto: string): Promise<{ texto: string; depois?: Promise<string> }>;
+  pedir(texto: string, opcoes?: OpcoesDoPedido): Promise<{ texto: string; depois?: Promise<string> }>;
   status(numero: number): Promise<string>;
   cancelar(numero: number): Promise<string>;
   buscar(texto: string, limite?: number): Promise<string>;
@@ -39,24 +58,29 @@ export class TranscricaoServico implements TranscricoesLike {
 
   constructor(private readonly o: TranscricaoOptions) {}
 
-  async pedir(texto: string): Promise<{ texto: string; depois?: Promise<string> }> {
+  async pedir(texto: string, opcoes: OpcoesDoPedido = {}): Promise<{ texto: string; depois?: Promise<string> }> {
     const bruto = texto.match(/https?:\/\/[^\s<>"']+/i)?.[0]?.replace(/[.,;)\]]+$/, '');
     const link = bruto ? lerLink(bruto) : null;
     if (!link) return { texto: 'Mande o link de um vídeo do YouTube, X, Instagram ou TikTok (um vídeo só, sem lista).' };
     const velha = await this.o.store.porExterno(link.fonte, link.externalId);
-    if (velha?.estado === 'pronta') return { texto: `A transcrição ${velha.numero} já existe: "${velha.titulo}". ${corta(velha.resumoPt, 400)}` };
+    // Já pronta: só refaz quando o Joel pede para ver e ela ainda não foi vista.
+    const verAgora = Boolean(opcoes.ver) && this.o.ver !== 'off' && Boolean(this.o.olho);
+    if (velha?.estado === 'pronta' && !(verAgora && !velha.visual?.quadros)) {
+      return { texto: `A transcrição ${velha.numero} já existe: "${velha.titulo}". ${corta(velha.resumoPt, 400)}` };
+    }
     if (velha?.estado === 'trabalhando' && this.controles.has(velha.id)) return { texto: `A transcrição ${velha.numero} desse vídeo já está em andamento.` };
     const t = await this.o.store.iniciar({ fonte: link.fonte, externalId: link.externalId, url: link.url });
     const controle = new AbortController();
     this.controles.set(t.id, controle);
     const antes = this.fila;
-    const depois = antes.catch(() => {}).then(() => this.rodar(t, controle.signal)).finally(() => this.controles.delete(t.id));
+    const depois = antes.catch(() => {}).then(() => this.rodar(t, controle.signal, opcoes)).finally(() => this.controles.delete(t.id));
     this.fila = depois.catch(() => {});
     const esperando = this.controles.size > 1 ? ' Vai depois da que está rodando.' : '';
-    return { texto: `Comecei a transcrição ${t.numero} (${link.fonte}). Te aviso com o resumo.${esperando}`, depois };
+    const como = verAgora ? ', vendo o vídeo e ouvindo o áudio' : '';
+    return { texto: `Comecei a transcrição ${t.numero} (${link.fonte}${como}). Te aviso com o resumo.${esperando}`, depois };
   }
 
-  private async rodar(t: Transcricao, sinal: AbortSignal): Promise<string> {
+  private async rodar(t: Transcricao, sinal: AbortSignal, opcoes: OpcoesDoPedido = {}): Promise<string> {
     const pasta = path.join(this.o.pasta, String(t.numero));
     mkdirSync(pasta, { recursive: true });
     const arq = (n: string) => path.join(pasta, n);
@@ -74,45 +98,104 @@ export class TranscricaoServico implements TranscricoesLike {
         await this.o.store.estado(t.id, 'falhou', `vídeo de ${minutos(meta.duration ?? null)}; o limite é ${minutos(max)}`);
         return `A transcrição ${t.numero} não rodou: o vídeo tem ${minutos(meta.duration ?? null)} e o limite é ${minutos(max)}.`;
       }
-      // 2) Legenda
+      // 2) Decide o que fazer: legenda ou ouvir o áudio; ver o vídeo ou não.
       const escolha = escolherLegenda(meta);
-      if (!escolha) {
-        await this.o.store.estado(t.id, 'espera', 'sem legenda: precisa do áudio (próximo passo da fase 7)');
-        return `A transcrição ${t.numero} ficou em espera: "${meta.title ?? 'vídeo'}" não tem legenda, e transcrever o áudio ainda não está ligado.`;
+      const modo = this.o.ver ?? 'auto';
+      const querVer = Boolean(this.o.olho) && modo !== 'off'
+        && (modo === 'on' || Boolean(opcoes.ver) || (meta.duration ?? Infinity) <= (this.o.maxVerS ?? 180));
+      if (!escolha && !this.o.ouvinte && !querVer) {
+        await this.o.store.estado(t.id, 'espera', 'sem legenda e sem o serviço de voz para ouvir o áudio');
+        return `A transcrição ${t.numero} ficou em espera: "${meta.title ?? 'vídeo'}" não tem legenda e o serviço de voz (que ouve o áudio) não está ligado.`;
       }
-      let legenda = readdirSync(pasta).find((f) => /^legenda\..+\.(vtt|srt)$/i.test(f));
-      if (!legenda) legenda = path.basename(await baixarLegenda(this.o.executar, t.url!, escolha, pasta, sinal));
-      // 3) Texto com tempo
+      const avisos: string[] = [];
+      // O vídeo só é baixado para ver; dele também sai o áudio, sem baixar duas vezes.
+      let video: string | null = null;
+      if (querVer) {
+        try { video = await baixarVideo(this.o.executar, t.url!, pasta, sinal); } catch (err) {
+          if (sinal.aborted) throw err;
+          avisos.push(`não consegui baixar o vídeo para ver (${(err as Error).message})`);
+        }
+      }
+      // 3) A fala: legenda, ou o áudio pelo Whisper
       let trechos: Trecho[];
-      if (existsSync(arq('trechos.json'))) trechos = JSON.parse(readFileSync(arq('trechos.json'), 'utf8')) as Trecho[];
-      else {
-        trechos = paragrafos(lerLegenda(readFileSync(arq(legenda), 'utf8')));
-        writeFileSync(arq('trechos.json'), JSON.stringify(trechos));
-      }
-      if (!trechos.length) {
-        await this.o.store.estado(t.id, 'falhou', 'legenda vazia');
-        return `A transcrição ${t.numero} falhou: a legenda veio vazia.`;
+      let origem: 'legenda' | 'legenda-auto' | 'stt' = escolha ? (escolha.auto ? 'legenda-auto' : 'legenda') : 'stt';
+      let motorStt: string | null = null;
+      let idioma: string | null = escolha?.idioma ?? meta.language ?? null;
+      if (existsSync(arq('trechos.json'))) {
+        const salvo = JSON.parse(readFileSync(arq('trechos.json'), 'utf8')) as { trechos: Trecho[]; origem: typeof origem; motorStt: string | null; idioma: string | null };
+        ({ trechos, origem, motorStt, idioma } = salvo);
+      } else {
+        if (escolha) {
+          let legenda = acharNaPasta(pasta, /^legenda\..+\.(vtt|srt)$/i);
+          if (!legenda) legenda = path.basename(await baixarLegenda(this.o.executar, t.url!, escolha, pasta, sinal));
+          trechos = paragrafos(lerLegenda(readFileSync(arq(legenda), 'utf8')));
+        } else if (this.o.ouvinte) {
+          const fonte = video ?? await baixarAudio(this.o.executar, t.url!, pasta, sinal);
+          const wav = existsSync(arq('audio.wav')) ? arq('audio.wav') : await paraWav(this.o.executar, fonte, arq('audio.wav'), sinal);
+          const r = await this.o.ouvinte.transcrever(wav, sinal);
+          trechos = paragrafos(r.trechos);
+          motorStt = r.motor;
+          idioma = r.idioma ?? idioma;
+        } else {
+          trechos = [];
+          avisos.push('sem legenda e sem o serviço de voz: só o que aparece na tela');
+        }
+        writeFileSync(arq('trechos.json'), JSON.stringify({ trechos, origem, motorStt, idioma }));
       }
       if (sinal.aborted) throw new FalhaDoYtDlp('outro', 'cancelada');
+      // 4) O que aparece: formato, cortes e os quadros vistos pelo modelo de visão
+      let visual: Visual = {};
+      let vistos: QuadroVisto[] = [];
+      if (video && this.o.olho) {
+        try {
+          if (existsSync(arq('visto.json'))) ({ visual, vistos } = JSON.parse(readFileSync(arq('visto.json'), 'utf8')) as { visual: Visual; vistos: QuadroVisto[] });
+          else {
+            const info = await sondar(this.o.executar, video, sinal);
+            const cs = await cortes(this.o.executar, video, sinal);
+            const quadros = await extrairQuadros(this.o.executar, video, instantesDosQuadros(info.durationSec, cs), arq('quadros'), sinal);
+            vistos = await this.o.olho.ver(quadros, `${meta.title ?? ''} (${meta.uploader ?? 'autor desconhecido'})`, sinal);
+            const formato = info.height > info.width ? 'vertical' : info.width > info.height ? 'horizontal' : 'quadrado';
+            visual = {
+              formato, largura: info.width, altura: info.height, cortes: cs.length,
+              cortesPorMinuto: info.durationSec > 0 ? Math.round((cs.length / (info.durationSec / 60)) * 10) / 10 : 0,
+              quadros: vistos.length, olho: this.o.olho.id,
+            };
+            writeFileSync(arq('visto.json'), JSON.stringify({ visual, vistos }));
+          }
+        } catch (err) {
+          if (sinal.aborted) throw err;
+          avisos.push(`não consegui ver o vídeo (${(err as Error).message})`);
+        }
+      }
+      if (!trechos.length && !vistos.length) {
+        await this.o.store.estado(t.id, 'falhou', avisos.join('; ') || 'sem fala no vídeo');
+        return `A transcrição ${t.numero} falhou: ${avisos.join('; ') || 'não achei fala nem legenda no vídeo'}.`;
+      }
       const texto = textoComTempo(trechos);
-      // 4) Resumo (a transcrição vai como dado)
+      const textoTela = vistos.map((v) => `[tela ${mmss(v.t)}] ${v.cena}${v.textoNaTela ? ` | texto na tela: "${v.textoNaTela}"` : ''}`).join('\n');
+      const visualParaResumo = vistos.length
+        ? `${visual.formato ?? ''} ${visual.largura ?? ''}x${visual.altura ?? ''}, ${visual.cortes ?? 0} cortes (${visual.cortesPorMinuto ?? 0} por minuto)\n${textoTela}`
+        : null;
+      // 5) Resumo (a transcrição e o que foi visto vão como dado)
       let resumo: Resumo | null = null;
       if (existsSync(arq('resumo.json'))) resumo = JSON.parse(readFileSync(arq('resumo.json'), 'utf8')) as Resumo;
       else if (this.o.resumidor) {
-        const prompt = promptDoResumo({ titulo: meta.title ?? '', autor: meta.uploader ?? null, idioma: escolha.idioma, texto });
+        const prompt = promptDoResumo({ titulo: meta.title ?? '', autor: meta.uploader ?? null, idioma, texto, visual: visualParaResumo });
         for (let tentativa = 0; tentativa < 2 && !resumo; tentativa++) {
           try { resumo = lerResumo(await this.o.resumidor.perguntar(prompt)); } catch { resumo = null; }
         }
         if (resumo) writeFileSync(arq('resumo.json'), JSON.stringify(resumo));
       }
-      // 5) Salvar e apagar os arquivos temporários
+      if (resumo?.criativo) visual = { ...visual, criativo: resumo.criativo };
+      // 6) Salvar e apagar os arquivos temporários (vídeo, áudio e quadros)
+      const tela: Trecho[] = vistos.map((v) => ({ inicio: v.t, fim: v.t, texto: `${v.cena}${v.textoNaTela ? ` | ${v.textoNaTela}` : ''}`, tipo: 'tela' as const }));
       const salva = await this.o.store.salvar(t.id, {
-        titulo: meta.title ?? '', autor: meta.uploader ?? null, duracaoS: meta.duration ? Math.round(meta.duration) : null, idioma: escolha.idioma,
-        origemTexto: escolha.auto ? 'legenda-auto' : 'legenda', texto, resumoPt: resumo?.resumo ?? '', pontos: resumo?.pontos ?? [],
+        titulo: meta.title ?? '', autor: meta.uploader ?? null, duracaoS: meta.duration ? Math.round(meta.duration) : null, idioma,
+        origemTexto: origem, texto, textoTela, visual, motorStt, resumoPt: resumo?.resumo ?? '', pontos: resumo?.pontos ?? [],
         tags: resumo?.tags ?? [], uso: resumo?.uso ?? '',
-      }, trechos);
+      }, [...trechos, ...tela]);
       rmSync(pasta, { recursive: true, force: true });
-      return mensagemDePronta(salva);
+      return `${mensagemDePronta(salva)}${avisos.length ? ` Aviso: ${avisos.join('; ')}.` : ''}`;
     } catch (err) {
       if (sinal.aborted) {
         await this.o.store.estado(t.id, 'cancelada', 'cancelada pelo Joel');
@@ -160,6 +243,10 @@ export class TranscricaoServico implements TranscricoesLike {
 
 export function mensagemDePronta(t: Transcricao): string {
   const pontos = t.pontos.slice(0, 3).map((p) => `[${mmss(p.t)}] ${p.texto}`).join(' ');
-  const fonte = t.origemTexto === 'legenda-auto' ? 'legenda automática' : 'legenda';
-  return `Transcrição ${t.numero} pronta: "${t.titulo}" (${minutos(t.duracaoS)}, ${fonte}). ${t.resumoPt || 'Sem resumo (o modelo não respondeu); o texto está na base.'}${pontos ? ` Pontos: ${pontos}` : ''}${t.uso && t.uso.toLowerCase() !== 'nada' ? ` Para o NIGHT: ${t.uso}` : ''}`.replace(/\s+/g, ' ').trim();
+  const fonte = t.origemTexto === 'legenda-auto' ? 'legenda automática' : t.origemTexto === 'stt' ? 'áudio ouvido' : 'legenda';
+  const v = t.visual ?? {};
+  const viu = v.quadros ? `, vi ${v.quadros} quadros: ${v.formato ?? ''}, ${v.cortes ?? 0} cortes (${v.cortesPorMinuto ?? 0} por minuto)` : '';
+  const c = v.criativo;
+  const criativo = c ? ` Criativo: gancho: ${c.gancho}${c.ritmo ? `; ritmo: ${c.ritmo}` : ''}${c.textoNaTela ? `; texto na tela: ${c.textoNaTela}` : ''}${c.chamada ? `; chamada: ${c.chamada}` : ''}.` : '';
+  return `Transcrição ${t.numero} pronta: "${t.titulo}" (${minutos(t.duracaoS)}, ${fonte}${viu}). ${t.resumoPt || 'Sem resumo (o modelo não respondeu); o texto está na base.'}${criativo}${pontos ? ` Pontos: ${pontos}` : ''}${t.uso && t.uso.toLowerCase() !== 'nada' ? ` Para o NIGHT: ${t.uso}` : ''}`.replace(/\s+/g, ' ').trim();
 }

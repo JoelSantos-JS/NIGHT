@@ -48,6 +48,8 @@ import { PgTranscricaoStore } from '../transcricao/store.ts';
 import { aoUsar } from '../agents/uso.ts';
 import { PgUsoStore } from '../agents/uso-store.ts';
 import { TranscricaoServico } from '../transcricao/servico.ts';
+import { WhisperDoNight } from '../transcricao/stt.ts';
+import { OlhoClaude } from '../transcricao/visao.ts';
 import { Orquestra } from '../bots/orquestra.ts';
 import { Agenda } from '../bots/agenda.ts';
 import { DrNight, tiposDoAmbiente } from '../bots/dr/dr.ts';
@@ -286,6 +288,11 @@ export async function createNight(opts: CreateNightOptions = {}) {
     pasta: join(nightPaths().data, 'transcricoes'),
     executar: executarDeVerdade(10 * 60_000),
     resumidor: process.env.NIGHT_TRANSCRICAO_RESUMO === 'off' ? null : new JuizClaude(process.env.NIGHT_TRANSCRICAO_MODEL ?? 'haiku', undefined, 240_000, 'transcricao'),
+    // Ouvir o áudio sem legenda: Whisper local do serviço de voz (de graça). NIGHT_TRANSCRICAO_STT=groq usa o Groq (pago).
+    ouvinte: new WhisperDoNight(executarDeVerdade(90 * 60_000)),
+    // Ver o vídeo: quadros no Claude haiku da assinatura. NIGHT_TRANSCRICAO_VER = auto (padrão), on ou off.
+    olho: new OlhoClaude(executarDeVerdade(10 * 60_000)),
+    ver: (['on', 'off'] as const).find((v) => v === process.env.NIGHT_TRANSCRICAO_VER) ?? 'auto',
   });
   const agenda = new Agenda(drNight, drStore, join(raizNight, 'bots', 'agenda.json'));
   const router = new NightRouter(llm, async () => (await memory.listProjects()).map((p) => p.name), () => bots.bots().map((b) => b.nome));

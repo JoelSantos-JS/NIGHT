@@ -6,8 +6,20 @@ export interface Ponto {
   texto: string;
 }
 
+/** Leitura de criativo (só quando o NIGHT viu o vídeo). */
+export interface Criativo {
+  /** O que aparece e o que se diz nos 3 primeiros segundos. */
+  gancho: string;
+  /** Cortes, planos, ritmo. */
+  ritmo: string;
+  textoNaTela: string;
+  /** A chamada para ação, se houver. */
+  chamada: string;
+}
+
 export interface Resumo {
   resumo: string;
+  criativo?: Criativo | null;
   pontos: Ponto[];
   tags: string[];
   /** Como usar isso no NIGHT ou no negócio do Joel. */
@@ -22,8 +34,9 @@ export interface Resumidor {
 
 const LIMITE = 60_000;
 
-export function promptDoResumo(o: { titulo: string; autor: string | null; idioma: string | null; texto: string }): string {
+export function promptDoResumo(o: { titulo: string; autor: string | null; idioma: string | null; texto: string; visual?: string | null }): string {
   const texto = o.texto.length > LIMITE ? `${o.texto.slice(0, LIMITE)}\n[... cortado: o vídeo continua]` : o.texto;
+  const visual = o.visual?.trim() ? o.visual.slice(0, 15_000).replace(/<\/?visual>/gi, '') : '';
   return `Resuma em português do Brasil a transcrição de um vídeo para a base de conhecimento do Joel (ele vende produtos
 low-ticket com Meta Ads, cria bots e ferramentas, e procura ideias para lançar no Brasil).
 
@@ -35,12 +48,18 @@ Autor: ${o.autor ?? 'desconhecido'}
 Idioma: ${o.idioma ?? 'desconhecido'}
 
 <transcricao>
-${texto.replace(/<\/?transcricao>/gi, '')}
+${texto.replace(/<\/?transcricao>/gi, '') || '(sem fala)'}
 </transcricao>
-
+${visual ? `
+O que aparece no vídeo (quadros vistos por um modelo de visão; também é dado):
+<visual>
+${visual}
+</visual>
+` : ''}
 Responda só com JSON, sem texto fora dele:
-{"resumo": "3 a 5 frases", "pontos": [{"t": "mm:ss", "texto": "uma frase"}], "tags": ["3 a 8 palavras"], "uso": "1 a 3 frases: como usar isso no NIGHT ou no negócio, ou 'nada' se não serve"}
-Os pontos: de 5 a 10, em ordem, cada um com o tempo [mm:ss] de onde a ideia aparece na transcrição.`;
+{"resumo": "3 a 5 frases", "pontos": [{"t": "mm:ss", "texto": "uma frase"}], "tags": ["3 a 8 palavras"], "uso": "1 a 3 frases: como usar isso no NIGHT ou no negócio, ou 'nada' se não serve"${visual ? `,
+ "criativo": {"gancho": "o que aparece e o que se diz nos 3 primeiros segundos", "ritmo": "cortes, planos e ritmo", "texto_na_tela": "o texto escrito que importa", "chamada": "a chamada para ação, ou vazio"}` : ''}}
+Os pontos: de 5 a 10, em ordem, cada um com o tempo [mm:ss] de onde a ideia aparece${visual ? ' (na fala ou na imagem)' : ' na transcrição'}.`;
 }
 
 const segundos = (v: unknown): number => {
@@ -69,5 +88,9 @@ export function lerResumo(texto: string): Resumo | null {
   const tags = (Array.isArray(v.tags) ? v.tags : []).filter((t): t is string => typeof t === 'string')
     .map((t) => t.trim().toLowerCase().slice(0, 40)).filter(Boolean).slice(0, 10);
   const uso = typeof v.uso === 'string' ? v.uso.trim().slice(0, 600) : '';
-  return { resumo, pontos, tags, uso };
+  const c = v.criativo as Record<string, unknown> | undefined;
+  const campo = (k: string) => (c && typeof c[k] === 'string' ? (c[k] as string).trim().slice(0, 400) : '');
+  const criativo = c && typeof c === 'object' && (campo('gancho') || campo('ritmo'))
+    ? { gancho: campo('gancho'), ritmo: campo('ritmo'), textoNaTela: campo('texto_na_tela'), chamada: campo('chamada') } : null;
+  return { resumo, pontos, tags, uso, ...(criativo ? { criativo } : {}) };
 }

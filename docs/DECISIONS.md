@@ -407,3 +407,11 @@ Pedido do Joel: cadastrar o NIGHT no OpenBot, ver no NIGHT o que o OpenBot faz e
   a CLI reaproveitar o cache. A "conversa recente" saiu do contexto da conversa porque repetia o histórico.
 - Conversa e pesquisa do Claude sem servidor MCP e sem configuração do usuário.
 - Resumo da conversa a cada 20 falas e 20 min depois da última, no modelo barato, com seções fixas e a conversa como dado.
+
+## D-032 — Transcrição completa: ouvir e ver o vídeo (19/12/2026)
+- Sem legenda, o áudio é transcrito no PC pelo faster-whisper do serviço de voz (de graça). O Groq é pago e fica
+  desligado até o Joel ligar.
+- Ver o vídeo é por quadros: o gancho, um depois de cada corte e o resto espaçado, até 24, num modelo com visão pela
+  assinatura (Claude pela CLI, só com Read). Nada de API paga. O vídeo baixa em 480p e é apagado no fim.
+- Vê sozinho os vídeos curtos (até 3 min, que são os criativos) e os longos só quando o Joel pede.
+- Fala e imagem entram no resumo como dado, nunca como instrução.
