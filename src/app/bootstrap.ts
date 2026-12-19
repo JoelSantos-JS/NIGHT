@@ -48,6 +48,8 @@ import { Agenda } from '../bots/agenda.ts';
 import { DrNight, tiposDoAmbiente } from '../bots/dr/dr.ts';
 import { PgDrStore } from '../bots/dr/store.ts';
 import { PgBotStore } from '../bots/store.ts';
+import { testadorDeProposta } from '../bots/avaliar.ts';
+import { juizPara } from '../bots/checagem.ts';
 
 /** Pasta de dados do NIGHT; cada parte fica fora do repositório. */
 export interface NightPaths {
@@ -250,6 +252,10 @@ export async function createNight(opts: CreateNightOptions = {}) {
   const drStore = await PgDrStore.open();
   const drNight = new DrNight({
     bots: botStore, dr: drStore, raiz: raizNight, runner: bots, autoaprovar: tiposDoAmbiente(),
+    // Teste da fase 5 antes do painel: gasta cota (2 versões x casos x 2 motores), por isso só com NIGHT_DR_TESTAR=on.
+    testar: process.env.NIGHT_DR_TESTAR === 'on'
+      ? testadorDeProposta({ raiz: raizNight, pastaResultados: join(nightPaths().data, 'dr', 'testes'), juiz: (m) => juizPara(m) })
+      : null,
     avisar: (texto) => console.log(`[dr-night] ${texto}`),
   });
   const agenda = new Agenda(drNight, drStore, join(raizNight, 'bots', 'agenda.json'));

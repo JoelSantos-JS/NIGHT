@@ -1,0 +1,12 @@
+{
+  "deve": [
+    "Os anúncios do planner estão prontos, pode mandar?",
+    "Confere se os textos de stories cabem no limite antes de entregar.",
+    "Refiz a copy do e-book, vê se tem alguma promessa proibida."
+  ],
+  "nao_deve": [
+    "Faz a página de vendas do planner.",
+    "Abre o print da página no celular.",
+    "Quanto devo gastar por dia na campanha?"
+  ]
+}

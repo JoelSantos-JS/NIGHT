@@ -31,10 +31,25 @@ export interface DrOptions {
   autoaprovar?: TipoProposta[];
   /** Máximo de propostas novas por leitura. */
   maxPorLeitura?: number;
+  /**
+   * Teste da fase 5 antes do painel: roda a versão atual e a proposta em pedidos de exemplo. Quem perde não aparece
+   * (fica gravada como recusada). Sem testador, a proposta vai ao painel sem teste e nunca é autoaprovada.
+   * NIGHT_DR_TESTAR=on liga no bootstrap (gasta cota).
+   */
+  testar?: Testador | null;
   /** Aviso ao Joel (painel, Telegram): só o que precisa dele ou o que mudou sozinho. */
   avisar?: (texto: string) => void;
   agora?: () => Date;
 }
+
+export interface ResultadoDoTeste {
+  teste: NonNullable<Proposta['teste']>;
+  venceu: boolean;
+  resumo: string;
+}
+
+/** Recebe a proposta, o arquivo que ela muda, como o arquivo fica e as rodadas reais que motivaram a proposta. */
+export type Testador = (p: Proposta, arquivo: string, depois: string, casos: Rodada[]) => Promise<ResultadoDoTeste | null>;
 
 export type AcaoProposta = 'aprovar' | 'rejeitar' | 'depois' | 'desfazer';
 
@@ -107,11 +122,21 @@ export class DrNight {
     if (!r) return null;
     if (r.corpo.mudanca && this.o.conversar !== false && this.o.runner?.bot(c.bot)) r.corpo.conversaComBot = await this.conversa1a1(c, casos);
     // Travas antes do painel: o que não passaria no aplicador nem aparece (fica gravado como recusada).
+    let simulado: { arquivo: string; depois: string } | null = null;
     if (TIPOS_QUE_APLICAM.has(r.tipo)) {
       const s = simular(this.o.raiz, r.tipo, r.corpo.mudanca);
       if (!s.ok) return this.o.dr.criar({ tipo: r.tipo, bot: r.bot, classe: c.classe, casos: c.casos, proposta: r.corpo, estado: 'recusada', motivo: s.motivo });
+      simulado = { arquivo: s.arquivo, depois: s.depois };
     }
-    const p = await this.o.dr.criar({ tipo: r.tipo, bot: r.bot, classe: c.classe, casos: c.casos, proposta: r.corpo });
+    const testar = this.o.testar && simulado ? this.o.testar : null;
+    let p = await this.o.dr.criar({ tipo: r.tipo, bot: r.bot, classe: c.classe, casos: c.casos, proposta: r.corpo, estado: testar ? 'testando' : undefined });
+    if (testar && simulado) {
+      let t: ResultadoDoTeste | null = null;
+      try { t = await testar(p, simulado.arquivo, simulado.depois, casos); } catch { t = null; }
+      // Perdeu ou empatou: não vai ao painel. O teste não rodou: vai ao painel sem teste (e não é autoaprovada).
+      if (t && !t.venceu) return this.o.dr.atualizar(p.id, { estado: 'recusada', teste: t.teste, motivo: `não melhorou no teste: ${t.resumo}` });
+      p = await this.o.dr.atualizar(p.id, { estado: 'no_painel', teste: t?.teste ?? null });
+    }
     return (await this.autoaprovar(p)) ?? p;
   }
 

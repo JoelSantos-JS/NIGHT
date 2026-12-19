@@ -359,3 +359,15 @@ Pedido do Joel: cadastrar o NIGHT no OpenBot, ver no NIGHT o que o OpenBot faz e
   `bot_novo`. Diferença do guia: a entrevista é de uma vez só, não pergunta por pergunta.
 - O aplicador grava no repositório do NIGHT (`bots/`, `skills/`): a mudança aparece no `git status` para o Joel decidir
   o commit.
+
+## D-027 — Bots, fase 5: teste de skill antes de mudar (19/12/2026)
+- Nenhuma skill nova, mudança de skill ou de BOT.md vale só por parecer boa: roda a versão atual contra a nova em
+  pedidos de exemplo (`skills/<x>/testes/casos.json`), nos dois motores, e só promove se a nova passar em mais casos
+  (ou empatar e o juiz de outro fornecedor, às cegas e com a ordem trocada, preferir a nova).
+- Checagem por código vem antes do juiz; "abriu a skill" se confere pela gravação da rodada, nunca pelo que o bot diz.
+- Pedido de exemplo não fala em teste nem avaliação, e as pastas têm nome neutro: o modelo muda de comportamento quando
+  percebe que está sendo avaliado.
+- O registro (hipótese, versões, casos) é gravado antes de rodar; o resultado vai para `decisoes.tsv`.
+- O Dr. Night só põe no painel a proposta que venceu, quando `NIGHT_DR_TESTAR=on`; desligado (padrão, por causa da
+  cota), a proposta vai sem teste e a autoaprovação continua impossível.
+- Checagens fixas de toda skill em `skills/CHECK.md`, sem modelo: `pnpm skill:avaliar <x> --checar`.

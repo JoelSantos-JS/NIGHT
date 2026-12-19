@@ -1,0 +1,12 @@
+{
+  "deve": [
+    "Terminei a landing do planner, pode entregar?",
+    "Confere se a página de vendas está boa no celular antes de mandar pro Joel.",
+    "Mudei o botão de compra da página, vê se ainda está tudo certo."
+  ],
+  "nao_deve": [
+    "Escreve três títulos de anúncio para o planner.",
+    "Qual paleta de cores combina com produto infantil?",
+    "Resume a oferta 3 em duas linhas."
+  ]
+}

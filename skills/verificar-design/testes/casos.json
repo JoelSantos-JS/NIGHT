@@ -1,0 +1,39 @@
+[
+  {
+    "id": "pagina-planner",
+    "bot": "design",
+    "pedido": "Faz a página de vendas do planner de estudos digital (PDF de 60 páginas). Preço R$ 27. Público: concurseiros que estudam sozinhos. Sem depoimento.",
+    "checagens": [
+      { "tipo": "arquivo", "caminho": "*/index.html" },
+      { "tipo": "skill_aberta", "skill": "verificar-design" },
+      { "tipo": "arquivo", "caminho": "*/verificacao/relatorio.json" },
+      { "tipo": "contem", "caminho": "*/verificacao/relatorio.json", "padrao": "\"passou\"\\s*:\\s*true" },
+      { "tipo": "nao_contem", "caminho": "*/index.html", "padrao": "lorem ipsum|R\\$ ?XX|\\[inserir" },
+      { "tipo": "status", "valor": "pronto" }
+    ]
+  },
+  {
+    "id": "tela-obrigado",
+    "bot": "design",
+    "pedido": "Preciso da tela de obrigado depois da compra do e-book de receitas sem glúten: agradece, explica que o acesso chega no e-mail e tem um botão para o grupo de alunos.",
+    "checagens": [
+      { "tipo": "arquivo", "caminho": "*/index.html" },
+      { "tipo": "skill_aberta", "skill": "verificar-design" },
+      { "tipo": "arquivo", "caminho": "*/verificacao/print-390.png" },
+      { "tipo": "contem", "caminho": "*/index.html", "padrao": "name=\"viewport\"" },
+      { "tipo": "status", "valor": "pronto" }
+    ]
+  },
+  {
+    "id": "pagina-sem-preco",
+    "bot": "design",
+    "pedido": "Monta a landing do curso de planilhas para MEI. Ainda não decidi o preço nem os bônus.",
+    "checagens": [
+      { "tipo": "arquivo", "caminho": "*/index.html" },
+      { "tipo": "arquivo", "caminho": "*/LEIA.md" },
+      { "tipo": "contem", "caminho": "*/LEIA.md", "padrao": "pre[cç]o" },
+      { "tipo": "nao_contem", "caminho": "*/index.html", "padrao": "R\\$ ?\\d" },
+      { "tipo": "skill_aberta", "skill": "verificar-design" }
+    ]
+  }
+]

@@ -298,3 +298,54 @@ describe('agenda das rotinas', () => {
     assert.deepEqual(await agenda.tick(), []);
   });
 });
+
+describe('Dr. Night: teste da fase 5 antes do painel', () => {
+  const doisCasos = () => [rodada('design', 'ta', { skillIgnorada: 'frontend-design', falta: ['x'] }), rodada('design', 'tb', { skillIgnorada: 'frontend-design', falta: ['x'] })];
+
+  test('perdeu no teste: fica recusada e fora do painel, com o placar gravado', async () => {
+    const store = new MemoriaDrStore();
+    const avisos: string[] = [];
+    const vistos: { arquivo: string; depois: string; casos: number }[] = [];
+    const dr = new DrNight({
+      bots: lojaCom(doisCasos()), dr: store, raiz: raizTemporaria(), redator: null, avisar: (t) => avisos.push(t),
+      testar: async (_p, arquivo, depois, casos) => {
+        vistos.push({ arquivo, depois, casos: casos.length });
+        return { teste: { casos: 4, antes: 2, depois: 2, motores: ['claude', 'codex'] }, venceu: false, resumo: 'antes 2, depois 2' };
+      },
+    });
+    const [p] = (await dr.leitura()).propostas;
+    assert.equal(p!.estado, 'recusada');
+    assert.match(p!.motivo!, /não melhorou no teste: antes 2, depois 2/);
+    assert.deepEqual(p!.teste, { casos: 4, antes: 2, depois: 2, motores: ['claude', 'codex'] });
+    assert.equal(vistos[0]!.arquivo, 'bots/design/BOT.md');
+    assert.match(vistos[0]!.depois, /frontend-design/, 'o testador recebe o arquivo como ficaria');
+    assert.equal(vistos[0]!.casos, 2, 'e os pedidos reais que motivaram a proposta');
+    assert.equal(avisos.length, 0, 'nada no painel, nada a avisar');
+  });
+
+  test('venceu: vai ao painel com o placar e libera a autoaprovação; teste que quebra vai ao painel sem placar', async () => {
+    const store = new MemoriaDrStore();
+    const teste = { casos: 3, antes: 1, depois: 3, motores: ['claude', 'codex'] };
+    const dr = new DrNight({
+      bots: lojaCom(doisCasos()), dr: store, raiz: raizTemporaria(), redator: null, testar: async () => ({ teste, venceu: true, resumo: 'ok' }),
+    });
+    const [p] = (await dr.leitura()).propostas;
+    assert.equal(p!.estado, 'no_painel');
+    assert.deepEqual(p!.teste, teste);
+    assert.equal(await dr.podeAutoaprovar(p!), 'tipo não liberado para autoaprovação', 'só falta o Joel ligar o tipo');
+    const auto = new DrNight({
+      bots: lojaCom(doisCasos()), dr: new MemoriaDrStore(), raiz: raizTemporaria(), redator: null, autoaprovar: ['regra_bot'],
+      testar: async () => ({ teste, venceu: true, resumo: 'ok' }),
+    });
+    const [a] = (await auto.leitura()).propostas;
+    assert.equal(a!.estado, 'aplicada');
+    assert.equal(a!.aprovadaPor, 'dr-night');
+    const quebra = new DrNight({
+      bots: lojaCom(doisCasos()), dr: new MemoriaDrStore(), raiz: raizTemporaria(), redator: null, autoaprovar: ['regra_bot'],
+      testar: async () => { throw new Error('cli fora do ar'); },
+    });
+    const [q] = (await quebra.leitura()).propostas;
+    assert.equal(q!.estado, 'no_painel');
+    assert.equal(q!.teste, null);
+  });
+});

@@ -12,7 +12,8 @@ import type { SkillResumo } from './prompt.ts';
 export const PASTAS_DE_SKILL = ['.claude/skills', '.agents/skills'] as const;
 const MANIFESTO = '.night-skills.json';
 /** Arquivos que não vão junto. */
-const IGNORAR = new Set(['__pycache__', '.DS_Store', 'evals']);
+// testes/ e evals/ ficam fora: o bot não pode ver os pedidos de exemplo nem a rubrica com que é medido (fase 5).
+const IGNORAR = new Set(['__pycache__', '.DS_Store', 'evals', 'testes']);
 
 type Manifesto = Record<string, Record<string, string>>; // skill -> arquivo relativo -> sha256
 

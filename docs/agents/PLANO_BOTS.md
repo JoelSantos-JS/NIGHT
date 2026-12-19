@@ -35,13 +35,14 @@ do Joel (pacote: ideia → pesquisa → landing → vídeos → campanha → Met
 | 1. Runtime de bot | feita | `0b1d905` |
 | 2. Conferência | feita | `e80cc2e` |
 | 3. Bots conversando | feita | `dc902b8` |
-| 4. Dr. Night | feita | (ver git log) |
-| 5. Testes de skill | falta | |
+| 4. Dr. Night | feita | `956fd64` |
+| 5. Testes de skill | feita | (ver git log) |
 | 6. Regras duras | falta | |
 | 7. Transcrição de vídeos | falta | |
 | 8. Economia de tokens | falta | |
 | VPS e celular (Telegram) | falta | |
 | Bíblia de cada projeto | falta | |
+| Voz por bot (pedido de 19/12) | falta | |
 
 ## Fase 1: runtime de bot (feita)
 
@@ -120,16 +121,35 @@ do Joel (pacote: ideia → pesquisa → landing → vídeos → campanha → Met
   métricas de negócio no "norte" dele; lista de "aceitas / rejeitadas / para depois" no painel (hoje só as abertas e
   as aplicadas da semana); `manter-verificacao` (consertar o mapa toda semana); dividir bot com assunto misturado.
 
-## Fase 5: testes de skill (falta)
+## Fase 5: testes de skill (feita)
 
-- `skills/<nome>/testes/casos.json` (3 a 10 pedidos reais) e `rubrica.md`; `CHECK.md` com as checagens fixas.
-- `scripts/avaliar-skill.ts` e `pnpm skill:avaliar <nome>`: registra antes (versões, casos, nota mínima), pastas com
-  nome neutro (sem "teste", "avaliação", "juiz"), roda com e sem a skill nos dois motores, checa por código primeiro,
-  juiz do outro fornecedor com rótulos A/B e ordem trocada, confere pela gravação se a skill foi aberta, grava em
-  `skills/<nome>/testes/decisoes.tsv`.
-- Teste da descrição: 20 frases que devem chamar a skill e 20 que não; até 5 reescritas.
-- Ligar ao Dr. Night: proposta só vai ao painel se vencer; é o que libera a autoaprovação.
-- Custo: começar com 3 casos e 1 repetição.
+- `src/bots/avaliar.ts`: `avaliar()` roda a versão atual (A) contra a nova (B) em cada caso e motor. Passos:
+  registro gravado antes (`registro-<data>.json` com hipótese, hash das versões e casos), cópia de `bots/` e
+  `skills/` por versão, pasta de trabalho nova e com nome neutro por rodada (nada de "teste" no caminho), checagens por
+  código (`arquivo`, `contem`, `nao_contem` com `*` e `**`, `skill_aberta` pela gravação, `status`,
+  `resposta_contem`), juiz de outro fornecedor só com `rubrica.md`, rótulos X/Y e as duas ordens (viés de posição se
+  anula), resultado em `decisoes.tsv`. Veredito: promover (B passou em mais casos, ou empatou e o juiz preferiu B),
+  aparar (empate) ou rejeitar.
+- `lerCasos` recusa pedido que fala em teste ou avaliação. `checarSkill` faz as checagens fixas de `skills/CHECK.md`.
+- `avaliarDescricao`: frases que devem e que não devem chamar a skill (`testes/gatilhos.json`).
+- `scripts/avaliar-skill.ts`, `pnpm skill:avaliar <skill> [--nova <pasta>] [--motores claude,codex]
+  [--repeticoes 1] [--gatilhos | --checar]`. Sem `--nova`: bots sem a skill contra bots com ela.
+- Casos prontos: `skills/verificar-design/testes/` e `skills/verificar-marketing/testes/` (3 casos, rubrica, 6
+  frases de gatilho cada).
+- **Dr. Night:** `DrOptions.testar` e `testadorDeProposta`. Antes do painel, a proposta que muda arquivo roda contra a
+  versão atual (casos reais que motivaram a proposta primeiro, depois `skills/<x>/testes` ou `bots/<x>/testes`, até 5).
+  Perdeu ou empatou: fica "recusada" com o placar e não aparece. Venceu: vai ao painel com o placar, e só então a
+  autoaprovação pode disparar. Teste que quebra: vai ao painel sem placar (nunca autoaprovada). Liga com
+  `NIGHT_DR_TESTAR=on` (gasta cota); resultados em `NIGHT_DATA/dr/testes`.
+- **Diferenças do guia:** 3 frases de cada lado no gatilho, não 20; não reescreve a descrição sozinho (só mostra os
+  erros); os casos das mudanças do Dr. Night só exigem "pronto" nos pedidos reais.
+- **Revisar:** nada disso rodou com as CLIs de verdade. Primeiro uso sugerido no PC: `pnpm skill:avaliar
+  verificar-design --checar`, depois `pnpm skill:avaliar verificar-design --motores claude` (3 casos x 2 versões = 6
+  rodadas). As voltas da conferência ficam desligadas no teste (`maxVoltas` 0) para medir a primeira tentativa e gastar
+  menos. `placar.casos` conta casos distintos; a autoaprovação pede 3+, então proposta com só 2 casos reais e sem
+  casos de exemplo nunca se aprova sozinha.
+- **Falta da fase 5:** casos para as outras skills e bots (chefe, radar, produto, campanha, vídeo); 20+20 frases de
+  gatilho; reescrita da descrição com até 5 tentativas; repetições com média e desvio.
 
 ## Fase 6: regras duras (falta)
 
@@ -185,6 +205,13 @@ barato para resumo, título, checagem e juiz.
 - `src/bots/biblia.ts` e `tests/bots-biblia.test.ts`.
 - Dúvida aberta com o Joel: "medir relógio próprio em primeiro lugar" foi lido como "memória própria em primeiro
   lugar"; confirmar.
+
+## Voz por bot (falta, pedido do Joel em 19/12)
+
+- Cada bot com voz e personalidade próprias, no BOT.md (campos `voz` e `personalidade`).
+- Chat de voz individual com cada bot, em cima da voz que o NIGHT já tem (ChatGPT/Codex, que tem várias vozes).
+- Reunião por voz: o Joel chama o Dr. Night, que chama os outros bots um de cada vez, cada um com a sua voz.
+- Detalhes e o que foi feito: ver a seção da voz quando ela for implementada.
 
 ## Ideias do relatório e do feed que ainda não entraram
 

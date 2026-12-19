@@ -40,3 +40,14 @@ Para trocar o motor de um bot, mude `motor:` no BOT.md dele.
 19. `cria um bot que acompanha o preço do dólar e me avisa`: o BOT.md novo vai ao painel para aprovar.
 20. `o que o Dr. Night achou?` resume. As rotinas rodam sozinhas (dias úteis 5h, segunda 5h30, sexta 17h) com o NIGHT
     aberto; `NIGHT_DR=off` desliga. A autoaprovação está desligada.
+
+## Fase 5: teste de skill
+
+21. `pnpm skill:avaliar verificar-design --checar`: as checagens fixas (sem modelo, não gasta nada).
+22. `pnpm skill:avaliar verificar-design --motores claude`: roda os 3 casos com o bot design sem a skill e com ela
+    (6 rodadas, gasta cota). No fim mostra cada caso, "antes X, depois Y" e o veredito; o histórico fica em
+    `skills/verificar-design/testes/decisoes.tsv`. Sem `--motores`, roda nos dois (12 rodadas).
+23. `pnpm skill:avaliar verificar-marketing --gatilhos`: confere se a descrição faz o modelo abrir a skill nas frases
+    certas.
+24. Com `NIGHT_DR_TESTAR=on` no `.env`, toda proposta do Dr. Night que muda arquivo é testada antes de ir ao painel;
+    a que não melhora fica recusada. Os resultados ficam em `NIGHT_DATA\dr\testes`.
