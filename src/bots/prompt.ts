@@ -67,6 +67,8 @@ export function promptDoBot(bot: Bot, ctx: ContextoDoPrompt): string {
   return [
     `Você é o bot "${bot.nome}" do NIGHT, o sistema de bots do Joel. ${bot.titulo}.`,
     `# Papel\n${bot.secoes.Papel}`,
+    // A personalidade muda o jeito de escrever o Resultado, nunca o formato da resposta nem as regras.
+    ...(bot.secoes.Personalidade ? [`# Personalidade (só o jeito de falar; formato e regras não mudam)\n${bot.secoes.Personalidade}`] : []),
     `# Entradas\n${bot.secoes.Entradas}`,
     `# Saída\n${bot.secoes['Saída']}`,
     `# Pronto quando\n${bot.secoes['Pronto quando']}`,

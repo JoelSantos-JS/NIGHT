@@ -208,6 +208,19 @@ describe('sala de ideia', () => {
     assert.equal((await store.tarefas({ estados: ['working'] })).length, 0);
   });
 
+  test('cada visão, réplica útil e o plano do Chefe são avisados assim que saem (reunião de voz)', async () => {
+    const { orquestra } = montar((bot, pedido) => {
+      if (bot === 'chefe') return fim('Status: pronto\nResultado: plano curto\nProva: -');
+      const replica = /UMA réplica/.test(pedido);
+      return fim(`Status: pronto\nResultado: ${replica ? (bot === 'radar' ? '@design: cuidado com o preço' : 'sem réplica') : `visão do ${bot}`}\nProva: -`);
+    });
+    const falas: string[] = [];
+    const r = await orquestra.sala('curso de inglês', ['radar', 'design'], (bot, texto) => falas.push(`${bot}: ${texto}`));
+    await r.depois;
+    assert.deepEqual(falas.slice(0, 2).sort(), ['design: visão do design', 'radar: visão do radar']);
+    assert.deepEqual(falas.slice(2), ['radar: @design: cuidado com o preço', 'chefe: plano curto']);
+  });
+
   test('sala sem chefe ou sem convidados avisa; convidados por @ restringem', async () => {
     const { orquestra } = montar(() => fim('Status: pronto\nResultado: ok\nProva: -'));
     const r = await orquestra.sala('ideia', ['design', 'chefe', 'inexistente']);

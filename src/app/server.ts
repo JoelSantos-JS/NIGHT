@@ -17,7 +17,8 @@ import type { RadarOffer } from '../radar/store.ts';
 import type { TaskUpdate } from '../agents/scheduler.ts';
 import type { Decisao, HandleOptions, Reply } from './coordinator.ts';
 import { ICONE_NIGHT, paginaPainel } from './painel-ui.ts';
-import { VozAoVivo, type RespostaNight, type RpcCliente } from './voz-ao-vivo.ts';
+import { VozAoVivo, type OpcoesDaSessao, type RespostaNight, type RpcCliente } from './voz-ao-vivo.ts';
+import { REGRA_DA_REUNIAO, ReuniaoDeVoz, regraDoBot, type BotComVoz } from './voz-bots.ts';
 import type { EstadoOpenBot } from '../openbot/tipos.ts';
 
 /** Uma tela por agente no OpenBot; cada uma tem a sua conversa no NIGHT. */
@@ -94,7 +95,13 @@ export interface ServerDeps {
   /** Dr. Night (fase 4): propostas que esperam o Joel e as aplicadas da semana (para desfazer). */
   dr?: { pendentes(): Promise<{ abertas: PropostaPainel[]; aplicadas: PropostaPainel[] }> };
   /** Bots do NIGHT (fase 3): quadro e conversa entre eles, só leitura no painel. */
-  bots?: { painel(): Promise<{ rodando: string[]; tarefas: unknown[]; mensagens: unknown[] }> };
+  bots?: {
+    painel(): Promise<{ rodando: string[]; tarefas: unknown[]; mensagens: unknown[] }>;
+    /** Voz por bot: cada bot com a voz e a personalidade do BOT.md. */
+    comVoz?(): BotComVoz[];
+    /** Sala de ideia, com o aviso de cada fala (a reunião de voz fala cada uma na voz do bot). */
+    sala?(ideia: string, convidados: string[] | undefined, aoFalar: (bot: string, texto: string) => void): Promise<RespostaNight>;
+  };
   /** Espelho do OpenBot: agentes, tarefas mandadas, pendências e o diário das telas. */
   openbot?: {
     estado(): EstadoOpenBot;
@@ -469,21 +476,78 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
   }
   const voz = new VozAoVivo({ pedir: pedirPorVoz, criarCliente: opts.criarClienteVoz, voz: process.env.NIGHT_VOZ_LIVE_VOICE });
 
+  // ---------- Voz por bot: chat de voz com um bot e reunião de voz com o Dr. Night ----------
+
+  const botComVoz = (nome: string): BotComVoz | null => deps.bots?.comVoz?.().find((b) => b.nome === nome) ?? null;
+  const reuniao = deps.bots?.sala && deps.bots.comVoz
+    ? new ReuniaoDeVoz({
+      bot: botComVoz,
+      bots: () => deps.bots?.comVoz?.() ?? [],
+      sala: (ideia, convidados, aoFalar) => deps.bots!.sala!(ideia, convidados, aoFalar),
+      pedirGeral: pedirPorVoz,
+      principal: voz,
+      // A voz de um bot na reunião só fala: não tem para onde mandar pedido.
+      novaVoz: () => new VozAoVivo({ pedir: async () => ({ texto: '' }), criarCliente: opts.criarClienteVoz }),
+      anotar: (quem, texto) => falar('night', { quem: 'night', texto: quem === 'night' ? texto : `${quem}: ${texto}` }),
+    })
+    : null;
+
+  /** Pedido falado ao Dr. Night na reunião: fica escrito na conversa do painel, como os outros pedidos de voz. */
+  async function pedirNaReuniao(texto: string): Promise<RespostaNight> {
+    falar('night', { quem: 'voce', texto: `🎙 ${texto}` });
+    const r = await reuniao!.pedir(texto);
+    falar('night', { quem: 'night', texto: `dr-night: ${r.texto}` });
+    return r;
+  }
+
+  /** Com quem é o chat de voz: o NIGHT (padrão), um bot ou a reunião. Erro em texto para o painel. */
+  function opcoesDaVoz(dados: Record<string, unknown>): OpcoesDaSessao | string {
+    if (dados.modo === 'reuniao') {
+      if (!reuniao) return 'A reunião de voz precisa dos bots do NIGHT ligados.';
+      const dr = botComVoz('dr-night') ?? { nome: 'dr-night', titulo: 'Cuida dos outros bots', voz: null, personalidade: null };
+      return { voz: dr.voz, regra: regraDoBot(dr, REGRA_DA_REUNIAO), quem: 'dr-night', pedir: pedirNaReuniao };
+    }
+    if (typeof dados.bot === 'string' && dados.bot) {
+      const b = botComVoz(dados.bot);
+      if (!b) return `Não tenho o bot ${dados.bot}.`;
+      // Tudo o que é falado vai para o bot, pelo mesmo caminho de "bot <nome>, ..." digitado (mesmas regras de voz).
+      return { voz: b.voz, regra: regraDoBot(b), quem: b.nome, pedir: (t) => pedirPorVoz(`bot ${b.nome}, ${t}`) };
+    }
+    return {};
+  }
+
   async function rotaVoz(rota: string, dados: Record<string, unknown>): Promise<{ status: number; corpo: object }> {
+    const sdp = typeof dados.sdp === 'string' ? dados.sdp : '';
+    const sdpOk = sdp.startsWith('v=0') && sdp.length <= 20_000;
     if (rota === '/api/voz/iniciar') {
-      const sdp = typeof dados.sdp === 'string' ? dados.sdp : '';
-      if (!sdp.startsWith('v=0') || sdp.length > 20_000) return { status: 400, corpo: { texto: 'oferta de áudio inválida' } };
+      if (!sdpOk) return { status: 400, corpo: { texto: 'oferta de áudio inválida' } };
+      const o = opcoesDaVoz(dados);
+      if (typeof o === 'string') return { status: 400, corpo: { texto: o } };
+      // Uma conversa de voz por vez: abrir outra fecha a reunião que houver.
+      await reuniao?.encerrar();
       try {
-        return { status: 200, corpo: await voz.iniciar(sdp) };
+        return { status: 200, corpo: await voz.iniciar(sdp, o) };
+      } catch (err) {
+        return { status: 502, corpo: { texto: (err as Error).message } };
+      }
+    }
+    if (rota === '/api/voz/falante') {
+      if (!sdpOk) return { status: 400, corpo: { texto: 'oferta de áudio inválida' } };
+      if (!reuniao || !voz.ativa) return { status: 400, corpo: { texto: 'não há reunião de voz aberta' } };
+      try {
+        return { status: 200, corpo: await reuniao.abrirFalante(typeof dados.bot === 'string' ? dados.bot : '', sdp) };
       } catch (err) {
         return { status: 502, corpo: { texto: (err as Error).message } };
       }
     }
     if (rota === '/api/voz/parar') {
-      await voz.parar(typeof dados.sessionId === 'string' ? dados.sessionId : '');
+      const id = typeof dados.sessionId === 'string' ? dados.sessionId : '';
+      if (id && id === voz.sessaoId) await reuniao?.encerrar();
+      await voz.parar(id);
       return { status: 200, corpo: { ok: true } };
     }
     const desde = typeof dados.desde === 'number' ? dados.desde : 0;
+    reuniao?.manterVivas();
     return { status: 200, corpo: { ativa: voz.ativa, eventos: voz.eventosDesde(desde) } };
   }
 
@@ -523,7 +587,7 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
     if (url.pathname === '/painel' && req.method === 'GET') return enviar(res, 200, 'text/html; charset=utf-8', paginaPainel(token));
     if (url.pathname === '/icone.svg' && req.method === 'GET') return enviar(res, 200, 'image/svg+xml', ICONE_NIGHT);
     if (url.pathname === '/api/estado' && req.method === 'GET') return enviar(res, 200, 'application/json', JSON.stringify(await estadoPainel()));
-    const rotasComToken = ['/api/pedir', '/api/decidir', '/api/voz/iniciar', '/api/voz/parar', '/api/voz/eventos', '/api/openbot/responder'];
+    const rotasComToken = ['/api/pedir', '/api/decidir', '/api/voz/iniciar', '/api/voz/parar', '/api/voz/eventos', '/api/voz/falante', '/api/openbot/responder'];
     if (rotasComToken.includes(url.pathname) && req.method === 'POST') {
       // Só do próprio painel (Origin) e com o token deste início do servidor.
       if (origin === undefined) return enviarJson(res, 403, { texto: 'origem ausente' });
@@ -582,6 +646,7 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
     painelUrl: painelUrl(),
     close: async () => {
       // Espera a voz fechar: no Windows o codex.exe não morre junto com o NIGHT.
+      await reuniao?.encerrar();
       await voz.pararTudo();
       await new Promise<void>((resolve) => {
         server.close(() => resolve());

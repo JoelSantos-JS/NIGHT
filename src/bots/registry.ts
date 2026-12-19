@@ -17,9 +17,21 @@ export type Autonomia = (typeof AUTONOMIAS)[number];
 /** As seções que todo BOT.md tem: é com elas que o prompt e a conferência trabalham. */
 export const SECOES = ['Papel', 'Entradas', 'Saída', 'Pronto quando', 'Nunca'] as const;
 export type Secao = (typeof SECOES)[number];
-/** Seções opcionais (ficha de cargo): o que faz sem perguntar e o que volta para o Joel. */
-export const SECOES_OPCIONAIS = ['Pode', 'Pergunta antes'] as const;
+/**
+ * Seções opcionais: a ficha de cargo (o que faz sem perguntar e o que volta para o Joel) e a personalidade (o jeito de
+ * falar, no texto e na voz).
+ */
+export const SECOES_OPCIONAIS = ['Pode', 'Pergunta antes', 'Personalidade'] as const;
 export type SecaoOpcional = (typeof SECOES_OPCIONAIS)[number];
+
+/**
+ * Vozes da voz ao vivo da OpenAI (pelo login do ChatGPT no Codex). NIGHT_VOZES_EXTRA=a,b aceita vozes novas sem mudar
+ * o código, quando a OpenAI lançar outras.
+ */
+export const VOZES = ['alloy', 'ash', 'ballad', 'coral', 'echo', 'sage', 'shimmer', 'verse', 'marin', 'cedar'] as const;
+export function vozesAceitas(extra = process.env.NIGHT_VOZES_EXTRA ?? ''): string[] {
+  return [...VOZES, ...extra.split(',').map((v) => v.trim().toLowerCase()).filter((v) => /^[a-z][a-z0-9_-]{1,30}$/.test(v))];
+}
 
 export interface Bot {
   nome: string;
@@ -29,6 +41,8 @@ export interface Bot {
   autonomia: Autonomia;
   podeFalarCom: string[];
   pastaSaida: string;
+  /** Voz no chat de voz e na reunião (uma de VOZES); null = a voz padrão do NIGHT. */
+  voz: string | null;
   /** Texto de cada seção, sem o título. */
   secoes: Record<Secao, string> & Partial<Record<SecaoOpcional, string>>;
   /** Corpo inteiro (depois do cabeçalho), como está no arquivo. */
@@ -126,7 +140,7 @@ function lista(campos: Record<string, Valor>, chave: string, arquivo: string): s
   return v;
 }
 
-const CAMPOS = new Set(['nome', 'titulo', 'motor', 'skills', 'autonomia', 'pode_falar_com', 'pasta_saida']);
+const CAMPOS = new Set(['nome', 'titulo', 'motor', 'skills', 'autonomia', 'pode_falar_com', 'pasta_saida', 'voz']);
 
 /** Lê e valida um BOT.md. A pasta do arquivo tem que ter o mesmo nome do bot. */
 export function lerBot(arquivo: string, conteudo = readFileSync(arquivo, 'utf8')): Bot {
@@ -153,6 +167,10 @@ export function lerBot(arquivo: string, conteudo = readFileSync(arquivo, 'utf8')
   }
   const pastaSaida = texto(campos, 'pasta_saida', arquivo, false) ?? nome;
   if (!/^[a-z0-9][a-z0-9-]*$/.test(pastaSaida)) throw new BotInvalido(arquivo, `pasta_saida "${pastaSaida}" inválida: só minúsculas, números e hífen`);
+  const voz = texto(campos, 'voz', arquivo, false)?.toLowerCase() ?? null;
+  if (voz && !vozesAceitas().includes(voz)) throw new BotInvalido(arquivo, `voz "${voz}" não existe; use ${vozesAceitas().join(', ')}`);
+  const secoes = lerSecoes(corpo, arquivo);
+  if ((secoes.Personalidade?.length ?? 0) > 800) throw new BotInvalido(arquivo, 'a seção "# Personalidade" passa de 800 caracteres: ela vai em toda fala do bot');
   return {
     nome,
     titulo: texto(campos, 'titulo', arquivo, true),
@@ -161,7 +179,8 @@ export function lerBot(arquivo: string, conteudo = readFileSync(arquivo, 'utf8')
     autonomia: autonomia as Autonomia,
     podeFalarCom,
     pastaSaida,
-    secoes: lerSecoes(corpo, arquivo),
+    voz,
+    secoes,
     corpo,
     arquivo,
     hash: createHash('sha256').update(conteudo).digest('hex'),

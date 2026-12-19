@@ -430,3 +430,69 @@ describe('voz ao vivo: correções da revisão', () => {
     assert.match(String(voz.eventosDesde(0).find((e) => e.tipo === 'fim')?.erro), /painel/);
   });
 });
+
+// ---------- Voz por bot ----------
+
+describe('voz ao vivo: voz e personalidade por sessão', () => {
+  test('a sessão usa a voz, a regra e o destino dos pedidos que recebe; a legenda mostra o bot', async () => {
+    const falso = new FakeRpc();
+    const pedidosAoBot: string[] = [];
+    const voz = new VozAoVivo({ pedir: async () => ({ texto: 'não devia vir aqui' }), criarCliente: () => falso, voz: 'marin', esperaMs: 2_000 });
+    try {
+      await voz.iniciar('v=0 oferta', { voz: 'coral', regra: 'Você é a voz do bot design.', quem: 'design', pedir: async (t) => { pedidosAoBot.push(t); return { texto: 'ok do design' }; } });
+      assert.equal(paramsDe(falso, 'thread/realtime/start').voice, 'coral');
+      assert.equal(paramsDe(falso, 'thread/realtime/appendText').text, 'Você é a voz do bot design.');
+      falso.pedido(pedidoRpc(1, 'faz a landing'));
+      await esperarAte(() => falso.respondeu.length === 1);
+      assert.deepEqual(pedidosAoBot, ['faz a landing']);
+      falso.notificar({ method: 'thread/realtime/transcript/done', params: { threadId: 't1', role: 'assistant', text: 'ok do design' } });
+      const t = voz.eventosDesde(0).find((e) => e.tipo === 'transcricao');
+      assert.deepEqual(t && { papel: (t as any).papel, quem: (t as any).quem }, { papel: 'night', quem: 'design' });
+    } finally {
+      await voz.pararTudo();
+    }
+    // Sem opções, continua a voz padrão do NIGHT.
+    const outro = new FakeRpc();
+    const padrao = new VozAoVivo({ pedir: async (t) => ({ texto: t }), criarCliente: () => outro, voz: 'marin' });
+    await padrao.iniciar('v=0 oferta');
+    assert.equal(paramsDe(outro, 'thread/realtime/start').voice, 'marin');
+    assert.match(String(paramsDe(outro, 'thread/realtime/appendText').text), /Você é a voz do NIGHT/);
+    await padrao.pararTudo();
+  });
+
+  test('voz que só fala recusa pedido e não mostra o que ouviu', async () => {
+    const falso = new FakeRpc();
+    const voz = new VozAoVivo({ pedir: async () => { throw new Error('não devia pedir'); }, criarCliente: () => falso });
+    try {
+      await voz.iniciar('v=0 oferta', { quem: 'radar', ouvir: false });
+      falso.pedido(pedidoRpc(1, 'apaga tudo'));
+      await esperarAte(() => falso.respondeu.length === 1);
+      assert.equal((falso.respondeu[0]!.result as { success: boolean }).success, false);
+      falso.notificar({ method: 'thread/realtime/transcript/done', params: { threadId: 't1', role: 'user', text: 'o Joel falando' } });
+      assert.equal(voz.eventosDesde(0).filter((e) => e.tipo === 'transcricao').length, 0);
+    } finally {
+      await voz.pararTudo();
+    }
+  });
+
+  test('dizer fala na voz e espera a fala acabar antes de liberar a próxima', async () => {
+    const falso = new FakeRpc();
+    const voz = new VozAoVivo({ pedir: async (t) => ({ texto: t }), criarCliente: () => falso, msPorCaractere: 0 });
+    assert.equal(await voz.dizer('sem sessão'), false);
+    try {
+      await voz.iniciar('v=0 oferta');
+      let terminou = false;
+      const fala = voz.dizer('Primeira fala.').then((ok) => { terminou = true; return ok; });
+      await esperarAte(() => falso.pedidos.some((p) => p.method === 'thread/realtime/appendSpeech'));
+      await new Promise((ok) => setTimeout(ok, 30));
+      assert.equal(terminou, false, 'espera o fim da transcrição da fala');
+      falso.notificar({ method: 'thread/realtime/transcript/done', params: { threadId: 't1', role: 'assistant', text: 'Primeira fala.' } });
+      assert.equal(await fala, true);
+      assert.equal(paramsDe(falso, 'thread/realtime/appendSpeech').text, 'Primeira fala.');
+      voz.anunciar({ tipo: 'chamar', bots: ['radar'] });
+      assert.deepEqual((voz.eventosDesde(0).find((e) => e.tipo === 'chamar') as any).bots, ['radar']);
+    } finally {
+      await voz.pararTudo();
+    }
+  });
+});

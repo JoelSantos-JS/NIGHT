@@ -371,3 +371,12 @@ Pedido do Joel: cadastrar o NIGHT no OpenBot, ver no NIGHT o que o OpenBot faz e
 - O Dr. Night só põe no painel a proposta que venceu, quando `NIGHT_DR_TESTAR=on`; desligado (padrão, por causa da
   cota), a proposta vai sem teste e a autoaprovação continua impossível.
 - Checagens fixas de toda skill em `skills/CHECK.md`, sem modelo: `pnpm skill:avaliar <x> --checar`.
+
+## D-028 — Voz por bot e reunião de voz (19/12/2026)
+- Cada bot tem `voz` e `# Personalidade` no BOT.md. A personalidade muda o jeito de falar, nunca o formato da resposta
+  nem as regras.
+- Chat de voz com um bot: a fala vai ao coordenador como "bot <nome>, ..." com origem `voz`, então valem as mesmas
+  travas da voz do NIGHT (aprovar, cancelar e dinheiro só pelo painel).
+- Reunião de voz: como a voz da OpenAI não troca no meio da sessão, cada bot ganha a própria sessão, que só fala (sem
+  microfone e sem pedido). O Dr. Night é a única que ouve. As falas saem uma de cada vez. As sessões dos bots abrem
+  quando a reunião começa e fecham no fim, porque cada uma gasta a cota de voz do ChatGPT.

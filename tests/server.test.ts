@@ -453,3 +453,103 @@ describe('lerDecisao: proposta do Dr. Night (fase 4)', () => {
     assert.equal(p({ tipo: 'proposta', numero: '0', acao: 'aprovar' }), 'decisão de proposta incompleta');
   });
 });
+
+describe('voz por bot pelas rotas do painel', () => {
+  /** Codex falso por sessão: grava a voz pedida e a primeira mensagem, devolve o SDP e termina cada fala. */
+  class Rpc {
+    pedidos: { method: string; params: any }[] = [];
+    private readonly ouvintes: Record<string, ((arg: any) => void)[]> = {};
+    iniciar(): void {}
+    on(evento: string, fn: (arg: any) => void): void { (this.ouvintes[evento] ??= []).push(fn); }
+    async pedir(method: string, params: any): Promise<Record<string, unknown>> {
+      this.pedidos.push({ method, params });
+      if (method === 'config/read') return { config: {} };
+      if (method === 'thread/start') return { thread: { id: 't1' } };
+      if (method === 'thread/realtime/start') setImmediate(() => this.emitir('notificacao', { method: 'thread/realtime/sdp', params: { threadId: 't1', sdp: 'v=0 resposta' } }));
+      if (method === 'thread/realtime/appendSpeech') setImmediate(() => this.emitir('notificacao', { method: 'thread/realtime/transcript/done', params: { threadId: 't1', role: 'assistant', text: params.text } }));
+      return {};
+    }
+    avisar(): void {}
+    respostas: { id: number | string; result: any }[] = [];
+    responder(id: number | string, result: object): void { this.respostas.push({ id, result }); }
+    responderErro(): void {}
+    parar(): void {}
+    emitir(evento: string, m: object): void { for (const fn of this.ouvintes[evento] ?? []) fn(m); }
+    param(method: string) { return this.pedidos.find((p) => p.method === method)?.params; }
+  }
+
+  let servidor: NightServer;
+  let token: string;
+  let origin: string;
+  const rpcs: Rpc[] = [];
+  const coord = new FakeCoord();
+  let aoFalar: ((bot: string, texto: string) => void) | null = null;
+  let fecharSala!: (t: string) => void;
+  const post = (caminho: string, dados: object) => http(servidor.port, 'POST', caminho, JSON.stringify({ token, ...dados }), { 'Content-Type': 'application/json', Origin: origin });
+  const corpo = (r: { body: string }) => JSON.parse(r.body);
+
+  before(async () => {
+    const deps: ServerDeps = {
+      makeCoordinator: () => coord,
+      memory: { listJobs: async () => [], listTasks: async () => [], listPendingApprovals: async () => [], getProject: async () => null },
+      bots: {
+        painel: async () => ({ rodando: [], tarefas: [], mensagens: [] }),
+        comVoz: () => [
+          { nome: 'dr-night', titulo: 'Cuida dos bots', voz: 'cedar', personalidade: 'Calmo.' },
+          { nome: 'chefe', titulo: 'Coordena', voz: 'ash', personalidade: null },
+          { nome: 'radar', titulo: 'Mercado', voz: 'echo', personalidade: null },
+          { nome: 'design', titulo: 'Página', voz: 'coral', personalidade: 'Objetivo.' },
+          { nome: 'produto', titulo: 'Produto', voz: 'sage', personalidade: null },
+          { nome: 'marketing', titulo: 'Copy', voz: 'shimmer', personalidade: null },
+        ],
+        sala: async (_ideia, _convidados, falar) => {
+          aoFalar = falar;
+          return { texto: 'abri', depois: new Promise<string>((ok) => { fecharSala = ok; }) };
+        },
+      },
+    };
+    servidor = await startNightServer(deps, { port: 0, criarClienteVoz: () => { const r = new Rpc(); rpcs.push(r); return r; } });
+    token = /const TOKEN = "([0-9a-f]+)"/.exec((await http(servidor.port, 'GET', '/painel')).body)![1]!;
+    origin = 'http://127.0.0.1:' + servidor.port;
+  });
+  after(async () => { await servidor.close(); });
+
+  test('chat de voz com um bot: a voz e a regra são as dele, e o que é falado vai para "bot <nome>, ..."', async () => {
+    assert.equal((await post('/api/voz/iniciar', { sdp: 'v=0 o', bot: 'ninguem' })).status, 400);
+    const r = await post('/api/voz/iniciar', { sdp: 'v=0 o', bot: 'design' });
+    assert.equal(r.status, 200);
+    const rpc = rpcs.at(-1)!;
+    assert.equal(rpc.param('thread/realtime/start').voice, 'coral');
+    assert.match(rpc.param('thread/realtime/appendText').text, /bot design do NIGHT[\s\S]*Objetivo\./);
+    rpc.emitir('pedido', { id: 5, method: 'item/tool/call', params: { threadId: 't1', namespace: 'night', tool: 'pedir_ao_night', arguments: { pedido: 'faz a landing do planner' } } });
+    for (let i = 0; i < 50 && !rpc.respostas.length; i++) await new Promise((ok) => setTimeout(ok, 10));
+    const h = coord.handled.find((x) => x.text === 'bot design, faz a landing do planner');
+    assert.ok(h, 'o pedido falado não foi ao bot');
+    assert.equal(h.opts?.origem, 'voz');
+    await post('/api/voz/parar', { sessionId: corpo(r).sessionId });
+  });
+
+  test('reunião: o Dr. Night abre, chama os bots, e cada fala sai na voz do bot que a disse', async () => {
+    assert.equal((await post('/api/voz/falante', { sdp: 'v=0 o', bot: 'radar' })).status, 400, 'sem reunião aberta');
+    const r = await post('/api/voz/iniciar', { sdp: 'v=0 o', modo: 'reuniao' });
+    assert.equal(r.status, 200);
+    const dr = rpcs.at(-1)!;
+    assert.equal(dr.param('thread/realtime/start').voice, 'cedar');
+    assert.match(dr.param('thread/realtime/appendText').text, /conduzindo a reunião/);
+    dr.emitir('pedido', { id: 1, method: 'item/tool/call', params: { threadId: 't1', namespace: 'night', tool: 'pedir_ao_night', arguments: { pedido: 'reunião sobre o planner' } } });
+    for (let i = 0; i < 50 && !dr.respostas.length; i++) await new Promise((ok) => setTimeout(ok, 10));
+    const eventos = corpo(await post('/api/voz/eventos', { desde: 0 })).eventos as { tipo: string; bots?: string[] }[];
+    assert.deepEqual(eventos.find((e) => e.tipo === 'chamar')?.bots, ['radar', 'produto', 'marketing', 'design', 'chefe']);
+    const f = await post('/api/voz/falante', { sdp: 'v=0 o', bot: 'radar' });
+    assert.equal(f.status, 200);
+    const radar = rpcs.at(-1)!;
+    assert.equal(radar.param('thread/realtime/start').voice, 'echo');
+    assert.equal((await post('/api/voz/falante', { sdp: 'v=0 o', bot: 'video' })).status, 502, 'bot não chamado');
+    aoFalar!('radar', 'Mercado bom.');
+    for (let i = 0; i < 100 && !radar.param('thread/realtime/appendSpeech'); i++) await new Promise((ok) => setTimeout(ok, 10));
+    assert.equal(radar.param('thread/realtime/appendSpeech').text, 'Mercado bom.');
+    assert.equal(dr.param('thread/realtime/appendSpeech'), undefined, 'o Dr. Night não fala pelo radar');
+    fecharSala('Sala fechada.');
+    await post('/api/voz/parar', { sessionId: corpo(r).sessionId });
+  });
+});

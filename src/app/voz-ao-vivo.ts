@@ -36,10 +36,27 @@ export interface VozAoVivoDeps {
   esperaSdpMs?: number;
   /** Sem o painel perguntar pelos eventos por esse tempo, a voz desliga (aba fechada ou travada). */
   prazoSemPainelMs?: number;
+  /** Tempo de fala por caractere, para esperar uma fala acabar antes da próxima (reunião). Padrão 65 ms (~15 por s). */
+  msPorCaractere?: number;
+}
+
+/** O que muda de uma sessão para outra: a voz, quem fala e para onde vão os pedidos (chat de um bot, reunião). */
+export interface OpcoesDaSessao {
+  /** Voz da OpenAI desta sessão; sem ela, a voz padrão (deps.voz). */
+  voz?: string | null;
+  /** Primeira mensagem para a voz (quem ela é). Sem ela, a do NIGHT. */
+  regra?: string;
+  /** Para onde vão os pedidos falados; sem ela, deps.pedir. */
+  pedir?: (texto: string) => Promise<RespostaNight>;
+  /** Nome que aparece na legenda (o bot); sem ele, NIGHT. */
+  quem?: string;
+  /** false = voz que só fala (bot na reunião): não atende pedido nenhum. */
+  ouvir?: boolean;
 }
 
 export type EventoVoz =
-  | { n: number; tipo: 'transcricao'; papel: 'voce' | 'night'; texto: string }
+  | { n: number; tipo: 'transcricao'; papel: 'voce' | 'night'; texto: string; quem?: string }
+  | { n: number; tipo: 'chamar'; bots: string[] }
   | { n: number; tipo: 'pedido'; texto: string }
   | { n: number; tipo: 'resposta'; texto: string }
   | { n: number; tipo: 'fim'; erro: string | null };
@@ -173,7 +190,7 @@ const INSTRUCOES_PONTE = 'Você só repassa pedidos. Para cada pedido do usuári
   + 'Sem essa marca, responda com o resultado inteiro, palavra por palavra.';
 
 /** Primeira mensagem para a voz: quem ela é e que tudo vai para o NIGHT. A voz lê como se fosse do usuário. */
-const REGRA_VOZ = 'Você é a voz do NIGHT, o assistente do Joel. Quando eu perguntar quem você é, você é o NIGHT. Nunca diga que '
+export const REGRA_VOZ = 'Você é a voz do NIGHT, o assistente do Joel. Quando eu perguntar quem você é, você é o NIGHT. Nunca diga que '
   + 'é o ChatGPT, o Codex ou outro assistente da OpenAI. A partir de agora, entregue todo pedido meu ao agente de fundo, até '
   + 'perguntas simples e conversa à toa. Se eu parar no meio de uma frase para pensar, espere em silêncio pelo resto e entregue '
   + 'o pedido inteiro de uma vez. Nunca responda com o seu próprio conhecimento. Espere o resultado do agente e diga só o que '
@@ -200,6 +217,9 @@ interface Sessao {
   pedidos: { texto: string; em: number }[];
   /** Última vez que o painel perguntou pelos eventos. */
   batida: number;
+  opcoes: OpcoesDaSessao;
+  /** Quem espera a fala atual acabar (dizer). */
+  fimDaFala: (() => void) | null;
 }
 
 export class VozAoVivo {
@@ -210,6 +230,41 @@ export class VozAoVivo {
   constructor(private readonly deps: VozAoVivoDeps) {}
 
   get ativa(): boolean { return this.sessao?.viva ?? false; }
+
+  /** Id da sessão aberta (ou null). */
+  get sessaoId(): string | null { return this.sessao?.viva ? this.sessao.id : null; }
+
+  /** O painel está vivo (pergunta pelos eventos de outra voz): esta não desliga por falta de batida. */
+  manterViva(): void { if (this.sessao) this.sessao.batida = Date.now(); }
+
+  /** Evento que não vem desta voz (a reunião chamando bots, a fala de outro bot): aparece no painel. */
+  anunciar(e: { tipo: 'chamar'; bots: string[] } | { tipo: 'transcricao'; papel: 'night'; texto: string; quem: string }): void {
+    if (this.sessao?.viva) this.registrar(e);
+  }
+
+  /**
+   * Fala um texto nesta voz e espera a fala acabar (fim da transcrição da OpenAI e o tempo estimado do áudio), para a
+   * próxima voz não falar por cima. false = não há sessão aberta.
+   */
+  async dizer(texto: string): Promise<boolean> {
+    const s = this.sessao;
+    if (!s?.viva || !s.threadId) return false;
+    const fala = resumoFalado(texto);
+    const ms = Math.min(60_000, fala.length * (this.deps.msPorCaractere ?? 65));
+    const vez = s.fila.then(async () => {
+      if (!s.viva || !s.threadId) return;
+      const inicio = Date.now();
+      const acabou = new Promise<void>((ok) => { s.fimDaFala = ok; });
+      await s.rpc.pedir('thread/realtime/appendSpeech', { threadId: s.threadId, text: fala }).catch(() => {});
+      await Promise.race([acabou, new Promise((ok) => setTimeout(ok, ms + 3_000))]);
+      s.fimDaFala = null;
+      const falta = ms - (Date.now() - inicio);
+      if (falta > 0) await new Promise((ok) => setTimeout(ok, falta));
+    });
+    s.fila = vez.catch(() => {});
+    await vez;
+    return s.viva;
+  }
 
   /** Eventos depois do número `desde` (o painel pergunta de tempos em tempos). */
   eventosDesde(desde: number): EventoVoz[] {
@@ -223,7 +278,7 @@ export class VozAoVivo {
   }
 
   /** Abre a voz com a oferta do navegador; devolve a resposta SDP. Uma sessão por vez: a nova fecha a antiga. */
-  async iniciar(sdpOferta: string): Promise<{ sessionId: string; sdp: string }> {
+  async iniciar(sdpOferta: string, opcoes: OpcoesDaSessao = {}): Promise<{ sessionId: string; sdp: string }> {
     if (this.sessao) await this.parar(this.sessao.id);
     // Sessão nova começa limpa: o "fim" da anterior não pode derrubar o painel que acabou de ligar.
     this.eventos = [];
@@ -235,7 +290,7 @@ export class VozAoVivo {
       apagarPasta(pasta);
       throw err;
     }
-    const s: Sessao = { id: randomUUID(), rpc, pasta, threadId: null, viva: true, fila: Promise.resolve(), pedidos: [], batida: Date.now() };
+    const s: Sessao = { id: randomUUID(), rpc, pasta, threadId: null, viva: true, fila: Promise.resolve(), pedidos: [], batida: Date.now(), opcoes, fimDaFala: null };
     this.sessao = s;
 
     let entregarSdp!: (sdp: string) => void;
@@ -252,7 +307,10 @@ export class VozAoVivo {
       else if (m.method === 'thread/realtime/error') { const e = explicarErro(String(p.message ?? '')); falharSdp(new Error(e)); this.encerrar(s, e); }
       else if (m.method === 'thread/realtime/closed') { falharSdp(new Error('a OpenAI fechou a voz')); this.encerrar(s, null); }
       else if (m.method === 'thread/realtime/transcript/done' && typeof p.text === 'string' && p.text.trim()) {
-        if (p.role === 'user' || p.role === 'assistant') this.registrar({ tipo: 'transcricao', papel: p.role === 'user' ? 'voce' : 'night', texto: p.text.trim() });
+        if (p.role === 'assistant') s.fimDaFala?.();
+        // Voz que só fala (bot na reunião) não mostra o que ouviu: o painel já tem a fala do Joel pela voz principal.
+        if (p.role === 'user' && s.opcoes.ouvir !== false) this.registrar({ tipo: 'transcricao', papel: 'voce', texto: p.text.trim() });
+        else if (p.role === 'assistant') this.registrar({ tipo: 'transcricao', papel: 'night', texto: p.text.trim(), ...(s.opcoes.quem ? { quem: s.opcoes.quem } : {}) });
       }
     });
 
@@ -298,10 +356,10 @@ export class VozAoVivo {
         transport: { type: 'webrtc', sdp: sdpOferta },
         version: 'v3',
         includeStartupContext: false,
-        ...(this.deps.voz ? { voice: this.deps.voz } : {}),
+        ...((opcoes.voz ?? this.deps.voz) ? { voice: opcoes.voz ?? this.deps.voz } : {}),
       });
       const resposta = await comPrazo(sdp, this.deps.esperaSdpMs ?? 20_000, 'a OpenAI não respondeu a tempo para abrir a voz');
-      await rpc.pedir('thread/realtime/appendText', { threadId, text: REGRA_VOZ, role: 'user' });
+      await rpc.pedir('thread/realtime/appendText', { threadId, text: opcoes.regra ?? REGRA_VOZ, role: 'user' });
       s.batida = Date.now();
       this.vigiar(s);
       return { sessionId: s.id, sdp: resposta };
@@ -365,6 +423,7 @@ export class VozAoVivo {
       s.rpc.responderErro(id, -32601, 'A voz do NIGHT só atende pedir_ao_night.');
       return;
     }
+    if (s.opcoes.ouvir === false) { s.rpc.responder(id, resultado(false, 'Esta voz só fala na reunião; os pedidos vão pela voz do Dr. Night.')); return; }
     const args = (p.arguments ?? {}) as { pedido?: unknown };
     const texto = typeof args.pedido === 'string' ? limparDelegacao(args.pedido) : '';
     if (!texto) { s.rpc.responder(id, resultado(false, 'O pedido veio vazio.')); return; }
@@ -377,7 +436,7 @@ export class VozAoVivo {
   }
 
   private async repassar(s: Sessao, id: number | string, texto: string): Promise<void> {
-    const trabalho = Promise.resolve().then(() => this.deps.pedir(texto));
+    const trabalho = Promise.resolve().then(() => (s.opcoes.pedir ?? this.deps.pedir)(texto));
     let timer: NodeJS.Timeout | undefined;
     const demorou = new Promise<null>((ok) => { timer = setTimeout(() => ok(null), this.deps.esperaMs ?? 45_000); });
     let r: RespostaNight | null;

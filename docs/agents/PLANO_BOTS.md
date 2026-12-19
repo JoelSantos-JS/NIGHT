@@ -36,13 +36,13 @@ do Joel (pacote: ideia → pesquisa → landing → vídeos → campanha → Met
 | 2. Conferência | feita | `e80cc2e` |
 | 3. Bots conversando | feita | `dc902b8` |
 | 4. Dr. Night | feita | `956fd64` |
-| 5. Testes de skill | feita | (ver git log) |
+| 5. Testes de skill | feita | `63b23e2` |
 | 6. Regras duras | falta | |
 | 7. Transcrição de vídeos | falta | |
 | 8. Economia de tokens | falta | |
 | VPS e celular (Telegram) | falta | |
 | Bíblia de cada projeto | falta | |
-| Voz por bot (pedido de 19/12) | falta | |
+| Voz por bot (pedido de 19/12) | feita | (ver git log) |
 
 ## Fase 1: runtime de bot (feita)
 
@@ -206,12 +206,33 @@ barato para resumo, título, checagem e juiz.
 - Dúvida aberta com o Joel: "medir relógio próprio em primeiro lugar" foi lido como "memória própria em primeiro
   lugar"; confirmar.
 
-## Voz por bot (falta, pedido do Joel em 19/12)
+## Voz por bot (feita, pedido do Joel em 19/12)
 
-- Cada bot com voz e personalidade próprias, no BOT.md (campos `voz` e `personalidade`).
-- Chat de voz individual com cada bot, em cima da voz que o NIGHT já tem (ChatGPT/Codex, que tem várias vozes).
-- Reunião por voz: o Joel chama o Dr. Night, que chama os outros bots um de cada vez, cada um com a sua voz.
-- Detalhes e o que foi feito: ver a seção da voz quando ela for implementada.
+- **BOT.md:** campo `voz` (alloy, ash, ballad, coral, echo, sage, shimmer, verse, marin, cedar; `NIGHT_VOZES_EXTRA`
+  aceita vozes novas) e seção opcional `# Personalidade` (até 800 caracteres). A personalidade entra no prompt do bot
+  depois do Papel (muda o jeito de escrever, não o formato) e na regra da voz. Vozes atuais: chefe ash, design coral,
+  marketing shimmer, radar echo, produto sage, campanha verse, video ballad, dr-night cedar. A voz geral do NIGHT
+  continua `NIGHT_VOZ_LIVE_VOICE`.
+- **Chat de voz com um bot** (`src/app/voz-ao-vivo.ts`, `OpcoesDaSessao`): a sessão abre com a voz do bot e uma regra
+  própria (`regraDoBot` em `src/app/voz-bots.ts`). Tudo o que é falado vai ao coordenador como `bot <nome>, ...` com
+  origem `voz`: as mesmas regras do pedido de voz (aprovar e dinheiro só pelo painel).
+- **Reunião de voz** (`ReuniaoDeVoz`): a sessão do Dr. Night ouve o Joel; o pedido vira a sala de ideia da orquestra
+  (`Orquestra.sala` ganhou o aviso `aoFalar` para cada visão, réplica útil e o plano do Chefe). O painel recebe o evento
+  `chamar` e abre uma conexão só de ouvir para cada bot chamado (`/api/voz/falante`); o servidor abre uma sessão de voz
+  por bot, com a voz dele, que só fala (`ouvir: false`, recusa pedido). Cada fala vai para a sessão do dono, uma de cada
+  vez (`VozAoVivo.dizer` espera o fim da transcrição e o tempo estimado do áudio). Bot sem conexão: o Dr. Night lê a
+  fala dele. "Encerra a reunião" fecha tudo; no fim da sala as vozes dos bots fecham sozinhas (cota).
+- **Painel:** seletor "com quem falar" ao lado do botão de voz (NIGHT, Reunião com o Dr. Night, cada bot com a voz);
+  a legenda mostra quem falou.
+- **Diferenças do pedido:** o Dr. Night chama os bots da sala de ideia (radar, produto, marketing, design, e o Chefe
+  fecha o plano) ou os que o Joel citar; a reunião é sobre uma ideia por vez. O Joel interrompe falando com o Dr. Night;
+  pedidos durante a reunião vão ao NIGHT normal.
+- **Não testado aqui (precisa do login do ChatGPT no PC):** se a OpenAI aceita várias sessões de voz ao mesmo tempo na
+  mesma conta (a reunião abre até 6); se `appendSpeech` fala o texto palavra por palavra na voz pedida; se o fim da
+  transcrição chega perto do fim do áudio (se as vozes se atropelarem, subir `msPorCaractere`); quanto da cota de voz
+  cada reunião gasta; se o navegador toca vários áudios ao mesmo tempo sem pedir clique.
+- **Falta:** o bot responder no chat de voz sem rodar uma tarefa inteira (hoje "oi" vira uma rodada do bot); a
+  reunião sobre um projeto já aberto (com o quadro); escolher a voz pelo painel.
 
 ## Ideias do relatório e do feed que ainda não entraram
 

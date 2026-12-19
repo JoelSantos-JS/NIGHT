@@ -58,6 +58,7 @@ export function paginaPainel(token: string): string {
   <main class="principal">
     <header class="cabeca"><span class="cabeca-avatar" id="cabeca-avatar"></span><h1 id="titulo">NIGHT</h1><span class="chip" id="chip" hidden></span>
       <div class="voz-grupo">
+        <select class="voz-com" id="voz-com" aria-label="Com quem falar por voz" title="Com quem falar por voz"><option value="">NIGHT</option></select>
         <button class="btn voz-btn" id="voz-btn" type="button" aria-pressed="false">${svg('mic')}<span>Voz ao vivo</span></button>
         <button class="btn voz-mudo" id="voz-mudo" type="button" hidden>Mudo</button>
         <span class="voz-estado" id="voz-estado" hidden></span>
@@ -137,6 +138,7 @@ button{font:inherit;color:inherit;cursor:pointer;border:0;background:none}
 .voz-mudo{background:var(--superficie2);color:var(--txt)}
 .voz-mudo.mudo{color:var(--alerta)}
 .voz-estado{font-size:12.5px;color:var(--sub);white-space:nowrap}
+.voz-com{background:var(--superficie2);color:var(--txt);border:1px solid var(--borda);border-radius:var(--raio-p);padding:6px 8px;font:inherit;font-size:13px;max-width:190px}
 .voz-estado.erro{color:var(--perigo);white-space:normal}
 .voz-mudo[hidden],.voz-estado[hidden],.voz-legenda[hidden]{display:none!important}
 .voz-legenda{margin:0 6px 8px;padding:8px 12px;border:1px solid var(--borda);border-radius:var(--raio-p);background:var(--superficie);color:var(--sub);font-size:13px;display:flex;flex-direction:column;gap:2px;min-width:0;max-width:100%}
@@ -203,7 +205,7 @@ pre{white-space:pre-wrap;overflow-x:auto}
 const JS = `
 const AGENTES_COR = { night:'#000', radar:'#1f8a70', produto:'#b4672a', campanha:'#b23a6f', codigo:'#4a58c9', video:'#7a4bc2' };
 // Servidor antigo ainda não manda \`openbot\`: o painel mostra o OpenBot como desligado, sem quebrar.
-const BOTS_VAZIO = { rodando:[], tarefas:[], mensagens:[] };
+const BOTS_VAZIO = { rodando:[], vozes:[], tarefas:[], mensagens:[] };
 const ESTADO_TAREFA = { todo:'a fazer', working:'trabalhando', blocked:'bloqueada', review:'em revisão', done:'feita' };
 const OPENBOT_VAZIO = { ligado:false, motivo:'O NIGHT ainda não lê o OpenBot.', agentes:[], tarefas:[], pendentes:[], relatos:[] };
 const STATUS_OPENBOT = { queued:'na fila', starting:'começando', running:'rodando', completed:'pronta', failed:'falhou', interrupted:'interrompida', cancelled:'cancelada' };
@@ -243,6 +245,8 @@ async function postar(caminho, dados) {
 // ---------- Voz ao vivo (WebRTC direto com a OpenAI; o servidor só troca o SDP) ----------
 
 let vozPc = null;
+let vozFalantes = {}; // reunião de voz: nome do bot -> { pc, audio, g }
+let vozCom = ''; // com quem é a conversa ligada: '' (NIGHT), '@reuniao' ou o nome do bot
 let vozMic = null;
 let vozAudio = null; // elemento <audio> criado uma vez e reaproveitado
 let vozSessao = null;
@@ -275,7 +279,7 @@ function vozDesenharLegenda() {
   if (!vozLigada || vozLegendas.length === 0) { l.hidden = true; return; }
   for (const t of vozLegendas) {
     const d = el('div', 'voz-linha');
-    d.append(el('strong', 'voz-quem', t.papel === 'voce' ? 'Você:' : 'NIGHT:'), document.createTextNode(' ' + t.texto));
+    d.append(el('strong', 'voz-quem', t.papel === 'voce' ? 'Você:' : ((t.quem || 'NIGHT') + ':')), document.createTextNode(' ' + t.texto));
     l.append(d);
   }
   l.hidden = false;
@@ -288,8 +292,10 @@ function vozPararLocal() {
   if (vozMic) { for (const t of vozMic.getTracks()) t.stop(); vozMic = null; }
   if (vozPc) { try { vozPc.close(); } catch (e) { /* já fechado */ } vozPc = null; }
   if (vozAudio) { try { vozAudio.pause(); } catch (e) { /* sem áudio */ } vozAudio.srcObject = null; }
+  vozFecharFalantes([]);
   vozSessao = null; vozLigada = false; vozConectando = false; vozMudo = false;
   vozDesde = 0; vozLegendas = [];
+  $('#voz-com').disabled = false;
   const m = $('#voz-mudo'); m.hidden = true; m.textContent = 'Mudo'; m.classList.remove('mudo');
   vozMostrarBotao(false, false);
   vozDesenharLegenda();
@@ -325,6 +331,8 @@ function esperarIce(pc, ms) {
 async function ligar() {
   if (vozLigada || vozConectando) return;
   const g = ++vozGeracao;
+  vozCom = $('#voz-com').value || '';
+  $('#voz-com').disabled = true;
   vozConectando = true;
   vozMostrarBotao(false, true);
   vozMostrarEstado('Conectando…');
@@ -366,7 +374,10 @@ async function ligar() {
     await esperarIce(pc, 2000);
     if (g !== vozGeracao) return;
 
-    const r = await postar('/api/voz/iniciar', { sdp: pc.localDescription.sdp });
+    const corpo = { sdp: pc.localDescription.sdp };
+    if (vozCom === '@reuniao') corpo.modo = 'reuniao';
+    else if (vozCom) corpo.bot = vozCom;
+    const r = await postar('/api/voz/iniciar', corpo);
     if (g !== vozGeracao) {
       if (r && r.sessionId) postar('/api/voz/parar', { sessionId: r.sessionId }).catch(() => {});
       return;
@@ -392,6 +403,58 @@ async function ligar() {
   }
 }
 
+// Reunião de voz: cada bot chamado ganha uma conexão só de ouvir (sem microfone), com a voz dele.
+function vozFecharFalantes(manter) {
+  for (const nome of Object.keys(vozFalantes)) {
+    if (manter.includes(nome)) continue;
+    const f = vozFalantes[nome];
+    try { f.pc.close(); } catch (e) { /* já fechado */ }
+    if (f.audio) { try { f.audio.pause(); } catch (e) { /* sem áudio */ } f.audio.srcObject = null; f.audio.remove(); }
+    delete vozFalantes[nome];
+  }
+}
+
+function vozChamar(bots) {
+  vozFecharFalantes(bots);
+  for (const nome of bots) if (!vozFalantes[nome]) vozAbrirFalante(nome);
+  if (bots.length) vozMostrarEstado('Reunião: ' + bots.join(', '));
+  else if (vozLigada) vozMostrarEstado('Ouvindo');
+}
+
+async function vozAbrirFalante(nome) {
+  const g = vozGeracao;
+  const pc = new RTCPeerConnection();
+  const f = { pc: pc, audio: null };
+  vozFalantes[nome] = f;
+  try {
+    pc.addTransceiver('audio', { direction: 'recvonly' });
+    pc.createDataChannel('oai-events');
+    pc.ontrack = (e) => {
+      if (!f.audio) {
+        f.audio = document.createElement('audio');
+        f.audio.autoplay = true;
+        f.audio.setAttribute('playsinline', '');
+        f.audio.style.display = 'none';
+        document.body.append(f.audio);
+      }
+      f.audio.srcObject = e.streams[0];
+      const p = f.audio.play();
+      if (p && p.catch) p.catch(() => {});
+    };
+    const oferta = await pc.createOffer();
+    await pc.setLocalDescription(oferta);
+    await esperarIce(pc, 2000);
+    if (g !== vozGeracao || vozFalantes[nome] !== f) { try { pc.close(); } catch (e) { /* já fechado */ } return; }
+    const r = await postar('/api/voz/falante', { sdp: pc.localDescription.sdp, bot: nome });
+    if (!r || !r.sdp) throw new Error((r && r.texto) ? r.texto : 'sem resposta');
+    if (g !== vozGeracao || vozFalantes[nome] !== f) { try { pc.close(); } catch (e) { /* já fechado */ } return; }
+    await pc.setRemoteDescription({ type: 'answer', sdp: r.sdp });
+  } catch (e) {
+    // Sem a voz do bot, o Dr. Night lê a fala dele: a reunião continua.
+    if (vozFalantes[nome] === f) { try { pc.close(); } catch (x) { /* já fechado */ } delete vozFalantes[nome]; }
+  }
+}
+
 async function consultarEventos() {
   if (!vozLigada || vozConsultando) return;
   vozConsultando = true;
@@ -404,11 +467,13 @@ async function consultarEventos() {
     for (const ev of eventos) {
       if (typeof ev.n === 'number' && ev.n > vozDesde) vozDesde = ev.n;
       if (ev.tipo === 'transcricao') {
-        vozLegendas.push({ papel: ev.papel, texto: String(ev.texto || '') });
+        vozLegendas.push({ papel: ev.papel, texto: String(ev.texto || ''), quem: ev.quem ? String(ev.quem) : (ev.papel === 'night' && vozCom && vozCom !== '@reuniao' ? vozCom : (ev.papel === 'night' && vozCom === '@reuniao' ? 'dr-night' : '')) });
         if (vozLegendas.length > 2) vozLegendas.shift();
         vozDesenharLegenda();
       } else if (ev.tipo === 'pedido' || ev.tipo === 'resposta') {
         carregar(); // a conversa do NIGHT no painel recebe o pedido e a resposta pelo servidor
+      } else if (ev.tipo === 'chamar') {
+        vozChamar(Array.isArray(ev.bots) ? ev.bots.map(String) : []);
       } else if (ev.tipo === 'fim') {
         desligar(ev.erro || null);
         return;
@@ -444,6 +509,22 @@ window.addEventListener('pagehide', () => {
   } catch (e) { /* a página já está indo embora */ }
 });
 
+// Com quem falar por voz: o NIGHT, a reunião com o Dr. Night ou um bot (cada um com a voz do BOT.md).
+let vozComChave = '';
+function vozPreencherCom(vozes) {
+  const chave = vozes.map((v) => v.nome + ':' + (v.voz || '')).join('|');
+  if (chave === vozComChave) return;
+  vozComChave = chave;
+  const sel = $('#voz-com');
+  const antes = sel.value;
+  sel.replaceChildren();
+  const opcao = (valor, texto) => { const o = document.createElement('option'); o.value = valor; o.textContent = texto; sel.append(o); };
+  opcao('', 'NIGHT');
+  if (vozes.some((v) => v.nome === 'dr-night')) opcao('@reuniao', 'Reunião (Dr. Night)');
+  for (const v of vozes) opcao(v.nome, v.nome + (v.voz ? ' (' + v.voz + ')' : ''));
+  sel.value = [...sel.options].some((o) => o.value === antes) ? antes : '';
+}
+
 function desenhar() {
   if (!estado) return;
   const n = estado.decisoes.length;
@@ -453,6 +534,7 @@ function desenhar() {
   const co = $('#contador-openbot'); co.hidden = nOb === 0; co.textContent = String(nOb);
   // Servidor antigo não manda \`bots\`: a seção mostra vazio, sem quebrar.
   const bo = estado.bots || BOTS_VAZIO;
+  vozPreencherCom(Array.isArray(bo.vozes) ? bo.vozes : []);
   const nBo = (Array.isArray(bo.tarefas) ? bo.tarefas : []).filter((t) => t.estado === 'blocked').length;
   const cb = $('#contador-bots'); cb.hidden = nBo === 0; cb.textContent = String(nBo);
   document.querySelectorAll('.trilho-btn').forEach((b) => b.classList.toggle('ativo', b.dataset.secao === secao));

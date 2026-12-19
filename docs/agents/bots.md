@@ -51,3 +51,12 @@ Para trocar o motor de um bot, mude `motor:` no BOT.md dele.
     certas.
 24. Com `NIGHT_DR_TESTAR=on` no `.env`, toda proposta do Dr. Night que muda arquivo é testada antes de ir ao painel;
     a que não melhora fica recusada. Os resultados ficam em `NIGHT_DATA\dr\testes`.
+
+## Voz por bot
+
+25. No painel, ao lado de "Voz ao vivo", escolha com quem falar: NIGHT, Reunião (Dr. Night) ou um bot. Com um bot, a
+    voz é a dele (por exemplo design = coral) e tudo o que você fala vai para ele, como "bot design, ...".
+26. Reunião: escolha "Reunião (Dr. Night)", ligue e fale o assunto, por exemplo "reunião sobre um curso de inglês
+    para mães". O Dr. Night diz quem vai chamar; o painel abre a voz de cada bot e cada um fala quando terminar de
+    pensar (alguns minutos). Diga "encerra a reunião" para fechar antes.
+27. Se as vozes falarem uma por cima da outra, ou alguma não tocar, me conte: isso não deu para testar aqui sem o login.

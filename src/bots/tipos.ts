@@ -8,7 +8,7 @@ export interface BotsLike {
   /** Responde na hora; a mensagem do fim chega em `depois`. */
   pedir(nome: string, pedido: string): Promise<{ texto: string; depois?: Promise<string> }>;
   /** Sala de ideia: os bots dão a visão do seu papel e o Chefe junta o plano. */
-  sala?(ideia: string, convidados?: string[]): Promise<{ texto: string; depois?: Promise<string> }>;
+  sala?(ideia: string, convidados?: string[], aoFalar?: (bot: string, texto: string) => void): Promise<{ texto: string; depois?: Promise<string> }>;
   /** Resumo das tarefas abertas no quadro. */
   quadro?(): Promise<string>;
 }

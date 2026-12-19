@@ -15,8 +15,9 @@ Tarefa nova é skill; domínio novo é bot.
    que o bot nunca pode fazer e com quem ele fala. Na dúvida, escolha o mais seguro e diga que assumiu.
 3. Escreva o BOT.md no formato do NIGHT (bots/README.md):
    - cabeçalho com nome (minúsculas e hífen), titulo, motor, skills (só as que existem), autonomia (investigar ou
-     rascunho; nunca piloto), pode_falar_com e pasta_saida;
-   - seções # Papel, # Entradas, # Saída, # Pronto quando, # Pode, # Pergunta antes, # Nunca;
+     rascunho; nunca piloto), pode_falar_com, pasta_saida e voz (uma que nenhum outro bot use);
+   - seções # Papel, # Personalidade (uma ou duas frases), # Entradas, # Saída, # Pronto quando, # Pode,
+     # Pergunta antes, # Nunca;
    - "Pronto quando" conferível (arquivo, verificação, número com fonte);
    - "Nunca" com os anti-trabalhos e as regras de dinheiro, publicação e decisão do Joel.
 4. Se o bot tiver rotina, escreva no Papel: "se nada mudou, não mande mensagem".
