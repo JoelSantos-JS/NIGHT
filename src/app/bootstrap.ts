@@ -46,7 +46,7 @@ import { carregarBots } from '../bots/registry.ts';
 import { BotRunner, executarDeVerdade } from '../bots/runner.ts';
 import { PgTranscricaoStore } from '../transcricao/store.ts';
 import { aoUsar } from '../agents/uso.ts';
-import { PgUsoStore } from '../agents/uso-store.ts';
+import { motivoDoTeto, PgUsoStore } from '../agents/uso-store.ts';
 import { TranscricaoServico } from '../transcricao/servico.ts';
 import { WhisperDoNight } from '../transcricao/stt.ts';
 import { OlhoClaude } from '../transcricao/visao.ts';
@@ -309,11 +309,17 @@ export async function createNight(opts: CreateNightOptions = {}) {
   const agendaDosBots = new AgendaDosBots(
     { bots: () => orquestra.botsCompletos(), rodando: () => orquestra.rodando(), rodarRotina: (b, p, r) => orquestra.rodarRotina(b, p, r) },
     rotinaStore,
-    { aoTerminar: (_r, texto) => { for (const fn of ouvintesDasRotinas) fn(texto); } },
+    {
+      aoTerminar: (_r, texto) => { for (const fn of ouvintesDasRotinas) fn(texto); },
+      // Lista do DougBot, item 9: o teto só para o que roda sem o Joel (as rotinas).
+      teto: () => motivoDoTeto(usoStore, Number(process.env.NIGHT_TETO_TOKENS_DIA ?? 0)),
+    },
   );
   const rotinas = {
     listar: () => agendaDosBots.listar(),
     decidir: (id: string, acao: 'ligar' | 'pausar') => agendaDosBots.decidir(id, acao),
+    pausadaTudo: () => agendaDosBots.pausadaTudo(),
+    pausarTudo: (p: boolean) => agendaDosBots.pausarTudo(p),
     ouvir: (fn: (texto: string) => void) => { ouvintesDasRotinas.add(fn); },
   };
   const router = new NightRouter(llm, async () => (await memory.listProjects()).map((p) => p.name), () => bots.bots().map((b) => b.nome));

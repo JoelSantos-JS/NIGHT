@@ -22,7 +22,7 @@ describe('gravação da rodada', () => {
     assert.deepEqual(t.tokens, { entrada: 150, saida: 40, cache: 900 });
     assert.equal(t.erro, false);
     assert.deepEqual(t.outros, ['aviso solto da CLI']);
-    assert.deepEqual(lerBlocoFinal(t.resultado), { status: 'pronto', resultado: 'lp/index.html', prova: 'abri no celular' });
+    assert.deepEqual(lerBlocoFinal(t.resultado), { status: 'pronto', resultado: 'lp/index.html', prova: 'abri no celular', desbloqueia: '' });
   });
 
   test('resultado com erro marca erro', () => {

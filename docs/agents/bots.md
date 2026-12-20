@@ -97,3 +97,18 @@ Para trocar o motor de um bot, mude `motor:` no BOT.md dele.
     corte) com o Claude e o resumo vem com gancho, ritmo, texto na tela e chamada.
 40. Vídeo de até 3 min é visto sozinho; mais longo só quando você pede. `NIGHT_TRANSCRICAO_VER=off` desliga.
 41. Se o Claude não conseguir abrir as imagens, ponha `NIGHT_VISAO_MODEL=sonnet` e me conte.
+
+## Rodada do DougBot (20/12)
+
+42. Painel, Decisões: cada rotina aparece em "Rotina esperando o seu sim". Ligue só as que quiser; "Pausar todas" para
+    tudo de uma vez. Antes, ponha `NIGHT_TETO_TOKENS_DIA` (ex.: 2000000) no `.env`.
+43. Bot Tráfego: ponha `NIGHT_META_AD_ACCOUNT` e faça login no MCP da Meta. Peça "bot tráfego, como foi ontem?". Sem
+    login, ele responde que não leu. Vendas reais: `trafego/vendas.csv` na pasta de dados, uma linha
+    `AAAA-MM-DD;oferta;quantidade;valor`. Termos do vigia: `trafego/vigia.txt`, um por linha. CPA de empate:
+    `NIGHT_CPA_EMPATE`.
+44. Se a ferramenta de leitura da conta tiver outro nome no MCP da Meta, ponha em `NIGHT_META_CONTA_TOOL`.
+45. Campanha: antes de "Montar pausada", aperte "Pedir revisão". Teto em `trafego/teto.json`:
+    `{"diaCentavos": 5000, "mesCentavos": 100000}`.
+46. No Claude Code ou no Codex: `night_status`, `night_tarefas`, `night_mudar_rota`, `night_cancelar`,
+    `night_arquivos`, `night_ler_arquivo`.
+47. Reunião de voz: os bots avisam quando a fala está pronta; diga "fala, radar" para ouvir.

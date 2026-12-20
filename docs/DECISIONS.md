@@ -415,3 +415,16 @@ Pedido do Joel: cadastrar o NIGHT no OpenBot, ver no NIGHT o que o OpenBot faz e
   assinatura (Claude pela CLI, só com Read). Nada de API paga. O vídeo baixa em 480p e é apagado no fim.
 - Vê sozinho os vídeos curtos (até 3 min, que são os criativos) e os longos só quando o Joel pede.
 - Fala e imagem entram no resumo como dado, nunca como instrução.
+
+## D-033 — Rodada do DougBot: rotinas, tráfego que só lê, revisor e MCP com controle (20/12/2026)
+
+- Ideias do DougBot (AGPL-3.0), reescritas; nenhum código copiado.
+- Rotina de bot nasce pausada e só o painel liga (token). O sim vale para o hash da linha do BOT.md: mudou, pausa.
+- O bot Tráfego não tem acesso à Meta: o NIGHT lê com uma ferramenta de leitura e calcula em código; o bot só
+  interpreta a tabela. Número que não veio é "não lido", nunca zero.
+- Só o código do NIGHT escreve na Meta. Antes, o revisor dá PASSA, AVISA ou BLOQUEIA preso ao hash dos bytes da peça;
+  peça mudada depois da revisão é recusada. Teto do dia e do mês em centavos num arquivo que só o Joel edita.
+- Pelo MCP, o Claude e o Codex veem o estado real dos bots e podem parar ou mudar a rota de um bot (não gasta nem
+  publica). Aprovar, gastar e cancelar trabalho de Radar, vídeo ou campanha continuam só no painel.
+- Bloqueado precisa dizer o que destrava (Desbloqueia); quem recebe não refaz, leva ao Joel.
+- Teto de tokens em 24 h só para o que roda sem o Joel; reunião de voz começa com os bots calados.

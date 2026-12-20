@@ -5,7 +5,7 @@ Branch: `feat/runtime-bots`. A `main` não foi tocada. O desenho completo está 
 as decisões ficam em `docs/DECISIONS.md` (D-023 em diante); o passo a passo para testar no PC do Joel em
 `docs/agents/bots.md`.
 
-Atualizado: 19/12/2026, fim da fase 4.
+Atualizado: 20/12/2026, rodada do DougBot (itens 1 a 4, 7, 9, 12 e 16 da lista).
 
 ## Por que isso existe
 
@@ -27,6 +27,35 @@ do Joel (pacote: ideia → pesquisa → landing → vídeos → campanha → Met
 - Testes: `pnpm test` (PostgreSQL de teste na porta 5433, banco `night_test`, usuário `night`) e `pnpm typecheck`.
   Toda fase termina com os dois passando e testes novos.
 - Commits no nome do Joel, sem linha de coautor.
+
+## Rodada do DougBot (20/12/2026)
+
+O Joel leu o estudo do DougBot (`/mnt/project-files/night/dougbot.md` no projeto do Claude; o DougBot é AGPL-3.0, então
+só ideias, nada de código) e pediu: "só foca nas coisas importantes, e depois vamos ver o instalador". Feito na ordem
+de prioridade da lista:
+
+| Item | O que ficou | Arquivos |
+|---|---|---|
+| 1. Rotinas por bot | `# Rotinas` no BOT.md (`- nome: seg-sex 07:30 \| pedido`). Nascem pausadas; só o painel liga (token). Mudou a linha, o hash muda e volta a pausar. Rodam só na janela com a trava, sem atropelar pedido do mesmo bot, com o aviso "sem o Joel olhando: não gaste, não publique". Fim de cada uma vai para o `night_novidades` (tela NIGHT). `NIGHT_ROTINAS=off` desliga. | `src/bots/rotinas.ts`, migração 021, `server.ts` (Decisões), `bootstrap.ts` |
+| 2. Bot Tráfego (só lê) | O NIGHT lê a conta (ontem e 7 dias, por anúncio) com UMA ferramenta de leitura e calcula em código CPA, CTR contra a semana, fadiga e venda real (arquivo `trafego/vendas.csv` na pasta de dados). O bot recebe a tabela como dado e não tem acesso à Meta. Sem conta, sem login ou com erro: "NÃO LIDO: motivo". Vigia da Biblioteca com os termos de `trafego/vigia.txt`. 3 rotinas (manhã 07:30, fim do dia 18:30, vigia 06:30), pausadas. Regra dura: "pausei", "aumentei", "cerca de R$" voltam com o conserto. | `bots/trafego/`, `skills/ler-resultados/`, `src/ads/metricas.ts`, `src/ads/leitura-trafego.ts`, `meta-reader.ts` (`conta`) |
+| 3. Revisor e teto | Bot `revisor` olha os quadros do vídeo (ou a imagem), os textos e a página e grava `revisao.json` com PASSA, AVISA ou BLOQUEIA preso ao hash (bytes da mídia + textos + destino). A montagem recusa peça sem revisão, bloqueada ou mudada depois. AVISA passa e volta na resposta. Botão "Pedir revisão" no painel. Teto do dia e do mês em centavos em `trafego/teto.json` (só o Joel edita; o teto fixo de R$ 200 continua). Só o código do NIGHT escreve na Meta; nenhum bot tem ferramenta da Meta (teste). | `src/ads/revisao.ts`, migração 022, `bots/revisor/`, `campaign.ts`, `coordinator.ts` (decisão `revisar`) |
+| 4. MCP com estado e controle | `night_status` (quem trabalha, há quanto tempo, a ferramenta de agora, tarefas bloqueadas e o que espera o Joel no painel), `night_tarefas`, `night_mudar_rota` (para a rodada e recomeça com a nota, sem perder arquivos), `night_cancelar` (só bot; Radar, vídeo e campanha seguem no painel), `night_arquivos`, `night_ler_arquivo` (só dentro da pasta do bot, só texto, nada escondido, sem link para fora). Botão "Parar" no painel para bot trabalhando. | `orquestra.ts`, `runner.ts` (`aoVivo`), `server.ts` |
+| 7. Desbloqueia | Bloco final ganhou a linha `Desbloqueia:`; bloqueado sem ela volta uma vez. Quem recebe bloqueado não refaz: o fechamento manda levar ao Joel, e a mensagem do fim diz "Precisa de você". | `prompt.ts`, `checagem.ts`, `orquestra.ts` |
+| 9. Teto de tokens e pausa | `NIGHT_TETO_TOKENS_DIA`: com mais tokens novos (fora do cache) em 24 h, rotina não roda e avisa uma vez; o que o Joel pede continua. Botão "Pausar todas" as rotinas. | `rotinas.ts`, `uso-store.ts` |
+| 12. Reunião calada | Na reunião de voz os bots ficam calados: o Dr. Night avisa "radar tem a fala pronta" e o bot fala quando o Joel chama ("fala, radar"). `NIGHT_REUNIAO_CALADOS=off` volta ao modo antigo. | `voz-bots.ts` |
+| 16. Vazamento | Teste falha se BOT.md ou skill tiver e-mail, telefone, CPF, CNPJ, cartão ou chave de API. | `tests/vazamento.test.ts` |
+
+Achado no caminho: a janela de voz (`pnpm night:voz`, a do `Night.cmd`) e a de texto subiam o painel sem os bots, o
+Dr. Night e a base de vídeos; só o `night:servidor` tinha. Corrigido em `voice.ts` e `cli.ts`.
+
+Ficaram de fora nesta rodada (menores ou maiores que valem depois): 5 objetivo de cada pedido, 6 prova lida da
+gravação, 8 parar bot em círculo, 10 falhas num lugar só, 11 alertas de rotina com chave, 14 regra da conversa direto
+na skill, 15 trabalho longo com estimativa. O 13 (Telegram) espera o sim da VPS. Instalador, primeiro uso e cobrança
+ficam para depois, como o Joel pediu.
+
+Não testado aqui (precisa do PC do Joel): o nome real da ferramenta de leitura da conta na Meta
+(`NIGHT_META_CONTA_TOOL`; o padrão é a mesma de insights), o revisor abrindo as imagens pelo Read, e o download das
+peças pelas URLs reais.
 
 ## Onde parou (19/12/2026, 14:47)
 
@@ -50,6 +79,7 @@ deste arquivo, e um teste no PC com os logins reais (CLIs, voz em várias sessõ
 | VPS e celular (Telegram) | falta | |
 | Bíblia de cada projeto | falta | |
 | Voz por bot (pedido de 19/12) | feita | `da74f49` |
+| Rodada do DougBot (20/12) | itens 1-4, 7, 9, 12, 16 | `b84a6a3` a este |
 
 ## Fase 1: runtime de bot (feita)
 
@@ -340,3 +370,9 @@ deste arquivo, e um teste no PC com os logins reais (CLIs, voz em várias sessõ
 7. **O painel não tem login.** Qualquer exposição fora de 127.0.0.1 precisa disso antes.
 8. **Licenças:** `openbot/skills` são de terceiros (MIT/Apache) com LICENSE junto; `skills/` é do NIGHT. Conferir
    antes de vender.
+9. **Rotinas rodam sozinhas** (rodada do DougBot): só depois do sim no painel, mas cada uma gasta cota. Ligar o
+   `NIGHT_TETO_TOKENS_DIA` antes de ligar várias.
+10. **Revisor baixa a mídia na hora de montar** para conferir o hash: URL lenta ou fora do ar recusa a montagem (de
+    propósito). Revisar se o Joel prefere guardar a mídia baixada.
+11. **`night_cancelar` e `night_mudar_rota` valem pelo MCP**, diferente das outras decisões: parar um bot não gasta nem
+    publica. Radar, vídeo e campanha continuam cancelando só pelo painel.

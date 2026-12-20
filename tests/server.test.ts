@@ -455,6 +455,9 @@ describe('lerDecisao: proposta do Dr. Night (fase 4)', () => {
 });
 
 describe('voz por bot pelas rotas do painel', () => {
+  // Estes testes ouvem cada fala assim que sai (modo antigo); o modo calado tem teste próprio em voz-bots.
+  before(() => { process.env.NIGHT_REUNIAO_CALADOS = 'off'; });
+  after(() => { delete process.env.NIGHT_REUNIAO_CALADOS; });
   /** Codex falso por sessão: grava a voz pedida e a primeira mensagem, devolve o SDP e termina cada fala. */
   class Rpc {
     pedidos: { method: string; params: any }[] = [];

@@ -117,6 +117,9 @@ export interface ServerDeps {
     listar(): Promise<{ id: string; bot: string; nome: string; quando: string; hora: string; pedido: string; situacao: 'ligada' | 'pausada' | 'nova' | 'mudou'; ultimaExecucao: string | null }[]>;
     decidir(id: string, acao: 'ligar' | 'pausar'): Promise<string>;
     ouvir?(fn: (texto: string) => void): void;
+    /** Pausa geral (botão do painel). */
+    pausadaTudo?(): Promise<boolean>;
+    pausarTudo?(pausar: boolean): Promise<string>;
   };
   /** Espelho do OpenBot: agentes, tarefas mandadas, pendências e o diário das telas. */
   openbot?: {
@@ -515,7 +518,16 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
     }
     if (deps.rotinas) {
       const SITUACAO = { nova: 'nova, nasce pausada', mudou: 'mudou no BOT.md, pausada até um novo sim', pausada: 'pausada', ligada: 'ligada' } as const;
-      for (const r of await deps.rotinas.listar().catch(() => [])) {
+      const todas = await deps.rotinas.listar().catch(() => []);
+      if (deps.rotinas.pausarTudo && todas.some((r) => r.situacao === 'ligada')) {
+        const parada = await deps.rotinas.pausadaTudo?.().catch(() => false);
+        lista.push({ grupo: 'Rotinas dos bots', titulo: parada ? 'Todas pausadas' : 'Rodando sozinhas',
+          texto: parada ? 'Nenhuma rotina roda até você voltar. O que você pede continua rodando.' : 'Pausar todas para tudo o que roda sem você, de uma vez.',
+          acoes: [parada
+            ? { rotulo: 'Voltar a rodar', estilo: 'ok', campos: { tipo: 'rotinas-pausa', acao: 'voltar' } }
+            : { rotulo: 'Pausar todas', estilo: 'perigo', campos: { tipo: 'rotinas-pausa', acao: 'pausar' } }] });
+      }
+      for (const r of todas) {
         const ligada = r.situacao === 'ligada';
         const ultima = r.ultimaExecucao ? ` Última vez: ${new Date(r.ultimaExecucao).toLocaleString('pt-BR')}.` : '';
         lista.push({ grupo: ligada ? 'Rotinas ligadas' : 'Rotina esperando o seu sim', titulo: `${r.bot}: ${r.nome} (${r.quando} ${r.hora})`,
@@ -589,6 +601,11 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
       if (!NOME_BOT_RE.test(bot) || !deps.bots?.cancelar) return 'pedido de parar incompleto';
       return deps.bots.cancelar(bot);
     }
+    if (campos.get('tipo') === 'rotinas-pausa') {
+      const acao = campos.get('acao');
+      if ((acao !== 'pausar' && acao !== 'voltar') || !deps.rotinas?.pausarTudo) return 'pedido de pausa incompleto';
+      return deps.rotinas.pausarTudo(acao === 'pausar');
+    }
     // Rotina de bot: só daqui (painel com token). Não passa pelo coordenador, então frase, voz e bot não ligam rotina.
     if (campos.get('tipo') === 'rotina') {
       const id = campos.get('id') ?? '';
@@ -640,6 +657,7 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
       // A voz de um bot na reunião só fala: não tem para onde mandar pedido.
       novaVoz: () => new VozAoVivo({ pedir: async () => ({ texto: '' }), criarCliente: opts.criarClienteVoz }),
       anotar: (quem, texto) => falar('night', { quem: 'night', texto: quem === 'night' ? texto : `${quem}: ${texto}` }),
+      calados: process.env.NIGHT_REUNIAO_CALADOS !== 'off',
     })
     : null;
 

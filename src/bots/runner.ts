@@ -99,6 +99,8 @@ export interface ResultadoDaRodada {
   status: Veredito | null;
   resultado: string;
   prova: string;
+  /** O que destrava (com bloqueado ou perguntar), da linha Desbloqueia do bot. */
+  desbloqueia?: string;
   conferencia: Conferencia;
   /** Quantas rodadas o pedido levou (1 a 3). */
   rodadas: number;
@@ -350,7 +352,7 @@ export class BotRunner {
       const final = await this.o.store.terminarRodada(rodada.id, {
         estado: falhou ? 'falhou' : 'terminou', transcricao, resultado: transcricao.resultado, veredito: conferencia.veredito, conferencia,
       });
-      return { rodada: final, transcricao, status: conferencia.veredito, resultado: bloco.resultado || transcricao.resultado, prova: bloco.prova, conferencia };
+      return { rodada: final, transcricao, status: conferencia.veredito, resultado: bloco.resultado || transcricao.resultado, prova: bloco.prova, ...(bloco.desbloqueia ? { desbloqueia: bloco.desbloqueia } : {}), conferencia };
     } finally {
       rmSync(temp, { recursive: true, force: true });
     }
@@ -406,5 +408,6 @@ export function mensagemDoFim(bot: Bot, r: ResultadoDaRodada): string {
   const voltas = r.rodadas > 1 ? ` (${r.rodadas} rodadas: a conferência devolveu ${r.rodadas - 1} vez${r.rodadas > 2 ? 'es' : ''})` : '';
   const falta = r.status === 'bloqueado' && r.conferencia.falta.length ? ` Faltou: ${r.conferencia.falta.join('; ')}.` : '';
   const prova = r.prova ? ` Prova: ${r.prova}` : '';
-  return `O bot ${bot.nome} ${estado}${voltas}. ${r.resultado}${prova}${falta}${skills}`.replace(/\s+/g, ' ').trim();
+  const destrava = r.desbloqueia && (r.status === 'bloqueado' || r.status === 'perguntar') ? ` Desbloqueia: ${r.desbloqueia}.` : '';
+  return `O bot ${bot.nome} ${estado}${voltas}. ${r.resultado}${prova}${falta}${destrava}${skills}`.replace(/\s+/g, ' ').trim();
 }

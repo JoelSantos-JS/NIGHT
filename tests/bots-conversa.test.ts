@@ -228,3 +228,19 @@ describe('sala de ideia', () => {
     await r.depois;
   });
 });
+
+describe('recado com Desbloqueia (lista do DougBot, item 7)', () => {
+  test('quem recebe bloqueado não refaz: o fechamento manda levar ao Joel, e a mensagem diz o que precisa dele', async () => {
+    const { orquestra, chamadas } = montar((bot, _p, n) => {
+      if (bot === 'chefe' && n === 1) return entrega('chefe', 'pedi a página', mandar([{ para: 'design', objetivo: 'página da oferta', espera_resposta: true }]));
+      if (bot === 'design') return `${uso('Read', { file_path: 'x' })}\n${fim('Status: bloqueado\nResultado: sem as fotos\nProva: -\nDesbloqueia: o Joel mandar as fotos do produto')}`;
+      return entrega(bot, 'fechei');
+    });
+    const r = await orquestra.executar('chefe', 'lança a oferta');
+    const fechamento = chamadas.filter((c) => c.bot === 'chefe')[1]!.pedido;
+    assert.match(fechamento, /design \(bloqueado\): sem as fotos \| Prova: - \| Desbloqueia: o Joel mandar as fotos do produto/);
+    assert.match(fechamento, /não tem o trabalho refeito por você: leve o Desbloqueia ao Joel/);
+    assert.equal(r.raiz.filhos[0]!.desbloqueia, 'o Joel mandar as fotos do produto');
+    assert.match(mensagemDoPedido(r, (n) => REGISTRO().bots.get(n) ?? null), /Precisa de você: design: o Joel mandar as fotos do produto\./);
+  });
+});

@@ -190,6 +190,8 @@ export function pedidoDaRotina(r: Rotina): string {
   ].join('\n');
 }
 
+const PAUSA_GERAL = '_pausa';
+
 export class AgendaDosBots {
   private timer: NodeJS.Timeout | null = null;
   private rodandoAgora = false;
@@ -197,8 +199,23 @@ export class AgendaDosBots {
   constructor(
     private readonly quem: QuemRodaRotina,
     private readonly store: RotinaStore,
-    private readonly o: { agora?: () => Date; aoTerminar?: (r: Rotina, texto: string) => void } = {},
+    private readonly o: {
+      agora?: () => Date;
+      aoTerminar?: (r: Rotina, texto: string) => void;
+      /** Teto de gasto (lista do DougBot, item 9): devolve o motivo para não rodar agora, ou null. Só para rotina. */
+      teto?: () => Promise<string | null>;
+    } = {},
   ) {}
+
+  /** Pausa geral de todas as rotinas (botão do painel), guardada no banco como a linha "_pausa". */
+  async pausadaTudo(): Promise<boolean> {
+    return (await this.store.todos()).some((g) => g.id === PAUSA_GERAL && g.estado === 'pausada');
+  }
+
+  async pausarTudo(pausar: boolean): Promise<string> {
+    await this.store.decidir(PAUSA_GERAL, '-', pausar ? 'pausada' : 'ligada');
+    return pausar ? 'Pausei todas as rotinas dos bots. Nenhuma roda até você voltar no painel.' : 'As rotinas ligadas voltam a rodar no próximo horário de cada uma.';
+  }
 
   private agora() { return this.o.agora?.() ?? new Date(); }
 
@@ -252,9 +269,19 @@ export class AgendaDosBots {
     this.rodandoAgora = true;
     const feitas: string[] = [];
     try {
+      if (await this.pausadaTudo()) return [];
       for (const r of await this.devidas()) {
         if (this.quem.rodando().includes(r.bot)) continue;
         await this.store.marcarExecucao(r.id, this.agora().toISOString());
+        // Teto do dia: pula este horário (não repete a cada minuto) e avisa uma vez.
+        const motivo = this.o.teto ? await this.o.teto().catch(() => null) : null;
+        if (motivo) {
+          const aviso = `não rodou: ${motivo}`;
+          await this.store.guardarResultado(r.id, aviso).catch(() => undefined);
+          try { this.o.aoTerminar?.(r, `Rotina ${r.nome} (${r.bot}) ${aviso}`); } catch { /* idem */ }
+          feitas.push(r.id);
+          continue;
+        }
         let texto: string;
         try {
           texto = await this.quem.rodarRotina(r.bot, pedidoDaRotina(r), r.nome);

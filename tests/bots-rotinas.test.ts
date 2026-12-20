@@ -233,3 +233,43 @@ describe('rotinas por bot no PostgreSQL', () => {
     }
   });
 });
+
+describe('teto de tokens e pausa geral das rotinas (lista do DougBot, item 9)', () => {
+  test('pausa geral para todas; voltar libera', async () => {
+    let agora = new Date(2026, 11, 16, 6, 0);
+    const quem = new Quem([botCom('- manha: seg-sex 07:30 | Leia ontem.')]);
+    const agenda = new AgendaDosBots(quem, new MemoriaRotinaStore(() => agora), { agora: () => agora });
+    await agenda.decidir('trafego/manha', 'ligar');
+    assert.match(await agenda.pausarTudo(true), /Pausei todas/);
+    assert.equal(await agenda.pausadaTudo(), true);
+    agora = new Date(2026, 11, 16, 7, 40);
+    assert.deepEqual(await agenda.tick(), []);
+    assert.equal((await agenda.listar())[0]!.situacao, 'ligada', 'a pausa geral não desliga a rotina');
+    await agenda.pausarTudo(false);
+    assert.deepEqual(await agenda.tick(), ['trafego/manha']);
+  });
+
+  test('teto atingido: a rotina não roda, avisa uma vez e espera o próximo horário', async () => {
+    let agora = new Date(2026, 11, 16, 6, 0);
+    const quem = new Quem([botCom('- manha: seg-sex 07:30 | Leia ontem.')]);
+    const avisos: string[] = [];
+    const agenda = new AgendaDosBots(quem, new MemoriaRotinaStore(() => agora), { agora: () => agora, aoTerminar: (_r, t) => avisos.push(t), teto: async () => 'o teto de 100 tokens em 24 horas foi atingido' });
+    await agenda.decidir('trafego/manha', 'ligar');
+    agora = new Date(2026, 11, 16, 7, 40);
+    assert.deepEqual(await agenda.tick(), ['trafego/manha']);
+    assert.deepEqual(await agenda.tick(), []);
+    assert.equal(quem.feitos.length, 0);
+    assert.deepEqual(avisos, ['Rotina manha (trafego) não rodou: o teto de 100 tokens em 24 horas foi atingido']);
+  });
+
+  test('o teto conta só os tokens novos (sem cache) das últimas 24 horas; sem teto, nunca para', async () => {
+    const { MemoriaUsoStore, motivoDoTeto, tokensNovos } = await import('../src/agents/uso-store.ts');
+    const uso = new MemoriaUsoStore();
+    await uso.gravar({ origem: 'bot:trafego', modelo: 'claude', entrada: 10_000, saida: 500, cache: 9_000 });
+    await uso.gravar({ origem: 'chat', modelo: 'claude', entrada: 200, saida: 100, cache: 0 });
+    assert.equal(tokensNovos(await uso.resumo(1)), 1_800);
+    assert.equal(await motivoDoTeto(uso, 0), null);
+    assert.equal(await motivoDoTeto(uso, 5_000), null);
+    assert.match((await motivoDoTeto(uso, 1_000))!, /teto de 1\.000 tokens em 24 horas foi atingido \(1\.800 usados\)/);
+  });
+});

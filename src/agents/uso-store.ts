@@ -17,6 +17,21 @@ export interface UsoStore {
   resumo(dias: number): Promise<LinhaDeUso[]>;
 }
 
+/**
+ * Tokens "novos" (entrada fora do cache + saída) nas últimas 24 horas, somando todas as origens: é o que pesa na cota.
+ * O teto das rotinas (NIGHT_TETO_TOKENS_DIA) compara com isto.
+ */
+export function tokensNovos(linhas: LinhaDeUso[]): number {
+  return linhas.reduce((a, l) => a + Math.max(0, l.entrada - l.cache) + l.saida, 0);
+}
+
+/** Motivo para a rotina não rodar, ou null. Sem teto (0 ou vazio), nunca para. */
+export async function motivoDoTeto(store: Pick<UsoStore, 'resumo'>, teto: number): Promise<string | null> {
+  if (!(teto > 0)) return null;
+  const usado = tokensNovos(await store.resumo(1));
+  return usado >= teto ? `o teto de ${teto.toLocaleString('pt-BR')} tokens em 24 horas foi atingido (${usado.toLocaleString('pt-BR')} usados); o que você pede continua rodando` : null;
+}
+
 /** Junta por origem (bot:design e bot:marketing ficam separados; o resto pelo nome). */
 export function somar(usos: (UsoDeTokens & { em?: number })[]): LinhaDeUso[] {
   const m = new Map<string, LinhaDeUso>();

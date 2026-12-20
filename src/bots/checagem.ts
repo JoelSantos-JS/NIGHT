@@ -63,6 +63,10 @@ export function conferirPorRegras(e: EntradaDaConferencia): Conferencia {
   const falta: string[] = [];
   const base = { skillIgnorada: null as string | null, semProva: false, por: 'regras' };
   if (e.falhou) return { ...base, veredito: 'bloqueado', falta: [`a rodada não terminou: ${t.resultado.slice(0, 200)}`] };
+  // Bloqueado sem dizer o que destrava não serve a ninguém: volta uma vez pedindo a linha Desbloqueia.
+  if (bloco.status === 'bloqueado' && !bloco.desbloqueia && e.modo !== 'opiniao') {
+    return { ...base, veredito: 'continuar', falta: ['você disse bloqueado sem dizer o que destrava: escreva a linha "Desbloqueia:" com o que falta e de quem'] };
+  }
   if (bloco.status === 'perguntar' || bloco.status === 'bloqueado') return { ...base, veredito: bloco.status, falta: [] };
   if (!bloco.status) falta.push('termine a resposta com o bloco Status / Resultado / Prova');
   if (e.modo === 'opiniao') {

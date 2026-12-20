@@ -26,7 +26,8 @@ export const BLOCO_MANDAR = 'night_mandar';
 export const FORMATO_RESPOSTA = `Termine SEMPRE com este bloco, nesta ordem:
 Status: pronto | continuar | perguntar | bloqueado
 Resultado: o que você entregou, em 1 a 3 frases, com o caminho de cada arquivo.
-Prova: o que você conferiu para dizer que está pronto (arquivo aberto, teste rodado, print tirado). Se não conferiu, escreva "não conferi" e use Status: continuar.`;
+Prova: o que você conferiu para dizer que está pronto (arquivo aberto, teste rodado, print tirado). Se não conferiu, escreva "não conferi" e use Status: continuar.
+Desbloqueia: só com Status bloqueado ou perguntar: o que exatamente tira você do lugar (a resposta, o arquivo, o acesso ou a decisão) e de quem (do Joel ou de qual bot).`;
 
 /** Monta o prompt de sistema do bot. Função pura: os testes conferem a ordem das partes. */
 export function promptDoBot(bot: Bot, ctx: ContextoDoPrompt): string {

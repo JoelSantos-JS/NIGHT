@@ -153,12 +153,12 @@ export function lerJsonCodex(saida: string): Transcricao {
 const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
 
 /** Lê o bloco Status / Resultado / Prova do fim da resposta. Sem ele, status null: a fase 2 trata como "continuar". */
-export function lerBlocoFinal(resposta: string): { status: 'pronto' | 'continuar' | 'perguntar' | 'bloqueado' | null; resultado: string; prova: string } {
+export function lerBlocoFinal(resposta: string): { status: 'pronto' | 'continuar' | 'perguntar' | 'bloqueado' | null; resultado: string; prova: string; desbloqueia: string } {
   const pega = (rotulo: string) => {
     const m = new RegExp(`^\\s*\\**${rotulo}\\**\\s*:\\s*(.+)$`, 'im').exec(resposta);
     return m?.[1]?.trim() ?? '';
   };
   const s = pega('Status').toLowerCase().replace(/[^a-z]/g, '');
   const status = s === 'pronto' || s === 'continuar' || s === 'perguntar' || s === 'bloqueado' ? s : null;
-  return { status, resultado: pega('Resultado'), prova: pega('Prova') };
+  return { status, resultado: pega('Resultado'), prova: pega('Prova'), desbloqueia: pega('Desbloqueia') };
 }

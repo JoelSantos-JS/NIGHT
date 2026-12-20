@@ -32,7 +32,7 @@ const BOTS: BotComVoz[] = [
   { nome: 'marketing', titulo: 'Copy', voz: 'shimmer', personalidade: null },
 ];
 
-function montar(sala?: (ideia: string, convidados: string[] | undefined, aoFalar: (b: string, t: string) => void) => Promise<RespostaNight>) {
+function montar(sala?: (ideia: string, convidados: string[] | undefined, aoFalar: (b: string, t: string) => void) => Promise<RespostaNight>, calados = false) {
   const linha: string[] = [];
   const principal = new VozFalsa(linha, 'dr-night');
   principal.ativa = true;
@@ -53,6 +53,7 @@ function montar(sala?: (ideia: string, convidados: string[] | undefined, aoFalar
     principal: principal as unknown as VozAoVivo,
     novaVoz: () => { const v = new VozFalsa(linha, `voz${criadas.length}`); criadas.push(v); return v as unknown as VozAoVivo; },
     padrao: ['radar', 'design'],
+    calados,
   });
   return { reuniao, principal, criadas, salas, gerais, linha, falar: (b: string, t: string) => falar(b, t), fechar: (t: string) => fechar(t) };
 }
@@ -114,6 +115,29 @@ describe('voz por bot: reunião com o Dr. Night', () => {
     assert.equal(m.reuniao.emAndamento, false);
     assert.deepEqual(m.principal.eventos.at(-1), { tipo: 'chamar', bots: [] });
     assert.ok(m.criadas.every((v) => !v.ativa), 'as vozes dos bots fecham no fim (cota)');
+  });
+
+  test('calados (padrão): o Dr. Night avisa a fala pronta, o bot só fala quando o Joel chama, e as vozes ficam até ouvir todos', async () => {
+    const m = montar(undefined, true);
+    const r = await m.reuniao.pedir('abre uma reunião sobre curso de inglês para mães');
+    assert.match(r.texto, /Eles ficam calados/);
+    await m.reuniao.abrirFalante('radar', 'v=0');
+    m.falar('radar', 'o mercado é grande');
+    m.falar('radar', 'e caro de entrar');
+    m.falar('design', 'a página primeiro');
+    await esperar();
+    assert.deepEqual(m.linha, ['dr-night: radar tem a fala pronta.', 'dr-night: design tem a fala pronta.'], 'um aviso por bot, nenhuma fala dele');
+    assert.equal((await m.reuniao.pedir('fala, radar')).texto, 'Com a palavra, radar.');
+    await esperar();
+    assert.deepEqual(m.linha.slice(2), ['radar: o mercado é grande', 'radar: e caro de entrar']);
+    assert.equal((await m.reuniao.pedir('fala, radar')).texto, 'geral', 'sem fala esperando, vai ao NIGHT');
+    m.fechar('Plano...');
+    assert.match(await r.depois!, /Ainda dá para ouvir design: diga "fala, design"/);
+    assert.ok(m.criadas[0]!.ativa, 'com fala esperando, as vozes ficam abertas');
+    assert.equal((await m.reuniao.pedir('quero ouvir o design')).texto, 'Com a palavra, design.');
+    await esperar();
+    assert.ok(m.linha.includes('dr-night: design disse: a página primeiro'));
+    assert.ok(m.criadas.every((v) => !v.ativa), 'ouviu todos depois do fim: as vozes fecham');
   });
 
   test('bots citados no pedido viram os convidados; sala que não abre devolve só o motivo', async () => {
