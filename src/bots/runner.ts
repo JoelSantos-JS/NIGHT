@@ -28,6 +28,22 @@ export interface Comando {
   args: string[];
   cwd: string;
   env: NodeJS.ProcessEnv;
+  /** Cada pedaço do stdout assim que sai (o estado ao vivo do bot: a ferramenta de agora). */
+  aoSair?: (pedaco: string) => void;
+}
+
+/** O que um bot está fazendo agora (night_status e painel). */
+export interface AoVivo {
+  bot: string;
+  tarefaId: string;
+  pedido: string;
+  volta: number;
+  /** ISO: quando a rodada (volta) começou. */
+  desde: string;
+  /** A última ferramenta que a CLI chamou, com o alvo encurtado. */
+  ferramenta: string | null;
+  ferramentaEm: string | null;
+  chamadas: number;
 }
 
 export interface Saida {
@@ -107,7 +123,11 @@ export function executarDeVerdade(tempoMaximoMs: number): Executar {
     const matar = () => { morto = true; if (child.pid) matarArvore(child.pid); };
     if (sinal.aborted) matar(); else sinal.addEventListener('abort', matar, { once: true });
     const timer = setTimeout(matar, tempoMaximoMs);
-    child.stdout.on('data', (d: Buffer) => { stdout += d.toString(); });
+    child.stdout.on('data', (d: Buffer) => {
+      const t = d.toString();
+      stdout += t;
+      try { cmd.aoSair?.(t); } catch { /* quem olha não derruba a rodada */ }
+    });
     child.stderr.on('data', (d: Buffer) => { stderr = (stderr + d.toString()).slice(-8000); });
     const fim = (code: number | null) => {
       clearTimeout(timer);
@@ -176,6 +196,7 @@ export function comandoDoBot(bot: Bot, o: {
 
 export class BotRunner {
   private readonly emAndamento = new Map<string, AbortController>();
+  private readonly vivos = new Map<string, AoVivo>();
   private readonly executar: Executar;
   private registro: Registro;
 
@@ -206,6 +227,11 @@ export class BotRunner {
 
   rodando(): string[] {
     return [...this.emAndamento.keys()];
+  }
+
+  /** O que cada bot rodando está fazendo agora. */
+  aoVivo(): AoVivo[] {
+    return [...this.vivos.values()].map((v) => ({ ...v }));
   }
 
   /** Grava todos os bots lidos no banco (o hash do BOT.md muda quando o arquivo muda). */
@@ -250,6 +276,7 @@ export class BotRunner {
       }
     } finally {
       this.emAndamento.delete(nome);
+      this.vivos.delete(nome);
     }
   }
 
@@ -286,7 +313,20 @@ export class BotRunner {
       try {
         // NIGHT_ROOT não é segredo: os scripts de verificação acham o playwright-core do NIGHT por ele.
         const env = { ...agentEnv(), ...(this.o.raizNight ? { NIGHT_ROOT: this.o.raizNight } : {}) };
-        saida = await this.executar({ bin, args, cwd: pasta, env }, sinal);
+        const vivo: AoVivo = { bot: bot.nome, tarefaId: o.tarefaId, pedido: pedido.slice(0, 300), volta: o.volta, desde: new Date().toISOString(), ferramenta: null, ferramentaEm: null, chamadas: 0 };
+        this.vivos.set(bot.nome, vivo);
+        let resto = '';
+        const aoSair = (pedaco: string) => {
+          const linhas = (resto + pedaco).split('\n');
+          resto = linhas.pop() ?? '';
+          for (const l of linhas) {
+            if (!l.trim()) continue;
+            const t = bot.motor === 'claude' ? lerStreamClaude(l) : lerJsonCodex(l);
+            const f = t.ferramentas.at(-1);
+            if (f) { vivo.ferramenta = `${f.nome}: ${String(f.alvo ?? '').slice(0, 120)}`; vivo.ferramentaEm = new Date().toISOString(); vivo.chamadas += t.ferramentas.length; }
+          }
+        };
+        saida = await this.executar({ bin, args, cwd: pasta, env, aoSair }, sinal);
       } catch (err) {
         saida = { code: null, stdout: '', stderr: String(err), morto: false };
       }

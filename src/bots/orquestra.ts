@@ -6,6 +6,8 @@
 // está acima dele na cadeia (sem laço A → B → A); profundidade máxima; a resposta de fechamento não delega de novo.
 
 import { randomUUID } from 'node:crypto';
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import path from 'node:path';
 import { idDoPedido, lerPedidos, semBlocos, textoParaQuemRecebe, type PedidoEntreBots } from './mensagens.ts';
 import type { Bot } from './registry.ts';
 import { mensagemDoFim, type BotRunner, type ResultadoDaRodada } from './runner.ts';
@@ -69,13 +71,106 @@ export class Orquestra implements BotsLike {
   /** Voz por bot: a voz e a personalidade do BOT.md de cada um (chat de voz e reunião). */
   comVoz() { return this.runner.bots().map((b) => ({ nome: b.nome, titulo: b.titulo, voz: b.voz, personalidade: b.secoes.Personalidade ?? null })); }
   rodando() { return this.runner.rodando(); }
+
+  // ---------- Estado e controle (MCP para o Claude e o Codex; lista do DougBot, item 4) ----------
+
+  /** Nota de mudança de rota por bot: a rodada atual para e recomeça com ela. */
+  private readonly notas = new Map<string, string>();
+
+  /** Para a rodada do bot. O que ele já gravou na pasta fica; a tarefa vai para bloqueada com o motivo. */
+  cancelar(nome: string): string {
+    if (!this.runner.bot(nome)) return `Não tenho o bot ${nome}.`;
+    this.notas.delete(nome);
+    return this.runner.cancelar(nome) ? `Parei o bot ${nome}. O que ele já gravou continua na pasta dele.` : `O bot ${nome} não está trabalhando agora.`;
+  }
+
+  /** Muda o pedido no meio: para a rodada de agora e recomeça com a nota, sem perder os arquivos. */
+  mudarRota(nome: string, nota: string): string {
+    if (!this.runner.bot(nome)) return `Não tenho o bot ${nome}.`;
+    if (!this.rodando().includes(nome)) return `O bot ${nome} não está trabalhando agora; mande um pedido novo (night_pedir).`;
+    this.notas.set(nome, corta(nota.trim(), 2000));
+    this.runner.cancelar(nome);
+    return `Avisei o bot ${nome}: ele para o que está fazendo e recomeça com a mudança, sem perder o que já gravou.`;
+  }
+
+  /** Estado real de cada bot: trabalhando (desde quando, ferramenta de agora) ou parado, e o que espera o Joel. */
+  async status(nome?: string): Promise<string> {
+    const vivos = new Map(this.runner.aoVivo().map((v) => [v.bot, v]));
+    const bots = this.runner.bots().filter((b) => !nome || b.nome === nome);
+    if (!bots.length) return nome ? `Não tenho o bot ${nome}.` : 'Nenhum bot carregado.';
+    const min = (iso: string) => Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60_000));
+    const bloqueadas = await this.store.tarefas({ estados: ['blocked'], limite: 20 });
+    return bots.map((b) => {
+      const v = vivos.get(b.nome);
+      if (v) {
+        const f = v.ferramenta ? `; agora: ${v.ferramenta} (há ${min(v.ferramentaEm!)} min)` : '; ainda sem chamar ferramenta';
+        return `${b.nome}: trabalhando há ${min(v.desde)} min (volta ${v.volta + 1}, ${v.chamadas} chamada(s))${f}. Pedido: ${corta(v.pedido, 160)}`;
+      }
+      const esperando = bloqueadas.filter((t) => t.dono === b.nome).slice(0, 2);
+      return esperando.length
+        ? `${b.nome}: parado, com ${esperando.length} tarefa(s) esperando: ${esperando.map((t) => `${corta(t.titulo, 80)} (${corta(t.motivo ?? 'sem motivo', 120)})`).join('; ')}`
+        : `${b.nome}: parado.`;
+    }).join('\n');
+  }
+
+  /** O quadro em texto, com o id curto de cada tarefa. */
+  async tarefasTexto(estado?: string): Promise<string> {
+    const validos = ['todo', 'working', 'blocked', 'review', 'done'] as const;
+    const estados = estado && (validos as readonly string[]).includes(estado) ? [estado as (typeof validos)[number]] : ['todo', 'working', 'blocked', 'review'] as const;
+    const ts = await this.store.tarefas({ estados: [...estados], limite: 30 });
+    if (!ts.length) return 'Nenhuma tarefa nesse estado.';
+    const nomes = { todo: 'a fazer', working: 'trabalhando', blocked: 'bloqueada', review: 'em revisão', done: 'feita' } as const;
+    return ts.map((t) => `${t.id.slice(0, 8)} · ${t.dono} · ${nomes[t.estado]} · ${corta(t.titulo, 120)}${t.motivo ? ` · ${corta(t.motivo, 160)}` : ''}`).join('\n');
+  }
+
+  /** Pasta de trabalho do bot, resolvida (para as ferramentas de arquivo não saírem dela). */
+  private pastaDe(nome: string): string | null {
+    const bot = this.runner.bot(nome);
+    return bot ? this.runner.pastaDoBot(bot) : null;
+  }
+
+  /** Os arquivos que o bot fez, mais novos primeiro (sem as pastas das skills). */
+  arquivos(nome: string): string {
+    const pasta = this.pastaDe(nome);
+    if (!pasta) return `Não tenho o bot ${nome}.`;
+    if (!existsSync(pasta)) return `O bot ${nome} ainda não gravou nada.`;
+    const achados: { rel: string; t: number; kb: number }[] = [];
+    const andar = (dir: string, rel: string, fundo: number) => {
+      if (fundo > 6 || achados.length > 500) return;
+      for (const e of readdirSync(dir, { withFileTypes: true })) {
+        if (e.name.startsWith('.') || e.name === 'node_modules') continue;
+        const r = rel ? `${rel}/${e.name}` : e.name;
+        if (e.isDirectory()) andar(path.join(dir, e.name), r, fundo + 1);
+        else if (e.isFile()) { const st = statSync(path.join(dir, e.name)); achados.push({ rel: r, t: st.mtimeMs, kb: Math.ceil(st.size / 1024) }); }
+      }
+    };
+    andar(pasta, '', 0);
+    if (!achados.length) return `O bot ${nome} ainda não gravou nada.`;
+    return achados.sort((a, b) => b.t - a.t).slice(0, 50).map((a) => `${a.rel} · ${a.kb} KB · ${new Date(a.t).toLocaleString('pt-BR')}`).join('\n');
+  }
+
+  /** Lê um arquivo de texto da pasta do bot. Nada fora da pasta, nada escondido, até 20 mil letras. */
+  lerArquivo(nome: string, caminho: string): string {
+    const pasta = this.pastaDe(nome);
+    if (!pasta) throw new Error(`Não tenho o bot ${nome}.`);
+    const rel = caminho.replace(/\\/g, '/').trim();
+    if (!rel || rel.startsWith('/') || /^[a-z]:/i.test(rel) || rel.split('/').some((p) => p === '..' || p.startsWith('.'))) throw new Error('caminho inválido: use o caminho relativo que night_arquivos mostrou');
+    const alvo = path.join(pasta, rel);
+    if (!existsSync(alvo) || !statSync(alvo).isFile()) throw new Error(`não achei ${rel} na pasta do bot ${nome}`);
+    const real = realpathSync(alvo);
+    if (!real.startsWith(realpathSync(pasta) + path.sep)) throw new Error('caminho fora da pasta do bot');
+    const buf = readFileSync(real);
+    if (buf.subarray(0, 8000).includes(0)) throw new Error(`${rel} não é texto (imagem ou binário)`);
+    const texto = buf.toString('utf8');
+    return texto.length > 20_000 ? `${texto.slice(0, 20_000)}\n[... cortado: o arquivo tem ${texto.length} letras]` : texto;
+  }
   erros() { return this.runner.erros(); }
 
   /** Pedido do Joel: responde na hora e traz o fim (com o que os outros bots fizeram) em `depois`. */
   async pedir(nome: string, pedido: string): Promise<{ texto: string; depois?: Promise<string> }> {
     const bot = this.runner.bot(nome);
     if (!bot) return { texto: `Não tenho o bot ${nome}. Bots: ${this.bots().map((b) => b.nome).join(', ') || 'nenhum'}.` };
-    if (this.rodando().includes(nome)) return { texto: `O bot ${nome} já está trabalhando em outro pedido. Espere ele terminar ou peça "cancela o bot ${nome}".` };
+    if (this.rodando().includes(nome)) return { texto: `O bot ${nome} já está trabalhando em outro pedido. Espere ele terminar, mude a rota (night_mudar_rota) ou cancele (night_cancelar).` };
     const depois = this.executar(nome, pedido).then(
       (r) => mensagemDoPedido(r, (n) => this.runner.bot(n)),
       (err: Error) => `O bot ${nome} não conseguiu rodar: ${err.message}`,
@@ -118,8 +213,16 @@ export class Orquestra implements BotsLike {
       return { ...vazio, tarefa: t, status: 'bloqueado', resultado: trecho.freio, prova: '' };
     }
     await this.store.moverTarefa(tarefa.id, 'working', nome);
-    const r = await this.runner.rodar(nome, texto, { tarefaId: tarefa.id, ...(dados ? { dados } : {}) });
+    let r = await this.runner.rodar(nome, texto, { tarefaId: tarefa.id, ...(dados ? { dados } : {}) });
     trecho.rodadas += r.rodadas;
+    // Mudança de rota no meio: a rodada foi parada de propósito; recomeça com a nota, com os arquivos já feitos na pasta.
+    for (let nota = this.notas.get(nome); nota !== undefined && trecho.rodadas < this.maxRodadas; nota = this.notas.get(nome)) {
+      this.notas.delete(nome);
+      await this.store.moverTarefa(tarefa.id, 'working', nome).catch(() => undefined);
+      r = await this.runner.rodar(nome, `${texto}\n\n--- Mudança pedida pelo Joel no meio do trabalho ---\n${nota}\nOs arquivos que você já fez continuam na sua pasta: siga de onde parou, com a mudança.`, { tarefaId: tarefa.id, ...(dados ? { dados } : {}) });
+      trecho.rodadas += r.rodadas;
+    }
+    this.notas.delete(nome);
     const leitura = lerPedidos(r.transcricao.resultado, bot, (n) => this.runner.bot(n) !== null);
     // Sem laço: ninguém pede a quem já está acima na cadeia (inclui devolver o pedido a quem mandou).
     const pedidos = leitura.pedidos.filter((p) => !acima.includes(p.para));
