@@ -25,3 +25,19 @@ registro recusa o bot, porque é com elas que a conferência (fase 2) decide se 
 
 Opcionais: `# Pode`, `# Pergunta antes` e `# Personalidade` (até 800 caracteres: o jeito de falar, que vale no texto
 e na voz; não muda o formato da resposta nem as regras).
+
+## Rotinas
+
+`# Rotinas` (opcional) lista o que o bot faz sozinho, uma linha por rotina:
+
+```
+- manha: seg-sex 07:30 | Leia os resultados de ontem e dos últimos 7 dias.
+- fechamento: dia-1 09:00 | Feche o mês.
+```
+
+Dias: `seg-sex`, `seg,qua`, `todo-dia`, `sab` ou `dia-1` (dia do mês, até 28). No máximo 8 rotinas por bot e 600
+caracteres por pedido. Toda rotina nasce **pausada**: só roda depois que você liga no painel (Decisões, "Ligar").
+Frase, voz, tela do OpenBot ou outro bot não ligam rotina. Mudou a linha no BOT.md (dia, hora ou pedido), ela volta a
+ficar pausada até um novo sim. Roda só na janela com a trava, uma de cada vez, nunca por cima de um pedido do mesmo bot,
+e o bot recebe o aviso de que está sem você olhando: não gasta, não publica, não manda nada para fora. O fim de cada
+rotina aparece no `night_novidades` da tela NIGHT. `NIGHT_ROTINAS=off` desliga todas.

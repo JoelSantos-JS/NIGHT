@@ -105,6 +105,12 @@ export interface ServerDeps {
     /** Sala de ideia, com o aviso de cada fala (a reunião de voz fala cada uma na voz do bot). */
     sala?(ideia: string, convidados: string[] | undefined, aoFalar: (bot: string, texto: string) => void): Promise<RespostaNight>;
   };
+  /** Rotinas por bot: nascem pausadas; ligar e pausar só pelo painel. `ouvir` recebe o fim de cada rotina. */
+  rotinas?: {
+    listar(): Promise<{ id: string; bot: string; nome: string; quando: string; hora: string; pedido: string; situacao: 'ligada' | 'pausada' | 'nova' | 'mudou'; ultimaExecucao: string | null }[]>;
+    decidir(id: string, acao: 'ligar' | 'pausar'): Promise<string>;
+    ouvir?(fn: (texto: string) => void): void;
+  };
   /** Espelho do OpenBot: agentes, tarefas mandadas, pendências e o diário das telas. */
   openbot?: {
     estado(): EstadoOpenBot;
@@ -230,6 +236,8 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
   // Resposta de agente do OpenBot e pendência nova vão para as novidades da tela NIGHT. A conversa do painel já
   // recebe a resposta pelo followUp do pedido, e a seção OpenBot mostra tudo; pôr aqui também duplicaria.
   deps.openbot?.ouvir?.((texto) => avisar('night', texto));
+  // Fim de cada rotina de bot: vai para as novidades da tela NIGHT (o Claude e o Codex veem pelo night_novidades).
+  deps.rotinas?.ouvir?.((texto) => avisar('night', texto));
 
   let port = opts.port ?? DEFAULT_PORT;
   const origemPropria = () => [`http://127.0.0.1:${port}`, `http://localhost:${port}`];
@@ -429,6 +437,18 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
           acoes: [{ rotulo: 'Desfazer', estilo: 'perigo', campos: { tipo: 'proposta', numero: String(p.numero), acao: 'desfazer' } }] });
       }
     }
+    if (deps.rotinas) {
+      const SITUACAO = { nova: 'nova, nasce pausada', mudou: 'mudou no BOT.md, pausada até um novo sim', pausada: 'pausada', ligada: 'ligada' } as const;
+      for (const r of await deps.rotinas.listar().catch(() => [])) {
+        const ligada = r.situacao === 'ligada';
+        const ultima = r.ultimaExecucao ? ` Última vez: ${new Date(r.ultimaExecucao).toLocaleString('pt-BR')}.` : '';
+        lista.push({ grupo: ligada ? 'Rotinas ligadas' : 'Rotina esperando o seu sim', titulo: `${r.bot}: ${r.nome} (${r.quando} ${r.hora})`,
+          texto: `${r.pedido.slice(0, 300)} (${SITUACAO[r.situacao]}).${ultima} Roda sem você olhando: não gasta, não publica, não manda nada para fora.`,
+          acoes: [ligada
+            ? { rotulo: 'Pausar', estilo: 'perigo', campos: { tipo: 'rotina', id: r.id, acao: 'pausar' } }
+            : { rotulo: 'Ligar', estilo: 'ok', campos: { tipo: 'rotina', id: r.id, acao: 'ligar' } }] });
+      }
+    }
     const ativos = [...await deps.memory.listJobs({ kind: 'radar' }), ...await deps.memory.listJobs({ kind: 'video' })]
       .filter((j) => !FINAL_JOB_STATUSES.includes(j.status));
     for (const j of ativos) {
@@ -488,6 +508,14 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
   }
 
   async function decidirDoPainel(campos: URLSearchParams): Promise<string> {
+    // Rotina de bot: só daqui (painel com token). Não passa pelo coordenador, então frase, voz e bot não ligam rotina.
+    if (campos.get('tipo') === 'rotina') {
+      const id = campos.get('id') ?? '';
+      const acao = campos.get('acao');
+      if (!/^[a-z][a-z0-9-]{1,30}\/[a-z][a-z0-9-]{1,30}$/.test(id) || (acao !== 'ligar' && acao !== 'pausar')) return 'decisão de rotina incompleta';
+      if (!deps.rotinas) return 'As rotinas dos bots não estão ligadas neste NIGHT.';
+      return deps.rotinas.decidir(id, acao);
+    }
     const d = lerDecisao(campos);
     if (typeof d === 'string') return d;
     // "Pode rodar" volta ao coordenador que preparou o pedido (é lá que ele espera).

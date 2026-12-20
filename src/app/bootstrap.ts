@@ -52,6 +52,7 @@ import { WhisperDoNight } from '../transcricao/stt.ts';
 import { OlhoClaude } from '../transcricao/visao.ts';
 import { Orquestra } from '../bots/orquestra.ts';
 import { Agenda } from '../bots/agenda.ts';
+import { AgendaDosBots, PgRotinaStore } from '../bots/rotinas.ts';
 import { DrNight, tiposDoAmbiente } from '../bots/dr/dr.ts';
 import { PgDrStore } from '../bots/dr/store.ts';
 import { PgBotStore } from '../bots/store.ts';
@@ -295,6 +296,19 @@ export async function createNight(opts: CreateNightOptions = {}) {
     ver: (['on', 'off'] as const).find((v) => v === process.env.NIGHT_TRANSCRICAO_VER) ?? 'auto',
   });
   const agenda = new Agenda(drNight, drStore, join(raizNight, 'bots', 'agenda.json'));
+  // Rotinas por bot (lista do DougBot, item 1): nascem pausadas; o painel liga. O fim de cada uma vai para as novidades.
+  const rotinaStore = await PgRotinaStore.open();
+  const ouvintesDasRotinas = new Set<(texto: string) => void>();
+  const agendaDosBots = new AgendaDosBots(
+    { bots: () => orquestra.botsCompletos(), rodando: () => orquestra.rodando(), rodarRotina: (b, p) => orquestra.rodarRotina(b, p) },
+    rotinaStore,
+    { aoTerminar: (_r, texto) => { for (const fn of ouvintesDasRotinas) fn(texto); } },
+  );
+  const rotinas = {
+    listar: () => agendaDosBots.listar(),
+    decidir: (id: string, acao: 'ligar' | 'pausar') => agendaDosBots.decidir(id, acao),
+    ouvir: (fn: (texto: string) => void) => { ouvintesDasRotinas.add(fn); },
+  };
   const router = new NightRouter(llm, async () => (await memory.listProjects()).map((p) => p.name), () => bots.bots().map((b) => b.nome));
   // Pesquisa: modelos menores, Codex primeiro (escolha do Joel), Claude se o Codex falhar ou estiver no limite.
   const researchers = [new CodexResearch(), new ClaudeResearch()];
@@ -360,6 +374,8 @@ export async function createNight(opts: CreateNightOptions = {}) {
   const jobRunners: Partial<Record<'radar' | 'video' | 'lowticket', JobRunner>> = {};
   // As rotinas do Dr. Night só rodam na janela que tem a trava de execução.
   if (unlock && process.env.NIGHT_DR !== 'off') agenda.iniciar();
+  // As rotinas dos bots também só rodam na janela com a trava (NIGHT_ROTINAS=off desliga todas).
+  if (unlock && process.env.NIGHT_ROTINAS !== 'off') agendaDosBots.iniciar();
   if (unlock) {
     const narrator = new Narrator(opts.synth ?? synthSemVoz, artifacts, { workDir: paths.videoWork });
     const images = new FlowImagesPorNumero(
@@ -458,7 +474,9 @@ export async function createNight(opts: CreateNightOptions = {}) {
     fechado = true;
     openbot.parar();
     agenda.parar();
+    agendaDosBots.parar();
     await Promise.allSettled([
+      rotinaStore.close(),
       radarStore.close(),
       offerLinks.close(),
       botStore.close(),
@@ -485,5 +503,5 @@ export async function createNight(opts: CreateNightOptions = {}) {
     { nome: 'Bots do NIGHT (bots/)', ok: bots.erros().length === 0 && bots.bots().length > 0, detalhe: bots.erros().length ? `recusados: ${bots.erros().join(' | ')}` : bots.bots().map((b) => b.nome).join(', ') },
     { nome: 'Executa trabalhos nesta janela', ok: Boolean(unlock), detalhe: unlock ? 'sim' : 'outra janela do NIGHT tem a trava' },
   ];
-  return { memory, llm, llmOk, tasks, stuck, runsTasks: Boolean(unlock), night, makeCoordinator, radar: radarStore, connections, openbot, bots: orquestra, dr: drNight, transcricoes, close };
+  return { memory, llm, llmOk, tasks, stuck, runsTasks: Boolean(unlock), night, makeCoordinator, radar: radarStore, connections, openbot, bots: orquestra, dr: drNight, transcricoes, rotinas, close };
 }

@@ -78,6 +78,15 @@ export class Orquestra implements BotsLike {
     return { texto: `O bot ${nome} começou: ${bot.titulo.toLowerCase()}. Te aviso quando terminar.`, depois };
   }
 
+  /** Rotina do bot (src/bots/rotinas.ts): roda o pedido inteiro e devolve a mensagem do fim. */
+  async rodarRotina(nome: string, pedido: string): Promise<string> {
+    if (!this.runner.bot(nome)) throw new Error(`o bot ${nome} não está carregado`);
+    return mensagemDoPedido(await this.executar(nome, pedido), (n) => this.runner.bot(n));
+  }
+
+  /** Bots carregados, inteiros (as rotinas leem a seção "# Rotinas" de cada um). */
+  botsCompletos(): Bot[] { return this.runner.bots(); }
+
   /** Roda o pedido inteiro: o bot, os bots que ele acordar e a resposta de fechamento. */
   async executar(nome: string, pedido: string): Promise<RelatorioDoPedido> {
     await this.runner.registrarTodos();

@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { lerSaida } from './regras.ts';
+import { lerRotinas } from './rotinas.ts';
 import { pastaDaSkill, type OrigemSkills } from './skills.ts';
 
 export const MOTORES = ['claude', 'codex'] as const;
@@ -20,9 +21,9 @@ export const SECOES = ['Papel', 'Entradas', 'Saída', 'Pronto quando', 'Nunca'] 
 export type Secao = (typeof SECOES)[number];
 /**
  * Seções opcionais: a ficha de cargo (o que faz sem perguntar e o que volta para o Joel) e a personalidade (o jeito de
- * falar, no texto e na voz).
+ * falar, no texto e na voz). "# Rotinas" lista as rotinas do bot (src/bots/rotinas.ts); não vai no prompt.
  */
-export const SECOES_OPCIONAIS = ['Pode', 'Pergunta antes', 'Personalidade'] as const;
+export const SECOES_OPCIONAIS = ['Pode', 'Pergunta antes', 'Personalidade', 'Rotinas'] as const;
 export type SecaoOpcional = (typeof SECOES_OPCIONAIS)[number];
 
 /**
@@ -172,6 +173,8 @@ export function lerBot(arquivo: string, conteudo = readFileSync(arquivo, 'utf8')
   if (voz && !vozesAceitas().includes(voz)) throw new BotInvalido(arquivo, `voz "${voz}" não existe; use ${vozesAceitas().join(', ')}`);
   const secoes = lerSecoes(corpo, arquivo);
   if ((secoes.Personalidade?.length ?? 0) > 800) throw new BotInvalido(arquivo, 'a seção "# Personalidade" passa de 800 caracteres: ela vai em toda fala do bot');
+  const rotinas = lerRotinas(nome, secoes.Rotinas);
+  if (typeof rotinas === 'string') throw new BotInvalido(arquivo, rotinas);
   return {
     nome,
     titulo: texto(campos, 'titulo', arquivo, true),
