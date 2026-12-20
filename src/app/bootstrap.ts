@@ -53,6 +53,7 @@ import { OlhoClaude } from '../transcricao/visao.ts';
 import { Orquestra } from '../bots/orquestra.ts';
 import { Agenda } from '../bots/agenda.ts';
 import { AgendaDosBots, PgRotinaStore } from '../bots/rotinas.ts';
+import { LeituraDoTrafego } from '../ads/leitura-trafego.ts';
 import { DrNight, tiposDoAmbiente } from '../bots/dr/dr.ts';
 import { PgDrStore } from '../bots/dr/store.ts';
 import { PgBotStore } from '../bots/store.ts';
@@ -255,7 +256,11 @@ export async function createNight(opts: CreateNightOptions = {}) {
   });
   await bots.registrarTodos();
   // Fase 3: o pedido passa pela orquestra, que acorda os bots que o primeiro chamar e junta tudo no fim.
-  const orquestra = new Orquestra(bots, botStore);
+  // Lista do DougBot, item 2: antes do bot Tráfego trabalhar, o NIGHT lê a conta (só leitura) e entrega a tabela pronta.
+  let leituraTrafego: LeituraDoTrafego | null = null;
+  const orquestra = new Orquestra(bots, botStore, {
+    dados: async (bot, pedido, rotina) => (bot === 'trafego' && leituraTrafego ? leituraTrafego.dados(pedido, rotina) : null),
+  });
   // Fase 4: o Dr. Night lê as rodadas e propõe consertos. Autoaprovação desligada (NIGHT_DR_AUTO liga por tipo).
   const drStore = await PgDrStore.open();
   const drNight = new DrNight({
@@ -300,7 +305,7 @@ export async function createNight(opts: CreateNightOptions = {}) {
   const rotinaStore = await PgRotinaStore.open();
   const ouvintesDasRotinas = new Set<(texto: string) => void>();
   const agendaDosBots = new AgendaDosBots(
-    { bots: () => orquestra.botsCompletos(), rodando: () => orquestra.rodando(), rodarRotina: (b, p) => orquestra.rodarRotina(b, p) },
+    { bots: () => orquestra.botsCompletos(), rodando: () => orquestra.rodando(), rodarRotina: (b, p, r) => orquestra.rodarRotina(b, p, r) },
     rotinaStore,
     { aoTerminar: (_r, texto) => { for (const fn of ouvintesDasRotinas) fn(texto); } },
   );
@@ -337,6 +342,16 @@ export async function createNight(opts: CreateNightOptions = {}) {
   });
   // Relatório da campanha (M07): mesma pasta do writer, e o nome da ferramenta pode mudar no beta.
   const metaInsightsTool = process.env.NIGHT_META_INSIGHTS_TOOL?.trim() || undefined;
+  const cpaEmpate = Number((process.env.NIGHT_CPA_EMPATE ?? '').replace(',', '.'));
+  leituraTrafego = new LeituraDoTrafego({
+    // A conta inteira, por anúncio, com UMA ferramenta de leitura (NIGHT_META_CONTA_TOOL troca o nome).
+    leitor: metaAdAccount ? new ClaudeMcpMetaReader({ workDir: join(paths.data, 'meta-mcp'), tool: process.env.NIGHT_META_CONTA_TOOL?.trim() || metaInsightsTool }) : null,
+    conta: metaAdAccount,
+    arquivoVendas: join(paths.data, 'trafego', 'vendas.csv'),
+    cpaEmpateBRL: Number.isFinite(cpaEmpate) && cpaEmpate > 0 ? cpaEmpate : null,
+    biblioteca: fonteRadar.source,
+    arquivoTermos: join(paths.data, 'trafego', 'vigia.txt'),
+  });
   // D11: DeepSeek é a reserva (conversa, pesquisa e revisão), mas só liga quando a chave existe.
   const credentials = new CredentialStore();
   const hasDeepSeek = credentials.status('deepseek').available;

@@ -1,0 +1,22 @@
+{
+  "$comment": "Regras duras do bot trafego (lista do DougBot, item 2): ele só lê. Frase de ação feita na conta ou número estimado volta com o conserto.",
+  "entregas": [
+    {
+      "arquivo": "**/resultados.md",
+      "proibido": [
+        {
+          "padrao": "\\b(pausei|ativei|desativei|reativei|aumentei|reduzi|subi|baixei|mudei|troquei|criei|dupliquei|escalei)\\b",
+          "conserto": "o Tráfego só lê: escreva como sugestão para o Joel decidir (\"sugiro pausar\"), nunca como coisa feita"
+        },
+        {
+          "padrao": "\\b(estimad[oa]s?|aproximadamente|cerca de|em torno de|por volta de|mais ou menos)\\b",
+          "conserto": "não estime: use só o número da tabela do NIGHT ou escreva \"não lido\""
+        },
+        {
+          "padrao": "\\blucro\\s+(garantido|certo)\\b",
+          "conserto": "tire a promessa de lucro: sem o CPA de empate, não diga que dá lucro"
+        }
+      ]
+    }
+  ]
+}

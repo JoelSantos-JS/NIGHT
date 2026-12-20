@@ -175,7 +175,7 @@ export interface QuemRodaRotina {
   bots(): Bot[];
   rodando(): string[];
   /** Roda o pedido e devolve a mensagem do fim (com o que os outros bots fizeram). */
-  rodarRotina(bot: string, pedido: string): Promise<string>;
+  rodarRotina(bot: string, pedido: string, rotina?: string): Promise<string>;
 }
 
 const corta = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 3)}...` : s);
@@ -257,7 +257,7 @@ export class AgendaDosBots {
         await this.store.marcarExecucao(r.id, this.agora().toISOString());
         let texto: string;
         try {
-          texto = await this.quem.rodarRotina(r.bot, pedidoDaRotina(r));
+          texto = await this.quem.rodarRotina(r.bot, pedidoDaRotina(r), r.nome);
         } catch (err) {
           texto = `A rotina ${r.nome} do bot ${r.bot} falhou: ${(err as Error).message}`;
         }

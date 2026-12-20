@@ -7,6 +7,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { findClaudeBin, runCli } from '../agents/research.ts';
 import type { CliRunner } from './meta-writer.ts';
+import type { LeituraDaConta, LinhaDeAnuncio } from './metricas.ts';
 
 export interface InsightsPeriod {
   /** AAAA-MM-DD, inclusive. */
@@ -38,6 +39,11 @@ export interface CampaignInsights {
 /** O que o coordenador precisa; o executor real é o ClaudeMcpMetaReader e nos testes é falso. */
 export interface MetaInsightsReader {
   insights(campaignId: string, periodo: InsightsPeriod): Promise<CampaignInsights>;
+}
+
+/** Leitura da conta inteira, por anúncio, para o bot Tráfego (lista do DougBot, item 2). Só leitura. */
+export interface MetaContaReader {
+  conta(contaDeAnuncios: string, periodo: InsightsPeriod): Promise<LeituraDaConta>;
 }
 
 /** Nome no Claude Code: mcp__<servidor>__<ferramenta>. Ajustável porque o MCP ainda está em beta. */
@@ -96,7 +102,25 @@ function interpretar(resposta: Record<string, unknown>, campaignId: string, peri
   return insights;
 }
 
-export class ClaudeMcpMetaReader implements MetaInsightsReader {
+/** Valida as linhas por anúncio: id e nome obrigatórios, número só se for número de verdade, ausente fica null. */
+export function interpretarConta(resposta: Record<string, unknown>, periodo: InsightsPeriod): LeituraDaConta {
+  if (!Array.isArray(resposta.anuncios)) throw new Error('a Meta não devolveu a lista "anuncios"');
+  const anuncios: LinhaDeAnuncio[] = [];
+  for (const bruto of resposta.anuncios.slice(0, 200)) {
+    if (!isRecord(bruto)) throw new Error('linha de anúncio fora do formato');
+    const id = typeof bruto.id === 'string' ? bruto.id.trim() : typeof bruto.id === 'number' ? String(bruto.id) : '';
+    if (!/^[\w-]{1,40}$/.test(id)) throw new Error('linha de anúncio sem id válido');
+    const texto = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 120) : null);
+    anuncios.push({
+      id, nome: texto(bruto.nome) ?? id, campanha: texto(bruto.campanha), status: texto(bruto.status),
+      gastoBRL: lerNumero(bruto, 'gastoBRL'), impressoes: lerNumero(bruto, 'impressoes'), cliques: lerNumero(bruto, 'cliques'),
+      ctr: lerNumero(bruto, 'ctr'), compras: lerNumero(bruto, 'compras'), frequencia: lerNumero(bruto, 'frequencia'),
+    });
+  }
+  return { periodo, lidoEm: new Date().toISOString(), anuncios };
+}
+
+export class ClaudeMcpMetaReader implements MetaInsightsReader, MetaContaReader {
   private readonly run: CliRunner;
   private readonly bin: string;
   private readonly tool: string;
@@ -125,6 +149,15 @@ export class ClaudeMcpMetaReader implements MetaInsightsReader {
       'gastoBRL e cpc em reais, ctr em porcentagem (1.6 significa 1,6%). ' +
       'Campo que a ferramenta não mostrar deve ser OMITIDO; nunca estime, nunca calcule venda nem lucro.');
     return interpretar(r, campaignId, periodo);
+  }
+
+  async conta(contaDeAnuncios: string, periodo: InsightsPeriod): Promise<LeituraDaConta> {
+    if (!/^(act_)?\d{3,25}$/.test(contaDeAnuncios)) throw new Error('conta de anúncios inválida (esperado act_123... ou só os números)');
+    const r = await this.call(
+      `Leia o desempenho de cada anúncio da conta ${contaDeAnuncios} no período de ${periodo.de} a ${periodo.ate} (AAAA-MM-DD, inclusive). ` +
+      'Responda SÓ JSON: {"anuncios":[{"id":"...","nome":"...","campanha":"...","status":"...","gastoBRL":0,"impressoes":0,"cliques":0,"ctr":0,"compras":0,"frequencia":0}]}. ' +
+      'gastoBRL em reais, ctr em porcentagem (1.6 significa 1,6%). Campo que a ferramenta não mostrar deve ser OMITIDO; nunca estime, nunca calcule venda nem lucro.');
+    return interpretarConta(r, periodo);
   }
 
   /** Uma sessão, uma ferramenta. Saída validada como JSON; erro de login e limite com mensagem clara. */
