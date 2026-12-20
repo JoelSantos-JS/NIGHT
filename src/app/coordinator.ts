@@ -23,8 +23,10 @@ import { textoDoUso, type UsoStore } from '../agents/uso-store.ts';
 import { diffStat, otherAgent, type TaskScheduler } from '../agents/scheduler.ts';
 import type { JobRunner } from '../jobs/runner.ts';
 import {
-  buildCampaignDraft, buildPausedCampaign, campaignIdsFromEvents, describeDraft, type MetaAdsWriter,
+  buildCampaignDraft, buildPausedCampaign, campaignIdsFromEvents, describeDraft, draftPendencias, type MetaAdsWriter,
+  type CampaignDraft,
 } from '../ads/campaign.ts';
+import type { TetoDeGasto } from '../ads/revisao.ts';
 import type { CampaignInsights, InsightsPeriod, MetaInsightsReader } from '../ads/meta-reader.ts';
 import type { OfferLinksStore } from '../lowticket/links.ts';
 import type { OfferProposal } from '../radar/offer.ts';
@@ -305,7 +307,13 @@ export interface CoordinatorOptions {
    * Montagem de campanha na Meta (M04). Sem writer ou sem conta, o NIGHT explica o que falta.
    * O writer só cria PAUSADO; ativar fica com o Joel no Gerenciador.
    */
-  campaign?: { writer: MetaAdsWriter; adAccountId: string | null };
+  campaign?: {
+    writer: MetaAdsWriter; adAccountId: string | null;
+    /** Teto do dia e do mês em centavos (trafego/teto.json). */
+    teto?: () => TetoDeGasto | null;
+    /** Portão do bot revisor (PASSA, AVISA ou BLOQUEIA preso ao hash da peça). */
+    revisao?: { conferir(draft: CampaignDraft): Promise<{ problemas: string[]; avisos: string[] }>; revisar(draft: CampaignDraft): Promise<string[]> };
+  };
   /**
    * Leitura do desempenho pelo MCP da Meta (M07). Sem ele, "como está a campanha da oferta 2?"
    * explica que falta o conector; nada é inventado no lugar dos números.
@@ -355,7 +363,9 @@ export type Decisao =
   | { tipo: 'cancelar-trabalho'; kind: 'radar' | 'video'; numero: number }
   | { tipo: 'rodar' }
   /** Proposta do Dr. Night (fase 4): só pelo painel. */
-  | { tipo: 'proposta'; numero: number; acao: 'aprovar' | 'rejeitar' | 'depois' | 'desfazer' };
+  | { tipo: 'proposta'; numero: number; acao: 'aprovar' | 'rejeitar' | 'depois' | 'desfazer' }
+  /** Pedir ao bot revisor que olhe as peças da campanha da oferta (só pelo painel). */
+  | { tipo: 'revisar'; numero: number };
 
 const RUN_CONFIRM_MS = 5 * 60_000;
 /** Montagem 'running' parada há mais que isso foi de uma janela que caiu: pode retomar (os efeitos têm chave). */
@@ -388,7 +398,7 @@ export class NightCoordinator {
   /** Executores por tipo: sem runner nesta janela, cancelar não pode fingir que parou. */
   private readonly jobRunners: Partial<Record<WorkKind, JobRunner>>;
   private readonly links?: OfferLinksStore;
-  private readonly campaign?: { writer: MetaAdsWriter; adAccountId: string | null };
+  private readonly campaign?: NonNullable<CoordinatorOptions['campaign']>;
   private readonly campaignReader?: MetaInsightsReader;
   private readonly restoreRecent: boolean;
 
@@ -1529,7 +1539,7 @@ export class NightCoordinator {
       }
     }
     const r = await buildPausedCampaign(
-      { memory: this.memory, writer: this.campaign.writer, adAccountId: this.campaign.adAccountId },
+      { memory: this.memory, writer: this.campaign.writer, adAccountId: this.campaign.adAccountId, teto: this.campaign.teto, revisao: this.campaign.revisao },
       { jobId: job.id, draft: found.draft, approval: { offerNumber: intent.number, orcamentoDiarioBRL: intent.budgetBRL, frase: text } },
     );
     const atual = await this.memory.getJob(job.id);
@@ -1539,7 +1549,7 @@ export class NightCoordinator {
         text: say(language,
           `Montei a campanha da oferta ${intent.number} PAUSADA: ${r.adIds.length} anúncio(s), R$ ${intent.budgetBRL} por dia. Para ir ao ar, ative você no Gerenciador de Anúncios.`,
           `Built the campaign for offer ${intent.number} PAUSED: ${r.adIds.length} ad(s), R$ ${intent.budgetBRL} per day. To go live, activate it yourself in Ads Manager.`),
-        detail: `campanha(s) ${r.campaignIds.join(', ')} · conjunto(s) ${r.adSetIds.join(', ')} · anúncios ${r.adIds.join(', ')}${r.reaproveitada ? ' (campanha já existia, reaproveitada)' : ''}`,
+        detail: `campanha(s) ${r.campaignIds.join(', ')} · conjunto(s) ${r.adSetIds.join(', ')} · anúncios ${r.adIds.join(', ')}${r.reaproveitada ? ' (campanha já existia, reaproveitada)' : ''}${r.avisos?.length ? ` · Avisos do revisor, leia antes de ativar: ${r.avisos.join('; ')}` : ''}`,
       };
     }
     if (r.status === 'recusada') {
@@ -1906,6 +1916,20 @@ export class NightCoordinator {
         text = `${nome} a proposta ${d.numero} do Dr. Night (painel)`;
         const r = this.dr ? await this.dr.decidir(d.numero, d.acao, 'joel') : say(language, 'O Dr. Night não está ligado nesta janela.', 'Dr. Night is not on in this window.');
         return this.finish(text, language, r, 'dr-status', 'rules');
+      }
+      case 'revisar': {
+        text = `revisa as peças da campanha da oferta ${d.numero} (painel)`;
+        const rev = this.campaign?.revisao;
+        if (!rev) return this.finish(text, language, say(language, 'O revisor não está ligado neste NIGHT.', 'The reviewer is not on in this NIGHT.'), 'campaign-draft', 'rules');
+        const found = this.radar ? await this.draftFor(d.numero) : null;
+        if (!found) return this.finish(text, language, this.radar ? this.offerNotFound(d.numero, language) : this.noRadar(language), 'campaign-draft', 'rules');
+        const pend = draftPendencias(found.draft);
+        if (pend.length) return this.finish(text, language, say(language, `O rascunho ainda tem pendências: ${pend.join('; ')}.`, `The draft still has open items: ${pend.join('; ')}.`), 'campaign-draft', 'rules');
+        const followUp = rev.revisar(found.draft).then(
+          (linhas): Reply => this.lateReply(language, `Revisão da oferta ${d.numero}: ${linhas.join(' ')}`, 'campaign-draft', 'bot:revisor'),
+          (err: Error): Reply => this.lateReply(language, `A revisão da oferta ${d.numero} não terminou: ${err.message}`, 'campaign-draft', 'bot:revisor'),
+        );
+        return { ...this.finish(text, language, say(language, `Pedi ao revisor que olhe as peças da oferta ${d.numero}. Te aviso o veredito de cada uma.`, `Asked the reviewer to check offer ${d.numero}.`), 'campaign-draft', 'rules'), followUp };
       }
       case 'rodar': {
         const pending = this.pendingRun;

@@ -165,7 +165,7 @@ describe('runtime dos bots', () => {
     assert.equal(await r.depois, 'O bot marketing tem uma pergunta. falta o preço da oferta Prova: não conferi Não abriu nenhuma skill.');
 
     const nada = await runner.pedir('financeiro', 'x');
-    assert.match(nada.texto, /Não tenho o bot financeiro\. Bots: campanha, chefe, design, dr-night, marketing, produto, radar, trafego, video\./);
+    assert.match(nada.texto, /Não tenho o bot financeiro\. Bots: campanha, chefe, design, dr-night, marketing, produto, radar, revisor, trafego, video\./);
   });
 });
 

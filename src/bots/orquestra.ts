@@ -89,15 +89,22 @@ export class Orquestra implements BotsLike {
     return mensagemDoPedido(await this.executar(nome, pedido, rotina), (n) => this.runner.bot(n));
   }
 
+  /** Roda o bot com um dado que o NIGHT preparou (ex.: a peça para o revisor) e devolve a mensagem do fim. */
+  async rodarComDados(nome: string, pedido: string, dados: string): Promise<string> {
+    if (!this.runner.bot(nome)) throw new Error(`o bot ${nome} não está carregado`);
+    if (this.rodando().includes(nome)) throw new Error(`o bot ${nome} já está trabalhando em outro pedido`);
+    return mensagemDoPedido(await this.executar(nome, pedido, undefined, dados), (n) => this.runner.bot(n));
+  }
+
   /** Bots carregados, inteiros (as rotinas leem a seção "# Rotinas" de cada um). */
   botsCompletos(): Bot[] { return this.runner.bots(); }
 
   /** Roda o pedido inteiro: o bot, os bots que ele acordar e a resposta de fechamento. */
-  async executar(nome: string, pedido: string, rotina?: string): Promise<RelatorioDoPedido> {
+  async executar(nome: string, pedido: string, rotina?: string, dadosProntos?: string): Promise<RelatorioDoPedido> {
     await this.runner.registrarTodos();
     const trecho: Trecho = { rodadas: 0, freio: null };
     const { tarefa } = await this.store.criarTarefa({ titulo: corta(pedido, 200), dono: nome });
-    const dados = this.o.dados ? await this.o.dados(nome, pedido, rotina).catch((err: Error) => `NÃO LIDO: ${err.message}`) : null;
+    const dados = dadosProntos ?? (this.o.dados ? await this.o.dados(nome, pedido, rotina).catch((err: Error) => `NÃO LIDO: ${err.message}`) : null);
     const raiz = await this.trabalhar(nome, pedido, tarefa, trecho, [], 0, dados ?? undefined);
     return { raiz, rodadas: trecho.rodadas, freio: trecho.freio };
   }

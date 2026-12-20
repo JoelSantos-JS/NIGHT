@@ -593,3 +593,43 @@ describe('retomada com rascunho mudado (M04, M06)', () => {
     assert.equal(w.calls.length, antes);
   });
 });
+
+describe('portão do revisor e teto do teto.json antes de montar (lista do DougBot, item 3)', () => {
+  let mem: PgMemory;
+  let jobId: string;
+  const draft = buildCampaignDraft(offer, { offerNumber: 2, offerVersion: 1, destinoUrl: PAGINA, imagens: [IMG, IMG2], config: CONFIG });
+  const approval = { offerNumber: 2, orcamentoDiarioBRL: 20, frase: 'aprovo montar a campanha da oferta 2 com R$ 20 por dia' };
+  before(async () => { await resetTestDb(TEST_URL); mem = await PgMemory.open(TEST_URL); });
+  after(async () => { await mem?.close(); });
+  beforeEach(async () => {
+    await truncateAll();
+    jobId = (await mem.createJob({ kind: 'radar', origin: 'texto', idempotencyKey: `rev-${Date.now()}-${Math.random()}` })).job.id;
+  });
+
+  test('peça sem revisão ou bloqueada: recusa sem chamar a Meta; AVISA passa e volta no resultado', async () => {
+    const w = new FakeWriter();
+    const semRevisao = { conferir: async () => ({ problemas: ['a peça 1 não tem revisão'], avisos: [] }) };
+    const r = await buildPausedCampaign({ memory: mem, writer: w, adAccountId: 'act_1', sleep: noSleep, revisao: semRevisao }, { jobId, draft, approval });
+    assert.equal(r.status, 'recusada');
+    assert.match((r as { motivo: string }).motivo, /falta a revisão antes do ar: a peça 1 não tem revisão/);
+    assert.deepEqual(w.calls, [], 'nada foi à Meta');
+    const comAviso = { conferir: async () => ({ problemas: [], avisos: ['peça 2: legenda pequena'] }) };
+    const ok = await buildPausedCampaign({ memory: mem, writer: w, adAccountId: 'act_1', sleep: noSleep, revisao: comAviso }, { jobId, draft, approval });
+    assert.equal(ok.status, 'criada');
+    assert.deepEqual((ok as { avisos?: string[] }).avisos, ['peça 2: legenda pequena']);
+  });
+
+  test('teto do dia e do mês em centavos; arquivo com erro recusa', async () => {
+    const w = new FakeWriter();
+    const agora = () => new Date(2026, 11, 20, 10, 0); // faltam 12 dias em dezembro
+    const dia = await buildPausedCampaign({ memory: mem, writer: w, adAccountId: 'act_1', sleep: noSleep, now: agora, teto: () => ({ diaCentavos: 1500, mesCentavos: 100000 }) }, { jobId, draft, approval });
+    assert.match((dia as { motivo: string }).motivo, /R\$ 20,00 por dia passa do teto do dia no teto\.json \(R\$ 15,00\)/);
+    const mes = await buildPausedCampaign({ memory: mem, writer: w, adAccountId: 'act_1', sleep: noSleep, now: agora, teto: () => ({ diaCentavos: 5000, mesCentavos: 20000 }) }, { jobId, draft, approval });
+    assert.match((mes as { motivo: string }).motivo, /12 dias que faltam no mês dá R\$ 240,00, acima do teto do mês/);
+    const torto = await buildPausedCampaign({ memory: mem, writer: w, adAccountId: 'act_1', sleep: noSleep, teto: () => { throw new Error('use inteiros'); } }, { jobId, draft, approval });
+    assert.match((torto as { motivo: string }).motivo, /o teto\.json está com erro: use inteiros/);
+    assert.deepEqual(w.calls, []);
+    const cabe = await buildPausedCampaign({ memory: mem, writer: w, adAccountId: 'act_1', sleep: noSleep, now: agora, teto: () => ({ diaCentavos: 5000, mesCentavos: 100000 }) }, { jobId, draft, approval });
+    assert.equal(cabe.status, 'criada');
+  });
+});

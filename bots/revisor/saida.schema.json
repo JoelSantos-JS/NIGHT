@@ -1,0 +1,23 @@
+{
+  "$comment": "Regras duras do bot revisor (lista do DougBot, item 3): o veredito é um JSON fechado, preso ao hash da peça.",
+  "entregas": [
+    {
+      "arquivo": "**/revisao.json",
+      "esquema": {
+        "type": "object",
+        "required": ["veredito", "hash", "motivos"],
+        "additionalProperties": false,
+        "x-conserto": "o revisao.json é {\"veredito\", \"hash\", \"motivos\"}",
+        "properties": {
+          "veredito": { "enum": ["PASSA", "AVISA", "BLOQUEIA"], "x-conserto": "use PASSA, AVISA ou BLOQUEIA" },
+          "hash": { "type": "string", "pattern": "^[0-9a-f]{64}$", "x-conserto": "copie o hash do bloco de dados, igual (64 letras de 0-9 e a-f)" },
+          "motivos": {
+            "type": "array", "minItems": 1, "maxItems": 10,
+            "x-conserto": "dê pelo menos um motivo concreto (qual quadro, qual frase)",
+            "items": { "type": "string", "minLength": 8 }
+          }
+        }
+      }
+    }
+  ]
+}

@@ -6,6 +6,7 @@
 import { createHash } from 'node:crypto';
 import type { Memory } from '../core/interfaces.ts';
 import { promessasProibidas, type OfferProposal } from '../radar/offer.ts';
+import { conferirTeto, type TetoDeGasto } from './revisao.ts';
 
 export const DRAFT_VERSION = 'campanha/1';
 
@@ -285,6 +286,8 @@ export type BuildResult =
     status: 'criada'; campaignId: string; adSetId: string; adIds: string[]; reaproveitada: boolean;
     /** Uma por teste; a primeira é a mesma de campaignId. */
     campaignIds: string[]; adSetIds: string[];
+    /** O que o revisor deu como AVISA (passou, mas o Joel deve ler antes de ativar). */
+    avisos?: string[];
   }
   | { status: 'recusada'; motivo: string }
   | { status: 'parada'; motivo: string; criados: Record<string, string> };
@@ -342,6 +345,10 @@ export async function buildPausedCampaign(deps: {
   sleep?: (ms: number) => Promise<void>;
   /** Relógio (testes): decide se o início marcado já passou. */
   now?: () => Date;
+  /** Teto do dia e do mês em centavos (trafego/teto.json); lido a cada montagem. Erro no arquivo recusa. */
+  teto?: () => TetoDeGasto | null;
+  /** Portão do revisor: cada peça com PASSA ou AVISA para o hash de agora. Sem ele, monta como antes. */
+  revisao?: { conferir(draft: CampaignDraft): Promise<{ problemas: string[]; avisos: string[] }> };
 }, input: { jobId: string; draft: CampaignDraft; approval: BuildApproval }): Promise<BuildResult> {
   const { memory, writer, adAccountId } = deps;
   const { jobId, draft, approval } = input;
@@ -356,8 +363,18 @@ export async function buildPausedCampaign(deps: {
   if (orcamento > ORCAMENTO_DIARIO_MAXIMO_BRL) {
     return { status: 'recusada', motivo: `R$ ${orcamento} por dia passa do teto de teste (R$ ${ORCAMENTO_DIARIO_MAXIMO_BRL}); confirme no Gerenciador se for isso mesmo` };
   }
+  let teto: TetoDeGasto | null = null;
+  try { teto = deps.teto?.() ?? null; } catch (err) { return { status: 'recusada', motivo: `o teto.json está com erro: ${(err as Error).message}` }; }
+  const passouDoTeto = conferirTeto(orcamento, teto, deps.now?.() ?? new Date());
+  if (passouDoTeto) return { status: 'recusada', motivo: passouDoTeto };
   const pendencias = draftPendencias(draft);
   if (pendencias.length) return { status: 'recusada', motivo: `rascunho com pendências: ${pendencias.join('; ')}` };
+  let avisos: string[] = [];
+  if (deps.revisao) {
+    const { problemas, avisos: a } = await deps.revisao.conferir(draft);
+    if (problemas.length) return { status: 'recusada', motivo: `falta a revisão antes do ar: ${problemas.join('; ')}` };
+    avisos = a;
+  }
   // O valor aprovado é o total do dia. Uma campanha: ele inteiro nela. Uma por teste: dividido igual, em centavos exatos.
   const umaCampanha = draft.estrutura === 'uma-campanha';
   const nCampanhas = umaCampanha ? 1 : draft.testes.length;
@@ -479,7 +496,7 @@ export async function buildPausedCampaign(deps: {
         if (anuncioCriadoAgora) await sleep(pausa);
       }
     }
-    return { status: 'criada', campaignId: campaignIds[0]!, adSetId: adSetIds[0]!, adIds, reaproveitada, campaignIds, adSetIds };
+    return { status: 'criada', campaignId: campaignIds[0]!, adSetId: adSetIds[0]!, adIds, reaproveitada, campaignIds, adSetIds, ...(avisos.length ? { avisos } : {}) };
   } catch (err) {
     // Sem repetição automática (M06): erro da Meta vai direto ao Joel com o que já existe.
     await memory.addJobEvent(jobId, { eventType: 'error', source: 'meta', message: `montagem parada: ${(err as Error).message.slice(0, 300)}` });

@@ -411,8 +411,11 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
     }
     for (const o of ofertas.filter((x) => x.status === 'aprovada')) {
       lista.push({ grupo: 'Montar campanha na Meta (sempre PAUSADA)', titulo: `Oferta ${o.number} (versão ${o.version})`,
-        texto: 'Cria campanha, conjunto e anúncios PAUSADOS. Ativar continua com você no Gerenciador. Teto: R$ 200 por dia.',
-        pedeValor: true, acoes: [{ rotulo: 'Montar pausada', estilo: 'ok', campos: { tipo: 'campanha', numero: String(o.number) } }] });
+        texto: 'Cria campanha, conjunto e anúncios PAUSADOS. Ativar continua com você no Gerenciador. Teto: R$ 200 por dia e o do teto.json. Cada peça precisa da revisão (PASSA ou AVISA); peça que mudar depois volta a precisar.',
+        pedeValor: true, acoes: [
+          { rotulo: 'Montar pausada', estilo: 'ok', campos: { tipo: 'campanha', numero: String(o.number) } },
+          { rotulo: 'Pedir revisão', estilo: 'neutro', campos: { tipo: 'revisar', numero: String(o.number) } },
+        ] });
     }
     for (const j of (await deps.memory.listJobs({ kind: 'video', status: ['succeeded'] })).slice(0, 5)) {
       lista.push({ grupo: 'Vídeo pronto', titulo: `Vídeo ${j.number}`, texto: 'Aprovar não publica nem gasta.',
@@ -522,6 +525,11 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
     const quem = d.tipo === 'rodar' ? coordenadores.get(campos.get('chave') ?? '') : coord('painel');
     if (!quem) return 'Esse pedido de rodar não existe mais.';
     const r = await quem.decidir(d);
+    // Resposta que chega depois (ex.: o veredito do revisor): vai para a conversa NIGHT do painel e para as novidades.
+    r.followUp?.then(
+      (tarde) => { falar('night', { quem: 'night', texto: textoDe(tarde) }); avisar('night', textoDe(tarde)); },
+      (err: Error) => falar('night', { quem: 'aviso', texto: `Falhou: ${err.message}` }),
+    );
     return r.detail ? `${r.text} (${r.detail})` : r.text;
   }
 
@@ -753,6 +761,9 @@ export function lerDecisao(c: URLSearchParams): Decisao | string {
     case 'rodar':
       if (!c.get('chave')) return 'falta o pedido de rodar';
       return { tipo };
+    case 'revisar':
+      if (!numeroOk) return 'falta o número da oferta';
+      return { tipo, numero };
     case 'proposta': {
       const acao = c.get('acao');
       if (!numeroOk || (acao !== 'aprovar' && acao !== 'rejeitar' && acao !== 'depois' && acao !== 'desfazer')) return 'decisão de proposta incompleta';

@@ -54,6 +54,7 @@ import { Orquestra } from '../bots/orquestra.ts';
 import { Agenda } from '../bots/agenda.ts';
 import { AgendaDosBots, PgRotinaStore } from '../bots/rotinas.ts';
 import { LeituraDoTrafego } from '../ads/leitura-trafego.ts';
+import { baixarHttps, lerTeto, PgRevisaoStore, PortaoDeRevisao } from '../ads/revisao.ts';
 import { DrNight, tiposDoAmbiente } from '../bots/dr/dr.ts';
 import { PgDrStore } from '../bots/dr/store.ts';
 import { PgBotStore } from '../bots/store.ts';
@@ -303,6 +304,7 @@ export async function createNight(opts: CreateNightOptions = {}) {
   const agenda = new Agenda(drNight, drStore, join(raizNight, 'bots', 'agenda.json'));
   // Rotinas por bot (lista do DougBot, item 1): nascem pausadas; o painel liga. O fim de cada uma vai para as novidades.
   const rotinaStore = await PgRotinaStore.open();
+  const revisaoStore = await PgRevisaoStore.open();
   const ouvintesDasRotinas = new Set<(texto: string) => void>();
   const agendaDosBots = new AgendaDosBots(
     { bots: () => orquestra.botsCompletos(), rodando: () => orquestra.rodando(), rodarRotina: (b, p, r) => orquestra.rodarRotina(b, p, r) },
@@ -468,6 +470,15 @@ export async function createNight(opts: CreateNightOptions = {}) {
     // Com o token do usuário de sistema, a montagem fala direto com a Graph API (sem modelo no meio);
     // NIGHT_META_WRITER=mcp volta ao conector MCP da Meta.
     campaign: {
+      // Lista do DougBot, item 3: teto do dia e do mês em centavos (arquivo que só o Joel edita) e o portão do revisor.
+      teto: () => lerTeto(join(paths.data, 'trafego', 'teto.json')),
+      revisao: new PortaoDeRevisao({
+        store: revisaoStore,
+        baixar: (url) => baixarHttps(url),
+        pastaDoRevisor: join(nightPaths().data, 'bots', 'revisor'),
+        rodarRevisor: (pedido, dados) => orquestra.rodarComDados('revisor', pedido, dados),
+        executar: executarDeVerdade(10 * 60_000),
+      }),
       writer: process.env.NIGHT_META_TOKEN?.trim() && process.env.NIGHT_META_WRITER !== 'mcp'
         ? new GraphMetaWriter({ token: process.env.NIGHT_META_TOKEN })
         : new ClaudeMcpMetaWriter({ workDir: join(paths.data, 'meta-mcp') }),
@@ -492,6 +503,7 @@ export async function createNight(opts: CreateNightOptions = {}) {
     agendaDosBots.parar();
     await Promise.allSettled([
       rotinaStore.close(),
+      revisaoStore.close(),
       radarStore.close(),
       offerLinks.close(),
       botStore.close(),
