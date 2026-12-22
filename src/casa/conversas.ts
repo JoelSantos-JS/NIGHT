@@ -13,6 +13,7 @@ import type { Bot } from '../bots/registry.ts';
 import { PARADO_PELO_JOEL, type DaConversa, type RelatorioDoPedido, type Trabalho, type TrabalhoSolto } from '../bots/orquestra.ts';
 import { semBlocos } from '../bots/mensagens.ts';
 import { CHEGOU_NO_LIMITE, type SessaoDoBot } from '../bots/runner.ts';
+import { pareceCorrecao } from '../bots/regras-do-dono.ts';
 import type { Aprovacoes } from './aprovacoes.ts';
 import type { Ajuda, Mostra, Eventos } from './eventos.ts';
 import type { Anexo, Canal, CasaStore, MensagemCasa } from './store.ts';
@@ -45,6 +46,8 @@ export interface OpcoesDasConversas {
   /** Modelo pequeno que escolhe quem responde quando as palavras não decidem. Recebe os candidatos; devolve nomes. */
   escolher?: (texto: string, bots: Bot[]) => Promise<string[]>;
   /** Resposta de bot pronta: aviso e notificação. */
+  /** Ele corrigiu a entrega desta rodada: fica gravado para a leitura do Dr. Lune. */
+  aoCorrigir?: (rodada: string, correcao: string) => Promise<void>;
   aoResponder?: (canal: Canal, m: MensagemCasa) => void;
   /** Pedidos de aprovação que esperam: a resposta escrita na conversa também decide. */
   aprovacoes?: Pick<Aprovacoes, 'doBot' | 'decidir'>;
@@ -57,7 +60,7 @@ export interface OpcoesDasConversas {
 export interface Pergunta { pergunta: string; opcoes: { texto: string; detalhe?: string }[] }
 
 /** O que está acontecendo na resposta que um bot escreve agora. */
-interface EmCurso { canal: string; id: string; fio: string | null; pessoaId: string | null; falas: string[]; usou: boolean; ajuda: Ajuda[]; guardou: { id: string; texto: string }[]; perguntas: Pergunta[]; mudancas: { id: string; texto: string }[]; partes: { motor: string; tipo: string }[]; mostras: Mostra[]; parar?: boolean; solto?: TrabalhoSolto; entregue?: boolean }
+interface EmCurso { canal: string; id: string; fio: string | null; pessoaId: string | null; falas: string[]; usou: boolean; ajuda: Ajuda[]; guardou: { id: string; texto: string }[]; perguntas: Pergunta[]; mudancas: { id: string; texto: string }[]; partes: { motor: string; tipo: string }[]; mostras: Mostra[]; aprendeu: { id: string; texto: string }[]; parar?: boolean; solto?: TrabalhoSolto; entregue?: boolean }
 
 /** Quantas vezes seguidas o trabalho pode voltar, seguir para outro bot e voltar de novo num pedido só. */
 const MAX_ELOS = 12;
@@ -322,7 +325,7 @@ export class Conversas {
   }
 
   private async responder(nome: string, m: MensagemCasa): Promise<void> {
-    const curso: EmCurso = { canal: m.canal, id: m.id, fio: m.fio, pessoaId: null, falas: [], usou: false, ajuda: [], guardou: [], perguntas: [], mudancas: [], partes: [], mostras: [] };
+    const curso: EmCurso = { canal: m.canal, id: m.id, fio: m.fio, pessoaId: null, falas: [], usou: false, ajuda: [], guardou: [], perguntas: [], mudancas: [], partes: [], mostras: [], aprendeu: [] };
     this.agora.set(nome, curso);
     this.contar(m);
     let fim: { texto: string; estado: 'feita' | 'falhou' | 'parada'; meta: Record<string, unknown> };
@@ -346,13 +349,16 @@ export class Conversas {
       const novidades = antes ? com(await this.contexto(canal, ate, nome, antes)) : completo;
       const em = new Date().toISOString();
       const texto = fecho ? `(Do DarkLune, não do Joel.) ${fecho}${canal.tipo === 'grupo' ? ' O Joel já leu o que cada um respondeu: não repita, junte e decida.' : ' O Joel não leu essas respostas: conte o resultado com as suas palavras, sem repetir o que você já tinha dito.'}${elo < MAX_ELOS ? ' Se o próximo passo é de outro bot, passe agora; se acabou, só feche.' : ' Não passe trabalho novo agora.'}` : m.meta.continuar && antes ? 'Continue de onde você parou, até terminar o que eu pedi.' : todos.map((x) => `${x.autor === VOCE ? '' : `(Quem escreveu isto foi o ${x.autor === CANAL_NIGHT ? 'DarkLune' : `bot ${x.autor}`}, não o Joel.) `}${this.pedidoComAnexos(x)}`).join('\n\n');
+      // Correção não é só para esta resposta: o bot conserta e guarda, e o Dr. Lune vê o caso na leitura dele.
+      const corrige = !fecho && !convidado && pedido.autor === VOCE && todos.some((x) => pareceCorrecao(x.texto)) ? await this.corrigida(nome) : null;
+      if (corrige && typeof corrige.meta.rodada === 'string') await this.o.aoCorrigir?.(corrige.meta.rodada, todos.map((x) => x.texto).join(' ').slice(0, 400));
       const anexos = fecho ? [] : todos.flatMap((x) => x.anexos);
       const sessao: SessaoDoBot = { id: antes?.id ?? null, ...(antes ? { motor: antes.motor } : {}), completo: completo ?? '' };
       // O arquivo mandado antes nesta conversa continua valendo ("e aquele que te mandei?"), para ele e para quem ele chamar.
       const comArquivo = this.o.caminhoDoAnexo ? [...(convidado ? [] : await this.o.store.mensagens(m.canal, { limite: 200, antes: m.seq, ...(m.fio ? { fio: m.fio } : {}) })), ...todos] : [];
       const pastas = [...new Set(comArquivo.flatMap((x) => x.anexos).map((a) => path.dirname(this.o.caminhoDoAnexo!(a))))].slice(-40);
       if (curso.parar) throw new Error(PARADO);
-      const r = await this.o.time.executar(nome, texto, undefined, undefined, undefined, {
+      const r = await this.o.time.executar(nome, corrige ? `${texto}\n\n(Do DarkLune: isto parece uma correção. Conserte agora e, se vale para as próximas vezes, guarde com aprender, na mesma resposta.)` : texto, undefined, undefined, undefined, {
         modo: 'conversa', ...(convidado ? { convidado: true } : { sessao }), contexto: novidades, imagens: fecho ? [] : todos.flatMap((x) => this.imagens(x)),
         ...(pastas.length ? { pastas } : {}),
         aoPassar: (p) => this.aoPassar(nome, curso, p),
@@ -377,6 +383,7 @@ export class Conversas {
           ...(falas.length && curso.usou ? { falas } : {}),
           ...(curso.perguntas.length && !parado && !falhou ? { perguntas: curso.perguntas } : {}),
           ...(curso.guardou.length ? { guardou: curso.guardou } : {}),
+          ...(curso.aprendeu.length ? { aprendeu: curso.aprendeu } : {}),
           ...(curso.mudancas.length ? { mudancas: curso.mudancas } : {}),
           ...(curso.partes.length ? { partes: curso.partes } : {}),
           ...(curso.mostras.length ? { mostras: curso.mostras } : {}),
@@ -471,6 +478,14 @@ export class Conversas {
   }
   /** O bot guardou algo na memória: aparece embaixo da resposta, com desfazer. */
   guardou(bot: string, memoria: { id: string; texto: string }): void { this.agora.get(bot)?.guardou.push(memoria); }
+  /** Aprendeu com uma correção: aparece embaixo da resposta, com desfazer. */
+  aprendeu(bot: string, m: { id: string; texto: string }): void { this.agora.get(bot)?.aprendeu.push(m); }
+  /** A resposta que o Joel está corrigindo agora: a última deste bot nesta conversa. */
+  async corrigida(bot: string): Promise<MensagemCasa | null> {
+    const c = this.agora.get(bot); if (!c) return null;
+    const l = await this.o.store.mensagens(c.canal, { limite: 40, ...(c.fio ? { fio: c.fio } : {}) });
+    return l.reverse().find((m) => m.autor === bot && m.id !== c.id && m.estado === 'feita' && !!m.texto) ?? null;
+  }
   /** O bot fechou a resposta com perguntas de tocar. false = ele não está numa conversa. */
   /** O principal mudou o time no meio da resposta: aparece embaixo dela, com desfazer. false = ninguém está vendo. */
   mudou(bot: string, m: { id: string; texto: string }): boolean { const c = this.agora.get(bot); c?.mudancas.push(m); return !!c; }

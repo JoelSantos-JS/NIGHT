@@ -17,6 +17,7 @@ import { contarUso } from '../agents/uso.ts';
 import { findClaudeBin, findCodexBin } from '../agents/research.ts';
 import { DetectorDeCirculo } from './circulo.ts';
 import { acharArquivos } from './arquivos.ts';
+import type { Entregue } from './regras-do-dono.ts';
 import { comProva, conferir, juizPara, pedidoDeVolta, type Conferencia, type Juiz } from './checagem.ts';
 import { pedidoDoBot, promptDoBot } from './prompt.ts';
 import { comONome, noIdioma } from '../core/dono.ts';
@@ -121,6 +122,8 @@ export interface BotRunnerOptions {
   maxVoltas?: number;
   /** Regras que o Joel deu na conversa para o bot (regras-do-dono.ts), lidas a cada rodada. */
   regrasDoDono?: (bot: string) => string[];
+  /** Confere a entrega com o que o Joel já corrigiu (sem modelo). Devolve o que consertar. */
+  conferirLicoes?: (bot: string, pedido: string, e: Entregue) => string[];
   casa?: CasaDoBot;
 }
 
@@ -544,6 +547,11 @@ export class BotRunner {
       if (transcricao.tokens) contarUso({ origem: `bot:${bot.nome}`, modelo: bot.motor, ...transcricao.tokens, entrada: transcricao.tokens.entrada + transcricao.tokens.cache });
       let conferencia = await conferir({ bot, pedido, skills, transcricao, falhou, modo: o.modo, regrasDoDono, ...(o.jaFez ? { jaFez: true } : {}), ...(o.volta > 0 || o.ultima || o.convidado ? { cobrado: true } : {}) }, falhou ? null : o.juiz);
       if (!falhou) conferencia = regrasDuras(bot, pasta, transcricao, conferencia, inicio, o.modo);
+      // O erro que ele já corrigiu não chega nele de novo: a conferência pega antes e o bot conserta.
+      if (!falhou && o.modo !== 'opiniao' && !o.convidado && this.o.conferirLicoes) {
+        const licoes = this.o.conferirLicoes(bot.nome, pedido, { resposta: soATexto(transcricao.resultado), arquivos: arquivosDaRodada(pasta, transcricao.arquivosEscritos) });
+        if (licoes.length) conferencia = { ...conferencia, veredito: 'continuar', falta: [...licoes, ...conferencia.falta].slice(0, 3), por: 'licoes' };
+      }
       // Círculo: volta uma vez mandando mudar de caminho; na segunda, vai para o Joel.
       if (parado) conferencia = { ...conferencia, veredito: 'continuar', circulo: parado, falta: [`você ${parado}. Não repita: mude de caminho (outro comando, outra ferramenta, um passo menor) ou, se depende do Joel, use Status: perguntar com a linha Desbloqueia`] };
       conferencia = comProva(conferencia, transcricao);
@@ -581,6 +589,17 @@ export class BotRunner {
  * Regras duras (fase 6): comando de publicação bloqueia a entrega; o esquema de entrega do bot (saida.schema.json)
  * confere os arquivos desta rodada, e o que falha volta ao bot com o conserto, mesmo que a conferência dissesse pronto.
  */
+/** A resposta sem os blocos de controle, que são do DarkLune e não do bot. */
+const soATexto = (t: string) => t.replace(/```night_mandar[\s\S]*?```/g, ' ').replace(/^\s*\**(Status|Prova|Desbloqueia|Checagem \d+)\**\s*:.*$/gim, ' ');
+/** Os textos que ele escreveu nesta rodada, só dentro da pasta dele. */
+function arquivosDaRodada(pasta: string, escritos: string[]): Entregue['arquivos'] {
+  return [...new Set(escritos)].slice(-20).flatMap((a) => {
+    const p = path.resolve(pasta, a);
+    if (!p.startsWith(`${path.resolve(pasta)}${path.sep}`) || !/\.(md|txt|html?|csv|json|srt)$/i.test(p)) return [];
+    try { const t = readFileSync(p, 'utf8'); return t.length > 400_000 ? [] : [{ nome: path.relative(pasta, p).replace(/\\/g, '/'), texto: t }]; } catch { return []; }
+  });
+}
+
 export function regrasDuras(bot: Bot, pasta: string, t: Transcricao, c: Conferencia, desdeMs: number, modo: ModoDaRodada = 'entrega'): Conferencia {
   const publicou = comandosDePublicacao(t);
   if (publicou.length) {

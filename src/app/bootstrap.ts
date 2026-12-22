@@ -265,7 +265,7 @@ export async function createNight(opts: CreateNightOptions = {}) {
     pastaSkills: pastasSkills,
     raizNight,
     pastaTrabalho: join(nightPaths().data, 'bots'),
-    regrasDoDono: (bot) => regrasDosBots.doBot(bot),
+    regrasDoDono: (bot) => regrasDosBots.doBot(bot), conferirLicoes: (b, p, e) => regrasDosBots.conferir(b, p, e),
     casa: casaDosBots,
     claudeModelo: process.env.NIGHT_BOTS_CLAUDE_MODEL ?? '',
     codexModelo: process.env.NIGHT_BOTS_CODEX_MODEL ?? '',

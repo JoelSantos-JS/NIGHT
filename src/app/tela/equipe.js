@@ -62,6 +62,8 @@ async function formulario(f, salvar, novo) {
     h('div.acoes', acao('b.forte', novo ? 'Criar bot' : 'Salvar', () => salvar({ ...f, nome: nome.value.trim(), titulo: titulo.value, motor: motor.value.startsWith('ia:') ? 'claude' : motor.value, provedor: motor.value.startsWith('ia:') ? motor.value.slice(3) : '', modelo: modelo.value.trim(), reserva: reserva.value, autonomia: aut.value, voz: voz.value, cor: corMexida ? cor.value : '', icone: ico.value.trim(), limiteMes: lim.value ? Number(lim.value) * 1000 : null, web: web.i.checked, navegador: nav.i.checked, criaBots: cria.i.checked, skills: hab.valores(), podeFalarCom: fala.valores(), conectores: con.valores(), secoes: { ...f.secoes, ...Object.fromEntries(Object.entries(s).map(([k, e]) => [k, e.value])) } }))));
 }
 
+/** A regra que o programa confere sozinho, e quantas vezes ela já segurou o erro. */
+const selosDaRegra = (r) => (r.confere ? h('small', h('span.selo.vivo-s', 'confere sozinho'), r.pegou ? (r.pegou === 1 ? ' segurou o erro 1 vez' : ` segurou o erro ${r.pegou} vezes`) : '') : null);
 export function listaDeMemorias(ms, bot, refaz) {
   const t = texto('', { maxLength: 500, placeholder: bot ? 'Algo que ele deve saber sempre' : 'Algo que todos devem saber' });
   return [h('form.em-linha', { onsubmit: async (e) => { e.preventDefault(); if (!t.value.trim()) return; try { await fazer('memoria-por', { texto: t.value, bot }); await refaz(); } catch (er) { recado(er.message, true); } } }, t, h('button.b', 'Guardar')),
@@ -83,8 +85,8 @@ export async function paginaDoBot(v, nome, aba = 'geral') {
     } else if (aba === 'memoria') {
       const regra = texto('', { maxLength: 500, placeholder: 'Nunca use a palavra garantido' });
       c = h('div.estreita', h('section.quadro', h('h2', 'O que ele sabe'), listaDeMemorias(d.memorias, nome, pinta)),
-        h('section.quadro', h('h2', 'Suas regras'), h('p.sub', 'Regra ele cumpre sempre, e a conferência cobra.'), h('form.em-linha', { onsubmit: async (e) => { e.preventDefault(); try { recado((await fazer('regra-por', { bot: nome, texto: regra.value })).texto); await pinta(); } catch (er) { recado(er.message, true); } } }, regra, h('button.b', 'Pôr regra')),
-          h('ul.memorias', d.regras.map((r, i) => h('li', h('div', h('p', r.texto)), iconeBtn('x', 'Tirar regra', async () => { const x = await fazer('regra-tirar', { bot: nome, numero: i + 1 }); await pinta(); return x; }))), d.regrasDeTodos.map((r) => h('li', h('div', h('p', r.texto), h('small', 'vale para todos')))))));
+        h('section.quadro', h('h2', 'O que ele aprendeu com você'), h('p.sub', 'Corrigiu na conversa? A regra aparece aqui sozinha. Com o selo, o programa confere antes de você ver.'), h('form.em-linha', { onsubmit: async (e) => { e.preventDefault(); try { recado((await fazer('regra-por', { bot: nome, texto: regra.value })).texto); await pinta(); } catch (er) { recado(er.message, true); } } }, regra, h('button.b', 'Pôr regra')),
+          h('ul.memorias', d.regras.map((r, i) => h('li', h('div', h('p', r.texto), r.correcao ? h('small', `Você disse: ${r.correcao}`) : null, selosDaRegra(r)), iconeBtn('x', 'Tirar regra', async () => { const x = await fazer('regra-tirar', { bot: nome, numero: i + 1 }); await pinta(); return x; }))), d.regrasDeTodos.map((r) => h('li', h('div', h('p', r.texto), h('small', 'vale para todos'), selosDaRegra(r)))))));
     } else if (aba === 'rotinas') {
       c = h('div.estreita', h('section.quadro', h('div.quadro-t', h('h2', 'Rotinas'), acao('b', 'Nova rotina', () => { editorDeRotina({ bot: nome }, pinta); })), d.rotinas.length ? d.rotinas.map((r) => linhaDeRotina(r, pinta)) : h('p.sub', 'Nenhuma. Uma rotina faz ele trabalhar sozinho no horário que você escolher.')));
     } else {

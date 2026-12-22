@@ -63,7 +63,7 @@ export async function montarCasa(roteiro: Roteiro, bots: FichaDoBot[] = [ficha('
     const stdout = await roteiro({ pedido, sistema, cmd, sinal, porta: portaDe(cmd), sair: (l) => { linhas.push(l); cmd.aoSair?.(`${l}\n`); } });
     return { code: sinal.aborted ? null : 0, stdout: [...linhas, stdout].join('\n'), stderr: '', morto: sinal.aborted };
   };
-  const runner = new BotRunner({ registro, pastaBots, store: botStore, pastaSkills: [join(data, 'habilidades')], pastaTrabalho: join(data, 'bots'), claudeBin: 'c', codexBin: 'x', executar, juiz: () => null, regrasDoDono: (b) => regras.doBot(b), casa: casaDoBot });
+  const runner = new BotRunner({ registro, pastaBots, store: botStore, pastaSkills: [join(data, 'habilidades')], pastaTrabalho: join(data, 'bots'), claudeBin: 'c', codexBin: 'x', executar, juiz: () => null, regrasDoDono: (b) => regras.doBot(b), conferirLicoes: (b, p, e) => regras.conferir(b, p, e), casa: casaDoBot });
   const orquestra = new Orquestra(runner, botStore, { regras });
   const agenda = new AgendaDosBots({ bots: () => orquestra.botsCompletos(), rodando: () => orquestra.rodando(), rodarRotina: (b, p, r) => orquestra.rodarRotina(b, p, r) }, new MemoriaRotinaStore());
   const casa = new Casa({

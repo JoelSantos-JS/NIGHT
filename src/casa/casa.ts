@@ -160,6 +160,16 @@ export class Casa {
       ...(o.buscarApps ? { buscarApps: o.buscarApps } : {}),
       ...(o.parte ? { parte: o.parte } : {}),
       ...(o.leitor ? { perguntar: o.leitor } : {}),
+      licoes: {
+        aprender: (b, r) => o.regras.aprender(b, r),
+        corrigida: async (b) => {
+          const m = await this.conversas.corrigida(b); if (!m) return null;
+          const p = typeof m.meta.pedido === 'string' ? await o.store.mensagem(m.meta.pedido) : null;
+          const arquivos = (Array.isArray(m.meta.arquivos) ? m.meta.arquivos : []).flatMap((a) => { try { const pasta = o.pastaDoBot(this.bot(b)!).replace(/\\/g, '/'); const nome = String(a).replace(/\\/g, '/').replace(`${pasta}/`, '').replace(/^\.\//, ''); return /\.(md|txt|html?|csv|json|srt)$/i.test(nome) ? [{ nome, texto: readFileSync(this.arquivos.doBot(b, nome), 'utf8') }] : []; } catch { return []; } });
+          return { pedido: p?.texto ?? '', entregue: { resposta: m.texto, arquivos } };
+        },
+      },
+      aoAprender: (bot, m) => this.conversas.aprendeu(bot, m),
       aoGuardar: (bot, m) => this.conversas.guardou(bot, m), aoPerguntar: (bot, ps) => this.conversas.perguntou(bot, ps),
       aoMostrar: async (bot, t, arqs) => { const onde = await this.conversas.mostrar(bot, t, arqs); if (onde) await this.avisar({ id: `mostra:${onde}`, tipo: 'bot', titulo: `${nomeDoBot(bot)}: já dá para ver`, texto: t, onde }); return onde; },
       store: o.store, conectores: this.conectores, aprovacoes: this.aprovacoes, navegadores: this.navegadores, eventos: this.eventos,
@@ -174,6 +184,7 @@ export class Casa {
       store: o.store, time: o.orquestra, eventos: this.eventos, night: o.night, aprovacoes: this.aprovacoes, ...(o.juntarMs !== undefined ? { juntarMs: o.juntarMs } : {}),
       caminhoDoAnexo: (a) => this.arquivos.caminhoDoAnexo(a.arquivo),
       ...(o.perguntar ? { escolher: (t: string, bots: Bot[]) => this.escolher(t, bots) } : {}),
+      aoCorrigir: (r, t) => o.botStore.corrigir(r, t).catch(() => undefined),
       aoResponder: (canal, m) => { void this.avisarResposta(canal.id, canal.nome, m.id); },
     });
     this.reunioes = new Reunioes({

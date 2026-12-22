@@ -37,6 +37,7 @@ function detalhe(m) {
     x.erro ? ['O que o programa disse', x.erro] : null, x.tokens ? ['Gastou', `${mil(x.tokens)} tokens`] : null, x.recusados?.length ? ['Recusado', x.recusados.join('; ')] : null].filter(Boolean);
   for (const f of x.filhos || []) partes.push(h('details.ajudou', h('summary', avatar(app.bot(f.bot)), h('span', `${nomeDe(f.bot)} ajudou`)), markdown(f.texto || 'Sem texto.')));
   for (const g of x.guardou || []) partes.push(h('p.guardou', icone('habilidades'), h('span', `Guardei: ${g.texto}`), acao('b.lk', 'Desfazer', async (b) => { await fazer('memoria-tirar', { id: g.id }); b.closest('.guardou').replaceChildren('Esqueci.'); })));
+  for (const g of x.aprendeu || []) partes.push(h('p.guardou', icone('certo'), h('span', `Aprendi: ${g.texto}`), acao('b.lk', 'Desfazer', async (b) => { const r = await fazer('licao-desfazer', { id: g.id }); b.closest('.guardou').replaceChildren(r.texto); })));
   for (const g of x.mudancas || []) partes.push(h('p.guardou', icone('equipe'), h('span', `Mudei no time: ${g.texto}`), acao('b.lk', 'Desfazer', async (b) => { const r = await fazer('desfazer-mudanca', { id: g.id }); b.closest('.guardou').replaceChildren(r.texto); })));
   if (x.passos?.length || linhas.length) {
     partes.push(h('details.passos', h('summary', ['Ver o que ele fez', x.segundos >= 60 ? `${Math.round(x.segundos / 60)} min` : null, x.motor ? `com o ${IA[x.motor]}` : null, ...[...new Set((x.partes || []).map((p) => `${p.tipo} com o ${IA[p.motor]}`))]].filter(Boolean).join(', ')),

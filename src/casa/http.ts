@@ -322,6 +322,7 @@ async function fazer(casa: Casa, acao: string, d: D, endereco: string, local: bo
     case 'bot-guardar': { const l = await casa.guardarBot(bot()); return { texto: `Tirei da equipe e guardei a pasta dele.${l.length ? ` Também tirei o contato dele em: ${l.join(', ')}.` : ''}` }; }
     case 'bot-voltar-versao': { const b = casa.equipe.voltar(bot(), s(d, 'id', 60)); await o.botStore.registrar(b); mudou('bots'); return { texto: 'Voltei a versão.' }; }
     case 'regra-por': return { texto: o.regras.adicionar(d.todos === true ? TODOS : bot(), s(d, 'texto', 600)) };
+    case 'licao-desfazer': { const r = o.regras.esquecer(s(d, 'id', 20)); mudou('memorias'); return { texto: r }; }
     case 'regra-tirar': return { texto: o.regras.tirar(d.todos === true ? TODOS : bot(), Number(d.numero)) };
     // Memória
     case 'memoria-por': { const texto = precisa(s(d, 'texto', 500), 'o texto'); await store.lembrar({ bot: d.bot ? bot() : '', texto, origem: 'joel' }); mudou('memorias'); return { texto: 'Guardado.' }; }

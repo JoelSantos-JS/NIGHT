@@ -2,6 +2,7 @@
 // aquele bot e morre no fim. Por ela passam as ferramentas do DarkLune (memória, documentos, tarefas, avisos, navegador)
 // e as conectadas que o BOT.md do bot libera. O que muda algo fora daqui espera o sim do Joel no painel.
 
+import { conferirRegra, TODOS, type Confere, type Entregue } from '../bots/regras-do-dono.ts';
 import { randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -44,6 +45,9 @@ export interface OpcoesDaPorta {
   bots?: () => string[];
   correio?: Correio;
   /** O que a conversa mostra: o que ele guardou e o que perguntou. */
+  /** Aprender com a correção: guarda a regra e prova a conferência contra a resposta que ele corrigiu. */
+  licoes?: { aprender(bot: string, r: { texto: string; correcao: string; confere?: Confere; troca?: string }): { id: string; nova: boolean }; corrigida(bot: string): Promise<{ pedido: string; entregue: Entregue } | null> };
+  aoAprender?: (bot: string, m: { id: string; texto: string }) => void;
   aoGuardar?: (bot: string, m: { id: string; texto: string }) => void;
   aoPerguntar?: (bot: string, perguntas: Pergunta[]) => boolean;
   /** No meio do trabalho: um recado com o que já dá para abrir. Devolve a conversa em que apareceu. */
@@ -78,12 +82,13 @@ const DO_NIGHT: FerramentaMcp[] = [
   { name: 'tarefa_criar', description: 'Põe uma tarefa no quadro, em "a fazer". Ninguém começa sem o Joel mandar.', inputSchema: obj({ titulo: S('O que deve existir no fim'), bot: S('Quem faz; vazio = você') }, ['titulo']) },
   { name: 'avisar', description: 'Manda um aviso para o Joel (aparece no sino e no celular). Só para o que ele precisa saber agora; no máximo 2 por pedido.', inputSchema: obj({ titulo: S('Uma linha'), texto: S('Detalhe curto') }, ['titulo']) },
 ];
+const lista = (description: string) => ({ type: 'array', items: { type: 'string' }, description });
 const NA_CONVERSA: FerramentaMcp[] = [
   { name: 'rotina_criar', description: 'Quando ele pede algo que se repete ("todo dia às 8", "toda segunda"), cria a rotina e já deixa ligada: você faz sozinho no horário e o resultado aparece na conversa. Só com pedido dele. Mandar de novo com o mesmo nome troca.', inputSchema: obj({ nome: S('minúsculas, números e hífen, como resumo-da-manha'), quando: S('todo-dia, seg-sex, seg, ter,qui, ou dia-5 (todo mês)'), hora: S('HH:MM, no horário dele'), pedido: S('O pedido inteiro, como se ele mandasse na hora. Diga para ficar calado quando não houver novidade, se fizer sentido.'), bot: S('Só para quem comanda: de quem é a rotina. Vazio = sua.') }, ['nome', 'quando', 'hora', 'pedido']) },
   { name: 'mudar_em_mim', description: 'Quando ele pede para você mudar o seu jeito de trabalhar ou de falar, muda a sua própria ficha na hora. Só com pedido dele, só o que ele pediu, cada campo inteiro. Ele pode desfazer. Para um fato ou gosto dele, use lembrar.', inputSchema: obj({ resumo: S('O que mudou, em uma frase.'), pedido_dele: S('As palavras dele que pedem a mudança.'), titulo: S('O que você faz, em uma linha.'), papel: S('A seção inteira.'), personalidade: S('Uma ou duas frases sobre o jeito de falar.'), entradas: S('Lista.'), saida: S('Lista.'), pronto_quando: S('Lista.'), nunca: S('Proibições a somar.') }, ['resumo', 'pedido_dele']) },
+  { name: 'aprender', description: 'O Joel corrigiu você ou disse como quer daqui para frente? Guarde aqui, na hora, para o erro não voltar. Escreva a regra geral por trás da correção, não o caso. Se dá para conferir por palavra exata ou tamanho, preencha a conferência: o programa passa a pegar o erro antes de ele ver. Fato ou gosto que não é regra vai em lembrar.', inputSchema: obj({ regra: S('Uma frase que se entende sozinha: o que fazer ou não fazer, e quando'), correcao: S('As palavras dele'), vale_para: S('eu (padrão) ou todos; quem comanda pode dizer o nome de um bot'), troca: S('id de uma regra antiga que esta substitui'), nao_pode_ter: lista('Palavras ou frases exatas que não podem aparecer'), tem_que_ter: lista('Palavras exatas que sempre têm que aparecer'), max_palavras: N('Máximo de palavras'), onde: { type: 'string', enum: ['resposta', 'arquivo', 'tudo'], description: 'Onde conferir; o padrão é tudo' }, final_do_arquivo: S('Só arquivos assim, como .html'), quando_o_pedido_falar_de: lista('A conferência só vale para pedidos com uma destas palavras, como anúncio. Vazio = sempre') }, ['regra', 'correcao']) },
 ];
 const COMANDO: FerramentaMcp = { name: 'rodar_comando', description: 'Roda um comando no computador do Joel, na sua pasta, e devolve a saída. Cada comando espera o sim dele, que vê exatamente o texto. Use só quando o que você já pode fazer sozinho não basta. Até 10 minutos, sem perguntas no meio.', inputSchema: obj({ comando: S('O comando inteiro.'), para: S('Para quê, em uma frase simples que ele entenda.') }, ['comando', 'para']) };
-const lista = (description: string) => ({ type: 'array', items: { type: 'string' }, description });
 const CRIAR: FerramentaMcp[] = [
   { name: 'equipe_ver', description: 'Mostra os bots que existem (nome, o que fazem, habilidades), todas as habilidades instaladas com a descrição, as ferramentas conectadas e as vozes livres. Veja antes de montar um bot.', inputSchema: obj({}), annotations: so },
   { name: 'habilidade_ler', description: 'Lê uma habilidade inteira (SKILL.md), para saber o que ela faz de verdade antes de ligar num bot.', inputSchema: obj({ nome: S('Nome da habilidade') }, ['nome']), annotations: so },
@@ -104,6 +109,7 @@ const NO_COMANDO: FerramentaMcp[] = [
   { name: 'entrevista_resultado', description: 'Fecha a entrevista. Passou: fica na vaga. Não passou: ganha na hora o cargo que combina com o que ele mostrou.', inputSchema: obj({ bot: S('Quem foi entrevistado'), passou: { type: 'boolean' }, motivo: S('Por quê, citando uma resposta dele.'), cargo: { type: 'object', properties: CARGO, description: 'Só quando não passou: o cargo novo, com titulo, papel, saida e pronto_quando.' } }, ['bot', 'passou', 'motivo']) },
   { name: 'reuniao', description: 'Junta os bots que têm a ver para decidir uma coisa concreta: algo novo para implementar, um bot novo, uma mudança no jeito de trabalhar. Gasta uma rodada de cada um: se um bot só resolve, passe para ele; se você sabe decidir, decida. Começa quando você terminar a resposta, e o que sair dela vira trabalho.', inputSchema: obj({ assunto: S('O que precisa ser decidido, em uma frase'), motivo: S('Por que precisa de mais de um bot'), bots: lista('De 1 a 4, só os que têm a ver'), contexto: S('O que eles precisam saber') }, ['assunto', 'motivo', 'bots']) },
 ];
+const bot2 = (de: Bot, alvo: string, todos: string[]) => (de.comanda && todos.includes(alvo) ? alvo : null);
 const MOSTRAR: FerramentaMcp = { name: 'mostrar', description: 'No meio de um trabalho longo, mostra ao Joel o que já existe: um recado de uma frase e os arquivos que dá para abrir agora (a primeira versão que roda, um print, um rascunho). Aparece na hora na conversa e você continua. Mostre assim que algo abre, mesmo feio, e de novo a cada avanço que dá para ver.', inputSchema: obj({ texto: S('O que ele vai ver e o que vem agora, em uma ou duas frases'), arquivos: lista('Caminhos na sua pasta, até 4: o principal primeiro') }, ['texto']) };
 const PARTE: FerramentaMcp = { name: 'parte_com', description: 'Passa uma parte deste trabalho para a outra IA, na sua pasta, e devolve o que ela fez: página de vendas, imagem, PDF e produto pronto quem faz é o ChatGPT; pesquisa, oferta e copy, o Claude. Use para a parte que é da outra e junte você mesmo no resultado. O pedido tem que se entender sozinho (o que fazer, com que dados, em que arquivo).', inputSchema: obj({ tipo: { type: 'string', enum: [...TIPOS_DE_TRABALHO] }, pedido: S('O pedido inteiro desta parte') }, ['tipo', 'pedido']) };
 const BAIXAR: FerramentaMcp = { name: 'arquivo_baixar', description: 'Baixa para a sua pasta uma imagem, áudio, vídeo, PDF ou planilha de um link https, como o que uma ferramenta acabou de gerar. Esses links vencem rápido: baixe na hora.', inputSchema: obj({ endereco: S('https://...'), nome: S('Nome do arquivo, sem extensão') }, ['endereco', 'nome']) };
@@ -143,9 +149,10 @@ export class PortaDeFerramentas {
   async abrir(bot: Bot, tarefaId: string): Promise<{ url: string; token: string; ferramentas: string[]; fechar(): void } | null> {
     const base = this.o.base();
     if (!base) return null;
-    const s: Sessao = { bot, tarefaId, avisos: 0, fim: new AbortController(), mapa: new Map(), apps: null, achados: [], lista: [...DO_NIGHT.filter((f) => bot.autonomia !== 'investigar' || f.name !== 'documento_escrever'), ...(this.o.comando && this.o.comando.falando(bot.nome) ? NA_CONVERSA.filter((f) => !bot.comanda || f.name !== 'mudar_em_mim') : []), ...(bot.autonomia !== 'investigar' ? [COMANDO, BAIXAR] : []), ...(bot.criaBots && this.o.oficina ? (bot.comanda ? CRIAR.filter((f) => f.name !== 'equipe_ver').map((f) => ({ ...f, description: (f.description ?? '').replace(/ O Joel (lê e aprova|vê a ficha inteira e aprova; só então ele existe)\./, ' Existe na hora; o Joel vê e pode desfazer.') })) : CRIAR) : []), ...(bot.comanda && this.o.comando ? NO_COMANDO : []), ...(bot.comanda && this.o.apps ? APPS : []), ...(bot.auto && this.o.parte ? [PARTE] : []), ...(this.o.aoMostrar ? [MOSTRAR] : []), ...(this.o.perguntar && this.o.arquivos ? [LEITOR] : []), ...(this.o.correio?.pode(bot.nome) ? EMAIL : []), ...(bot.navegador && this.o.navegadores?.disponivel() ? DO_NAVEGADOR : [])] };
+    const s: Sessao = { bot, tarefaId, avisos: 0, fim: new AbortController(), mapa: new Map(), apps: null, achados: [], lista: [...DO_NIGHT.filter((f) => bot.autonomia !== 'investigar' || f.name !== 'documento_escrever'), ...(this.o.comando && this.o.comando.falando(bot.nome) ? NA_CONVERSA.filter((f) => (!bot.comanda || f.name !== 'mudar_em_mim') && (this.o.licoes || f.name !== 'aprender')) : []), ...(bot.autonomia !== 'investigar' ? [COMANDO, BAIXAR] : []), ...(bot.criaBots && this.o.oficina ? (bot.comanda ? CRIAR.filter((f) => f.name !== 'equipe_ver').map((f) => ({ ...f, description: (f.description ?? '').replace(/ O Joel (lê e aprova|vê a ficha inteira e aprova; só então ele existe)\./, ' Existe na hora; o Joel vê e pode desfazer.') })) : CRIAR) : []), ...(bot.comanda && this.o.comando ? NO_COMANDO : []), ...(bot.comanda && this.o.apps ? APPS : []), ...(bot.auto && this.o.parte ? [PARTE] : []), ...(this.o.aoMostrar ? [MOSTRAR] : []), ...(this.o.perguntar && this.o.arquivos ? [LEITOR] : []), ...(this.o.correio?.pode(bot.nome) ? EMAIL : []), ...(bot.navegador && this.o.navegadores?.disponivel() ? DO_NAVEGADOR : [])] };
     const linhas = [
       'perguntar: quando falta uma decisão dele, mostre as respostas prontas para tocar em vez de escrever um menu',
+      ...(this.o.licoes && this.o.comando?.falando(bot.nome) ? ['aprender: ele corrigiu você ou disse como quer daqui para frente? Guarde a regra na hora, com conferência quando der. O mesmo erro duas vezes é o pior erro'] : []),
       ...(this.o.comando?.falando(bot.nome) ? [`rotina_criar: ele pediu algo que se repete? Crie e deixe ligada${bot.comanda ? '' : '. mudar_em_mim: ele pediu para você mudar o seu jeito? Mude a sua ficha'}`] : []),
       'memória (lembrar), documentos do Joel (documentos, documento_ler, documento_escrever), procurar, os arquivos dos outros bots (arquivos_da_equipe, arquivo_ler), tarefa_criar e avisar',
       ...(bot.autonomia !== 'investigar' ? ['rodar_comando: qualquer comando no computador, um por vez, com o sim do Joel (instalar algo, converter um arquivo, rodar um programa)'] : []),
@@ -317,6 +324,23 @@ export class PortaDeFerramentas {
         const m = await this.o.comando!.principal.mudarBot(bot, bot, campos, t('pedido_dele', 400), t('resumo', 200));
         this.o.comando!.aoMudarTime(bot, m);
         return texto('Mudado: vale a partir da próxima mensagem.');
+      }
+      case 'aprender': {
+        if (!this.o.licoes || !this.o.comando?.falando(bot)) return texto('só na conversa com o Joel', true);
+        const palavras = (v: unknown) => (Array.isArray(v) ? v : []).filter((x): x is string => typeof x === 'string' && x.trim() !== '').map((x) => x.trim().slice(0, 80)).slice(0, 12);
+        const alvo = t('vale_para', 40).toLowerCase() || 'eu';
+        const para = alvo === 'eu' || alvo === bot ? bot : alvo === 'todos' ? TODOS : bot2(s.bot, alvo, this.o.bots?.() ?? []);
+        if (!para) return texto(`você só pode ensinar a si mesmo ou a todos; quem comanda, a um bot que existe (${alvo} não serve)`, true);
+        const naoPode = palavras(a.nao_pode_ter); const temQueTer = palavras(a.tem_que_ter); const max = typeof a.max_palavras === 'number' && a.max_palavras > 0 ? Math.round(a.max_palavras) : 0;
+        const final = t('final_do_arquivo', 12); const quando = palavras(a.quando_o_pedido_falar_de);
+        const confere: Confere | undefined = naoPode.length || temQueTer.length || max ? { onde: a.onde === 'resposta' || a.onde === 'arquivo' ? a.onde : 'tudo', ...(naoPode.length ? { naoPode } : {}), ...(temQueTer.length ? { temQueTer } : {}), ...(max ? { maxPalavras: max } : {}), ...(final ? { final } : {}), ...(quando.length ? { quando } : {}) } : undefined;
+        // A conferência só vale se teria pego o erro que ele acabou de corrigir.
+        const antes = confere && para === bot ? await this.o.licoes.corrigida(bot) : null;
+        if (confere && antes && !conferirRegra(confere, antes.pedido, antes.entregue)) return texto('Não guardei ainda: essa conferência não teria pego a resposta que ele corrigiu. Olhe o que estava errado nela e ajuste as palavras ou o tamanho, ou mande só a regra, sem conferência.', true);
+        const r = this.o.licoes.aprender(para, { texto: t('regra', 500), correcao: t('correcao', 300), ...(confere ? { confere } : {}), ...(t('troca', 20) ? { troca: t('troca', 20) } : {}) });
+        this.o.aoAprender?.(bot, { id: r.id, texto: `${t('regra', 500)}${para === bot ? '' : para === TODOS ? ' (vale para todos)' : ` (vale para o ${para})`}` });
+        eventos.emitir({ tipo: 'mudou', o: 'memorias', bot });
+        return texto(`${r.nova ? 'Aprendido' : 'Atualizei a regra que já existia'} (id ${r.id}).${confere ? antes ? ' A conferência pegou o erro de agora e vai pegar os próximos.' : ' A conferência vale a partir da próxima resposta.' : ' Fica como regra: não dá para o programa conferir sozinho.'}`);
       }
       case 'time_ver': return texto(await this.o.comando!.principal.verTime());
       case 'bot_ler': return texto(await this.o.comando!.principal.lerBot(t('bot', 40)));
