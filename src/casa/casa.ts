@@ -26,6 +26,11 @@ import { Conversas, CANAL_NIGHT, VOCE } from './conversas.ts';
 import { Equipe, escreverBot, type FichaDoBot } from './equipe.ts';
 import { Correio } from './correio.ts';
 import { Eventos } from './eventos.ts';
+import { Acervo } from './acervo.ts';
+import { termos } from './busca.ts';
+import { Ronda } from './ronda.ts';
+import { Vigias } from './vigias.ts';
+import { precisaDoSim } from './conectores.ts';
 import { Gatilhos } from './gatilhos.ts';
 import { Habilidades } from './habilidades.ts';
 import { Navegadores } from './navegador.ts';
@@ -62,6 +67,8 @@ export interface OpcoesDaCasa {
   /** Quem lê a primeira tela de uma página sem saber nada dela. */
   leitor?: (prompt: string) => Promise<string>;
   teto?: () => Promise<string | null>;
+  /** Só nos testes: a página que a vigia olha. */
+  buscarPagina?: (url: string) => Promise<{ corpo: string; tipo: string }>;
   /** Só nos testes: o certificado do servidor de e-mail falso. */
   correioCa?: string;
   navegador?: false | { binario?: string };
@@ -87,6 +94,9 @@ export class Casa {
   readonly navegadores: Navegadores | null;
   readonly conversas: Conversas;
   readonly gatilhos: Gatilhos;
+  readonly acervo: Acervo;
+  readonly vigias: Vigias;
+  readonly ronda: Ronda;
   readonly porta: PortaDeFerramentas;
   readonly comeco: Comeco;
   readonly correio: Correio;
@@ -160,6 +170,9 @@ export class Casa {
       ...(o.buscarApps ? { buscarApps: o.buscarApps } : {}),
       ...(o.parte ? { parte: o.parte } : {}),
       ...(o.leitor ? { perguntar: o.leitor } : {}),
+      get acervo() { return casa.acervo; },
+      vigiar: async (p) => { const r = await this.vigias.criar(p); this.eventos.emitir({ tipo: 'mudou', o: 'rotinas' }); return `Vigiando: olho a cada ${r.vigia.minutos} minutos, sem gastar nada. O que já está lá (${r.linhas} linhas) não conta. Ele pode desligar em Rotinas.`; },
+      sugerir: (s) => (this.ronda.sugerir({ ...s, chave: `s:${s.bot}:${termos(`${s.titulo} ${s.rotina?.quando ?? ''}`).sort().join(' ')}`.slice(0, 200) }) ? 'O cartão está no Início dele.' : 'Já sugeri isso, ou há sugestões demais esperando: não insista.'),
       licoes: {
         aprender: (b, r) => o.regras.aprender(b, r),
         corrigida: async (b) => {
@@ -184,11 +197,49 @@ export class Casa {
       store: o.store, time: o.orquestra, eventos: this.eventos, night: o.night, aprovacoes: this.aprovacoes, ...(o.juntarMs !== undefined ? { juntarMs: o.juntarMs } : {}),
       caminhoDoAnexo: (a) => this.arquivos.caminhoDoAnexo(a.arquivo),
       ...(o.perguntar ? { escolher: (t: string, bots: Bot[]) => this.escolher(t, bots) } : {}),
+      jaExiste: async (t, bot, canal) => {
+        if (termos(t).length < 3) return null;
+        const nome = (await o.store.canal(canal))?.nome ?? '';
+        const l = (await this.acervo.procurar(t, 6)).filter((x) => x.cobre >= 0.6 && x.fonte !== 'habilidade' && x.fonte !== 'memória' && !(x.fonte === 'conversa' && x.onde.startsWith(`${nome}, `)));
+        return l.length ? `Já existe algo sobre isto: ${l.slice(0, 3).map((x) => `${x.fonte} ${x.onde}, ${x.quando.slice(0, 10)}`).join('; ')}. Se ajuda, abra com procurar antes de refazer, e diga de onde tirou.` : null;
+      },
       aoCorrigir: (r, t) => o.botStore.corrigir(r, t).catch(() => undefined),
       aoResponder: (canal, m) => { void this.avisarResposta(canal.id, canal.nome, m.id); },
     });
     this.reunioes = new Reunioes({
       store: o.store, conversas: this.conversas, principal: () => this.principal.bot(), bot: (n) => this.bot(n), ...(o.perguntar ? { perguntar: o.perguntar } : {}), avisar: (a) => this.avisar(a),
+    });
+    this.acervo = new Acervo({ store: o.store, arquivos: this.arquivos, bots: () => o.orquestra.botsCompletos().map((b) => b.nome), habilidades: () => this.habilidades.listar().flatMap((h) => { const texto = this.habilidades.ler(h.nome); return texto ? [{ nome: h.nome, texto: texto.texto }] : []; }) });
+    this.eventos.ouvir((e) => { if (e.tipo === 'mudou' && (e.o === 'memorias' || e.o === 'docs' || e.o === 'arquivos')) this.acervo.velho(); });
+    const impede = async () => (await o.agenda.pausadaTudo()) ? 'o que roda sozinho está pausado' : await o.teto?.() ?? null;
+    this.vigias = new Vigias({
+      arquivo: path.join(o.data, 'vigias.json'), impede, pedir: (bot, t, p, d) => this.pedirPorFora(bot, t, p, d), ...(o.buscarPagina ? { buscar: o.buscarPagina } : {}),
+      app: async (id, f, args) => {
+        const achada = (await this.conectores.ferramentas(id)).find((x) => x.name === f);
+        if (!achada) throw new Error(`o app ${id} não tem a ferramenta ${f}`);
+        if (precisaDoSim(achada)) throw new Error('a vigia só usa ferramenta de leitura');
+        const r = await this.conectores.chamar(id, f, args); const t = (r.content ?? []).map((x: { text?: string }) => x.text ?? '').join('\n');
+        if (r.isError) throw new Error(t.slice(0, 200) || 'o app respondeu com erro');
+        return t;
+      },
+      avisar: (v, t) => { void this.avisar({ tipo: 'falha', titulo: `Vigia ${v.nome}`, texto: t, onde: 'rotinas' }); },
+    });
+    this.ronda = new Ronda({
+      arquivo: path.join(o.data, 'ronda.json'), impede,
+      falas: async (desde) => (await o.store.pedidosDoDono(desde)).map((x) => ({ ...x, bot: x.canal.slice(4) })).filter((x) => this.bot(x.bot)),
+      parados: async () => [
+        ...(await o.orquestra.problemas()).map((p) => ({ id: `t:${p.id}`, texto: `${p.bot}: ${p.titulo.slice(0, 160)} (${p.motivo.slice(0, 160)})`, ...(p.tipo === 'pergunta' ? { pergunta: true } : {}) })),
+        ...(await o.store.falharam(3)).map((m) => ({ id: `m:${m.id}`, texto: `${m.autor}: o pedido "${m.pedido.slice(0, 160)}" falhou (${m.texto.slice(0, 160)})` })),
+        ...(await o.agenda.listar()).filter((r) => r.situacao === 'ligada' && r.problema).map((r) => ({ id: `r:${r.id}:${(r.ultimaExecucao ?? '').slice(0, 10)}`, texto: `rotina ${r.nome} do ${r.bot}: ${r.problema}` })),
+      ],
+      temRotina: async (bot, p) => { const t = new Set(termos(p)); return this.vigias.listar().some((v) => v.url === p) || (await o.agenda.listar()).some((r) => { if (r.bot !== bot) return false; const x = termos(r.pedido); return x.filter((y) => t.has(y)).length / (new Set([...x, ...t]).size || 1) > 0.5; }); },
+      criarRotina: async (bot, r) => { await this.salvarRotina(bot, r, r.nome); return o.agenda.decidir(`${bot}/${r.nome}`, 'ligar'); },
+      criarVigia: async (bot, v) => { const r = await this.vigias.criar({ bot, nome: new URL(v.url).hostname.replace(/^www\./, ''), pedido: v.pedido, url: v.url, minutos: v.minutos }); this.eventos.emitir({ tipo: 'mudou', o: 'rotinas' }); return `Ligada: olho a cada ${r.vigia.minutos} minutos e só chamo o ${nomeDoBot(bot)} quando mudar.`; },
+      mandar: async (bot, p) => { await this.conversas.enviar(`bot:${bot}`, { texto: p }); },
+      acordar: async (p, d) => { const c = this.principal.bot(); if (c) await this.pedirPorFora(c.nome, 'Ronda do dia', p, d); },
+      memorias: () => o.store.memorias(undefined, 2000), esquecer: (id) => o.store.esquecer(id), lembrar: (m) => o.store.lembrar({ bot: m.bot, texto: m.texto, origem: m.origem }),
+      avisar: (titulo, t, onde) => { void this.avisar({ id: 'ronda', tipo: 'sugestao', titulo, texto: t, onde }); },
+      aoMudar: () => this.eventos.emitir({ tipo: 'mudou', o: 'sugestoes' }),
     });
     this.gatilhos = new Gatilhos(o.store, (bot, titulo, pedido, dados) => this.pedirPorFora(bot, titulo, pedido, dados), async () => (await o.agenda.pausadaTudo()) ? 'o que roda sozinho está pausado' : await o.teto?.() ?? null);
   }
@@ -217,7 +268,9 @@ export class Casa {
   servidorSubiu(porta: number): void { this.base = `http://127.0.0.1:${porta}`; }
 
   async abrir(): Promise<void> { await this.aprovacoes.abrir(); await this.conversas.abrir(); }
-  async fechar(): Promise<void> { this.conversas.parar(); this.conectores.fechar(); await this.navegadores?.fecharTudo(); await this.store.close(); }
+  /** O que roda sozinho: vigias e a ronda. Só na janela com a trava. */
+  iniciarSozinhos(): void { this.vigias.iniciar(); if (process.env.NIGHT_RONDA !== 'off') this.ronda.iniciar(); }
+  async fechar(): Promise<void> { this.vigias.parar(); this.ronda.parar(); this.conversas.parar(); this.conectores.fechar(); await this.navegadores?.fecharTudo(); await this.store.close(); }
 
   private async escolher(texto: string, bots: Bot[]): Promise<string[]> {
     const r = await this.o.perguntar!(`Escolha quem responde a mensagem num grupo. Só os bots abaixo existem.

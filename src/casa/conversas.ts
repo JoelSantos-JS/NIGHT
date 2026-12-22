@@ -46,6 +46,8 @@ export interface OpcoesDasConversas {
   /** Modelo pequeno que escolhe quem responde quando as palavras não decidem. Recebe os candidatos; devolve nomes. */
   escolher?: (texto: string, bots: Bot[]) => Promise<string[]>;
   /** Resposta de bot pronta: aviso e notificação. */
+  /** Há trabalho parecido guardado? Uma linha com as fontes, sem modelo. */
+  jaExiste?: (texto: string, bot: string, canal: string) => Promise<string | null>;
   /** Ele corrigiu a entrega desta rodada: fica gravado para a leitura do Dr. Lune. */
   aoCorrigir?: (rodada: string, correcao: string) => Promise<void>;
   aoResponder?: (canal: Canal, m: MensagemCasa) => void;
@@ -344,7 +346,8 @@ export class Conversas {
       const ate = fecho ? { ...pedido, seq: m.seq } : pedido;
       const antes = convidado ? null : await this.sessaoDe(canal, m, nome);
       const instrucao = typeof m.meta.instrucao === 'string' ? m.meta.instrucao : '';
-      const com = (x: string | undefined) => [x, instrucao].filter(Boolean).join('\n\n') || undefined;
+      const existe = fecho || convidado || elo ? null : await this.o.jaExiste?.(todos.map((x) => x.texto).join(' '), nome, m.canal).catch(() => null) ?? null;
+      const com = (x: string | undefined) => [x, existe, instrucao].filter(Boolean).join('\n\n') || undefined;
       const completo = com(await this.contexto(canal, ate, nome));
       const novidades = antes ? com(await this.contexto(canal, ate, nome, antes)) : completo;
       const em = new Date().toISOString();

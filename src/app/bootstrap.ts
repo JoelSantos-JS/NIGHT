@@ -539,7 +539,7 @@ export async function createNight(opts: CreateNightOptions = {}) {
   });
   casa.ligar(casaDosBots);
   // Só a janela com a trava mexe na fila; a outra só lê.
-  if (unlock) await casa.abrir();
+  if (unlock) { await casa.abrir(); casa.iniciarSozinhos(); }
   // Fecha os pools abertos aqui; o da memória continua sendo fechado por quem chamou.
   // O close da memória também fecha estes: night, night:voz, night:teste e o e2e já fecham
   // a memória no fim, e sem isso o processo ficaria preso num pool esquecido.

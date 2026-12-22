@@ -1,5 +1,5 @@
 // Rotinas (por horário) e gatilhos (por acontecimento).
-import { h, ler, fazer, acao, avatar, cabeca, campo, texto, area, escolha, janela, copiar, quando, confirmar, iconeBtn, menu, trocar } from './nucleo.js';
+import { h, ler, fazer, acao, avatar, cabeca, campo, texto, area, escolha, janela, copiar, quando, confirmar, iconeBtn, menu, trocar, nomeDe } from './nucleo.js';
 import { app } from './app.js';
 import { proxima, quandoVem } from './inicio.js';
 
@@ -31,11 +31,20 @@ function novoGatilho(refaz) {
     return r; }))]);
 }
 
+/** "Fica de olho nisto": o programa olha de graça e só chama o bot com a novidade. */
+function novaVigia(refaz) {
+  const nome = texto('', { maxLength: 80, placeholder: 'Preço do concorrente' }); const url = texto('', { type: 'url', maxLength: 2000, placeholder: 'https://' }); const pedido = area('', { rows: 3, maxLength: 1500, placeholder: 'Me diga o que mudou e se vale mexer no nosso preço.' }); const so = texto('', { maxLength: 400, placeholder: 'promoção, desconto' });
+  const bot = h('select', app.resumo.bots.map((b) => h('option', { value: b.nome }, nomeDe(b.nome)))); const min = h('select', [[15, '15 minutos'], [60, '1 hora'], [360, '6 horas'], [1440, '1 dia']].map(([m, t]) => h('option', { value: m, selected: m === 60 }, t)));
+  const j = janela('Ficar de olho', [campo('Página', url), h('div.par', campo('Nome', nome), campo('Quem acorda', bot)), h('div.par', campo('Olhar a cada', min), campo('Só se tiver a palavra', so)), campo('O que ele faz com a novidade', pedido), h('div.acoes.fim', acao('b.forte', 'Começar', async () => { const r = await fazer('vigia-nova', { nome: nome.value, url: url.value, bot: bot.value, minutos: min.value, soSe: so.value, pedido: pedido.value }); j.fechar(); await refaz(); return r; }))]);
+}
+const linhaDeVigia = (g, pinta) => h('div.lin.rot', avatar(app.bot(g.bot)), h('div.lin-t', h('strong', g.nome), h('span', g.pedido), h('span.sub', `Olhou ${g.olhadas} ${g.olhadas === 1 ? 'vez' : 'vezes'}, acordou ${g.acordou}`), g.erro ? h('span.sub', `Não leu: ${g.erro}`) : null), h('div.acoes', acao(g.ligado ? 'b.p' : 'b.p.forte', g.ligado ? 'Desligar' : 'Ligar', async () => { const r = await fazer('vigia-ligar', { id: g.id, ligar: !g.ligado }); await pinta(); return r; }), iconeBtn('x', 'Tirar', async () => { const r = await fazer('vigia-tirar', { id: g.id }); await pinta(); return r; })));
+
 export async function rotinas(v) {
   const pinta = async () => {
     const d = await ler('rotinas');
     trocar(v, cabeca('Rotinas', d.pausada ? 'Tudo que roda sozinho está pausado.' : null, acao('b', d.pausada ? 'Voltar a rodar' : 'Pausar todas', async () => { const r = await fazer('rotinas-pausar', { pausar: !d.pausada }); await pinta(); return r; }), acao('b.forte', 'Nova rotina', () => { editorDeRotina({}, pinta); })),
       h('div.estreita', h('section.quadro', h('h2', 'Por horário'), d.rotinas.length ? [...d.rotinas].sort((a, b) => (a.situacao === 'ligada' ? 0 : 1) - (b.situacao === 'ligada' ? 0 : 1)).map((r) => linhaDeRotina(r, pinta)) : h('p.sub', 'Nenhuma rotina ainda.')),
+        h('section.quadro', h('div.quadro-t', h('h2', 'De olho'), acao('b', 'Ficar de olho', () => { novaVigia(pinta); })), d.vigias.length ? d.vigias.map((g) => linhaDeVigia(g, pinta)) : h('p.sub', 'O programa olha uma página ou um app sozinho, sem gastar nada, e só chama o bot quando aparece algo novo.')),
         h('section.quadro', h('div.quadro-t', h('h2', 'Quando algo acontece'), acao('b', 'Novo gatilho', () => { novoGatilho(pinta); })), d.gatilhos.length ? d.gatilhos.map((g) => h('div.lin.rot', avatar(app.bot(g.bot)), h('div.lin-t', h('strong', g.nome), h('span', g.pedido), h('span.sub', `${g.tipo === 'bot' ? `Depois que ${g.depoisDe} termina` : 'Quando chamam o endereço'}${g.ultimaVez ? `. Última: ${quando(g.ultimaVez)}, ${g.ultimo}` : ''}`)), h('div.acoes', acao(g.ligado ? 'b.p' : 'b.p.forte', g.ligado ? 'Desligar' : 'Ligar', async () => { const r = await fazer('gatilho-ligar', { id: g.id, ligar: !g.ligado }); await pinta(); return r; }), iconeBtn('x', 'Tirar', async () => { if (!(await confirmar(`Tirar o gatilho ${g.nome}?`, 'O endereço dele para de funcionar.', 'Tirar', true))) return; const r = await fazer('gatilho-tirar', { id: g.id }); await pinta(); return r; })))) : h('p.sub', 'Um bot pode começar quando outro programa chama um endereço, ou quando outro bot termina.'))));
   };
   await pinta();

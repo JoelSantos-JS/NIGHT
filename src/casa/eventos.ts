@@ -8,7 +8,7 @@ export interface Mostra { bot: string; texto: string; arquivos: string[]; em: st
 export type Evento =
   | { tipo: 'mensagem'; canal: string; id: string }
   | { tipo: 'vivo'; canal: string; id: string; bot: string; ferramenta: string | null; texto: string | null; desde: string; chamadas: number; falas?: string[]; ajuda?: Ajuda[]; mostras?: Mostra[] }
-  | { tipo: 'mudou'; o: 'canais' | 'avisos' | 'tarefas' | 'aprovacoes' | 'bots' | 'docs' | 'arquivos' | 'conectores' | 'rotinas' | 'memorias' | 'navegador'; bot?: string };
+  | { tipo: 'mudou'; o: 'canais' | 'avisos' | 'tarefas' | 'aprovacoes' | 'bots' | 'docs' | 'arquivos' | 'conectores' | 'rotinas' | 'memorias' | 'navegador' | 'sugestoes'; bot?: string };
 
 export class Eventos {
   private readonly ouvintes = new Set<(e: Evento) => void>();

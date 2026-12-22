@@ -99,7 +99,7 @@ describe('porta de ferramentas do bot', () => {
 
   test('tarefa vai para "a fazer" e ninguém começa; no máximo 2 avisos por pedido; procurar acha', async () => {
     const r = await comPorta('escritor', async ({ porta }) => { const t = await porta.usar('tarefa_criar', { titulo: 'Fazer o banner', bot: 'chefe' }); const n = []; for (let i = 0; i < 3; i++) n.push((await porta.usar('avisar', { titulo: `aviso ${i}` })).erro); return [t.texto, n, (await porta.usar('procurar', { texto: 'banner' })).texto]; });
-    assert.deepEqual(r[1], [false, false, true]); assert.match(r[2], /tarefa de chefe \(todo\): Fazer o banner/);
+    assert.deepEqual(r[1], [false, false, true]); assert.match(r[2], /tarefa de chefe, todo\] Fazer o banner/);
     assert.equal((await c.ler('tarefas')).tarefas.find((t: any) => t.titulo === 'Fazer o banner').estado, 'todo');
   });
 

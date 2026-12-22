@@ -226,6 +226,20 @@ export class CasaStore {
 
   // ---------- Procurar ----------
 
+  /** As falas que valem a pena achar depois: as dele e as respostas prontas, da mais nova para a mais velha. */
+  async falasParaBusca(limite: number): Promise<{ id: string; canalNome: string; autor: string; texto: string; criadoEm: string }[]> {
+    return (await this.q(`SELECT m.id, m.autor, m.texto, m.criado_em, c.nome AS canal_nome FROM casa_mensagens m JOIN casa_canais c ON c.id=m.canal WHERE m.estado='feita' AND length(m.texto) > 25 ORDER BY m.seq DESC LIMIT $1`, [limite]))
+      .map((r) => ({ id: r.id as string, canalNome: r.canal_nome as string, autor: r.autor as string, texto: r.texto as string, criadoEm: iso(r.criado_em)! }));
+  }
+  /** Respostas que falharam nos últimos dias e ninguém pediu de novo. */
+  async falharam(dias: number): Promise<{ id: string; autor: string; texto: string; pedido: string }[]> {
+    return (await this.q(`SELECT m.id, m.autor, m.texto, p.texto AS pedido FROM casa_mensagens m JOIN casa_mensagens p ON p.id = m.meta->>'pedido' WHERE m.estado='falhou' AND m.meta->>'seguiu' IS NULL AND m.criado_em > now() - make_interval(days => $1) AND NOT EXISTS (SELECT 1 FROM casa_mensagens d WHERE d.canal=m.canal AND d.autor=m.autor AND d.seq > m.seq AND d.estado='feita') ORDER BY m.seq DESC LIMIT 10`, [dias])) as { id: string; autor: string; texto: string; pedido: string }[];
+  }
+  /** O que o dono pediu direto a um bot desde uma data. */
+  async pedidosDoDono(desde: string): Promise<{ texto: string; quando: string; canal: string }[]> {
+    return (await this.q(`SELECT texto, criado_em, canal FROM casa_mensagens WHERE autor='voce' AND canal LIKE 'bot:%' AND NOT (meta ? 'pessoa') AND criado_em >= $1 ORDER BY seq LIMIT 3000`, [desde])).map((r) => ({ texto: r.texto as string, quando: iso(r.criado_em)!, canal: r.canal as string }));
+  }
+
   async procurar(texto: string, limite = 12): Promise<{ mensagens: (MensagemCasa & { canalNome: string })[]; docs: Doc[]; memorias: Memoria[]; tarefas: { id: string; titulo: string; dono: string; estado: string }[] }> {
     const p = `%${texto.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
     const [m, d, me, t] = await Promise.all([

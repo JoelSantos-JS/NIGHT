@@ -29,6 +29,12 @@ export function cartaoDeDecisao(d, depois) {
     h('div.acoes', d.acoes.map((a) => acao(a.estilo === 'ok' ? 'b.forte' : 'b', a.rotulo, async () => { const r = await postar('/api/decidir', { ...a.campos, ...(valor ? { valor: valor.value, confirmo: conf.checked ? 'sim' : '' } : {}), ...(nota ? { nota: nota.value } : {}) }); depois?.(); return r; }))));
 }
 
+/** Algo que o Dr. Lune percebeu e ninguém pediu. Só acontece com um toque; dispensado não volta. */
+export function cartaoDeSugestao(s, depois) {
+  const vai = (aceita) => async () => { const r = await fazer('sugestao', { id: s.id, aceita }); depois?.(); return r; };
+  return h('article.pede.sugere', h('div.pede-q', avatar(app.bot(s.bot)), h('div', h('strong', s.titulo), h('span.sub', ` com ${nomeDe(s.bot)}`))), h('p.sub', s.porque), h('div.acoes', acao('b.forte', s.pedido ? 'Pode fazer' : 'Adicionar', vai(true)), acao('b', 'Dispensar', vai(false))));
+}
+
 export async function inicio(v) {
   let relogio = null; let caixa = null;
   const pinta = async () => {
@@ -51,6 +57,7 @@ export async function inicio(v) {
     trocar(v, h('div.pedir', chefe ? avatar(chefe, 'grande', faseDe(chefe.nome)) : null, h('h1', chefe ? `${ola} O que vamos resolver?` : ola), h('p.sub', chefe ? 'Peça do seu jeito. O Dr. Lune faz, ou passa para quem é bom nisso.' : 'Escolha com quem falar.'),
       caixa?.e, h('div.chips', chefe ? EXEMPLOS.map((t) => h('button.chip', { type: 'button', onclick: () => { const ta = caixa.e.querySelector('textarea'); ta.value = t; ta.focus(); ta.dispatchEvent(new Event('input')); } }, t)) : null, h('a.chip', { href: '#/comeco' }, 'Começar com um passo a passo'))),
       pedidos,
+      i.sugestoes?.length ? h('section.bloco', h('div.bloco-t', h('h2', 'O Dr. Lune sugere')), i.sugestoes.map((s) => cartaoDeSugestao(s, de()))) : null,
       h('section.bloco', h('div.bloco-t', h('h2', 'O time agora'), h('a', { href: '#/equipe' }, 'Ver todos')),
         time.length ? h('div.ceu', time.map((b, k) => [b, k]).sort((x, y) => peso(x[0]) - peso(y[0]) || x[1] - y[1]).map(([b]) => { const f = faseDe(b.nome); const t = app.resumo.vivos.find((x) => x.bot === b.nome); return h('a', { href: `#/conversa/${encodeURIComponent(`bot:${b.nome}`)}`, title: t?.pedido || b.titulo }, avatar(b, 'medio', f), h('span.uma', nomeDe(b.nome)), h('small', { class: f }, f === 'pede' ? 'espera você' : t ? h('span.tempo', { dados: { desde: t.desde } }, duracao(t.desde)) : 'livre')); })) : h('p.sub', 'O time ainda está vazio. Peça ao Dr. Lune para montar.')),
       h('div.dois',

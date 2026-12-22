@@ -170,7 +170,7 @@ function ligarEventos() {
   es.onerror = () => { caiu = true; document.body.classList.add('sem-conexao'); if (es.readyState === 2) setTimeout(ligarEventos, 3000); };
   es.onmessage = (m) => {
     const e = JSON.parse(m.data);
-    if (e.tipo === 'mensagem' || (e.tipo === 'mudou' && ['canais', 'avisos', 'aprovacoes', 'bots', 'tarefas'].includes(e.o))) resumo().catch(() => {});
+    if (e.tipo === 'mensagem' || (e.tipo === 'mudou' && ['canais', 'avisos', 'aprovacoes', 'bots', 'tarefas', 'sugestoes'].includes(e.o))) resumo().catch(() => {});
     if (e.tipo === 'mudou' && e.o === 'avisos') avisoDaAba().catch(() => {});
     atual?.ouvir?.(e);
   };

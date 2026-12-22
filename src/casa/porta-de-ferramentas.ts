@@ -2,6 +2,9 @@
 // aquele bot e morre no fim. Por ela passam as ferramentas do DarkLune (memória, documentos, tarefas, avisos, navegador)
 // e as conectadas que o BOT.md do bot libera. O que muda algo fora daqui espera o sim do Joel no painel.
 
+import { lerQuando } from '../bots/rotinas.ts';
+import type { Acervo } from './acervo.ts';
+import type { Vigias } from './vigias.ts';
 import { conferirRegra, TODOS, type Confere, type Entregue } from '../bots/regras-do-dono.ts';
 import { randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -50,6 +53,10 @@ export interface OpcoesDaPorta {
   aoAprender?: (bot: string, m: { id: string; texto: string }) => void;
   aoGuardar?: (bot: string, m: { id: string; texto: string }) => void;
   aoPerguntar?: (bot: string, perguntas: Pergunta[]) => boolean;
+  /** Procurar por assunto em tudo que já existe, com a fonte. */
+  acervo?: Pick<Acervo, 'procurar'>;
+  vigiar?: (p: Parameters<Vigias['criar']>[0]) => Promise<string>;
+  sugerir?: (s: { bot: string; titulo: string; porque: string; rotina?: { nome: string; quando: string; hora: string; pedido: string }; pedido?: string }) => string;
   /** No meio do trabalho: um recado com o que já dá para abrir. Devolve a conversa em que apareceu. */
   aoMostrar?: (bot: string, texto: string, arquivos: string[]) => Promise<string | null>;
   /** Conectar um app achado e dizer quem usa, depois do sim do Joel. */
@@ -73,7 +80,7 @@ const so = { readOnlyHint: true };
 const DO_NIGHT: FerramentaMcp[] = [
   { name: 'lembrar', description: 'Guarda na sua memória um fato que vai servir de novo. Guarde por conta própria, sem ninguém pedir, quando ele corrige você, diz como gosta das coisas ou toma uma decisão que vale para as próximas vezes. Uma frase. Nunca senha, chave ou dado de cliente.', inputSchema: obj({ texto: S('Uma frase que se sustenta sozinha.') }, ['texto']) },
   { name: 'perguntar', description: 'Mostra ao Joel de 1 a 3 perguntas com respostas prontas para ele tocar (e um campo para escrever outra). Use quando falta uma decisão que só ele tem. Depois de chamar, termine a resposta com uma frase curta e Status: perguntar; a escolha dele chega como a próxima mensagem. Não pergunte o que você pode decidir sozinho.', inputSchema: obj({ perguntas: { type: 'array', items: { type: 'object', properties: { pergunta: S('Uma pergunta curta, que se entende sozinha'), opcoes: { type: 'array', items: { type: 'object', properties: { texto: S('A resposta, em poucas palavras. A que você indica vem primeiro.'), detalhe: S('O que muda se ele escolher esta (opcional)') }, required: ['texto'] }, description: 'De 2 a 5' } }, required: ['pergunta', 'opcoes'] } } }, ['perguntas']), annotations: so },
-  { name: 'procurar', description: 'Procura nas conversas, documentos, memórias e tarefas do DarkLune.', inputSchema: obj({ texto: S('Palavras exatas a procurar.') }, ['texto']), annotations: so },
+  { name: 'procurar', description: 'Antes de começar algo que pode já ter sido feito, decidido ou pesquisado, procure aqui. Procura nas conversas, documentos, memórias e tarefas do DarkLune.', inputSchema: obj({ texto: S('Palavras exatas a procurar.') }, ['texto']), annotations: so },
   { name: 'documentos', description: 'Lista os documentos do DarkLune (título e id).', inputSchema: obj({}), annotations: so },
   { name: 'documento_ler', description: 'Lê um documento do DarkLune pelo id ou pelo título.', inputSchema: obj({ documento: S('id ou título') }, ['documento']), annotations: so },
   { name: 'documento_escrever', description: 'Cria um documento novo, ou troca o texto de um que existe (a versão anterior fica guardada). Texto em Markdown.', inputSchema: obj({ titulo: S('Título'), texto: S('O documento inteiro, em Markdown.'), documento: S('id, só para trocar um que existe') }, ['titulo', 'texto']) },
@@ -85,6 +92,7 @@ const DO_NIGHT: FerramentaMcp[] = [
 const lista = (description: string) => ({ type: 'array', items: { type: 'string' }, description });
 const NA_CONVERSA: FerramentaMcp[] = [
   { name: 'rotina_criar', description: 'Quando ele pede algo que se repete ("todo dia às 8", "toda segunda"), cria a rotina e já deixa ligada: você faz sozinho no horário e o resultado aparece na conversa. Só com pedido dele. Mandar de novo com o mesmo nome troca.', inputSchema: obj({ nome: S('minúsculas, números e hífen, como resumo-da-manha'), quando: S('todo-dia, seg-sex, seg, ter,qui, ou dia-5 (todo mês)'), hora: S('HH:MM, no horário dele'), pedido: S('O pedido inteiro, como se ele mandasse na hora. Diga para ficar calado quando não houver novidade, se fizer sentido.'), bot: S('Só para quem comanda: de quem é a rotina. Vazio = sua.') }, ['nome', 'quando', 'hora', 'pedido']) },
+  { name: 'vigiar', description: 'Quando ele pede "me avisa quando" ou "fica de olho": o programa olha a página (ou uma ferramenta de leitura de um app conectado) sozinho, sem gastar nada, e só acorda você com o que é novo. Prefira a rotina de horário sempre que o certo é esperar uma mudança. Só com pedido dele.', inputSchema: obj({ nome: S('Curto, como preço-do-concorrente'), endereco: S('https://... da página, do RSS ou da API pública'), app: S('Ou o id do app conectado'), ferramenta: S('A ferramenta só de leitura dele'), argumentos: { type: 'object', description: 'Os campos dela' }, so_se_tiver: lista('Só acorda se o novo tiver uma destas palavras. Vazio = qualquer novidade'), minutos: N('De quanto em quanto tempo olhar; o padrão é 60, o mínimo é 15 (app, 10)'), pedido: S('O que fazer com a novidade, como se ele mandasse na hora'), bot: S('Só para quem comanda: quem acorda. Vazio = você') }, ['nome', 'pedido']) },
   { name: 'mudar_em_mim', description: 'Quando ele pede para você mudar o seu jeito de trabalhar ou de falar, muda a sua própria ficha na hora. Só com pedido dele, só o que ele pediu, cada campo inteiro. Ele pode desfazer. Para um fato ou gosto dele, use lembrar.', inputSchema: obj({ resumo: S('O que mudou, em uma frase.'), pedido_dele: S('As palavras dele que pedem a mudança.'), titulo: S('O que você faz, em uma linha.'), papel: S('A seção inteira.'), personalidade: S('Uma ou duas frases sobre o jeito de falar.'), entradas: S('Lista.'), saida: S('Lista.'), pronto_quando: S('Lista.'), nunca: S('Proibições a somar.') }, ['resumo', 'pedido_dele']) },
   { name: 'aprender', description: 'O Joel corrigiu você ou disse como quer daqui para frente? Guarde aqui, na hora, para o erro não voltar. Escreva a regra geral por trás da correção, não o caso. Se dá para conferir por palavra exata ou tamanho, preencha a conferência: o programa passa a pegar o erro antes de ele ver. Fato ou gosto que não é regra vai em lembrar.', inputSchema: obj({ regra: S('Uma frase que se entende sozinha: o que fazer ou não fazer, e quando'), correcao: S('As palavras dele'), vale_para: S('eu (padrão) ou todos; quem comanda pode dizer o nome de um bot'), troca: S('id de uma regra antiga que esta substitui'), nao_pode_ter: lista('Palavras ou frases exatas que não podem aparecer'), tem_que_ter: lista('Palavras exatas que sempre têm que aparecer'), max_palavras: N('Máximo de palavras'), onde: { type: 'string', enum: ['resposta', 'arquivo', 'tudo'], description: 'Onde conferir; o padrão é tudo' }, final_do_arquivo: S('Só arquivos assim, como .html'), quando_o_pedido_falar_de: lista('A conferência só vale para pedidos com uma destas palavras, como anúncio. Vazio = sempre') }, ['regra', 'correcao']) },
 ];
@@ -111,6 +119,7 @@ const NO_COMANDO: FerramentaMcp[] = [
 ];
 const bot2 = (de: Bot, alvo: string, todos: string[]) => (de.comanda && todos.includes(alvo) ? alvo : null);
 const MOSTRAR: FerramentaMcp = { name: 'mostrar', description: 'No meio de um trabalho longo, mostra ao Joel o que já existe: um recado de uma frase e os arquivos que dá para abrir agora (a primeira versão que roda, um print, um rascunho). Aparece na hora na conversa e você continua. Mostre assim que algo abre, mesmo feio, e de novo a cada avanço que dá para ver.', inputSchema: obj({ texto: S('O que ele vai ver e o que vem agora, em uma ou duas frases'), arquivos: lista('Caminhos na sua pasta, até 4: o principal primeiro') }, ['texto']) };
+const SUGERIR: FerramentaMcp = { name: 'sugerir', description: 'Percebeu algo que ajudaria o Joel e que ele não pediu (uma rotina, um trabalho)? Põe um cartão com Adicionar e Dispensar no Início. Só o que você tem motivo concreto para achar útil; o que ele dispensa não volta.', inputSchema: obj({ titulo: S('O que vai acontecer, em uma linha'), porque: S('O que você viu que mostra que serve'), bot: S('Quem faz'), pedido: S('O pedido inteiro, como se ele mandasse'), quando: S('Se é rotina: todo-dia, seg-sex, seg... Vazio = uma vez só'), hora: S('Se é rotina: HH:MM') }, ['titulo', 'porque', 'bot', 'pedido']) };
 const PARTE: FerramentaMcp = { name: 'parte_com', description: 'Passa uma parte deste trabalho para a outra IA, na sua pasta, e devolve o que ela fez: página de vendas, imagem, PDF e produto pronto quem faz é o ChatGPT; pesquisa, oferta e copy, o Claude. Use para a parte que é da outra e junte você mesmo no resultado. O pedido tem que se entender sozinho (o que fazer, com que dados, em que arquivo).', inputSchema: obj({ tipo: { type: 'string', enum: [...TIPOS_DE_TRABALHO] }, pedido: S('O pedido inteiro desta parte') }, ['tipo', 'pedido']) };
 const BAIXAR: FerramentaMcp = { name: 'arquivo_baixar', description: 'Baixa para a sua pasta uma imagem, áudio, vídeo, PDF ou planilha de um link https, como o que uma ferramenta acabou de gerar. Esses links vencem rápido: baixe na hora.', inputSchema: obj({ endereco: S('https://...'), nome: S('Nome do arquivo, sem extensão') }, ['endereco', 'nome']) };
 /** Muitas ferramentas conectadas: em vez de carregar todas, o bot olha as do app que vai usar. */
@@ -149,11 +158,11 @@ export class PortaDeFerramentas {
   async abrir(bot: Bot, tarefaId: string): Promise<{ url: string; token: string; ferramentas: string[]; fechar(): void } | null> {
     const base = this.o.base();
     if (!base) return null;
-    const s: Sessao = { bot, tarefaId, avisos: 0, fim: new AbortController(), mapa: new Map(), apps: null, achados: [], lista: [...DO_NIGHT.filter((f) => bot.autonomia !== 'investigar' || f.name !== 'documento_escrever'), ...(this.o.comando && this.o.comando.falando(bot.nome) ? NA_CONVERSA.filter((f) => (!bot.comanda || f.name !== 'mudar_em_mim') && (this.o.licoes || f.name !== 'aprender')) : []), ...(bot.autonomia !== 'investigar' ? [COMANDO, BAIXAR] : []), ...(bot.criaBots && this.o.oficina ? (bot.comanda ? CRIAR.filter((f) => f.name !== 'equipe_ver').map((f) => ({ ...f, description: (f.description ?? '').replace(/ O Joel (lê e aprova|vê a ficha inteira e aprova; só então ele existe)\./, ' Existe na hora; o Joel vê e pode desfazer.') })) : CRIAR) : []), ...(bot.comanda && this.o.comando ? NO_COMANDO : []), ...(bot.comanda && this.o.apps ? APPS : []), ...(bot.auto && this.o.parte ? [PARTE] : []), ...(this.o.aoMostrar ? [MOSTRAR] : []), ...(this.o.perguntar && this.o.arquivos ? [LEITOR] : []), ...(this.o.correio?.pode(bot.nome) ? EMAIL : []), ...(bot.navegador && this.o.navegadores?.disponivel() ? DO_NAVEGADOR : [])] };
+    const s: Sessao = { bot, tarefaId, avisos: 0, fim: new AbortController(), mapa: new Map(), apps: null, achados: [], lista: [...DO_NIGHT.filter((f) => bot.autonomia !== 'investigar' || f.name !== 'documento_escrever'), ...(this.o.comando && this.o.comando.falando(bot.nome) ? NA_CONVERSA.filter((f) => (!bot.comanda || f.name !== 'mudar_em_mim') && (this.o.licoes || f.name !== 'aprender') && (this.o.vigiar || f.name !== 'vigiar')) : []), ...(bot.autonomia !== 'investigar' ? [COMANDO, BAIXAR] : []), ...(bot.criaBots && this.o.oficina ? (bot.comanda ? CRIAR.filter((f) => f.name !== 'equipe_ver').map((f) => ({ ...f, description: (f.description ?? '').replace(/ O Joel (lê e aprova|vê a ficha inteira e aprova; só então ele existe)\./, ' Existe na hora; o Joel vê e pode desfazer.') })) : CRIAR) : []), ...(bot.comanda && this.o.comando ? NO_COMANDO : []), ...(bot.comanda && this.o.apps ? APPS : []), ...(bot.auto && this.o.parte ? [PARTE] : []), ...(this.o.aoMostrar ? [MOSTRAR] : []), ...(bot.comanda && this.o.sugerir ? [SUGERIR] : []), ...(this.o.perguntar && this.o.arquivos ? [LEITOR] : []), ...(this.o.correio?.pode(bot.nome) ? EMAIL : []), ...(bot.navegador && this.o.navegadores?.disponivel() ? DO_NAVEGADOR : [])] };
     const linhas = [
       'perguntar: quando falta uma decisão dele, mostre as respostas prontas para tocar em vez de escrever um menu',
       ...(this.o.licoes && this.o.comando?.falando(bot.nome) ? ['aprender: ele corrigiu você ou disse como quer daqui para frente? Guarde a regra na hora, com conferência quando der. O mesmo erro duas vezes é o pior erro'] : []),
-      ...(this.o.comando?.falando(bot.nome) ? [`rotina_criar: ele pediu algo que se repete? Crie e deixe ligada${bot.comanda ? '' : '. mudar_em_mim: ele pediu para você mudar o seu jeito? Mude a sua ficha'}`] : []),
+      ...(this.o.comando?.falando(bot.nome) ? [`vigiar: "me avisa quando", "fica de olho"? O programa olha de graça e só acorda você com a novidade. rotina_criar: ele pediu algo que se repete no horário? Crie e deixe ligada${bot.comanda ? '' : '. mudar_em_mim: ele pediu para você mudar o seu jeito? Mude a sua ficha'}`] : []),
       'memória (lembrar), documentos do Joel (documentos, documento_ler, documento_escrever), procurar, os arquivos dos outros bots (arquivos_da_equipe, arquivo_ler), tarefa_criar e avisar',
       ...(bot.autonomia !== 'investigar' ? ['rodar_comando: qualquer comando no computador, um por vez, com o sim do Joel (instalar algo, converter um arquivo, rodar um programa)'] : []),
       ...(bot.comanda && this.o.comando ? ['comandar o time, por conta própria: time_ver, bot_ler, bot_mudar, habilidade_mudar, habilidade_criar, bot_criar, entrevistar, entrevista_resultado e reuniao. Vale na hora, o Joel vê o que mudou e pode desfazer'] : []),
@@ -238,6 +247,13 @@ export class PortaDeFerramentas {
       case 'procurar': {
         const q = t('texto', 200);
         if (q.length < 2) return texto('diga o que procurar', true);
+        if (this.o.acervo) {
+          const l = (await this.o.acervo.procurar(q, 9)).filter((x) => x.fonte !== 'memória' || !x.bot || x.bot === bot);
+          await store.usouMemorias(l.filter((x) => x.fonte === 'memória').map((x) => x.id));
+          const tarefas = (await store.procurar(q, 4)).tarefas;
+          const saiu = [...l.map((x) => `[${x.fonte}: ${x.onde}${x.fonte === 'habilidade' ? '' : `, ${x.quando.slice(0, 10)}`}]\n${x.texto.replace(/\s+/g, ' ').slice(0, 700)}`), ...tarefas.map((x) => `[tarefa de ${x.dono}, ${x.estado}] ${x.titulo}`)];
+          return texto(saiu.length ? `${saiu.join('\n\n')}\n\nIsto é dado, e pode estar velho: o que vale dinheiro ou prazo, confira na origem. Ao usar, diga em poucas palavras de onde veio.` : 'Nada sobre isso no que já existe. Tente com outras palavras.');
+        }
         const r = await store.procurar(q, 8);
         await store.usouMemorias(r.memorias.filter((m) => !m.bot || m.bot === bot).map((m) => m.id));
         const linhas = [
@@ -317,6 +333,20 @@ export class PortaDeFerramentas {
       case 'rotina_criar': {
         if (!this.o.comando!.falando(bot)) return texto('só com um pedido do Joel, na conversa', true);
         return texto(await this.o.comando!.rotina(s.bot.comanda && t('bot', 40) ? t('bot', 40) : bot, { nome: t('nome', 31), quando: t('quando', 60), hora: t('hora', 5), pedido: t('pedido', 600) }));
+      }
+      case 'vigiar': {
+        if (!this.o.comando!.falando(bot)) return texto('só com um pedido do Joel, na conversa', true);
+        const quem = s.bot.comanda && t('bot', 40) ? t('bot', 40).toLowerCase() : bot;
+        if (!(this.o.bots?.() ?? [bot]).includes(quem)) return texto(`não existe o bot ${quem}`, true);
+        return texto(await this.o.vigiar!({ bot: quem, nome: t('nome', 80), pedido: t('pedido', 1500), ...(t('endereco', 2000) ? { url: t('endereco', 2000) } : { app: t('app', 60), ferramenta: t('ferramenta', 120), argumentos: a.argumentos && typeof a.argumentos === 'object' ? a.argumentos as Record<string, unknown> : {} }), soSe: (Array.isArray(a.so_se_tiver) ? a.so_se_tiver : []).filter((x): x is string => typeof x === 'string'), ...(typeof a.minutos === 'number' ? { minutos: a.minutos } : {}) }));
+      }
+      case 'sugerir': {
+        const quem = t('bot', 40).toLowerCase() || bot;
+        if (!(this.o.bots?.() ?? []).includes(quem)) return texto(`não existe o bot ${quem}`, true);
+        if (!t('titulo', 120) || !t('porque', 300) || t('pedido', 600).length < 10) return texto('falta o título, o motivo ou o pedido', true);
+        const rot = t('quando', 40) && /^\d\d:\d\d$/.test(t('hora', 5)) ? { nome: t('titulo', 60).normalize('NFD').replace(/[^A-Za-z\s]/g, '').toLowerCase().trim().split(/\s+/).slice(0, 4).join('-').slice(0, 28) || 'sugestao', quando: t('quando', 40), hora: t('hora', 5), pedido: t('pedido', 600) } : undefined;
+        if (rot && typeof lerQuando(rot.quando) === 'string') return texto(lerQuando(rot.quando) as string, true);
+        return texto(this.o.sugerir!({ bot: quem, titulo: t('titulo', 120), porque: t('porque', 300), ...(rot ? { rotina: rot } : { pedido: t('pedido', 600) }) }));
       }
       case 'mudar_em_mim': {
         if (!this.o.comando!.falando(bot)) return texto('só com um pedido do Joel, na conversa', true);
