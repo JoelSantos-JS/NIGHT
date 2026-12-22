@@ -126,7 +126,15 @@ export interface OpcoesDaRodada {
   imagens?: string[];
   /** Pastas de fora que o bot pode ler neste pedido (o que o Joel mandou junto). */
   pastas?: string[];
+  /**
+   * Quem pediu foi alguém que o dono convidou: o bot responde sem terminal, sem a memória, sem as ferramentas do Night e
+   * sem chamar outro bot. Sempre pelo Claude, que só lê a pasta do bot (o Codex lê o disco inteiro).
+   */
+  convidado?: boolean;
 }
+
+/** O bot como ele fica quando quem pede é um convidado. */
+export const paraConvidado = (b: Bot): Bot => ({ ...b, motor: 'claude', ...(b.motor === 'claude' ? {} : { modelo: null }), reserva: null, autonomia: b.autonomia === 'investigar' ? 'investigar' : 'rascunho', conectores: [], navegador: false, criaBots: false, podeFalarCom: [], semTerminal: true });
 
 export type ModoDaRodada = 'entrega' | 'opiniao' | 'conversa';
 
@@ -188,6 +196,7 @@ function ferramentasDaAutonomia(bot: Bot): { tools: string; permitidas: string[]
   const proibidas = ['WebFetch', 'WebSearch', 'Bash(git push:*)', 'Bash(curl:*)', 'Bash(wget:*)', 'Bash(ssh:*)', 'Bash(scp:*)',
     'Bash(rm -rf:*)', 'Bash(npm publish:*)', 'Bash(vercel:*)', 'Bash(netlify:*)'];
   if (bot.autonomia === 'investigar') return { tools: leitura.join(','), permitidas: leitura, proibidas };
+  if (bot.semTerminal) { const l = [...leitura, 'Edit', 'Write']; return { tools: l.join(','), permitidas: l, proibidas: [...proibidas, 'Bash'] }; }
   const escrita = [...leitura, 'Edit', 'Write', 'Bash'];
   return {
     tools: escrita.join(','),
@@ -322,7 +331,8 @@ export class BotRunner {
    * Um bot faz uma coisa por vez.
    */
   async rodar(nome: string, pedido: string, opts: OpcoesDaRodada = {}): Promise<ResultadoDaRodada> {
-    const original = this.bot(nome);
+    const lido = this.bot(nome);
+    const original = lido && opts.convidado ? paraConvidado(lido) : lido;
     // Opinião (sala de ideia): o bot só lê, mesmo que normalmente escreva.
     const bot = original && opts.modo === 'opiniao' && original.autonomia !== 'investigar' ? { ...original, autonomia: 'investigar' as const } : original;
     if (!bot) throw new Error(`não existe bot "${nome}"; bots: ${this.bots().map((b) => b.nome).join(', ') || 'nenhum'}`);
@@ -339,7 +349,7 @@ export class BotRunner {
       let texto = pedido;
       let circulos = 0;
       for (let volta = 0; ; volta++) {
-        const pedir = () => this.umaRodada(atual, texto, { tarefaId, volta, dados: opts.dados, ultima: volta >= maxVoltas || circulos > 0, juiz: juizDe(atual.motor), modo: opts.modo ?? 'entrega', imagens: opts.imagens, pastas: opts.pastas }, controle.signal);
+        const pedir = () => this.umaRodada(atual, texto, { tarefaId, volta, dados: opts.dados, ultima: volta >= maxVoltas || circulos > 0, juiz: juizDe(atual.motor), modo: opts.modo ?? 'entrega', imagens: opts.imagens, pastas: opts.pastas, convidado: opts.convidado }, controle.signal);
         let r = await pedir();
         // Chegou no limite: a reserva do BOT.md assume o mesmo pedido, e segue com ela até o fim dele.
         if (r.rodada.estado === 'falhou' && !controle.signal.aborted && bot.reserva && atual === bot && (bot.reserva !== bot.motor || bot.provedor)
@@ -348,7 +358,7 @@ export class BotRunner {
           r = await pedir();
         }
         if (r.conferencia.veredito !== 'continuar' || controle.signal.aborted) {
-          if (r.status === 'pronto' && opts.modo !== 'opiniao' && r.conferencia.por !== 'conversa') this.o.casa?.aoEntregar?.(bot, r.resultado);
+          if (r.status === 'pronto' && opts.modo !== 'opiniao' && r.conferencia.por !== 'conversa' && !opts.convidado) this.o.casa?.aoEntregar?.(bot, r.resultado);
           return { ...r, rodadas: volta + 1 };
         }
         if (r.conferencia.circulo) circulos++;
@@ -361,11 +371,11 @@ export class BotRunner {
   }
 
   private async umaRodada(
-    bot: Bot, pedido: string, o: { tarefaId: string; volta: number; dados?: string; ultima: boolean; juiz: Juiz | null; modo: ModoDaRodada; imagens?: string[]; pastas?: string[] }, sinal: AbortSignal,
+    bot: Bot, pedido: string, o: { tarefaId: string; volta: number; dados?: string; ultima: boolean; juiz: Juiz | null; modo: ModoDaRodada; imagens?: string[]; pastas?: string[]; convidado?: boolean }, sinal: AbortSignal,
   ): Promise<Omit<ResultadoDaRodada, 'rodadas'>> {
     const temp = mkdtempSync(path.join(tmpdir(), `night-bot-${bot.nome}-`));
     const casa = this.o.casa;
-    const porta = o.modo === 'opiniao' ? null : await casa?.porta?.(bot, o.tarefaId) ?? null;
+    const porta = o.modo === 'opiniao' || o.convidado ? null : await casa?.porta?.(bot, o.tarefaId) ?? null;
     try {
       const pasta = this.pastaDoBot(bot);
       mkdirSync(pasta, { recursive: true });
@@ -377,7 +387,7 @@ export class BotRunner {
         return c ? [{ nome: c.nome, titulo: c.titulo }] : [];
       });
       const regrasDoDono = this.o.regrasDoDono?.(bot.nome) ?? [];
-      const memorias = await casa?.memorias?.(bot.nome) ?? [];
+      const memorias = o.convidado ? [] : await casa?.memorias?.(bot.nome) ?? [];
       const prompt = comONome(promptDoBot(bot, { pasta, skills, contatos, regrasDoDono, memorias, conversa: o.modo === 'conversa', ferramentas: porta?.ferramentas ?? [] }));
       const arquivoPrompt = path.join(temp, 'bot.md');
       const arquivoSaida = path.join(temp, 'ultima-mensagem.txt');

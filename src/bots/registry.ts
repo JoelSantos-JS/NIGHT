@@ -51,6 +51,8 @@ export interface Bot {
   skills: string[];
   autonomia: Autonomia;
   podeFalarCom: string[];
+  /** Rodada pedida por convidado: sem terminal nenhum (quem decide é o runner, nunca o BOT.md). */
+  semTerminal?: boolean;
   pastaSaida: string;
   /** Voz no chat de voz e na reunião (uma de VOZES); null = a voz padrão do NIGHT. */
   voz: string | null;

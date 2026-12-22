@@ -70,7 +70,7 @@ interface Trecho {
 }
 
 /** Extras de um pedido que veio da conversa (src/casa/conversas.ts). */
-export interface DaConversa { modo?: ModoDaRodada; imagens?: string[]; pastas?: string[]; contexto?: string }
+export interface DaConversa { modo?: ModoDaRodada; imagens?: string[]; pastas?: string[]; contexto?: string; convidado?: boolean }
 
 /** Tarefa que é só uma resposta na conversa: não vai para o quadro nem para os problemas. */
 export const ehConversa = (id: string): boolean => id.startsWith('conversa-');
@@ -316,7 +316,7 @@ export class Orquestra implements BotsLike {
   }
 
   private async trabalhar(nome: string, texto: string, tarefa: TarefaBot, trecho: Trecho, acima: string[], prof: number, dados?: string, conversa: DaConversa = {}): Promise<Trabalho> {
-    const extras = { ...(dados ? { dados } : {}), ...(conversa.modo ? { modo: conversa.modo } : {}), ...(conversa.imagens?.length ? { imagens: conversa.imagens } : {}), ...(conversa.pastas?.length ? { pastas: conversa.pastas } : {}) };
+    const extras = { ...(dados ? { dados } : {}), ...(conversa.modo ? { modo: conversa.modo } : {}), ...(conversa.imagens?.length ? { imagens: conversa.imagens } : {}), ...(conversa.pastas?.length ? { pastas: conversa.pastas } : {}), ...(conversa.convidado ? { convidado: true } : {}) };
     const bot = this.runner.bot(nome)!;
     const vazio = { tarefa, bot: nome, filhos: [] as Trabalho[], recusados: [] as string[] };
     if (trecho.rodadas >= this.maxRodadas) {
@@ -335,7 +335,7 @@ export class Orquestra implements BotsLike {
       trecho.rodadas += r.rodadas;
     }
     this.notas.delete(nome);
-    const leitura = lerPedidos(r.transcricao.resultado, bot, (n) => this.runner.bot(n) !== null);
+    const leitura = lerPedidos(r.transcricao.resultado, conversa.convidado ? { ...bot, podeFalarCom: [] } : bot, (n) => this.runner.bot(n) !== null);
     // Sem laço: ninguém pede a quem já está acima na cadeia (inclui devolver o pedido a quem mandou).
     const pedidos = leitura.pedidos.filter((p) => !acima.includes(p.para));
     const recusados = [

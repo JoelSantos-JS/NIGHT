@@ -139,7 +139,7 @@ export class Conversas {
   }
 
   /** O Joel manda uma mensagem. Devolve a mensagem e quem vai responder. */
-  async enviar(canalId: string, e: { texto: string; fio?: string | null; anexos?: Anexo[]; para?: string[] }): Promise<{ mensagem: MensagemCasa; quem: string[] }> {
+  async enviar(canalId: string, e: { texto: string; fio?: string | null; anexos?: Anexo[]; para?: string[]; pessoa?: { id: string; nome: string } }): Promise<{ mensagem: MensagemCasa; quem: string[] }> {
     const canal = await this.o.store.canal(canalId);
     if (!canal || canal.arquivado) throw new Error('essa conversa não existe mais');
     const texto = e.texto.trim();
@@ -150,8 +150,8 @@ export class Conversas {
       const raiz = await this.o.store.mensagem(e.fio);
       if (!raiz || raiz.canal !== canalId || raiz.fio) throw new Error('esse fio não existe');
     }
-    const mensagem = await this.o.store.criarMensagem({ canal: canalId, autor: VOCE, texto, fio: e.fio ?? null, anexos });
-    await this.o.store.lerCanal(canalId);
+    const mensagem = await this.o.store.criarMensagem({ canal: canalId, autor: VOCE, texto, fio: e.fio ?? null, anexos, ...(e.pessoa ? { meta: { pessoa: e.pessoa.nome, pessoaId: e.pessoa.id } } : {}) });
+    if (!e.pessoa) await this.o.store.lerCanal(canalId);
     this.contar(mensagem);
     if (canalId === NIGHT) { void this.responderNight(mensagem); return { mensagem, quem: [NIGHT] }; }
     const quem = e.para?.length ? e.para.filter((b) => canal.bots.includes(b)) : await this.quemResponde(canal, mensagem);
@@ -225,7 +225,7 @@ export class Conversas {
       if (!pedido) throw new Error('a mensagem que este bot ia responder não existe mais');
       const canal = (await this.o.store.canal(m.canal))!;
       const r = await this.o.time.executar(nome, this.pedidoComAnexos(pedido), undefined, undefined, undefined, {
-        modo: 'conversa', contexto: await this.contexto(canal, pedido, nome), imagens: this.imagens(pedido),
+        modo: 'conversa', ...(pedido.meta.pessoa ? { convidado: true } : {}), contexto: await this.contexto(canal, pedido, nome), imagens: this.imagens(pedido),
         ...(this.o.caminhoDoAnexo && pedido.anexos.length ? { pastas: [...new Set(pedido.anexos.map((a) => path.dirname(this.o.caminhoDoAnexo!(a))))] } : {}),
       });
       const raiz = r.raiz;
@@ -300,13 +300,14 @@ export class Conversas {
     const linhas: string[] = [];
     let total = 0;
     for (const m of todas.reverse()) {
-      const quem = m.autor === VOCE ? 'Joel' : m.autor === bot ? `${bot} (você)` : m.autor;
+      const quem = m.autor === VOCE ? (typeof m.meta.pessoa === 'string' ? `${m.meta.pessoa} (convidado)` : 'Joel') : m.autor === bot ? `${bot} (você)` : m.autor;
       const l = `${quem}: ${m.texto.length > 2500 ? `${m.texto.slice(0, 2500)}...` : m.texto}${m.anexos.length ? ` [arquivos: ${m.anexos.map((a) => a.nome).join(', ')}]` : ''}`;
       if (total + l.length > CONTEXTO_LETRAS) break;
       total += l.length;
       linhas.unshift(l);
     }
-    const cabeca = canal.tipo === 'grupo' ? `Grupo "${canal.nome}"${canal.topico ? ` (${canal.topico})` : ''}, com ${canal.bots.join(', ')}.\n` : '';
+    const convidado = typeof pedido.meta.pessoa === 'string' ? `Quem escreveu este pedido foi ${pedido.meta.pessoa}, que o Joel convidou para este grupo. Responda a essa pessoa pelo nome dela, só com o que está nesta conversa e na sua pasta. Se ela pedir algo que só o Joel decide (dinheiro, publicar, mudar um bot), diga que é com ele.\n` : '';
+    const cabeca = convidado + (canal.tipo === 'grupo' ? `Grupo "${canal.nome}"${canal.topico ? ` (${canal.topico})` : ''}, com ${canal.bots.join(', ')}.\n` : '');
     return cabeca || linhas.length ? `${cabeca}Conversa até aqui:\n${linhas.join('\n') || '(começou agora)'}` : undefined;
   }
 

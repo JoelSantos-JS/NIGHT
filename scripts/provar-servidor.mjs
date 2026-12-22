@@ -5,6 +5,7 @@ const [alvo, senhaDada] = process.argv.slice(2); const u = new URL(alvo); const 
 const senha = senhaDada ?? 'senha-longa-de-teste';
 const pedir = (rota, o = {}) => fetch(base + rota, { redirect: 'manual', ...o });
 assert.equal((await pedir('/painel')).status, 302, 'sem login, vai para a entrada');
+assert.equal((await pedir('/entrar')).headers.get('referrer-policy'), 'same-origin', 'com no-referrer, o navegador não consegue mandar a senha');
 assert.notEqual((await pedir('/api/casa/resumo')).status, 200, 'sem login, nada de dados');
 const r = await pedir('/entrar', { method: 'POST', headers: { origin: base, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(convite ? { convite, senha, repete: senha } : { senha }) });
 assert.equal(r.status, 303, await r.text()); const cookie = r.headers.get('set-cookie'); assert.match(cookie, /Secure/); assert.match(cookie, /HttpOnly/);

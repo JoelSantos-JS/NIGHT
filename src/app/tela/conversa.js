@@ -20,7 +20,7 @@ const passoCurto = (f) => { const [n, ...r] = String(f || '').split(': '); const
 
 function detalhe(m) {
   const x = m.meta; const partes = [];
-  if (x.arquivos?.length) partes.push(h('div.chips', x.arquivos.map((a) => { const p = a.replace(/\\/g, '/'); const nome = p.split('/').at(-1); const rel = p.startsWith('/') || /^[a-z]:/i.test(p) ? p.split(new RegExp(`/bots/${m.autor}/`)).at(-1) : p.replace(/^\.\//, ''); return h('a.chip', { href: `#/arquivo/${m.autor}/${rel.split('/').map(encodeURIComponent).join('/')}`, title: rel }, icone('docs'), nome); })));
+  if (x.arquivos?.length) partes.push(h('div.chips', x.arquivos.map((a) => { const p = a.replace(/\\/g, '/'); const nome = p.split('/').at(-1); const rel = p.startsWith('/') || /^[a-z]:/i.test(p) ? p.split(new RegExp(`/bots/${m.autor}/`)).at(-1) : p.replace(/^\.\//, ''); return h('a.chip', app.resumo.pessoa ? { href: '#', onclick: async (x) => { x.preventDefault(); const j = open('', '_blank'); try { j.location = (await ler('arquivo', { bot: m.autor, caminho: rel })).url; } catch (y) { j.close(); recado(y.message, true); } } } : { href: `#/arquivo/${m.autor}/${rel.split('/').map(encodeURIComponent).join('/')}`, title: rel }, icone('docs'), nome); })));
   const linhas = [
     x.prova ? ['Como conferiu', x.prova] : null, x.falta ? ['O que faltou', x.falta.join('; ')] : null, x.gravado?.length ? ['Na gravação', x.gravado.join('; ')] : null,
     x.recusados?.length ? ['Recusado', x.recusados.join('; ')] : null].filter(Boolean);
@@ -39,24 +39,25 @@ function vivo(m, v) {
 
 /** Uma mensagem. `ctx`: vivos (id -> estado), fios (id -> n), noFio. */
 function linhaDeMensagem(m, ctx, junto) {
-  const meu = m.autor === 'voce'; const b = meu ? null : app.bot(m.autor);
+  const eu = app.resumo.pessoa || ''; const deGente = m.autor === 'voce'; const meu = deGente && (m.meta.pessoa || '') === eu; const nomeDele = deGente && !meu ? m.meta.pessoa || app.resumo.dono || 'Dono' : null; const b = meu ? null : app.bot(m.autor);
   const corpo = m.estado === 'fila' ? h('p.sub', 'Na fila. Responde quando terminar o que está fazendo.')
-    : m.estado === 'trabalhando' ? vivo(m, ctx.vivos.get(m.id)) : [m.texto ? markdown(m.texto) : null, anexos(m.anexos), meu ? null : detalhe(m)];
-  const st = !meu && STATUS[m.meta.status] ? h('span.selo', { class: m.meta.status }, STATUS[m.meta.status]) : m.estado === 'falhou' ? h('span.selo.bloqueado', 'Falhou') : m.estado === 'parada' ? h('span.selo', 'Parada') : null;
+    : m.estado === 'trabalhando' ? vivo(m, ctx.vivos.get(m.id)) : [m.texto ? markdown(m.texto) : null, anexos(m.anexos), deGente ? null : detalhe(m)];
+  const st = !deGente && STATUS[m.meta.status] ? h('span.selo', { class: m.meta.status }, STATUS[m.meta.status]) : m.estado === 'falhou' ? h('span.selo.bloqueado', 'Falhou') : m.estado === 'parada' ? h('span.selo', 'Parada') : null;
   const acoes = [];
-  if (m.estado === 'trabalhando' && m.autor !== 'night') acoes.push(acao('b.p', 'Mudar o pedido', () => mudar(m)), acao('b.p', 'Parar', () => fazer('parar-mensagem', { id: m.id })));
-  if (m.estado === 'fila') acoes.push(acao('b.p', 'Tirar da fila', () => fazer('parar-mensagem', { id: m.id })));
-  if (m.estado === 'falhou' || m.estado === 'parada') acoes.push(acao('b.p', 'Tentar de novo', () => fazer('de-novo', { id: m.id })));
+  if (eu && (m.estado === 'trabalhando' || m.estado === 'fila') && ctx.meus?.has(m.meta.pedido)) acoes.push(acao('b.p', 'Parar', () => fazer('parar-mensagem', { id: m.id })));
+  if (eu) { /* o resto é do dono */ } else if (m.estado === 'trabalhando' && m.autor !== 'night') acoes.push(acao('b.p', 'Mudar o pedido', () => mudar(m)), acao('b.p', 'Parar', () => fazer('parar-mensagem', { id: m.id })));
+  if (!eu && m.estado === 'fila') acoes.push(acao('b.p', 'Tirar da fila', () => fazer('parar-mensagem', { id: m.id })));
+  if (!eu && (m.estado === 'falhou' || m.estado === 'parada')) acoes.push(acao('b.p', 'Tentar de novo', () => fazer('de-novo', { id: m.id })));
   if (m.meta.desbloqueia && m.meta.status !== 'pronto') acoes.unshift(h('p.desbloqueia', h('strong', 'Para continuar: '), m.meta.desbloqueia));
   const pronto = m.estado === 'feita' || m.estado === 'falhou';
   return h('article.msg', { id: `m-${m.id}`, class: `${meu ? 'minha' : ''} ${junto ? 'junto' : ''} ${m.meta.mudanca ? 'mudanca' : ''}` },
-    junto ? h('span.av-esp', h('time', hora(m.criadoEm))) : meu ? h('span.av.eu', { 'aria-hidden': 'true' }, (app.resumo.dono || 'Você')[0].toUpperCase()) : avatar(b),
-    h('div.msg-c', junto ? null : h('div.msg-q', h('strong', meu ? 'Você' : m.autor === 'night' ? 'NIGHT' : m.autor), h('time', { title: new Date(m.criadoEm).toLocaleString('pt-BR') }, hora(m.criadoEm)), m.meta.rotina ? h('span.selo', 'rotina') : null), st,
+    junto ? h('span.av-esp', h('time', hora(m.criadoEm))) : deGente ? h('span.av.eu', { 'aria-hidden': 'true' }, (nomeDele || eu || app.resumo.dono || 'Você')[0].toUpperCase()) : avatar(b),
+    h('div.msg-c', junto ? null : h('div.msg-q', h('strong', meu ? 'Você' : nomeDele || (m.autor === 'night' ? 'NIGHT' : m.autor)), h('time', { title: new Date(m.criadoEm).toLocaleString('pt-BR') }, hora(m.criadoEm)), m.meta.rotina ? h('span.selo', 'rotina') : null), st,
       corpo, acoes.length ? h('div.acoes', acoes) : null,
       m.reacoes.length ? h('div.reacoes', m.reacoes.map((r) => acao('reacao', r.emoji, () => fazer('reagir', { id: m.id, emoji: r.emoji }).then(() => null), { 'aria-label': `Tirar ${r.emoji}` }))) : null,
       !ctx.noFio && ctx.fios[m.id] ? h('button.lk.abre-fio', { type: 'button', onclick: () => abrirFio({ canal: m.canal, id: m.id }) }, icone('fio'), `${ctx.fios[m.id]} no fio`) : null),
     pronto ? h('div.msg-a', iconeBtn('rir', 'Reagir', (b2) => { menu(b2, EMOJIS.map((e) => ({ texto: e, fn: () => fazer('reagir', { id: m.id, emoji: e }).then(() => null) }))); }), iconeBtn('copiar', 'Copiar', (b2) => { copiar(m.texto, b2); }), ctx.noFio ? null : iconeBtn('fio', 'Responder num fio', () => { abrirFio({ canal: m.canal, id: m.fio || m.id }); }),
-      iconeBtn('pontos', 'Mais', (b2) => { menu(b2, [{ texto: 'Virar tarefa', fn: () => fazer('tarefa-nova', { titulo: m.texto.split('\n')[0].slice(0, 200), detalhe: m.texto, dono: meu ? (ctx.canal.bots[0] || app.resumo.bots[0]?.nome) : m.autor === 'night' ? app.resumo.bots[0]?.nome : m.autor }).then(() => ({ texto: 'Tarefa criada em A fazer.' })) }, { texto: 'Guardar como documento', fn: async () => { const d = await fazer('doc-novo', { titulo: m.texto.split('\n')[0].replace(/[#*]/g, '').trim().slice(0, 80), corpo: m.texto }); app.ir(`#/doc/${d.id}`); } }, { texto: 'Guardar na memória', fn: () => fazer('memoria-por', { texto: m.texto.slice(0, 500), bot: meu || m.autor === 'night' ? '' : m.autor }) }]); })) : null);
+      eu ? null : iconeBtn('pontos', 'Mais', (b2) => { menu(b2, [{ texto: 'Virar tarefa', fn: () => fazer('tarefa-nova', { titulo: m.texto.split('\n')[0].slice(0, 200), detalhe: m.texto, dono: meu ? (ctx.canal.bots[0] || app.resumo.bots[0]?.nome) : m.autor === 'night' ? app.resumo.bots[0]?.nome : m.autor }).then(() => ({ texto: 'Tarefa criada em A fazer.' })) }, { texto: 'Guardar como documento', fn: async () => { const d = await fazer('doc-novo', { titulo: m.texto.split('\n')[0].replace(/[#*]/g, '').trim().slice(0, 80), corpo: m.texto }); app.ir(`#/doc/${d.id}`); } }, { texto: 'Guardar na memória', fn: () => fazer('memoria-por', { texto: m.texto.slice(0, 500), bot: meu || m.autor === 'night' ? '' : m.autor }) }]); })) : null);
 }
 function mudar(m) {
   const t = h('textarea', { rows: 3, placeholder: 'O que muda? O que ele já fez continua.' });
@@ -71,10 +72,10 @@ function painel(raiz, canal, fio) {
   const noFim = () => rola.scrollHeight - rola.scrollTop - rola.clientHeight < 120;
   const pinta = (forcar) => {
     const fim = forcar || noFim(); const abertos = new Set([...lista.querySelectorAll('details[open]')].map((d) => d.closest('.msg').id)); const topo = rola.scrollTop; const alt = rola.scrollHeight;
-    const out = []; let ant = null;
+    const out = []; let ant = null; ctx.meus = new Set(msgs.filter((m) => m.autor === 'voce' && m.meta.pessoa === app.resumo.pessoa).map((m) => m.id));
     for (const m of msgs) {
       if (!ant || new Date(ant.criadoEm).toDateString() !== new Date(m.criadoEm).toDateString()) { out.push(h('div.dia', h('span', dia(m.criadoEm)))); ant = null; }
-      out.push(linhaDeMensagem(m, ctx, ant && ant.autor === m.autor && new Date(m.criadoEm) - new Date(ant.criadoEm) < 300_000 && !m.meta.rotina)); ant = m;
+      out.push(linhaDeMensagem(m, ctx, ant && ant.autor === m.autor && ant.meta.pessoa === m.meta.pessoa && new Date(m.criadoEm) - new Date(ant.criadoEm) < 300_000 && !m.meta.rotina)); ant = m;
     }
     trocar(lista, ...(msgs.length ? out : [boasVindas(canal)]));
     for (const id of abertos) { const d = document.getElementById(id)?.querySelector('details'); if (d) d.open = true; }
@@ -98,9 +99,9 @@ function painel(raiz, canal, fio) {
   document.addEventListener('visibilitychange', li);
   const caixa = compositor(canal, fio, async (d) => { await fazer('enviar', { canal: canal.id, fio, ...d }); await carregar(true); }, () => msgs);
   const pedidos = h('div.pedidos'); const projeto = h('div.projeto-c'); juntar(raiz, rola, pedidos, projeto, caixa.e);
-  const barra = () => { if (!fio && canal.tipo === 'grupo') { const fim = noFim(); barraDoProjeto(projeto, canal, () => { barra(); carregar(true); }).then(() => { if (fim) rola.scrollTop = rola.scrollHeight; }, () => {}); } }; barra();
+  const barra = () => { if (!fio && !app.resumo.pessoa && canal.tipo === 'grupo') { const fim = noFim(); barraDoProjeto(projeto, canal, () => { barra(); carregar(true); }).then(() => { if (fim) rola.scrollTop = rola.scrollHeight; }, () => {}); } }; barra();
   // O bot parado esperando o seu sim mostra o pedido aqui mesmo.
-  const aprovacoes = async () => { const l = (await ler('inicio')).aprovacoes.filter((a) => canal.bots.includes(a.bot)); const fim = noFim(); trocar(pedidos, l.map((a) => cartaoDeAprovacao(a))); if (fim) rola.scrollTop = rola.scrollHeight; };
+  const aprovacoes = async () => { if (app.resumo.pessoa) return; const l = (await ler('inicio')).aprovacoes.filter((a) => canal.bots.includes(a.bot)); const fim = noFim(); trocar(pedidos, l.map((a) => cartaoDeAprovacao(a))); if (fim) rola.scrollTop = rola.scrollHeight; };
   if (!fio) aprovacoes().catch(() => {});
   return {
     carregar, foco: caixa.foco,
@@ -172,7 +173,7 @@ export async function conversa(v, id, fio) {
   const b = canal.tipo === 'direto' ? app.bot(canal.nome) : null;
   const topo = h('header.topo.fina', h('button.ib.so-cel', { type: 'button', 'aria-label': 'Conversas', onclick: () => app.ir('#/conversas') }, icone('volta')), b ? avatar(b) : h('span.av.grupo', '#'),
     h('div.topo-t', h('h1', canal.nome), h('p.sub.uma', canal.id === 'night' ? 'Conversa, pesquisa e o que está acontecendo' : b?.titulo || canal.topico || canal.bots.join(', '))),
-    h('div.acoes', botaoDeVoz(canal), canal.tipo === 'grupo' ? iconeBtn('ajustes', 'Mudar o grupo', () => { mudarGrupo(canal); }) : canal.id !== 'night' ? h('a.ib', { href: `#/bot/${canal.nome}`, title: 'Página do bot', 'aria-label': 'Página do bot' }, icone('ajustes')) : null));
+    app.resumo.pessoa ? null : h('div.acoes', botaoDeVoz(canal), canal.tipo === 'grupo' ? iconeBtn('ajustes', 'Mudar o grupo', () => { mudarGrupo(canal); }) : canal.id !== 'night' ? h('a.ib', { href: `#/bot/${canal.nome}`, title: 'Página do bot', 'aria-label': 'Página do bot' }, icone('ajustes')) : null));
   juntar(v, topo);
   const p = painel(v, canal);
   await p.carregar(true); p.foco();

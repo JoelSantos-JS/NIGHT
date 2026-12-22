@@ -50,6 +50,8 @@ export class Celular {
   /** Esqueceu a senha: apaga a senha e tira todos os aparelhos; o próximo link cria outra. */
   esquecerSenha(): void { rmSync(this.donos, { force: true }); this.convite = null; }
 
+  entrada(): { porta: Porta; endereco: string } | null { return this.aberto ? { porta: this.porta, endereco: `http://${this.aberto.ip}:${this.numero()}` } : null; }
+
   estado(): EstadoDoCelular {
     const endereco = this.aberto ? `http://${this.aberto.ip}:${this.numero()}` : null;
     const temSenha = this.porta.temDono();

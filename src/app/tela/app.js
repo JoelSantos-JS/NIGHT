@@ -14,6 +14,8 @@ import { gasto, ajustes, avisos } from './ajustes.js';
 
 export const app = { resumo: { canais: [], bots: [], vivos: [], avisosNovos: 0, aprovacoes: 0 }, bot: (n) => app.resumo.bots.find((b) => b.nome === n) || { nome: n }, ir: (r) => { location.hash = r; }, ouvintes: new Set() };
 
+/** Convidado só tem as conversas dos grupos dele; o servidor recusa o resto de qualquer jeito. */
+const soConversa = () => Boolean(app.resumo.pessoa);
 const TELAS = { inicio, comeco, conversa: (v, a) => conversa(v, a[0], a[1]), conversas: telaDeConversas, equipe, bot: (v, a) => paginaDoBot(v, a[0], a[1]), 'novo-bot': novoBot, tarefas, rotinas, arquivos, arquivo: (v, a) => arquivo(v, a[0], a.slice(1).join('/')), docs, doc: (v, a) => doc(v, a[0]), ferramentas, navegador: (v, a) => navegador(v, a[0]), habilidades, gasto, ajustes, avisos, mais: telaMais };
 const MENU = [['inicio', 'Início'], ['tarefas', 'Tarefas'], ['rotinas', 'Rotinas'], ['arquivos', 'Arquivos'], ['docs', 'Documentos']];
 const MAIS = [['equipe', 'Equipe'], ['habilidades', 'Habilidades'], ['ferramentas', 'Ferramentas'], ['gasto', 'Gasto'], ['ajustes', 'Ajustes']];
@@ -25,7 +27,7 @@ let atual = null;
 export async function desenhar() {
   const [nome, ...args] = (location.hash.replace(/^#\/?/, '') || 'inicio').split('/').map((x) => { try { return decodeURIComponent(x); } catch { return x; } });
   if (nome === 'ir') { location.replace(doAviso(args.join('/'))); return; }
-  const fn = TELAS[nome] || inicio;
+  const fn = soConversa() ? (nome === 'conversa' ? TELAS.conversa : telaDeConversas) : TELAS[nome] || inicio;
   atual?.sair?.();
   $('#fio').hidden = true; $('#fio').replaceChildren(); $('#app').classList.remove('com-fio');
   document.querySelectorAll('.menu, .recado').forEach((e) => e.remove());
@@ -60,13 +62,13 @@ export function lado() {
   const l = $('#lado'); const rolagem = $('.lado-rola', l)?.scrollTop || 0;
   trocar(l, 
     h('div.lado-topo', h('a.marca', { href: '#/inicio', 'aria-label': 'Night, início' }, h('img', { src: '/icone.svg', alt: '', width: 26, height: 26 }), h('strong', 'Night')),
-      h('a.ib', { href: '#/avisos', title: 'Avisos', 'aria-label': `Avisos${r.avisosNovos ? `, ${r.avisosNovos} novos` : ''}` }, icone('sino'), r.avisosNovos ? h('span.ponto') : null)),
-    h('button.busca', { type: 'button', onclick: busca }, icone('busca'), h('span', 'Procurar ou ir para'), h('kbd', navigator.platform.includes('Mac') ? '⌘K' : 'Ctrl K')),
-    h('div.lado-rola', MENU.map(nav), h('div.lado-t', h('span', 'Conversas'), h('button.ib', { type: 'button', title: 'Novo grupo', 'aria-label': 'Novo grupo', onclick: novoGrupo }, icone('mais'))),
+      soConversa() ? null : h('a.ib', { href: '#/avisos', title: 'Avisos', 'aria-label': `Avisos${r.avisosNovos ? `, ${r.avisosNovos} novos` : ''}` }, icone('sino'), r.avisosNovos ? h('span.ponto') : null)),
+    soConversa() ? null : h('button.busca', { type: 'button', onclick: busca }, icone('busca'), h('span', 'Procurar ou ir para'), h('kbd', navigator.platform.includes('Mac') ? '⌘K' : 'Ctrl K')),
+    h('div.lado-rola', soConversa() ? null : MENU.map(nav), h('div.lado-t', h('span', 'Conversas'), soConversa() ? null : h('button.ib', { type: 'button', title: 'Novo grupo', 'aria-label': 'Novo grupo', onclick: novoGrupo }, icone('mais'))),
       night ? itemDeConversa(night) : null, grupos.map(itemDeConversa), diretos.map(itemDeConversa)),
-    h('div.lado-pe', MAIS.map(nav)));
+    h('div.lado-pe', soConversa() ? h('form', { method: 'post', action: '/sair' }, h('p.sub', `${app.resumo.pessoa}, você entrou por convite.`), h('button.b.lk', 'Sair')) : MAIS.map(nav)));
   $('.lado-rola', l).scrollTop = rolagem;
-  const cel = [['inicio', 'Início'], ['conversas', 'Conversas'], ['tarefas', 'Tarefas'], ['avisos', 'Avisos'], ['mais', 'Mais']];
+  const cel = soConversa() ? [['conversas', 'Conversas']] : [['inicio', 'Início'], ['conversas', 'Conversas'], ['tarefas', 'Tarefas'], ['avisos', 'Avisos'], ['mais', 'Mais']];
   const novas = r.canais.reduce((a, c) => a + c.novas, 0);
   trocar($('#barra'), ...cel.map(([id, n]) => h('a', { href: `#/${id}`, class: app.tela === id || (id === 'conversas' && app.tela === 'conversa') ? 'ativa' : '' }, icone({ conversas: 'fio', avisos: 'sino', mais: 'pontos' }[id] || id), h('span', n), (id === 'avisos' && r.avisosNovos) || (id === 'conversas' && novas) || (id === 'inicio' && r.aprovacoes) ? h('i.ponto') : null)));
   document.title = `${r.avisosNovos + r.aprovacoes ? `(${r.avisosNovos + r.aprovacoes}) ` : ''}Night`;
@@ -75,7 +77,7 @@ export function lado() {
 function telaDeConversas(v) {
   const pinta = () => {
     const cs = [...app.resumo.canais].sort((a, b) => (b.ultima?.em || '').localeCompare(a.ultima?.em || ''));
-    trocar(v, h('header.topo', h('div.topo-t', h('h1', 'Conversas')), h('div.acoes', acao('b', 'Novo grupo', novoGrupo))),
+    trocar(v, h('header.topo', h('div.topo-t', h('h1', 'Conversas')), soConversa() ? null : h('div.acoes', acao('b', 'Novo grupo', novoGrupo))),
       h('div.lista', cs.map((c) => h('a.lin', { href: `#/conversa/${encodeURIComponent(c.id)}` }, c.tipo === 'grupo' ? h('span.av.grupo', '#') : avatar(app.bot(c.nome)), h('span.lin-t', h('strong', c.nome), h('span.sub.uma', c.ultima ? `${c.ultima.autor === 'voce' ? 'Você: ' : c.tipo === 'grupo' ? `${c.ultima.autor}: ` : ''}${c.ultima.texto || 'trabalhando…'}` : app.bot(c.nome).titulo || c.topico || '')), c.novas ? h('span.cont', String(c.novas)) : c.ultima ? h('span.sub', quando(c.ultima.em)) : null))));
   };
   pinta();
@@ -99,7 +101,7 @@ export function mudarGrupo(c) {
 
 // ---------- Procurar (Ctrl K) ----------
 function busca() {
-  if (document.querySelector('dialog.janela')) return;
+  if (soConversa() || document.querySelector('dialog.janela')) return;
   const i = h('input', { type: 'search', placeholder: 'Conversa, bot, arquivo, documento, tarefa…', 'aria-label': 'Procurar' });
   const lista = h('div.achados');
   let vez = 0; let itens = []; let sel = 0;
@@ -131,7 +133,7 @@ function busca() {
 }
 addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); busca(); }
-  if (e.altKey && /^[1-5]$/.test(e.key)) { e.preventDefault(); app.ir(`#/${MENU[Number(e.key) - 1][0]}`); }
+  if (!soConversa() && e.altKey && /^[1-5]$/.test(e.key)) { e.preventDefault(); app.ir(`#/${MENU[Number(e.key) - 1][0]}`); }
 });
 
 // ---------- Eventos ----------

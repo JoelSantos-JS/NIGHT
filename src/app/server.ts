@@ -8,7 +8,7 @@
 // - Sem dependência nova: MCP "Streamable HTTP" respondendo JSON simples, à mão.
 
 import { comONome } from '../core/dono.ts';
-import { cookieDaSessao, sessaoDoCookie, type Porta } from './porta.ts';
+import { cookieDaSessao, sessaoDoCookie, type Porta, type Quem } from './porta.ts';
 import type { ProblemaDeBot } from '../bots/orquestra.ts';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
@@ -22,6 +22,7 @@ import type { Decisao, HandleOptions, Reply } from './coordinator.ts';
 import { arquivoDaTela, ICONE_NIGHT, paginaDoPainel } from './tela.ts';
 import type { Casa } from '../casa/casa.ts';
 import { Celular } from '../casa/celular.ts';
+import { rotaDoConvidado } from '../casa/convidado.ts';
 import { rotaDaCasa, rotaDeFora } from '../casa/http.ts';
 import { VozAoVivo, type OpcoesDaSessao, type RespostaNight, type RpcCliente } from './voz-ao-vivo.ts';
 import type { TranscricoesLike } from '../transcricao/servico.ts';
@@ -785,7 +786,14 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
     if (deps.casa && await rotaDeFora(deps.casa, req, res, url, () => (host.startsWith('localhost') ? `http://${host}` : endereco))) return;
     const origin = req.headers.origin;
     if (origin !== undefined && !origemPropria(publico).includes(origin)) return enviar(res, 403, 'text/plain', 'origem não permitida');
-    if (publico && !(await portaDeixa(req, res, url, publico))) return;
+    const quem = publico ? await portaDeixa(req, res, url, publico) : 'dono';
+    if (!quem) return;
+    if (quem !== 'dono') {
+      // Convidado: a tela, os grupos dele e nada mais. Tudo o que não está aqui é do dono.
+      if (url.pathname.startsWith('/api/casa/') && deps.casa) return rotaDoConvidado(deps.casa, quem, req, res, url, (t) => tokenConfere(t, token));
+      const daCasca = req.method === 'GET' && (['/', '/painel', '/icone.svg'].includes(url.pathname) || arquivoDaTela(url.pathname) !== null);
+      if (!daCasca) return url.pathname.startsWith('/api/') ? enviarJson(res, 403, { texto: 'isso é só com quem convidou você' }) : enviar(res, 404, 'text/plain', 'não encontrado');
+    }
 
     if (url.pathname === '/mcp') {
       // Aberto no navegador: explica o endereço em vez de um "use POST" seco. Cliente MCP (que pede
@@ -879,7 +887,8 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
       return () => new Promise<void>((ok) => { s.closeAllConnections(); s.close(() => ok()); });
     }, () => port, opts.redes);
     await deps.casa.celular.abrir();
-  }
+    deps.casa.entrada = () => deps.casa!.celular!.entrada();
+  } else if (deps.casa && publico) deps.casa.entrada = () => ({ porta: publico.porta, endereco: publico.endereco.origin });
 
   return {
     port,
@@ -968,57 +977,62 @@ function lerCorpo(req: IncomingMessage): Promise<string> {
  * Modo servidor: sem sessão, só a página de entrar. true = pode seguir para o resto. O /mcp não usa cookie (quem
  * chama é outra máquina): pede o NIGHT_MCP_TOKEN, e sem ele configurado fica fechado.
  */
-async function portaDeixa(req: IncomingMessage, res: ServerResponse, url: URL, p: NonNullable<ServerOptions['publico']>): Promise<boolean> {
+async function portaDeixa(req: IncomingMessage, res: ServerResponse, url: URL, p: NonNullable<ServerOptions['publico']>): Promise<Quem | null> {
   const https = p.endereco.protocol === 'https:';
-  const proteger = { 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer' };
+  const proteger = { 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'same-origin' };
   for (const [k, v] of Object.entries(proteger)) res.setHeader(k, v);
   const sessao = sessaoDoCookie(req.headers.cookie);
-  if (url.pathname === '/icone.svg') return true;
+  if (url.pathname === '/icone.svg') return 'dono';
   if (url.pathname === '/mcp') {
     const veio = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1] ?? null;
-    if (p.tokenMcp && tokenConfere(veio, p.tokenMcp)) return true;
+    if (p.tokenMcp && tokenConfere(veio, p.tokenMcp)) return 'dono';
     enviar(res, 401, 'text/plain', p.tokenMcp ? 'token do MCP ausente ou errado' : 'MCP desligado neste servidor (NIGHT_MCP_TOKEN)');
-    return false;
+    return null;
   }
   if (url.pathname === '/sair' && req.method === 'POST') {
-    if (req.headers.origin === undefined) { enviar(res, 403, 'text/plain', 'origem ausente'); return false; }
+    if (req.headers.origin === undefined) { enviar(res, 403, 'text/plain', 'origem ausente'); return null; }
     p.porta.sair(sessao);
     enviar(res, 303, 'text/plain', '', { Location: '/entrar', 'Set-Cookie': cookieDaSessao('', https) });
-    return false;
+    return null;
   }
   if (url.pathname === '/entrar' && req.method === 'POST') {
-    if (req.headers.origin === undefined) { enviar(res, 403, 'text/plain', 'origem ausente'); return false; }
+    if (req.headers.origin === undefined) { enviar(res, 403, 'text/plain', 'origem ausente'); return null; }
     const c = new URLSearchParams(await lerCorpo(req));
     const convite = c.get('convite') ?? '';
     const senha = c.get('senha') ?? '';
     const r = convite && senha !== (c.get('repete') ?? '') ? { ok: false as const, motivo: 'As duas senhas não são iguais.' }
-      : convite ? await p.porta.criarDono(convite, senha) : await p.porta.entrar(senha);
+      : convite ? (p.porta.pessoaDoConvite(convite) ? await p.porta.aceitar(convite, senha) : await p.porta.criarDono(convite, senha)) : await p.porta.entrar(senha, (c.get('nome') ?? '').slice(0, 60));
     if (r.ok) enviar(res, 303, 'text/plain', '', { Location: '/painel', 'Set-Cookie': cookieDaSessao(r.sessao, https) });
-    else enviar(res, 401, 'text/html; charset=utf-8', paginaEntrar(convite, r.motivo));
-    return false;
+    else enviar(res, 401, 'text/html; charset=utf-8', paginaEntrar(convite, r.motivo, { pessoas: p.porta.pessoas().length > 0, convidado: p.porta.pessoaDoConvite(convite)?.nome }));
+    return null;
   }
-  if (p.porta.sessaoVale(sessao)) return true;
+  const quem = p.porta.quem(sessao);
+  const abrindoConvite = url.pathname === '/entrar' && url.searchParams.has('convite');
+  if (quem && url.pathname === '/entrar' && !abrindoConvite) { enviar(res, 302, 'text/plain', '', { Location: '/painel' }); return null; }
+  if (quem && !abrindoConvite) return quem;
   if (url.pathname === '/entrar' && req.method === 'GET') {
     const convite = url.searchParams.get('convite') ?? '';
-    const vale = convite !== '' && p.porta.conviteVale(convite);
+    const convidado = convite ? p.porta.pessoaDoConvite(convite)?.nome : undefined;
+    const vale = convite !== '' && (p.porta.conviteVale(convite) || convidado !== undefined);
     const recado = convite && !vale ? 'Este link não vale mais.' : !convite && !p.porta.temDono() ? 'Este Night ainda não tem dono: abra o link que apareceu ao ligar o servidor.' : '';
-    enviar(res, 200, 'text/html; charset=utf-8', paginaEntrar(vale ? convite : '', recado));
-    return false;
+    enviar(res, 200, 'text/html; charset=utf-8', paginaEntrar(vale ? convite : '', recado, { pessoas: p.porta.pessoas().length > 0, convidado }));
+    return null;
   }
   if (url.pathname.startsWith('/api/')) enviarJson(res, 401, { texto: 'entre de novo', entrar: true });
   else enviar(res, 302, 'text/plain', '', { Location: '/entrar' });
-  return false;
+  return null;
 }
 
-function paginaEntrar(convite: string, recado: string): string {
+function paginaEntrar(convite: string, recado: string, o: { pessoas?: boolean; convidado?: string | undefined } = {}): string {
   const novo = convite !== '';
   return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Entrar no Night</title>
 <style>:root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0c0d10;color:#e9ebf1;font:16px/1.5 system-ui,sans-serif}
 main{width:min(360px,100vw - 32px)}img{width:56px;height:56px;border-radius:14px}h1{font-size:1.4rem;margin:16px 0 4px}p{color:#9096a5;margin:0 0 16px}label{display:block;margin:12px 0 4px}
 input{width:100%;height:44px;padding:0 12px;border-radius:10px;border:1px solid #343945;background:#15171c;color:inherit;font:inherit}
 button{width:100%;height:44px;margin-top:16px;border:0;border-radius:10px;background:#e9ebf1;color:#0c0d10;font:600 1rem system-ui;cursor:pointer}:focus-visible{outline:2px solid #8fb4ff;outline-offset:2px}.erro{color:#ff9d9d}</style></head>
-<body><main><img src="/icone.svg" alt=""><h1>${novo ? 'Crie a sua senha' : 'Entrar no Night'}</h1><p>${novo ? 'Este servidor passa a ser só seu.' : 'Use a senha que você criou neste servidor.'}</p>
+<body><main><img src="/icone.svg" alt=""><h1>${novo ? (o.convidado ? `Oi, ${esc(o.convidado)}` : 'Crie a sua senha') : 'Entrar no Night'}</h1><p>${novo ? (o.convidado ? 'Crie uma senha para entrar nos grupos do convite. Guarde: na próxima vez, entre com o seu nome e ela.' : 'Este servidor passa a ser só seu.') : 'Use a senha que você criou neste servidor.'}</p>
 ${recado ? `<p class="erro" role="alert">${esc(recado)}</p>` : ''}<form method="post" action="/entrar">${novo ? `<input type="hidden" name="convite" value="${esc(convite)}">` : ''}
+${!novo && o.pessoas ? '<label for="n">Seu nome (só para quem entrou por convite)</label><input id="n" name="nome" maxlength="40" autocomplete="username">' : ''}
 <label for="s">Senha</label><input id="s" name="senha" type="password" required ${novo ? 'minlength="10" autocomplete="new-password"' : 'autocomplete="current-password"'} autofocus>
 ${novo ? '<label for="r">Repita a senha</label><input id="r" name="repete" type="password" required minlength="10" autocomplete="new-password">' : ''}<button>${novo ? 'Criar e entrar' : 'Entrar'}</button></form></main></body></html>`;
 }

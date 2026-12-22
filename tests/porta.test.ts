@@ -68,6 +68,7 @@ describe('porta do modo servidor', () => {
       const init = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' });
       assert.equal((await http('POST', '/mcp', { corpo: init, h: { authorization: `Bearer ${'t'.repeat(40)}` } })).status, 200);
       assert.match((await http('GET', `/entrar?convite=${convite}`)).body, /Crie a sua senha/);
+      assert.equal((await http('GET', '/entrar')).h['referrer-policy'], 'same-origin', 'com no-referrer o navegador manda Origin: null no formulário e ninguém consegue entrar');
       assert.match((await http('GET', '/entrar?convite=%22%3E%3Cscript%3E')).body, /não vale mais/);
       const corpo = new URLSearchParams({ convite, senha: SENHA, repete: SENHA }).toString();
       assert.equal((await http('POST', '/entrar', { corpo })).status, 403, 'sem Origin');

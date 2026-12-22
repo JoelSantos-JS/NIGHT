@@ -12,6 +12,7 @@ import { lerBot, vozesAceitas, type Bot } from '../bots/registry.ts';
 import type { CasaDoBot } from '../bots/runner.ts';
 import type { BotStore } from '../bots/store.ts';
 import { ehConversa } from '../bots/orquestra.ts';
+import type { Porta } from '../app/porta.ts';
 import { Aprovacoes } from './aprovacoes.ts';
 import { Arquivos } from './arquivos.ts';
 import type { Celular } from './celular.ts';
@@ -73,6 +74,8 @@ export class Casa {
   readonly store: CasaStore;
   /** Entrada pelo celular; só existe no computador do dono (o servidor já tem endereço próprio). */
   celular: Celular | null = null;
+  /** Por onde entra quem não é o dono: a porta com senha e o endereço dela. null = só este computador. */
+  entrada: (() => { porta: Porta; endereco: string } | null) | null = null;
   private base: string | null = null;
   private readonly segredoDasPecas = randomBytes(32);
 

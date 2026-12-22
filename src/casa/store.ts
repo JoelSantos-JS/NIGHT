@@ -75,6 +75,8 @@ export class CasaStore {
 
   // ---------- Mensagens ----------
 
+  async anexoEstaEm(arquivo: string, canais: string[]): Promise<boolean> { return (await this.q('SELECT 1 FROM casa_mensagens WHERE canal IN (SELECT jsonb_array_elements_text($1::jsonb)) AND anexos @> $2::jsonb LIMIT 1', [JSON.stringify(canais), JSON.stringify([{ arquivo }])])).length > 0; }
+
   async criarMensagem(m: { canal: string; autor: string; texto: string; fio?: string | null; anexos?: Anexo[]; estado?: EstadoMensagem; meta?: Record<string, unknown> }): Promise<MensagemCasa> {
     const r = await this.q('INSERT INTO casa_mensagens (id, canal, fio, autor, texto, anexos, estado, meta) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *',
       [randomUUID(), m.canal, m.fio ?? null, m.autor, m.texto, JSON.stringify(m.anexos ?? []), m.estado ?? 'feita', JSON.stringify(m.meta ?? {})]);

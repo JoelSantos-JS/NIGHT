@@ -16,6 +16,7 @@ import { CATALOGO } from './conectores.ts';
 import { docEmPdf, docEmWord } from './exportar.ts';
 import type { FichaDoBot } from './equipe.ts';
 import { fichaDe } from './equipe.ts';
+import type { Evento } from './eventos.ts';
 import { IAS } from './provedores.ts';
 import { chaveDoServidor, inscricaoValida } from './push.ts';
 import { paginaDoCliente } from './pagina-cliente.ts';
@@ -34,7 +35,7 @@ export function lerCorpoInteiro(req: IncomingMessage, max: number): Promise<Buff
     req.on('error', erro);
   });
 }
-const json = (res: ServerResponse, status: number, corpo: unknown) => { res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }); res.end(JSON.stringify(corpo)); };
+export const json = (res: ServerResponse, status: number, corpo: unknown) => { res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }); res.end(JSON.stringify(corpo)); };
 const nomeSeguro = (n: string) => `attachment; filename*=UTF-8''${encodeURIComponent(n)}`;
 
 type D = Record<string, any>;
@@ -61,6 +62,14 @@ function mandarArquivo(req: IncomingMessage, res: ServerResponse, caminho: strin
 
 /** Página, SVG ou script que um bot fez nunca roda com o acesso do painel: abre isolado. */
 const ISOLADO = { 'Content-Security-Policy': "sandbox allow-scripts allow-forms allow-popups allow-modals; frame-ancestors 'self'", 'Access-Control-Allow-Origin': '*', 'Referrer-Policy': 'no-referrer' };
+
+export function mandarAnexo(casa: Casa, req: IncomingMessage, res: ServerResponse, a: string, baixar: boolean): void {
+  mandarArquivo(req, res, casa.arquivos.caminhoDoAnexo(a), a, { ...ISOLADO, ...(baixar ? { 'Content-Disposition': nomeSeguro(path.basename(a)) } : {}) });
+}
+export const lerAnexos = (casa: Casa, v: unknown): Anexo[] => (Array.isArray(v) ? v : []).slice(0, 10).map((a: D): Anexo => {
+  const arquivo = precisa(s(a, 'arquivo', 300), 'o arquivo');
+  return { arquivo, nome: path.basename(arquivo), tipo: tipoDe(arquivo).split(';')[0]!, bytes: statSync(casa.arquivos.caminhoDoAnexo(arquivo)).size };
+});
 
 /** O que não passa pelo login do painel: cada um tem a própria chave. true = já respondeu. */
 export async function rotaDeFora(casa: Casa, req: IncomingMessage, res: ServerResponse, url: URL, endereco: () => string): Promise<boolean> {
@@ -137,10 +146,10 @@ export async function rotaDeFora(casa: Casa, req: IncomingMessage, res: ServerRe
 }
 
 /** As abertas com a tela: chega um evento, a tela relê só o que mudou. */
-function abrirEventos(casa: Casa, req: IncomingMessage, res: ServerResponse): void {
+export function abrirEventos(casa: Casa, req: IncomingMessage, res: ServerResponse, passa: (e: Evento) => boolean = () => true): void {
   res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
   res.write(': oi\n\n');
-  const parar = casa.eventos.ouvir((e) => { res.write(`data: ${JSON.stringify(e)}\n\n`); });
+  const parar = casa.eventos.ouvir((e) => { if (passa(e)) res.write(`data: ${JSON.stringify(e)}\n\n`); });
   const bate = setInterval(() => res.write(': .\n\n'), 25_000);
   req.on('close', () => { clearInterval(bate); parar(); });
 }
@@ -211,6 +220,7 @@ async function ler(casa: Casa, oque: string, q: URLSearchParams): Promise<unknow
     case 'conectores': return { conectores: casa.conectores.listar(), catalogo: CATALOGO, usos: Object.fromEntries(casa.conectores.ids().map((id) => [id, bots.filter((b) => b.conectores.includes(id)).map((b) => b.nome)])), aprovacoes: await store.aprovacoes(undefined, 30) };
     case 'ferramentas': return (await casa.conectores.ferramentas(g('id'), true)).map((f) => ({ nome: f.name, para: f.description?.slice(0, 200) ?? '', leitura: f.annotations?.readOnlyHint === true }));
     case 'ajustes': return { ias: casa.provedores.listar(), iasProntas: IAS, cofre: casa.cofre.listar(), aparelhos: (await store.aparelhos()).length, push: chaveDoServidor(casa.cofre).publica, bots: bots.map((b) => b.nome), navegador: casa.navegadores?.disponivel() ?? false };
+    case 'pessoas': { const e = casa.entrada?.() ?? null; return { pode: e !== null && e.porta.temDono(), pessoas: e?.porta.pessoas() ?? [], grupos: (await store.canais()).filter((c) => c.tipo === 'grupo' && !c.arquivado).map((c) => ({ id: c.id, nome: c.nome, bots: c.bots })) }; }
     case 'celular': return casa.celular?.estado() ?? null;
     case 'gasto': return o.uso.porDia(Math.min(90, Math.max(1, Number(g('dias')) || 30)));
     case 'procurar': { const t = g('q').trim(); return t.length < 2 ? null : { ...(await store.procurar(t)), arquivos: casa.arquivos.listar(bots.map((b) => b.nome), 5000).filter((a) => a.caminho.toLowerCase().includes(t.toLowerCase())).slice(0, 12), bots: bots.filter((b) => `${b.nome} ${b.titulo}`.toLowerCase().includes(t.toLowerCase())).map((b) => ({ nome: b.nome, titulo: b.titulo })) }; }
@@ -234,11 +244,7 @@ async function fazer(casa: Casa, acao: string, d: D, endereco: string, local: bo
     case 'projeto-fechar': casa.comeco.fechar(s(d, 'canal')); return ok;
     // Conversas
     case 'enviar': {
-      const anexos = (Array.isArray(d.anexos) ? d.anexos : []).slice(0, 10).map((a: D): Anexo => {
-        const arquivo = precisa(s(a, 'arquivo', 300), 'o arquivo');
-        const caminho = casa.arquivos.caminhoDoAnexo(arquivo);
-        return { arquivo, nome: path.basename(arquivo), tipo: tipoDe(arquivo).split(';')[0]!, bytes: statSync(caminho).size };
-      });
+      const anexos = lerAnexos(casa, d.anexos);
       const r = await conversas.enviar(precisa(s(d, 'canal'), 'a conversa'), { texto: String(d.texto ?? ''), fio: s(d, 'fio') || null, anexos });
       return { id: r.mensagem.id, quem: r.quem };
     }
@@ -423,6 +429,18 @@ async function fazer(casa: Casa, acao: string, d: D, endereco: string, local: bo
     case 'cofre-tirar': { const nome = s(d, 'nome', 80); if (nome.includes(':')) throw new Recusa(400, 'esse item é do Night'); casa.cofre.tirar(nome); return ok; }
     case 'push-ligar': { if (!inscricaoValida(d.inscricao)) throw new Recusa(400, 'este navegador não mandou uma inscrição válida'); await store.guardarAparelho(d.inscricao); return { texto: 'Avisos ligados neste aparelho.' }; }
     case 'push-testar': await casa.avisar({ id: 'teste', tipo: 'teste', titulo: 'Os avisos funcionam', texto: 'É assim que o Night vai te chamar.' }); return ok;
+    // Pessoas convidadas: entram só nos grupos escolhidos
+    case 'pessoa-convidar': case 'pessoa-link': case 'pessoa-mudar': case 'pessoa-tirar': {
+      const e = casa.entrada?.();
+      if (!e) throw new Recusa(400, 'ligue o acesso pelo celular em Ajustes, ou use o Night num servidor');
+      const grupos = new Set((await store.canais()).filter((c) => c.tipo === 'grupo').map((c) => c.id));
+      const canais = (Array.isArray(d.canais) ? d.canais.map(String) : []).filter((c: string) => grupos.has(c));
+      const link = (convite: string) => `${e.endereco}/entrar?convite=${convite}`;
+      if (acao === 'pessoa-convidar') { const r = e.porta.convidarPessoa(s(d, 'nome', 40), canais); return { id: r.pessoa.id, link: link(r.convite) }; }
+      if (acao === 'pessoa-link') return { link: link(e.porta.convidarDeNovo(s(d, 'id', 40))) };
+      if (acao === 'pessoa-mudar') { e.porta.mudarPessoa(s(d, 'id', 40), canais); return { texto: 'Mudado.' }; }
+      e.porta.tirarPessoa(s(d, 'id', 40)); return { texto: 'Tirei. Os aparelhos dessa pessoa já não entram mais.' };
+    }
     case 'celular-ligar': { if (!casa.celular) throw new Recusa(400, 'este Night já roda num servidor'); await casa.celular.ligar(d.sim === true); return casa.celular.estado(); }
     case 'celular-senha': { if (!casa.celular || !local) throw new Recusa(403, 'só dá para trocar a senha neste computador'); casa.celular.esquecerSenha(); return casa.celular.estado(); }
     case 'avisos-ler': await store.lerAvisos(d.id ? { id: s(d, 'id') } : {}); mudou('avisos'); return ok;
@@ -444,7 +462,7 @@ export async function rotaDaCasa(casa: Casa, req: IncomingMessage, res: ServerRe
     if (req.method === 'GET') {
       const q = url.searchParams;
       if (oque === 'eventos') { abrirEventos(casa, req, res); return true; }
-      if (oque === 'anexo') { const a = q.get('arquivo') ?? ''; mandarArquivo(req, res, casa.arquivos.caminhoDoAnexo(a), a, { ...ISOLADO, ...(q.has('baixar') ? { 'Content-Disposition': nomeSeguro(path.basename(a)) } : {}) }); return true; }
+      if (oque === 'anexo') { mandarAnexo(casa, req, res, q.get('arquivo') ?? '', q.has('baixar')); return true; }
       if (oque === 'navegador-tela') {
         const b = await casa.navegadores?.tela(q.get('bot') ?? '');
         if (!b) { json(res, 404, { texto: 'fechado' }); return true; }

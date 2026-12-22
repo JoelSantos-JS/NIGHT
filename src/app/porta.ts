@@ -17,7 +17,9 @@ const MAX_SESSOES = 10;
 interface Guardado {
   convite?: { hash: string; vence: string };
   dono?: { sal: string; senha: string; criado: string };
-  sessoes?: { hash: string; criada: string }[];
+  sessoes?: { hash: string; criada: string; pessoa?: string }[];
+  /** Quem o dono convidou: entra só nos grupos dele. */
+  pessoas?: { id: string; nome: string; canais: string[]; criado: string; sal?: string; senha?: string; convite?: { hash: string; vence: string } }[];
 }
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
@@ -25,6 +27,11 @@ const igual = (a: string, b: string) => a.length === b.length && timingSafeEqual
 const derivar = (senha: string, sal: string) => new Promise<string>((ok, erro) => {
   scrypt(senha.normalize('NFKC'), Buffer.from(sal, 'hex'), 32, { N: 32_768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 }, (e, k) => (e ? erro(e) : ok(k.toString('hex'))));
 });
+
+/** Quem está do outro lado: o dono, ou alguém que ele convidou para alguns grupos. */
+export interface Pessoa { id: string; nome: string; canais: string[] }
+export type Quem = 'dono' | Pessoa;
+const nomeIgual = (a: string, b: string) => a.trim().toLocaleLowerCase('pt-BR') === b.trim().toLocaleLowerCase('pt-BR');
 
 export type Entrada = { ok: true; sessao: string } | { ok: false; motivo: string };
 
@@ -59,6 +66,69 @@ export class Porta {
     return !g.dono && g.convite !== undefined && Date.parse(g.convite.vence) > this.agora() && igual(sha(convite), g.convite.hash);
   }
 
+  // ---------- Pessoas convidadas ----------
+
+  pessoas(): (Pessoa & { entrou: boolean })[] { return (this.ler().pessoas ?? []).map((p) => ({ id: p.id, nome: p.nome, canais: p.canais, entrou: p.senha !== undefined })); }
+
+  /** Convida para alguns grupos. Devolve o convite (vale 24 horas, uma vez só); no disco fica só o hash. */
+  convidarPessoa(nome: string, canais: string[]): { pessoa: Pessoa; convite: string } {
+    const g = this.ler();
+    if (!g.dono) throw new Error('crie primeiro a sua senha, em "No celular"');
+    const limpo = nome.replace(/[<>\u0000-\u001f]/g, '').replace(/\s+/g, ' ').trim().slice(0, 40);
+    if (!limpo) throw new Error('escreva o nome da pessoa');
+    if (!canais.length) throw new Error('escolha pelo menos um grupo');
+    if ((g.pessoas ?? []).some((p) => nomeIgual(p.nome, limpo))) throw new Error('já existe alguém com esse nome');
+    const convite = randomBytes(24).toString('base64url');
+    const pessoa = { id: randomBytes(9).toString('base64url'), nome: limpo, canais: [...new Set(canais)] };
+    this.gravar({ ...g, pessoas: [...(g.pessoas ?? []), { ...pessoa, criado: new Date(this.agora()).toISOString(), convite: { hash: sha(convite), vence: new Date(this.agora() + CONVITE_MS).toISOString() } }] });
+    return { pessoa, convite };
+  }
+  /** Link novo para quem perdeu o convite ou esqueceu a senha: a senha antiga e os aparelhos caem. */
+  convidarDeNovo(id: string): string {
+    const g = this.ler();
+    const p = g.pessoas?.find((x) => x.id === id);
+    if (!p) throw new Error('essa pessoa não está mais aqui');
+    const convite = randomBytes(24).toString('base64url');
+    delete p.sal; delete p.senha;
+    p.convite = { hash: sha(convite), vence: new Date(this.agora() + CONVITE_MS).toISOString() };
+    this.gravar({ ...g, sessoes: (g.sessoes ?? []).filter((s) => s.pessoa !== id) });
+    return convite;
+  }
+  mudarPessoa(id: string, canais: string[]): void {
+    const g = this.ler();
+    const p = g.pessoas?.find((x) => x.id === id);
+    if (!p) throw new Error('essa pessoa não está mais aqui');
+    if (!canais.length) throw new Error('escolha pelo menos um grupo');
+    p.canais = [...new Set(canais)];
+    this.gravar(g);
+  }
+  tirarPessoa(id: string): void {
+    const g = this.ler();
+    this.gravar({ ...g, pessoas: (g.pessoas ?? []).filter((p) => p.id !== id), sessoes: (g.sessoes ?? []).filter((s) => s.pessoa !== id) });
+  }
+  /** De quem é este convite de pessoa, se ainda vale. */
+  pessoaDoConvite(convite: string): Pessoa | null {
+    const h = sha(convite);
+    const p = this.ler().pessoas?.find((x) => x.convite && igual(h, x.convite.hash) && Date.parse(x.convite.vence) > this.agora());
+    return p ? { id: p.id, nome: p.nome, canais: p.canais } : null;
+  }
+  async aceitar(convite: string, senha: string): Promise<Entrada> {
+    const espera = this.espera();
+    if (espera) return espera;
+    if (!this.pessoaDoConvite(convite)) return this.errou('Este convite não vale mais. Peça outro a quem mandou.');
+    if (senha.length < SENHA_MINIMA || senha.length > 200) return { ok: false, motivo: `A senha precisa de ${SENHA_MINIMA} letras ou mais.` };
+    const sal = randomBytes(16).toString('hex');
+    const hash = await derivar(senha, sal);
+    // De novo depois da conta demorada: dois cliques com o mesmo convite não criam duas senhas.
+    const quem = this.pessoaDoConvite(convite);
+    if (!quem) return { ok: false, motivo: 'Este convite não vale mais.' };
+    const g = this.ler();
+    const p = g.pessoas!.find((x) => x.id === quem.id)!;
+    p.sal = sal; p.senha = hash; delete p.convite;
+    this.gravar(g);
+    return { ok: true, sessao: this.abrirSessao(p.id) };
+  }
+
   /** Cria o dono com o convite (que some) e já abre a sessão. */
   async criarDono(convite: string, senha: string): Promise<Entrada> {
     const espera = this.espera();
@@ -73,14 +143,17 @@ export class Porta {
     return { ok: true, sessao: this.abrirSessao() };
   }
 
-  async entrar(senha: string): Promise<Entrada> {
+  async entrar(senha: string, nome = ''): Promise<Entrada> {
     const espera = this.espera();
     if (espera) return espera;
-    const { dono } = this.ler();
+    const { dono: oDono, pessoas } = this.ler();
+    const pessoa = nome.trim() ? pessoas?.find((p) => nomeIgual(p.nome, nome) && p.senha && p.sal) : undefined;
+    // Nome que não existe gasta o mesmo tempo e dá o mesmo recado: a tela não conta quem foi convidado.
+    const dono = nome.trim() ? { sal: pessoa?.sal ?? '00'.repeat(16), senha: pessoa?.senha ?? '' } : oDono;
     if (!dono) return { ok: false, motivo: 'Este Night ainda não tem dono: use o link que apareceu ao ligar o servidor.' };
-    if (senha.length > 200 || !igual(await derivar(senha, dono.sal), dono.senha)) return this.errou('Senha errada.');
+    if (senha.length > 200 || !igual(await derivar(senha, dono.sal), dono.senha)) return this.errou(nome.trim() ? 'Nome ou senha errados.' : 'Senha errada.');
     this.erros = 0;
-    return { ok: true, sessao: this.abrirSessao() };
+    return { ok: true, sessao: this.abrirSessao(pessoa?.id) };
   }
 
   private espera(): Entrada | null {
@@ -97,17 +170,33 @@ export class Porta {
 
   private vivas(g: Guardado) { return (g.sessoes ?? []).filter((s) => this.agora() - Date.parse(s.criada) < DIAS * 86_400_000); }
 
-  private abrirSessao(): string {
+  private abrirSessao(pessoa?: string): string {
     const sessao = randomBytes(32).toString('base64url');
     const g = this.ler();
-    this.gravar({ ...g, sessoes: [...this.vivas(g), { hash: sha(sessao), criada: new Date(this.agora()).toISOString() }].slice(-MAX_SESSOES) });
+    // O limite é por pessoa: convidado entrando muitas vezes não tira o dono dos aparelhos dele.
+    const vivas = this.vivas(g);
+    const minhas = [...vivas.filter((s) => s.pessoa === pessoa), { hash: sha(sessao), criada: new Date(this.agora()).toISOString(), ...(pessoa ? { pessoa } : {}) }].slice(-MAX_SESSOES);
+    this.gravar({ ...g, sessoes: [...vivas.filter((s) => s.pessoa !== pessoa), ...minhas] });
     return sessao;
   }
 
+  /** Sessão do dono. */
   sessaoVale(sessao: string | null): boolean {
     if (!sessao) return false;
     const h = sha(sessao);
-    return this.vivas(this.ler()).some((s) => igual(s.hash, h));
+    return this.vivas(this.ler()).some((s) => igual(s.hash, h) && !s.pessoa);
+  }
+
+  /** O dono, a pessoa convidada ou ninguém (null). */
+  quem(sessao: string | null): Quem | null {
+    if (!sessao) return null;
+    const h = sha(sessao);
+    const g = this.ler();
+    const s = this.vivas(g).find((x) => igual(x.hash, h));
+    if (!s) return null;
+    if (!s.pessoa) return 'dono';
+    const p = g.pessoas?.find((x) => x.id === s.pessoa);
+    return p ? { id: p.id, nome: p.nome, canais: p.canais } : null;
   }
 
   sair(sessao: string | null): void {
