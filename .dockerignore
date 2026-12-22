@@ -1,0 +1,13 @@
+.git
+**/node_modules
+**/.env*
+**/build
+**/release
+**/out
+data
+dist
+lab
+desktop
+tests
+docs
+*.log

@@ -77,8 +77,28 @@
     },
     "electronLanguages": [
       "pt-BR",
-      "en-US"
+      "en-US",
+      "pt_BR",
+      "en"
     ],
-    "publish": null
+    "publish": null,
+    "mac": {
+      "target": [
+        "dmg"
+      ],
+      "icon": "recursos/icone.png",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "category": "public.app-category.productivity",
+      "artifactName": "Night-${version}-${arch}.${ext}"
+    },
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "icon": "recursos/icone.png",
+      "category": "Office",
+      "artifactName": "Night-${version}.${ext}"
+    }
   }
 }

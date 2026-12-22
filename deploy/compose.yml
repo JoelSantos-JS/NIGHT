@@ -1,4 +1,4 @@
-# Uso (num servidor com Docker, quando for a hora):
+# Jeito fácil: sh deploy/instalar.sh night.seudominio.com. À mão:
 #   1. crie deploy/.env com NIGHT_DOMINIO=night.seudominio.com e SENHA_BANCO=<algo longo e aleatório>
 #   2. docker compose -f deploy/compose.yml up -d --build
 #   3. docker compose -f deploy/compose.yml logs night   -> abra o link de uso único e crie a sua senha

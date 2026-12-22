@@ -1,0 +1,67 @@
+# Prova o Night fora do Windows: servidor com Docker, Mac e Linux. Não publica nada.
+name: Plataformas
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/runtime-bots]
+    paths: ['src/**', 'bots/**', 'skills/**', 'desktop/**', 'deploy/**', 'scripts/provar-servidor.mjs', 'package.json', '.github/workflows/plataformas.yml']
+permissions:
+  contents: read
+concurrency:
+  group: plataformas-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  servidor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Instalar com um comando
+        run: sh deploy/instalar.sh localhost | tee saida.txt
+      - name: Criar a senha e usar
+        run: |
+          for i in $(seq 20); do docker compose -f deploy/compose.yml cp caddy:/data/caddy/pki/authorities/local/root.crt raiz.crt && break; sleep 2; done
+          NODE_EXTRA_CA_CERTS=raiz.crt node scripts/provar-servidor.mjs "$(grep -Eo 'https://[^ ]+convite=[A-Za-z0-9_-]+' saida.txt)"
+      - name: Reiniciar e entrar com a senha
+        run: |
+          docker compose -f deploy/compose.yml down && sh deploy/instalar.sh
+          sleep 3; NODE_EXTRA_CA_CERTS=raiz.crt node scripts/provar-servidor.mjs https://localhost senha-longa-de-teste
+      - name: As IAs estão na imagem
+        run: docker compose -f deploy/compose.yml exec -T night sh -c 'claude --version && codex --version'
+      - if: failure()
+        run: docker compose -f deploy/compose.yml logs --tail 80
+  app:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { so: macos-latest, alvo: mac, programa: 'release/mac*/Night.app/Contents/MacOS/Night', tela: '' }
+          - { so: ubuntu-latest, alvo: linux, programa: 'release/linux-unpacked/night-desktop', tela: 'xvfb-run -a' }
+    runs-on: ${{ matrix.so }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm install -g pnpm@10.14.0
+      - run: pnpm install --frozen-lockfile
+      - run: npm ci
+        working-directory: desktop
+      - run: npm run preparar && npx electron-builder --${{ matrix.alvo }} --publish never
+        working-directory: desktop
+      - if: matrix.alvo == 'linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Abrir o app empacotado
+        working-directory: desktop
+        run: NIGHT_EXE="$(ls -d $PWD/${{ matrix.programa }} | head -1)" ${{ matrix.tela }} node scripts/provar.mjs fotos
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Night-${{ matrix.alvo }}
+          retention-days: 14
+          path: |
+            desktop/release/*.dmg
+            desktop/release/*.AppImage
+            desktop/fotos
