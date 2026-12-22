@@ -34,6 +34,8 @@ export interface Comando {
   env: NodeJS.ProcessEnv;
   /** Cada pedaço do stdout assim que sai (o estado ao vivo do bot: a ferramenta de agora). */
   aoSair?: (pedaco: string) => void;
+  /** Parado esperando o Joel: esse tempo não conta no tempo máximo. */
+  esperando?: () => boolean;
 }
 
 /** O que um bot está fazendo agora (night_status e painel). */
@@ -50,6 +52,8 @@ export interface AoVivo {
   chamadas: number;
   /** O que ele escreveu por último, enquanto trabalha. */
   texto: string | null;
+  /** O que ele escreveu antes de usar a primeira ferramenta: o que entendeu e o que vai fazer. */
+  comecou: string | null;
 }
 
 /** Outra IA pelo endereço dela (compatível com a API da Anthropic): o Claude Code roda, quem pensa é ela. */
@@ -70,6 +74,8 @@ export interface CasaDoBot {
   aoEntregar?(bot: Bot, resultado: string): void;
   /** A cada passo do bot. */
   aoMudar?(v: AoVivo): void;
+  /** O bot está parado num pedido de aprovação? */
+  esperando?(bot: string): boolean;
 }
 
 export interface Saida {
@@ -131,7 +137,14 @@ export interface OpcoesDaRodada {
    * sem chamar outro bot. Sempre pelo Claude, que só lê a pasta do bot (o Codex lê o disco inteiro).
    */
   convidado?: boolean;
+  /**
+   * Conversa que continua: a CLI guarda a sessão e a próxima mensagem segue nela, com tudo que o bot já leu e fez.
+   * `id` null = começa uma agora. `completo` = o contexto escrito, usado só se a sessão não existir mais.
+   */
+  sessao?: SessaoDoBot;
 }
+
+export interface SessaoDoBot { id: string | null; motor?: string; completo?: string }
 
 /** O bot como ele fica quando quem pede é um convidado. */
 export const paraConvidado = (b: Bot): Bot => ({ ...b, motor: 'claude', ...(b.motor === 'claude' ? {} : { modelo: null }), reserva: null, autonomia: b.autonomia === 'investigar' ? 'investigar' : 'rascunho', conectores: [], navegador: false, criaBots: false, podeFalarCom: [], semTerminal: true });
@@ -150,6 +163,8 @@ export interface ResultadoDaRodada {
   conferencia: Conferencia;
   /** Quantas rodadas o pedido levou (1 a 3). */
   rodadas: number;
+  /** A sessão em que a conversa ficou, para a próxima mensagem seguir nela. */
+  sessao?: { id: string; motor: string };
 }
 
 function matarArvore(pid: number): void {
@@ -167,7 +182,9 @@ export function executarDeVerdade(tempoMaximoMs: number): Executar {
     let morto = false;
     const matar = () => { morto = true; if (child.pid) matarArvore(child.pid); };
     if (sinal.aborted) matar(); else sinal.addEventListener('abort', matar, { once: true });
-    const timer = setTimeout(matar, tempoMaximoMs);
+    let resta = tempoMaximoMs;
+    const passo = Math.min(5_000, tempoMaximoMs);
+    const timer = setInterval(() => { if (cmd.esperando?.()) return; resta -= passo; if (resta <= 0) matar(); }, passo);
     child.stdout.on('data', (d: Buffer) => {
       const t = d.toString();
       stdout += t;
@@ -175,7 +192,7 @@ export function executarDeVerdade(tempoMaximoMs: number): Executar {
     });
     child.stderr.on('data', (d: Buffer) => { stderr = (stderr + d.toString()).slice(-8000); });
     const fim = (code: number | null) => {
-      clearTimeout(timer);
+      clearInterval(timer);
       sinal.removeEventListener('abort', matar);
       resolve({ code, stdout, stderr, morto });
     };
@@ -211,6 +228,8 @@ export function comandoDoBot(bot: Bot, o: {
   claudeBin: string; codexBin: string | null; claudeModelo?: string; codexModelo?: string; mcpConfig?: string | null;
   /** Porta de ferramentas do NIGHT: no Claude o endereço vai no mcpConfig; no Codex, aqui (o token vai no ambiente). */
   porta?: { url: string } | null; imagens?: string[]; pastas?: string[];
+  /** Sem isto, nada fica guardado na CLI. `retomar` = segue a sessão; senão começa uma (o Claude já com este id). */
+  sessao?: { id: string; retomar: boolean } | null;
 }): { bin: string; args: string[] } {
   // O modelo do BOT.md vale para o motor do BOT.md; o da reserva é o padrão dela.
   if (bot.motor === 'claude') {
@@ -232,7 +251,7 @@ export function comandoDoBot(bot: Bot, o: {
         '--allowedTools', ...f.permitidas,
         '--disallowedTools', ...f.proibidas,
         '--output-format', 'stream-json', '--verbose',
-        '--no-session-persistence',
+        ...(o.sessao ? [o.sessao.retomar ? '--resume' : '--session-id', o.sessao.id] : ['--no-session-persistence']),
       ],
     };
   }
@@ -246,17 +265,19 @@ export function comandoDoBot(bot: Bot, o: {
         '-c', `mcp_servers.night.url=${JSON.stringify(o.porta.url)}`,
         '-c', `mcp_servers.night.bearer_token_env_var="${VAR_PORTA}"`,
         // Uma ferramenta pode esperar o sim do Joel no painel; quem aprova é o NIGHT, não o Codex.
-        '-c', 'mcp_servers.night.tool_timeout_sec=1900',
+        '-c', 'mcp_servers.night.tool_timeout_sec=43500',
         '-c', 'mcp_servers.night.default_tools_approval_mode="approve"',
       ] : []),
       ...(bot.web ? ['-c', 'web_search="live"'] : []),
       // developer_instructions é a instrução de sistema do Codex; o valor vai como texto TOML entre aspas.
       '-c', `developer_instructions=${JSON.stringify(o.prompt)}`,
       '--sandbox', bot.autonomia === 'investigar' ? 'read-only' : 'workspace-write',
-      '--skip-git-repo-check', '--ephemeral',
+      '--skip-git-repo-check', ...(o.sessao ? [] : ['--ephemeral']),
       '-C', o.pasta, '-o', o.arquivoSaida,
+      ...(o.sessao?.retomar ? ['resume'] : []),
       // -i aceita várias: uma por vez, com = para o pedido não virar imagem.
       ...(o.imagens ?? []).map((i) => `--image=${i}`),
+      ...(o.sessao?.retomar ? [o.sessao.id] : []),
       o.pedido,
     ],
   };
@@ -267,6 +288,11 @@ export const VAR_PORTA = 'NIGHT_PORTA';
 
 /** A IA parou porque a conta chegou no limite (ou está sobrecarregada): vale tentar a reserva. */
 export const CHEGOU_NO_LIMITE = /(usage|rate|hit your|session|weekly|5-hour) limit|limit (reached|will reset)|too many requests|\b429\b|overloaded|quota|insufficient_quota|out of credits/i;
+
+/** Começo do recado que o próprio NIGHT manda ao bot no meio de uma conversa. */
+const DO_NIGHT = '(Do NIGHT, não do Joel.)';
+/** A CLI não achou a sessão guardada (limpeza dela, outra conta, outro computador). */
+const SESSAO_SUMIU = /no conversation found|session (id )?(not found|does not exist)|no (saved |recorded )?(session|rollout|thread) (found|with)|thread not found|failed to (load|find) (session|rollout|thread)/i;
 
 export class BotRunner {
   private readonly emAndamento = new Map<string, AbortController>();
@@ -348,21 +374,35 @@ export class BotRunner {
       let atual = bot;
       let texto = pedido;
       let circulos = 0;
+      let dados = opts.dados;
+      const guarda = opts.sessao && !opts.convidado && opts.modo === 'conversa' ? opts.sessao : null;
+      const chave = (b: Bot) => `${b.motor}:${b.provedor ?? ''}`;
+      // Sessão de outra IA não serve: começa outra, com a conversa escrita.
+      let sessao = guarda?.id && guarda.motor === chave(bot) ? { id: guarda.id, retomar: true } : null;
+      if (guarda && !sessao && guarda.completo !== undefined) dados = guarda.completo;
       for (let volta = 0; ; volta++) {
-        const pedir = () => this.umaRodada(atual, texto, { tarefaId, volta, dados: opts.dados, ultima: volta >= maxVoltas || circulos > 0, juiz: juizDe(atual.motor), modo: opts.modo ?? 'entrega', imagens: opts.imagens, pastas: opts.pastas, convidado: opts.convidado }, controle.signal);
+        const pedir = () => this.umaRodada(atual, texto, { tarefaId, volta, dados, sessao: guarda ? sessao ?? { id: randomUUID(), retomar: false } : null, ultima: volta >= maxVoltas || circulos > 0, juiz: juizDe(atual.motor), modo: opts.modo ?? 'entrega', imagens: opts.imagens, pastas: opts.pastas, convidado: opts.convidado }, controle.signal);
         let r = await pedir();
+        if (sessao?.retomar && r.rodada.estado === 'falhou' && !controle.signal.aborted && !r.transcricao.ferramentas.length && SESSAO_SUMIU.test([r.transcricao.resultado, ...r.transcricao.outros].join('\n'))) {
+          sessao = null;
+          if (guarda?.completo !== undefined) dados = guarda.completo;
+          r = await pedir();
+        }
         // Chegou no limite: a reserva do BOT.md assume o mesmo pedido, e segue com ela até o fim dele.
         if (r.rodada.estado === 'falhou' && !controle.signal.aborted && bot.reserva && atual === bot && (bot.reserva !== bot.motor || bot.provedor)
           && CHEGOU_NO_LIMITE.test([r.transcricao.resultado, ...r.transcricao.outros].join('\n'))) {
           atual = { ...bot, motor: bot.reserva, modelo: null, provedor: null };
+          sessao = null;
+          if (guarda?.completo !== undefined) dados = guarda.completo;
           r = await pedir();
         }
         if (r.conferencia.veredito !== 'continuar' || controle.signal.aborted) {
           if (r.status === 'pronto' && opts.modo !== 'opiniao' && r.conferencia.por !== 'conversa' && !opts.convidado) this.o.casa?.aoEntregar?.(bot, r.resultado);
-          return { ...r, rodadas: volta + 1 };
+          return { ...r, rodadas: volta + 1, ...(guarda && r.sessaoId ? { sessao: { id: r.sessaoId, motor: chave(atual) } } : {}) };
         }
         if (r.conferencia.circulo) circulos++;
-        texto = pedidoDeVolta(pedido, r.transcricao.resultado, r.conferencia, volta + 1);
+        // Na mesma sessão ele lembra do pedido e do que respondeu: basta dizer o que falta.
+        if (guarda && r.sessaoId) { sessao = { id: r.sessaoId, retomar: true }; dados = undefined; texto = `${DO_NIGHT} Ainda falta: ${r.conferencia.falta.join('; ')}.\nFaça agora e responda ao Joel de novo, inteiro, sem falar desta conferência.`; } else texto = pedidoDeVolta(pedido, r.transcricao.resultado, r.conferencia, volta + 1);
       }
     } finally {
       this.emAndamento.delete(nome);
@@ -371,8 +411,8 @@ export class BotRunner {
   }
 
   private async umaRodada(
-    bot: Bot, pedido: string, o: { tarefaId: string; volta: number; dados?: string; ultima: boolean; juiz: Juiz | null; modo: ModoDaRodada; imagens?: string[]; pastas?: string[]; convidado?: boolean }, sinal: AbortSignal,
-  ): Promise<Omit<ResultadoDaRodada, 'rodadas'>> {
+    bot: Bot, pedido: string, o: { tarefaId: string; volta: number; dados?: string; ultima: boolean; juiz: Juiz | null; modo: ModoDaRodada; imagens?: string[]; pastas?: string[]; convidado?: boolean; sessao?: { id: string; retomar: boolean } | null }, sinal: AbortSignal,
+  ): Promise<Omit<ResultadoDaRodada, 'rodadas' | 'sessao'> & { sessaoId: string | null }> {
     const temp = mkdtempSync(path.join(tmpdir(), `night-bot-${bot.nome}-`));
     const casa = this.o.casa;
     const porta = o.modo === 'opiniao' || o.convidado ? null : await casa?.porta?.(bot, o.tarefaId) ?? null;
@@ -392,7 +432,7 @@ export class BotRunner {
       const arquivoPrompt = path.join(temp, 'bot.md');
       const arquivoSaida = path.join(temp, 'ultima-mensagem.txt');
       writeFileSync(arquivoPrompt, prompt);
-      const textoPedido = pedidoDoBot(pedido, o.dados);
+      const textoPedido = pedido.startsWith(DO_NIGHT) ? pedido : pedidoDoBot(pedido, o.dados);
       const provedor = bot.provedor ? casa?.provedor?.(bot.provedor) ?? null : null;
       if (bot.provedor && !provedor) throw new Error(`a IA "${bot.provedor}" não está cadastrada em Ajustes`);
       let mcpConfig = this.o.mcpConfig;
@@ -404,8 +444,10 @@ export class BotRunner {
         pedido: textoPedido, arquivoPrompt, prompt, pasta, arquivoSaida,
         claudeBin: this.o.claudeBin ?? findClaudeBin(),
         codexBin: this.o.codexBin === undefined ? findCodexBin() : this.o.codexBin,
-        claudeModelo: this.o.claudeModelo, codexModelo: this.o.codexModelo, mcpConfig, porta, imagens: o.imagens, pastas: o.pastas,
+        claudeModelo: this.o.claudeModelo, codexModelo: this.o.codexModelo, mcpConfig, porta, imagens: o.imagens, pastas: o.pastas, sessao: o.sessao ?? null,
       });
+      // O Codex escolhe o id e conta na primeira linha; o do Claude já é este.
+      let sessaoId = o.sessao && (bot.motor === 'claude' || o.sessao.retomar) ? o.sessao.id : null;
       await this.o.store.registrar(bot);
       const rodada = await this.o.store.iniciarRodada({ bot, pedido, tarefaId: o.tarefaId, volta: o.volta });
       // Os arquivos desta rodada são os que mudaram daqui em diante (2 s de folga para relógio de sistema de arquivos).
@@ -419,9 +461,9 @@ export class BotRunner {
         const env = { ...agentEnv(), ...(this.o.raizNight ? { NIGHT_ROOT: this.o.raizNight } : {}),
           ...(porta && bot.motor === 'codex' ? { [VAR_PORTA]: porta.token } : {}),
           // O sim do Joel pode demorar: o Claude espera a ferramenta em vez de desistir.
-          ...(porta && bot.motor === 'claude' ? { MCP_TOOL_TIMEOUT: '1900000' } : {}),
+          ...(porta && bot.motor === 'claude' ? { MCP_TOOL_TIMEOUT: '43500000' } : {}),
           ...(provedor ? { ANTHROPIC_BASE_URL: provedor.url, ANTHROPIC_AUTH_TOKEN: provedor.chave, ANTHROPIC_API_KEY: '', ANTHROPIC_MODEL: provedor.modelo, ANTHROPIC_SMALL_FAST_MODEL: provedor.modelo } : {}) };
-        const vivo: AoVivo = { bot: bot.nome, tarefaId: o.tarefaId, pedido: pedido.slice(0, 300), volta: o.volta, desde: new Date().toISOString(), ferramenta: null, ferramentaEm: null, chamadas: 0, texto: null };
+        const vivo: AoVivo = { bot: bot.nome, tarefaId: o.tarefaId, pedido: pedido.slice(0, 300), volta: o.volta, desde: new Date().toISOString(), ferramenta: null, ferramentaEm: null, chamadas: 0, texto: null, comecou: null };
         this.vivos.set(bot.nome, vivo);
         casa?.aoMudar?.({ ...vivo });
         let resto = '';
@@ -431,8 +473,10 @@ export class BotRunner {
           resto = linhas.pop() ?? '';
           for (const l of linhas) {
             if (!l.trim()) continue;
+            if (o.sessao && !sessaoId) sessaoId = /"type":"thread\.started".*?"thread_id":"([\w-]+)"/.exec(l)?.[1] ?? null;
             const t = bot.motor === 'claude' ? lerStreamClaude(l) : lerJsonCodex(l);
             const f = t.ferramentas.at(-1);
+            if (t.mensagens.length && !vivo.chamadas) vivo.comecou = t.mensagens.at(-1)!;
             circulo ??= detector.linha(l);
             if (circulo && !parar.signal.aborted) parar.abort();
             if (f) { vivo.ferramenta = `${f.nome}: ${String(f.alvo ?? '').slice(0, 120)}`; vivo.ferramentaEm = new Date().toISOString(); vivo.chamadas += t.ferramentas.length; }
@@ -441,7 +485,7 @@ export class BotRunner {
             if (f || fala) casa?.aoMudar?.({ ...vivo });
           }
         };
-        saida = await this.executar({ bin, args, cwd: pasta, env, aoSair }, AbortSignal.any([sinal, parar.signal]));
+        saida = await this.executar({ bin, args, cwd: pasta, env, aoSair, esperando: () => casa?.esperando?.(bot.nome) === true }, AbortSignal.any([sinal, parar.signal]));
       } catch (err) {
         saida = { code: null, stdout: '', stderr: String(err), morto: false };
       }
@@ -472,7 +516,7 @@ export class BotRunner {
       const final = await this.o.store.terminarRodada(rodada.id, {
         estado: falhou ? 'falhou' : 'terminou', transcricao, resultado: transcricao.resultado, veredito: conferencia.veredito, conferencia,
       });
-      return { rodada: final, transcricao, status: conferencia.veredito, resultado: bloco.resultado || transcricao.resultado, prova: bloco.prova, ...(bloco.desbloqueia ? { desbloqueia: bloco.desbloqueia } : {}), conferencia };
+      return { rodada: final, transcricao, status: conferencia.veredito, resultado: bloco.resultado || transcricao.resultado, prova: bloco.prova, ...(bloco.desbloqueia ? { desbloqueia: bloco.desbloqueia } : {}), conferencia, sessaoId };
     } finally {
       porta?.fechar();
       rmSync(temp, { recursive: true, force: true });

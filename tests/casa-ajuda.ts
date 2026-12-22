@@ -68,7 +68,7 @@ export async function montarCasa(roteiro: Roteiro, bots: FichaDoBot[] = [ficha('
   const agenda = new AgendaDosBots({ bots: () => orquestra.botsCompletos(), rodando: () => orquestra.rodando(), rodarRotina: (b, p, r) => orquestra.rodarRotina(b, p, r) }, new MemoriaRotinaStore());
   const casa = new Casa({
     store: await CasaStore.open(TEST_URL), botStore, orquestra, agenda, uso, regras, data, pastaBots, habilidadesProntas: [], recarregar: () => runner.recarregar(), erros: () => runner.erros(), pastaDoBot: (b) => runner.pastaDoBot(b),
-    night: async (t) => ({ texto: `NIGHT: ${t}` }), navegador: false, ...opcoes,
+    night: async (t) => ({ texto: `NIGHT: ${t}` }), navegador: false, juntarMs: 0, ...opcoes,
   });
   casa.ligar(casaDoBot);
   await casa.abrir();

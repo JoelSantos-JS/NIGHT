@@ -7,10 +7,11 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Bot } from '../bots/registry.ts';
 import { comONome } from '../core/dono.ts';
-import type { Aprovacoes } from './aprovacoes.ts';
+import { respostaDoNao, type Aprovacoes, type Rascunho } from './aprovacoes.ts';
 import type { Arquivos } from './arquivos.ts';
 import { rodarComando } from './comando.ts';
 import { escreverBot, type FichaDoBot } from './equipe.ts';
+import type { Pergunta } from './conversas.ts';
 import type { Correio } from './correio.ts';
 import type { Conectores } from './conectores.ts';
 import type { Eventos } from './eventos.ts';
@@ -36,6 +37,9 @@ export interface OpcoesDaPorta {
   arquivos?: Pick<Arquivos, 'listar' | 'doBot'>;
   bots?: () => string[];
   correio?: Correio;
+  /** O que a conversa mostra: o que ele guardou e o que perguntou. */
+  aoGuardar?: (bot: string, m: { id: string; texto: string }) => void;
+  aoPerguntar?: (bot: string, perguntas: Pergunta[]) => boolean;
   avisar: (a: { tipo: string; titulo: string; texto: string; onde: string }) => Promise<void>;
 }
 
@@ -46,7 +50,8 @@ const N = (description: string) => ({ type: 'number', description });
 const so = { readOnlyHint: true };
 
 const DO_NIGHT: FerramentaMcp[] = [
-  { name: 'lembrar', description: 'Guarda na sua memória um fato que vai servir de novo: preferência do Joel, decisão, dado estável, lição. Uma frase. Nunca senha, chave ou dado de cliente.', inputSchema: obj({ texto: S('Uma frase que se sustenta sozinha.') }, ['texto']) },
+  { name: 'lembrar', description: 'Guarda na sua memória um fato que vai servir de novo. Guarde por conta própria, sem ninguém pedir, quando ele corrige você, diz como gosta das coisas ou toma uma decisão que vale para as próximas vezes. Uma frase. Nunca senha, chave ou dado de cliente.', inputSchema: obj({ texto: S('Uma frase que se sustenta sozinha.') }, ['texto']) },
+  { name: 'perguntar', description: 'Mostra ao Joel de 1 a 3 perguntas com respostas prontas para ele tocar (e um campo para escrever outra). Use quando falta uma decisão que só ele tem. Depois de chamar, termine a resposta com uma frase curta e Status: perguntar; a escolha dele chega como a próxima mensagem. Não pergunte o que você pode decidir sozinho.', inputSchema: obj({ perguntas: { type: 'array', items: { type: 'object', properties: { pergunta: S('Uma pergunta curta, que se entende sozinha'), opcoes: { type: 'array', items: { type: 'object', properties: { texto: S('A resposta, em poucas palavras. A que você indica vem primeiro.'), detalhe: S('O que muda se ele escolher esta (opcional)') }, required: ['texto'] }, description: 'De 2 a 5' } }, required: ['pergunta', 'opcoes'] } } }, ['perguntas']), annotations: so },
   { name: 'procurar', description: 'Procura nas conversas, documentos, memórias e tarefas do Night.', inputSchema: obj({ texto: S('Palavras exatas a procurar.') }, ['texto']), annotations: so },
   { name: 'documentos', description: 'Lista os documentos do Night (título e id).', inputSchema: obj({}), annotations: so },
   { name: 'documento_ler', description: 'Lê um documento do Night pelo id ou pelo título.', inputSchema: obj({ documento: S('id ou título') }, ['documento']), annotations: so },
@@ -94,6 +99,7 @@ export class PortaDeFerramentas {
     if (!base) return null;
     const s: Sessao = { bot, tarefaId, avisos: 0, fim: new AbortController(), mapa: new Map(), lista: [...DO_NIGHT.filter((f) => bot.autonomia !== 'investigar' || f.name !== 'documento_escrever'), ...(bot.autonomia !== 'investigar' ? [COMANDO] : []), ...(bot.criaBots && this.o.oficina ? CRIAR : []), ...(this.o.correio?.pode(bot.nome) ? EMAIL : []), ...(bot.navegador && this.o.navegadores?.disponivel() ? DO_NAVEGADOR : [])] };
     const linhas = [
+      'perguntar: quando falta uma decisão dele, mostre as respostas prontas para tocar em vez de escrever um menu',
       'memória (lembrar), documentos do Joel (documentos, documento_ler, documento_escrever), procurar, os arquivos dos outros bots (arquivos_da_equipe, arquivo_ler), tarefa_criar e avisar',
       ...(bot.autonomia !== 'investigar' ? ['rodar_comando: qualquer comando no computador, um por vez, com o sim do Joel (instalar algo, converter um arquivo, rodar um programa)'] : []),
       ...(bot.criaBots && this.o.oficina ? ['montar bots: equipe_ver, habilidade_ler, habilidade_criar e bot_criar. Quando o Joel pedir um bot, crie com bot_criar em vez de só descrever'] : []),
@@ -151,7 +157,14 @@ export class PortaDeFerramentas {
         if (/\b(senha|password|token|api[ _-]?key|chave de api)\b\s*(é|=|:)/i.test(x) || /\b(sk|ghp|xox[bp])[-_][\w-]{10,}/.test(x)) return texto('senha e chave não vão para a memória; o Joel guarda no cofre', true);
         const r = await store.lembrar({ bot, texto: x, origem: 'bot' });
         eventos.emitir({ tipo: 'mudou', o: 'memorias', bot });
+        if (r.nova) this.o.aoGuardar?.(bot, { id: r.memoria.id, texto: x });
         return texto(r.nova ? 'Guardado.' : 'Isso você já sabia.');
+      }
+      case 'perguntar': {
+        const curto = (v: unknown, n: number) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, n) : '');
+        const ps = (Array.isArray(a.perguntas) ? a.perguntas : []).slice(0, 3).map((p: any) => ({ pergunta: curto(p?.pergunta, 300), opcoes: (Array.isArray(p?.opcoes) ? p.opcoes : []).slice(0, 5).map((x: any) => ({ texto: curto(typeof x === 'string' ? x : x?.texto, 120), ...(curto(x?.detalhe, 200) ? { detalhe: curto(x.detalhe, 200) } : {}) })).filter((x: any) => x.texto) }));
+        if (!ps.length || ps.some((p: Pergunta) => !p.pergunta || p.opcoes.length < 2)) return texto('cada pergunta precisa do texto e de 2 a 5 respostas', true);
+        return this.o.aoPerguntar?.(bot, ps) ? texto('A pergunta aparece no fim da sua resposta. Termine agora com uma frase curta e Status: perguntar.') : texto('você não está numa conversa com ele agora: escreva a pergunta na resposta', true);
       }
       case 'procurar': {
         const q = t('texto', 200);
@@ -231,11 +244,13 @@ export class PortaDeFerramentas {
         const assunto = t('assunto', 300).replace(/\s+/g, ' '); const corpo = t('texto', 50_000);
         this.o.correio!.conferirEnvio(para, assunto, corpo);
         const original = t('respondendo', 12) ? await this.o.correio!.ler(t('respondendo', 12)) : null;
-        const nao = await this.pedirSim(s, 'enviar e-mail', `Mandar e-mail para ${para.join(', ')}`, `De: ${this.o.correio!.caixa()!.endereco}\nPara: ${para.join(', ')}\nAssunto: ${assunto}${original ? `\nRespondendo a: ${original.de}, "${original.assunto}"` : ''}\n\n${corpo}`);
+        const r = { texto: corpo, assunto };
+        const nao = await this.pedirSim(s, 'enviar e-mail', `Mandar e-mail para ${para.join(', ')}`, `De: ${this.o.correio!.caixa()!.endereco}\nPara: ${para.join(', ')}\nAssunto: ${assunto}${original ? `\nRespondendo a: ${original.de}, "${original.assunto}"` : ''}\n\n${corpo}`, r);
         if (nao) return nao;
         if (!this.o.correio!.pode(bot)) return texto('o Joel tirou o e-mail deste bot', true);
-        await this.o.correio!.enviar({ para, assunto, texto: corpo, ...(original?.referencia ? { respondendo: original.referencia } : {}) });
-        return texto(`Enviado para ${para.join(', ')}.`);
+        this.o.correio!.conferirEnvio(para, r.assunto, r.texto);
+        await this.o.correio!.enviar({ para, assunto: r.assunto, texto: r.texto, ...(original?.referencia ? { respondendo: original.referencia } : {}) });
+        return texto(`Enviado para ${para.join(', ')}.${r.texto !== corpo || r.assunto !== assunto ? ` O Joel corrigiu antes de mandar. O que saiu:\nAssunto: ${r.assunto}\n\n${r.texto}` : ''}`);
       }
       case 'rodar_comando': {
         const comando = typeof a.comando === 'string' ? a.comando.trim() : '';
@@ -244,7 +259,7 @@ export class PortaDeFerramentas {
         if (comando.length > 4000 || /[\u0000-\u0008\u000b-\u001f\u202a-\u202e\u2066-\u2069]/.test(comando)) return texto('comando longo demais ou com letras escondidas; ponha num arquivo e rode o arquivo', true);
         const pasta = this.o.pastaDoBot(s.bot);
         const r = await this.o.aprovacoes.pedir({ bot, ferramenta: 'comando', resumo: `Rodar um comando no computador: ${para}`, detalhe: `${comando}\n\nNa pasta ${pasta}` }, s.fim.signal);
-        if (r !== 'sim') return texto(r === 'nao' ? 'o Joel disse não. Não tente por outro caminho' : 'o Joel não respondeu a tempo. Pare e diga o que falta (Status: perguntar)', true);
+        if (r !== 'sim') return texto(respostaDoNao(r), true);
         const x = await rodarComando(comando, pasta, s.fim.signal);
         eventos.emitir({ tipo: 'mudou', o: 'arquivos', bot });
         return texto(`${x.parado === 'tempo' ? 'Passou de 10 minutos e foi parado.' : x.parado ? 'Parado.' : `Terminou com código ${x.codigo}.`}\n${x.saida || '(sem saída)'}`, x.codigo !== 0);
@@ -286,9 +301,9 @@ export class PortaDeFerramentas {
   }
 
   /** null = aprovado; senão, a resposta para o bot. */
-  private async pedirSim(s: Sessao, ferramenta: string, resumo: string, detalhe: string): Promise<RespostaMcp | null> {
-    const r = await this.o.aprovacoes.pedir({ bot: s.bot.nome, ferramenta, resumo, detalhe }, s.fim.signal);
-    return r === 'sim' ? null : texto(r === 'nao' ? 'o Joel disse não. Pergunte o que ele quer diferente' : 'o Joel não respondeu a tempo. Pare e diga o que falta (Status: perguntar)', true);
+  private async pedirSim(s: Sessao, ferramenta: string, resumo: string, detalhe: string, rascunho?: Rascunho): Promise<RespostaMcp | null> {
+    const r = await this.o.aprovacoes.pedir({ bot: s.bot.nome, ferramenta, resumo, detalhe }, s.fim.signal, rascunho);
+    return r === 'sim' ? null : texto(respostaDoNao(r, 'Pergunte o que ele quer diferente'), true);
   }
 
   private async conectada(s: Sessao, conector: string, f: FerramentaMcp, args: Record<string, unknown>): Promise<RespostaMcp> {
@@ -297,7 +312,7 @@ export class PortaDeFerramentas {
     const leitura = f.annotations?.readOnlyHint === true;
     if (!leitura && !c.sempre.includes(`${s.bot.nome}/${f.name}`)) {
       const r = await this.o.aprovacoes.pedir({ bot: s.bot.nome, ferramenta: `${conector}/${f.name}`, resumo: `${c.nome}: ${f.annotations?.title ?? f.name.replace(/[_-]+/g, ' ')}`, detalhe: JSON.stringify(args, null, 2).slice(0, 8000) }, s.fim.signal);
-      if (r !== 'sim') return texto(r === 'nao' ? 'o Joel disse não. Não tente por outro caminho; siga sem isso ou pergunte a ele' : 'o Joel não respondeu a tempo. Pare e diga o que falta (Status: perguntar)', true);
+      if (r !== 'sim') return texto(respostaDoNao(r), true);
     }
     return this.o.conectores.chamar(conector, f.name, args);
   }

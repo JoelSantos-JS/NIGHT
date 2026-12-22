@@ -154,7 +154,7 @@ export function abrirEventos(casa: Casa, req: IncomingMessage, res: ServerRespon
   req.on('close', () => { clearInterval(bate); parar(); });
 }
 
-const vivosDe = (casa: Casa) => casa.o.orquestra.aoVivo().map((v) => ({ bot: v.bot, pedido: v.pedido, desde: v.desde, ferramenta: v.ferramenta, chamadas: v.chamadas }));
+const vivosDe = (casa: Casa) => casa.o.orquestra.aoVivo().map((v) => ({ curso: casa.conversas.emCurso(v.bot), bot: v.bot, pedido: v.pedido, desde: v.desde, ferramenta: v.ferramenta, chamadas: v.chamadas }));
 
 async function ler(casa: Casa, oque: string, q: URLSearchParams): Promise<unknown> {
   const { store, o } = casa;
@@ -173,7 +173,7 @@ async function ler(casa: Casa, oque: string, q: URLSearchParams): Promise<unknow
     case 'projeto': return casa.comeco.projeto(g('canal'));
     case 'inicio': {
       const tarefas = (await o.botStore.tarefas({ estados: ['todo', 'working', 'blocked', 'review'], limite: 200 })).filter((t) => !ehConversa(t.id) && !t.pai);
-      return { vivos: vivosDe(casa), aprovacoes: await store.aprovacoes('esperando'), problemas: await o.orquestra.problemas(), avisos: (await store.avisos(12)).filter((a) => !a.lidoEm),
+      return { vivos: vivosDe(casa), aprovacoes: (await store.aprovacoes('esperando')).map((a) => ({ ...a, rascunho: casa.aprovacoes.rascunho(a.id), canal: casa.conversas.emCurso(a.bot)?.canal ?? null })), problemas: await o.orquestra.problemas(), avisos: (await store.avisos(12)).filter((a) => !a.lidoEm),
         tarefas: { aFazer: tarefas.filter((t) => t.estado === 'todo').length, paradas: tarefas.filter((t) => t.estado === 'blocked').length },
         rotinas: (await o.agenda.listar()).filter((r) => r.situacao === 'ligada').map((r) => ({ id: r.id, bot: r.bot, nome: r.nome, quando: r.quando, hora: r.hora, dias: r.dias, diaDoMes: r.diaDoMes })), pausada: await o.agenda.pausadaTudo() };
     }
@@ -182,7 +182,7 @@ async function ler(casa: Casa, oque: string, q: URLSearchParams): Promise<unknow
       if (!canal) throw new Recusa(404, 'essa conversa não existe');
       const antes = Number(g('antes'));
       const m = await store.mensagens(canal.id, { ...(g('fio') ? { fio: g('fio') } : {}), ...(antes > 0 ? { antes } : {}), limite: 60 });
-      return { canal, mensagens: m, fios: await store.respostasPorFio(canal.id), vivos: vivosDe(casa) };
+      return { canal, mensagens: m, fios: await store.respostasPorFio(canal.id), vivos: vivosDe(casa), cursos: canal.bots.flatMap((b) => { const x = casa.conversas.emCurso(b); return x && x.canal === canal.id ? [{ bot: b, ...x }] : []; }) };
     }
     case 'mensagem': { const m = await store.mensagem(g('id')); if (!m) throw new Recusa(404, 'não existe'); return m; }
     case 'bot': {
@@ -251,6 +251,7 @@ async function fazer(casa: Casa, acao: string, d: D, endereco: string, local: bo
       return { id: r.mensagem.id, quem: r.quem };
     }
     case 'parar-mensagem': return { texto: await conversas.pararMensagem(s(d, 'id')) };
+    case 'responder-perguntas': await conversas.responderPerguntas(s(d, 'id'), Array.isArray(d.respostas) ? d.respostas.map((x) => String(x ?? '')) : []); return ok;
     case 'mudar-no-meio': return { texto: await conversas.mudarNoMeio(s(d, 'id'), s(d, 'texto', 2000)) };
     case 'de-novo': return { texto: await conversas.deNovo(s(d, 'id')) };
     case 'reagir': return conversas.reagir(s(d, 'id'), s(d, 'emoji', 8));
@@ -267,7 +268,7 @@ async function fazer(casa: Casa, acao: string, d: D, endereco: string, local: bo
     }
     // Aprovações
     case 'aprovar': {
-      const a = await casa.aprovacoes.decidir(s(d, 'id'), d.sim === true);
+      const a = await casa.aprovacoes.decidir(s(d, 'id'), d.sim === true, s(d, 'nota', 2000), d.corrigido && typeof d.corrigido === 'object' ? { texto: String((d.corrigido as any).texto ?? ''), assunto: String((d.corrigido as any).assunto ?? '') } : undefined);
       if (!a) return { texto: 'Esse pedido não está mais esperando.' };
       await store.lerAvisos({ id: `aprovar:${a.id}` });
       mudou('avisos');

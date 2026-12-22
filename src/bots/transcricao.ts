@@ -116,6 +116,7 @@ export function lerStreamClaude(saida: string): Transcricao {
     } else if (ev.type === 'result') {
       if (typeof ev.result === 'string') t.resultado = ev.result.trim();
       t.erro = ev.is_error === true || (typeof ev.subtype === 'string' && ev.subtype !== 'success');
+      if (t.erro && Array.isArray(ev.errors)) for (const e of ev.errors.slice(0, 3)) t.outros.push(corta(String(e), 300));
       const u = ev.usage ?? {};
       t.tokens = {
         entrada: num(u.input_tokens) + num(u.cache_creation_input_tokens),

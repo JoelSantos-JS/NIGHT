@@ -11,7 +11,9 @@ import type { AoVivo } from '../bots/runner.ts';
 import type { Bot } from '../bots/registry.ts';
 import type { DaConversa, RelatorioDoPedido, Trabalho } from '../bots/orquestra.ts';
 import { semBlocos } from '../bots/mensagens.ts';
-import type { Eventos } from './eventos.ts';
+import { CHEGOU_NO_LIMITE, type SessaoDoBot } from '../bots/runner.ts';
+import type { Aprovacoes } from './aprovacoes.ts';
+import type { Ajuda, Eventos } from './eventos.ts';
 import type { Anexo, Canal, CasaStore, MensagemCasa } from './store.ts';
 
 /** Autor das mensagens do Joel e do NIGHT (nome de bot nunca é um destes). */
@@ -19,6 +21,7 @@ export const VOCE = 'voce';
 export const NIGHT = 'night';
 export const MAX_TEXTO = 20_000;
 const CONTEXTO_LETRAS = 9_000;
+const PARADO = 'parado antes de começar';
 const EMOJIS = new Set(['👍', '❤️', '😂', '🎉', '👀', '✅', '👎']);
 
 export interface TimeDeBots {
@@ -41,7 +44,35 @@ export interface OpcoesDasConversas {
   escolher?: (texto: string, bots: Bot[]) => Promise<string[]>;
   /** Resposta de bot pronta: aviso e notificação. */
   aoResponder?: (canal: Canal, m: MensagemCasa) => void;
+  /** Pedidos de aprovação que esperam: a resposta escrita na conversa também decide. */
+  aprovacoes?: Pick<Aprovacoes, 'doBot' | 'decidir'>;
   esperaMs?: number;
+  /** Quanto o bot espera por mais uma mensagem antes de começar (quem escreve em pedaços manda um pedido só). */
+  juntarMs?: number;
+}
+
+/** Uma pergunta com as respostas prontas: a pessoa toca numa em vez de escrever. */
+export interface Pergunta { pergunta: string; opcoes: { texto: string; detalhe?: string }[] }
+
+/** O que está acontecendo na resposta que um bot escreve agora. */
+interface EmCurso { canal: string; id: string; fio: string | null; pessoaId: string | null; falas: string[]; usou: boolean; ajuda: Ajuda[]; guardou: { id: string; texto: string }[]; perguntas: Pergunta[]; parar?: boolean }
+
+const PARE = /^(por favor,? )?(para|pare|parar|stop|cancela|cancelar|chega|deixa pra la|esquece)( (ai|tudo|agora|ja|isso|com isso|por favor))*[.! ]*$/;
+const SIM = /^(sim|pode|pode sim|pode ir|pode mandar|pode fazer|pode enviar|pode rodar|pode criar|ok|okay|beleza|blz|manda|manda ver|manda bala|vai|vai la|bora|isso|isso ai|aprovo|aprovado|aprovada|aprova|ta aprovado|autorizo|autorizado|confirmo|confirmado|fechado|yes|go|approved)([,! .]+(pode|sim|mandar|manda|ir|ver|tudo|enviar|fazer|rodar|criar|todos|todas))*[.! ]*$/;
+const NAO = /^(nao|nao pode|recuso|recusado|negativo|nope|no|nao aprovo|nao manda|nao faz)[.! ]*$/;
+/** O que a mensagem diz de um pedido de aprovação: só frase curta e clara decide; o resto é conversa. */
+export function decisaoEm(texto: string): 'sim' | 'nao' | null { const t = simples(texto).trim(); return SIM.test(t) ? 'sim' : NAO.test(t) ? 'nao' : null; }
+
+/** O erro nas palavras de quem usa. O original fica nos detalhes. */
+export function erroSimples(bruto: string, motor?: string): string {
+  const ia = motor === 'codex' ? 'ChatGPT' : 'Claude';
+  if (/limite do mês/.test(bruto)) return bruto;
+  if (CHEGOU_NO_LIMITE.test(bruto)) return `O seu plano do ${ia} chegou no limite por agora. O que eu já fiz está guardado: toque em Continuar quando ele voltar, ou escolha uma IA de reserva na minha página.`;
+  if (/not logged in|log ?in|unauthorized|\b401\b|authentication|invalid api key|oauth/i.test(bruto)) return `O ${ia} não está conectado neste computador. Entre na sua conta e toque em Continuar.`;
+  if (/ENOENT|não encontrado|not found.*(claude|codex)/i.test(bruto)) return `Não achei o programa do ${ia} neste computador. Instale ou escolha outra IA na minha página.`;
+  if (/ECONN|ENOTFOUND|network|fetch failed|timed? ?out|\b5\d\d\b/i.test(bruto)) return `A conexão com o ${ia} caiu no meio. Toque em Continuar para eu seguir de onde parei.`;
+  if (/tempo máximo/.test(bruto)) return 'Passei do tempo máximo e parei. O que eu já fiz está guardado: toque em Continuar para eu seguir.';
+  return 'Não consegui terminar. Toque em Continuar para eu tentar de onde parei.';
 }
 
 const simples = (s: string) => s.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
@@ -97,7 +128,7 @@ const filhosDe = (t: Trabalho): { bot: string; status: string | null; texto: str
 
 export class Conversas {
   /** Mensagem que cada bot está respondendo agora. */
-  private readonly agora = new Map<string, { canal: string; id: string }>();
+  private readonly agora = new Map<string, EmCurso>();
   private readonly processando = new Set<string>();
   /** Chegou mensagem enquanto a fila daquele bot fechava: olha de novo antes de ir embora. */
   private readonly chegou = new Set<string>();
@@ -110,8 +141,11 @@ export class Conversas {
   async abrir(): Promise<void> {
     await this.o.store.garantirCanal({ id: NIGHT, tipo: 'direto', nome: 'NIGHT', bots: [] });
     await this.conversasDosBots();
-    for (const estado of ['trabalhando', 'fila'] as const) {
-      for (const m of await this.o.store.emEstado(estado)) await this.o.store.mudarMensagem(m.id, { estado: 'parada', meta: { motivo: 'o NIGHT fechou antes de terminar' } });
+    for (const m of await this.o.store.emEstado('trabalhando')) await this.o.store.mudarMensagem(m.id, { estado: 'parada', meta: { motivo: 'o NIGHT fechou antes de terminar' } });
+    // O que só esperava a vez não tinha começado: segue na ordem. Pedido velho espera a pessoa dizer que ainda quer.
+    for (const m of await this.o.store.emEstado('fila')) {
+      if (Date.now() - Date.parse(m.criadoEm) > 12 * 3_600_000 || !this.bot(m.autor)) await this.o.store.mudarMensagem(m.id, { estado: 'parada', meta: { motivo: 'o NIGHT ficou fechado antes de começar' } });
+      else { const t = setTimeout(() => { this.timers.delete(t); void this.andarFila(m.autor); }, this.o.esperaMs ?? 1500); this.timers.add(t); }
     }
   }
 
@@ -155,8 +189,33 @@ export class Conversas {
     this.contar(mensagem);
     if (canalId === NIGHT) { void this.responderNight(mensagem); return { mensagem, quem: [NIGHT] }; }
     const quem = e.para?.length ? e.para.filter((b) => canal.bots.includes(b)) : await this.quemResponde(canal, mensagem);
-    for (const b of quem) await this.porNaFila(b, mensagem);
+    for (const b of quem) await this.entregar(b, mensagem);
     return { mensagem, quem };
+  }
+
+  /** A mensagem chega ao bot: entra no que ele está fazendo nesta conversa, junta com a que espera, ou vai para a fila. */
+  private async entregar(bot: string, m: MensagemCasa): Promise<void> {
+    const pessoaId = (m.meta.pessoaId as string | undefined) ?? null;
+    const c = this.agora.get(bot);
+    if (c && c.canal === m.canal && c.fio === m.fio && c.pessoaId === pessoaId) {
+      const nele = () => this.o.store.mudarMensagem(m.id, { meta: { mudanca: c.id } }).then(() => this.contar(m));
+      if (!m.anexos.length && PARE.test(simples(m.texto).trim())) { await nele(); this.pararResposta(bot, c); return; }
+      // Parado esperando um sim: a resposta escrita decide, e o que não é sim volta para o bot como resposta.
+      const pedidos = pessoaId ? [] : (this.o.aprovacoes?.doBot(bot) ?? []).filter((a) => a.criadoEm <= m.criadoEm);
+      if (pedidos.length && !m.anexos.length) {
+        await nele();
+        const d = decisaoEm(m.texto);
+        for (const a of pedidos) await this.o.aprovacoes!.decidir(a.id, d === 'sim', d ? '' : m.texto);
+        return;
+      }
+      if (this.o.time.rodando().includes(bot)) { await nele(); this.o.time.mudarRota(bot, this.pedidoComAnexos(m)); return; }
+    }
+    for (const f of await this.o.store.emEstado('fila', bot)) {
+      if (f.canal !== m.canal || f.fio !== m.fio || f.meta.continuar) continue;
+      const p = await this.o.store.mensagem(String(f.meta.pedido));
+      if (((p?.meta.pessoaId as string | undefined) ?? null) === pessoaId && await this.o.store.juntarNaFila(f.id, m.id)) return;
+    }
+    await this.porNaFila(bot, m);
   }
 
   private async quemResponde(canal: Canal, m: MensagemCasa): Promise<string[]> {
@@ -183,8 +242,8 @@ export class Conversas {
     return [ultimo?.autor ?? (vivos.includes('chefe') ? 'chefe' : vivos[0]!)];
   }
 
-  private async porNaFila(bot: string, pedido: MensagemCasa): Promise<void> {
-    const m = await this.o.store.criarMensagem({ canal: pedido.canal, autor: bot, texto: '', fio: pedido.fio, estado: 'fila', meta: { pedido: pedido.id } });
+  private async porNaFila(bot: string, pedido: MensagemCasa, continuar = false): Promise<void> {
+    const m = await this.o.store.criarMensagem({ canal: pedido.canal, autor: bot, texto: '', fio: pedido.fio, estado: 'fila', meta: { pedido: pedido.id, ...(continuar ? { continuar: true } : {}) } });
     this.contar(m);
     void this.andarFila(bot);
   }
@@ -206,8 +265,14 @@ export class Conversas {
           await new Promise<void>((ok) => { const t = setTimeout(() => { this.timers.delete(t); ok(); }, this.o.esperaMs ?? 1500); this.timers.add(t); });
           continue;
         }
+        // Quem escreve em pedaços ("oi", "preciso de uma coisa") manda um pedido só: espera um instante pela próxima.
+        const falta = Date.parse(m.mudouEm) + (this.o.juntarMs ?? 700) - Date.now();
+        if (falta > 0 && !m.meta.continuar) {
+          await new Promise<void>((ok) => { const t = setTimeout(() => { this.timers.delete(t); ok(); }, falta); this.timers.add(t); });
+          continue;
+        }
         if (!(await this.o.store.pegarDaFila(m.id))) continue;
-        await this.responder(bot, m);
+        await this.responder(bot, (await this.o.store.mensagem(m.id)) ?? m);
       }
     } catch (err) {
       if (!this.fechado) console.error(`[conversas] fila do ${bot}: ${(err as Error).message}`);
@@ -217,27 +282,50 @@ export class Conversas {
   }
 
   private async responder(nome: string, m: MensagemCasa): Promise<void> {
-    this.agora.set(nome, { canal: m.canal, id: m.id });
+    const curso: EmCurso = { canal: m.canal, id: m.id, fio: m.fio, pessoaId: null, falas: [], usou: false, ajuda: [], guardou: [], perguntas: [] };
+    this.agora.set(nome, curso);
     this.contar(m);
     let fim: { texto: string; estado: 'feita' | 'falhou' | 'parada'; meta: Record<string, unknown> };
     try {
       const pedido = await this.o.store.mensagem(String(m.meta.pedido));
       if (!pedido) throw new Error('a mensagem que este bot ia responder não existe mais');
+      const juntos: MensagemCasa[] = [];
+      for (const id of Array.isArray(m.meta.juntos) ? m.meta.juntos : []) { const j = await this.o.store.mensagem(String(id)); if (j) juntos.push(j); }
+      const convidado = typeof pedido.meta.pessoa === 'string';
+      curso.pessoaId = (pedido.meta.pessoaId as string | undefined) ?? null;
       const canal = (await this.o.store.canal(m.canal))!;
-      const r = await this.o.time.executar(nome, this.pedidoComAnexos(pedido), undefined, undefined, undefined, {
-        modo: 'conversa', ...(pedido.meta.pessoa ? { convidado: true } : {}), contexto: await this.contexto(canal, pedido, nome), imagens: this.imagens(pedido),
-        ...(this.o.caminhoDoAnexo && pedido.anexos.length ? { pastas: [...new Set(pedido.anexos.map((a) => path.dirname(this.o.caminhoDoAnexo!(a))))] } : {}),
+      const todos = [pedido, ...juntos];
+      const antes = convidado ? null : await this.sessaoDe(canal, m, nome);
+      const completo = await this.contexto(canal, pedido, nome);
+      const novidades = antes ? await this.contexto(canal, pedido, nome, antes) : completo;
+      const em = new Date().toISOString();
+      const texto = m.meta.continuar && antes ? 'Continue de onde você parou, até terminar o que eu pedi.' : todos.map((x) => this.pedidoComAnexos(x)).join('\n\n');
+      const anexos = todos.flatMap((x) => x.anexos);
+      const sessao: SessaoDoBot = { id: antes?.id ?? null, ...(antes ? { motor: antes.motor } : {}), completo: completo ?? '' };
+      if (curso.parar) throw new Error(PARADO);
+      const r = await this.o.time.executar(nome, texto, undefined, undefined, undefined, {
+        modo: 'conversa', ...(convidado ? { convidado: true } : { sessao }), contexto: novidades, imagens: todos.flatMap((x) => this.imagens(x)),
+        ...(this.o.caminhoDoAnexo && anexos.length ? { pastas: [...new Set(anexos.map((a) => path.dirname(this.o.caminhoDoAnexo!(a))))] } : {}),
+        aoPassar: (p) => this.aoPassar(nome, p),
       });
       const raiz = r.raiz;
       const rod = raiz.rodada;
       const parado = raiz.tarefa.motivo === 'parado pelo Joel';
       const falhou = !rod || rod.rodada.estado === 'falhou';
       const filhos = filhosDe(raiz);
+      const cru = (rod ? textoDaConversa(rod.transcricao.resultado) : raiz.resultado) || raiz.resultado;
+      const respondeu = parado ? 'Parei. O que já estava pronto continua guardado.' : falhou ? erroSimples([rod?.transcricao.resultado ?? raiz.resultado, ...(rod?.transcricao.outros ?? [])].join('\n'), rod?.rodada.motor) : cru;
+      const falas = curso.falas.filter((f) => f !== cru && !cru.startsWith(f));
       fim = {
-        texto: parado ? 'Parei. O que já estava pronto continua na minha pasta.' : (rod ? textoDaConversa(rod.transcricao.resultado) : raiz.resultado) || raiz.resultado,
+        texto: respondeu,
         estado: parado ? 'parada' : falhou ? 'falhou' : 'feita',
         meta: {
           status: raiz.status,
+          ...(falas.length && curso.usou ? { falas } : {}),
+          ...(curso.perguntas.length && !parado && !falhou ? { perguntas: curso.perguntas } : {}),
+          ...(curso.guardou.length ? { guardou: curso.guardou } : {}),
+          ...(falhou && !parado ? { erro: cru.slice(0, 600) } : {}),
+          ...(rod?.sessao ? { sessao: { ...rod.sessao, em, seq: todos.at(-1)!.seq } } : {}),
           ...(raiz.prova ? { prova: raiz.prova } : {}),
           ...(raiz.desbloqueia ? { desbloqueia: raiz.desbloqueia } : {}),
           ...(rod?.conferencia.prova?.length ? { gravado: rod.conferencia.prova } : {}),
@@ -245,13 +333,14 @@ export class Conversas {
           ...(rod?.transcricao.arquivosEscritos.length ? { arquivos: rod.transcricao.arquivosEscritos.slice(-20) } : {}),
           ...(rod?.transcricao.ferramentas.length ? { passos: rod.transcricao.ferramentas.slice(-60).map((f) => ({ nome: f.nome, alvo: f.alvo.slice(0, 160), ...(f.erro ? { erro: true } : {}) })) } : {}),
           ...(rod?.transcricao.tokens ? { tokens: rod.transcricao.tokens.entrada + rod.transcricao.tokens.saida } : {}),
-          ...(rod ? { motor: rod.rodada.motor, rodada: rod.rodada.id } : {}),
+          ...(rod ? { motor: rod.rodada.motor, rodada: rod.rodada.id, segundos: Math.round((Date.now() - Date.parse(em)) / 1000) } : {}),
           ...(filhos.length ? { filhos } : {}),
           ...(raiz.recusados.length ? { recusados: raiz.recusados } : {}),
         },
       };
     } catch (err) {
-      fim = { texto: `Não consegui responder: ${(err as Error).message}`, estado: 'falhou', meta: {} };
+      const e = (err as Error).message;
+      fim = e === PARADO ? { texto: 'Parei.', estado: 'parada', meta: {} } : { texto: erroSimples(e), estado: 'falhou', meta: { erro: e.slice(0, 600) } };
     } finally {
       this.agora.delete(nome);
     }
@@ -259,6 +348,48 @@ export class Conversas {
     this.contar(m);
     const canal = await this.o.store.canal(m.canal);
     if (pronta && canal) this.o.aoResponder?.(canal, pronta);
+  }
+
+  /** A sessão em que este bot parou nesta conversa (ou neste fio), se ainda serve. Resposta a convidado nunca conta. */
+  private async sessaoDe(canal: Canal, m: MensagemCasa, bot: string): Promise<{ id: string; motor: string; em: string; seq: number; dela: string } | null> {
+    const l = await this.o.store.mensagens(canal.id, { ...(m.fio ? { fio: m.fio } : {}), limite: 60 });
+    const ultima = l.reverse().find((x) => x.autor === bot && x.id !== m.id && x.meta.sessao);
+    const s = ultima?.meta.sessao as { id?: string; motor?: string; em?: string; seq?: number } | undefined;
+    return s?.id && s.motor && s.em && s.seq !== undefined ? { id: s.id, motor: s.motor, em: s.em, seq: s.seq, dela: ultima!.id } : null;
+  }
+
+  /** Um bot passou trabalho a outro no meio da resposta: quem conversa vê com quem está. */
+  private aoPassar(raiz: string, p: { id: string; de: string; para: string; objetivo: string; fim?: { status: string | null; texto: string } }): void {
+    const c = this.agora.get(raiz);
+    if (!c) return;
+    const antes = c.ajuda.find((a) => a.id === p.id);
+    const a: Ajuda = antes ?? { id: p.id, de: p.de, bot: p.para, objetivo: p.objetivo.slice(0, 300), estado: 'trabalhando', desde: new Date().toISOString() };
+    if (!antes) c.ajuda.push(a);
+    if (p.fim) { a.estado = p.fim.status === 'pronto' ? 'feito' : 'parou'; a.texto = p.fim.texto.slice(0, 600); a.ferramenta = null; }
+    this.contarVivo(raiz, c, { ferramenta: null, texto: null, desde: a.desde, chamadas: 0 });
+  }
+  private contarVivo(bot: string, c: EmCurso, v: { ferramenta: string | null; texto: string | null; desde: string; chamadas: number }): void {
+    this.o.eventos.emitir({ tipo: 'vivo', canal: c.canal, id: c.id, bot, ...v, falas: c.falas, ajuda: c.ajuda });
+  }
+  /** O que a tela mostra de quem está respondendo, para quem abre a conversa no meio. */
+  emCurso(bot: string): { canal: string; id: string; falas: string[]; ajuda: Ajuda[] } | null { const c = this.agora.get(bot); return c ? { canal: c.canal, id: c.id, falas: c.falas, ajuda: c.ajuda } : null; }
+  /** O bot guardou algo na memória: aparece embaixo da resposta, com desfazer. */
+  guardou(bot: string, memoria: { id: string; texto: string }): void { this.agora.get(bot)?.guardou.push(memoria); }
+  /** O bot fechou a resposta com perguntas de tocar. false = ele não está numa conversa. */
+  perguntou(bot: string, perguntas: Pergunta[]): boolean { const c = this.agora.get(bot); if (c) c.perguntas = perguntas; return !!c; }
+
+  /** A pessoa tocou nas respostas: vira a mensagem dela, uma vez só. */
+  async responderPerguntas(id: string, respostas: string[]): Promise<void> {
+    const m = await this.o.store.mensagem(id);
+    const ps = (m?.meta.perguntas ?? []) as Pergunta[];
+    if (!m || !ps.length) throw new Error('essa pergunta não existe mais');
+    if (m.meta.respondida) throw new Error('você já respondeu');
+    const dadas = ps.map((_, i) => String(respostas[i] ?? '').replace(/\s+/g, ' ').trim().slice(0, 1000));
+    if (!dadas.some(Boolean)) throw new Error('escolha uma resposta');
+    await this.o.store.mudarMensagem(id, { meta: { respondida: dadas } });
+    this.contar(m);
+    const texto = ps.length === 1 ? dadas[0]! : ps.map((p, i) => (dadas[i] ? `${p.pergunta} ${dadas[i]}` : '')).filter(Boolean).join('\n');
+    await this.enviar(m.canal, { texto, fio: m.fio, para: [m.autor] });
   }
 
   private async responderNight(pedido: MensagemCasa): Promise<void> {
@@ -294,9 +425,11 @@ export class Conversas {
   }
 
   /** As últimas mensagens antes do pedido, da mais velha para a mais nova, até caber. */
-  private async contexto(canal: Canal, pedido: MensagemCasa, bot: string): Promise<string | undefined> {
+  private async contexto(canal: Canal, pedido: MensagemCasa, bot: string, desde?: { em: string; seq: number; dela: string }): Promise<string | undefined> {
     const todas = (await this.o.store.mensagens(canal.id, { ...(pedido.fio ? { fio: pedido.fio } : {}), limite: 40 }))
-      .filter((m) => m.seq < pedido.seq && m.texto && m.estado !== 'fila' && m.estado !== 'trabalhando');
+      .filter((m) => m.seq < pedido.seq && m.texto && m.estado !== 'fila' && m.estado !== 'trabalhando')
+      // Na mesma sessão ele já sabe o que veio antes: vai só o que apareceu depois e não foi para ele.
+      .filter((m) => !desde || (m.autor !== bot && m.meta.mudanca !== desde.dela && (m.seq > desde.seq || (m.autor !== VOCE && m.mudouEm > desde.em))));
     const linhas: string[] = [];
     let total = 0;
     for (const m of todas.reverse()) {
@@ -308,14 +441,28 @@ export class Conversas {
     }
     const convidado = typeof pedido.meta.pessoa === 'string' ? `Quem escreveu este pedido foi ${pedido.meta.pessoa}, que o Joel convidou para este grupo. Responda a essa pessoa pelo nome dela, só com o que está nesta conversa e na sua pasta. Se ela pedir algo que só o Joel decide (dinheiro, publicar, mudar um bot), diga que é com ele.\n` : '';
     const cabeca = convidado + (canal.tipo === 'grupo' ? `Grupo "${canal.nome}"${canal.topico ? ` (${canal.topico})` : ''}, com ${canal.bots.join(', ')}.\n` : '');
+    if (desde) return linhas.length ? `O que apareceu na conversa desde a sua última resposta:\n${linhas.join('\n')}` : undefined;
     return cabeca || linhas.length ? `${cabeca}Conversa até aqui:\n${linhas.join('\n') || '(começou agora)'}` : undefined;
   }
 
   /** O runner avisa cada passo do bot: vira o "trabalhando" da mensagem dele. */
   aoVivo(v: AoVivo): void {
-    const m = this.agora.get(v.bot);
-    if (m) this.o.eventos.emitir({ tipo: 'vivo', ...m, bot: v.bot, ferramenta: v.ferramenta, texto: v.texto, desde: v.desde, chamadas: v.chamadas });
+    const c = this.agora.get(v.bot);
+    if (c) {
+      if (v.chamadas) c.usou = true;
+      const fala = v.volta === 0 && v.comecou ? textoDaConversa(v.comecou) : '';
+      if (fala && fala !== c.falas.at(-1) && c.falas.length < 6) c.falas.push(fala.slice(0, 600));
+      this.contarVivo(v.bot, c, v);
+      return;
+    }
+    for (const [raiz, x] of this.agora) {
+      const a = x.ajuda.find((y) => y.bot === v.bot && y.estado === 'trabalhando');
+      if (a) { a.ferramenta = v.ferramenta; this.contarVivo(raiz, x, { ferramenta: null, texto: null, desde: a.desde, chamadas: 0 }); return; }
+    }
   }
+
+  /** Para já; se a resposta ainda se preparava para começar, ela nem começa. */
+  private pararResposta(bot: string, c: EmCurso): string { c.parar = true; return this.o.time.rodando().includes(bot) ? this.o.time.cancelar(bot) : `Parei o ${bot}.`; }
 
   /** Para uma resposta: na fila, sai da fila; trabalhando, para o bot. */
   async pararMensagem(id: string): Promise<string> {
@@ -326,30 +473,33 @@ export class Conversas {
       this.contar(m);
       return 'Tirei da fila.';
     }
-    if (m.estado === 'trabalhando' && this.agora.get(m.autor)?.id === id) return this.o.time.cancelar(m.autor);
+    if (m.estado === 'trabalhando' && this.agora.get(m.autor)?.id === id) return this.pararResposta(m.autor, this.agora.get(m.autor)!);
     return 'Essa resposta já terminou.';
   }
 
   /** Muda o pedido no meio, sem perder o que já foi feito. */
   async mudarNoMeio(id: string, nota: string): Promise<string> {
     const m = await this.o.store.mensagem(id);
-    if (!m || this.agora.get(m.autor)?.id !== id) return 'Essa resposta já terminou. Mande uma mensagem nova.';
+    if (!m || this.agora.get(m.autor)?.id !== id || !this.o.time.rodando().includes(m.autor)) return 'Essa resposta já terminou. Mande uma mensagem nova.';
     const texto = nota.trim();
     if (!texto) return 'Escreva o que muda.';
     this.contar(await this.o.store.criarMensagem({ canal: m.canal, autor: VOCE, texto, fio: m.fio, meta: { mudanca: id } }));
     return this.o.time.mudarRota(m.autor, texto);
   }
 
-  /** Responde de novo a uma mensagem que falhou ou parou. */
+  /** Segue de onde parou uma resposta que falhou, foi parada ou não terminou. */
   async deNovo(id: string): Promise<string> {
     const m = await this.o.store.mensagem(id);
-    if (!m || (m.estado !== 'falhou' && m.estado !== 'parada')) return 'Só dá para tentar de novo o que falhou ou parou.';
+    const inacabada = m?.estado === 'feita' && (m.meta.status === 'continuar' || m.meta.status === 'bloqueado');
+    if (!m || (m.estado !== 'falhou' && m.estado !== 'parada' && !inacabada)) return 'Só dá para tentar de novo o que falhou ou parou.';
     const pedido = await this.o.store.mensagem(String(m.meta.pedido ?? ''));
     if (!pedido) return 'Não achei a mensagem original. Escreva de novo.';
     if (m.autor === NIGHT) { void this.responderNight(pedido); return 'Tentando de novo.'; }
     if (!this.bot(m.autor)) return `O bot ${m.autor} não existe mais.`;
-    await this.porNaFila(m.autor, pedido);
-    return 'Tentando de novo.';
+    await this.o.store.mudarMensagem(id, { meta: { seguiu: true } });
+    this.contar(m);
+    await this.porNaFila(m.autor, pedido, true);
+    return 'Continuando.';
   }
 
   /** Reação do Joel. 👎 num bot vira lição para ele não repetir (quem ouve decide). */

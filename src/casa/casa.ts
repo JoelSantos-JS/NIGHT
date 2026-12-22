@@ -56,6 +56,8 @@ export interface OpcoesDaCasa {
   /** Só nos testes: o certificado do servidor de e-mail falso. */
   correioCa?: string;
   navegador?: false | { binario?: string };
+  /** Quanto o bot espera por mais uma mensagem antes de começar. */
+  juntarMs?: number;
   /** Contato que vai no push (o padrão pede um endereço): o do servidor, quando há. */
   contato?: string;
 }
@@ -108,6 +110,7 @@ export class Casa {
       enviar: (canal, bot, texto) => this.conversas.enviar(canal, { texto, para: [bot] }),
     });
     this.porta = new PortaDeFerramentas({
+      aoGuardar: (bot, m) => this.conversas.guardou(bot, m), aoPerguntar: (bot, ps) => this.conversas.perguntou(bot, ps),
       store: o.store, conectores: this.conectores, aprovacoes: this.aprovacoes, navegadores: this.navegadores, eventos: this.eventos,
       oficina: this.oficina(), correio: this.correio, arquivos: this.arquivos, bots: () => o.orquestra.botsCompletos().map((b) => b.nome), base: () => this.base, pastaDoBot: o.pastaDoBot, avisar: (a) => this.avisar(a),
       criarTarefa: async (dono, titulo) => {
@@ -117,7 +120,7 @@ export class Casa {
       },
     });
     this.conversas = new Conversas({
-      store: o.store, time: o.orquestra, eventos: this.eventos, night: o.night,
+      store: o.store, time: o.orquestra, eventos: this.eventos, night: o.night, aprovacoes: this.aprovacoes, ...(o.juntarMs !== undefined ? { juntarMs: o.juntarMs } : {}),
       caminhoDoAnexo: (a) => this.arquivos.caminhoDoAnexo(a.arquivo),
       ...(o.perguntar ? { escolher: (t: string, bots: Bot[]) => this.escolher(t, bots) } : {}),
       aoResponder: (canal, m) => { void this.avisarResposta(canal.id, canal.nome, m.id); },
@@ -137,6 +140,7 @@ export class Casa {
     g.memorias = async (bot) => (await this.store.memorias(bot, 40)).map((m) => m.texto);
     g.porta = (bot, tarefa) => this.porta.abrir(bot, tarefa);
     g.provedor = (nome) => this.provedores.endereco(nome);
+    g.esperando = (bot) => this.aprovacoes.esperandoDe(bot);
     g.aoMudar = (v) => this.conversas.aoVivo(v);
     g.aoTerminar = (bot, t) => { this.arquivos.guardarVersoes(bot.nome, t.arquivosEscritos); if (t.arquivosEscritos.length) this.eventos.emitir({ tipo: 'mudou', o: 'arquivos', bot: bot.nome }); };
     g.aoEntregar = (bot, r) => { void this.gatilhos.botTerminou(bot.nome, r).catch(() => undefined); };

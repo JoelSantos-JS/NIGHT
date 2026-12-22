@@ -1,7 +1,10 @@
 // O que mudou na casa, para a tela aberta se atualizar na hora (vai por /api/casa/eventos, SSE).
+/** Trabalho que um bot passou a outro, visto na resposta de quem pediu. */
+export interface Ajuda { id: string; de: string; bot: string; objetivo: string; estado: 'trabalhando' | 'feito' | 'parou'; desde: string; ferramenta?: string | null; texto?: string }
+
 export type Evento =
   | { tipo: 'mensagem'; canal: string; id: string }
-  | { tipo: 'vivo'; canal: string; id: string; bot: string; ferramenta: string | null; texto: string | null; desde: string; chamadas: number }
+  | { tipo: 'vivo'; canal: string; id: string; bot: string; ferramenta: string | null; texto: string | null; desde: string; chamadas: number; falas?: string[]; ajuda?: Ajuda[] }
   | { tipo: 'mudou'; o: 'canais' | 'avisos' | 'tarefas' | 'aprovacoes' | 'bots' | 'docs' | 'arquivos' | 'conectores' | 'rotinas' | 'memorias' | 'navegador'; bot?: string };
 
 export class Eventos {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
-import { chamados, notaPorPapel, textoDaConversa } from '../src/casa/conversas.ts';
-import { fim, montarCasa, usou, type Roteiro } from './casa-ajuda.ts';
+import { chamados, decisaoEm, erroSimples, notaPorPapel, textoDaConversa } from '../src/casa/conversas.ts';
+import { fim, linha, montarCasa, usou, type Roteiro } from './casa-ajuda.ts';
 
 describe('conversas: o que decide', () => {
   test('quem foi chamado com @, sem e-mail nem nome que não existe', () => {
@@ -10,6 +10,10 @@ describe('conversas: o que decide', () => {
     assert.deepEqual(chamados('fala com joel@design.com e @ninguem', b), []);
     assert.deepEqual(chamados('oi @todos', b), b);
     assert.deepEqual(chamados('(@dr-night)', b), ['dr-night']);
+  });
+  test('sim e não só em frase curta e clara; erro em palavras simples', () => {
+    assert.deepEqual(['pode mandar', 'Sim!', 'não', 'pode mandar mas muda o título', 'sim, só que mais curto'].map(decisaoEm), ['sim', 'sim', 'nao', null, null]);
+    assert.match(erroSimples("You've hit your usage limit", 'codex'), /ChatGPT chegou no limite/); assert.match(erroSimples('TypeError: x'), /Continuar/);
   });
   test('nota pelas palavras do papel', () => {
     const bot = (nome: string, titulo: string, Papel: string) => ({ nome, titulo, skills: [], secoes: { Papel, Entradas: '' } as any });
@@ -29,11 +33,18 @@ describe('conversas pelo servidor', () => {
   before(async () => { c = await montarCasa((x) => roteiro(x)); });
   after(() => c.fechar());
 
-  test('papo passa direto; a conversa de antes vai junto na próxima', async () => {
+  test('papo passa direto; a próxima continua na mesma sessão, e sessão sumida volta com a conversa escrita', async () => {
     roteiro = () => fim('Prefiro o azul.');
     const [m] = await c.conversar('bot:escritor', 'azul ou verde?');
     assert.equal(m.estado, 'feita'); assert.equal(m.texto, 'Prefiro o azul.');
+    const arg = (n: string) => { const a = c.chamadas.at(-1)!.cmd.args; const i = a.indexOf(n); return i < 0 ? null : a[i + 1]; };
+    const sessao = arg('--session-id'); assert.match(sessao!, /^[0-9a-f-]{36}$/);
     await c.conversar('bot:escritor', 'por quê?');
+    assert.equal(arg('--resume'), sessao); assert.doesNotMatch(c.chamadas.at(-1)!.pedido, /azul ou verde/);
+    const antes = c.chamadas.length;
+    roteiro = ({ cmd }) => cmd.args.includes('--resume') ? linha({ type: 'result', subtype: 'error_during_execution', is_error: true, result: '', errors: ['No conversation found with session ID: x'] }) : fim('Sigo no azul.');
+    const [n] = await c.conversar('bot:escritor', 'tem certeza?');
+    assert.equal(n.texto, 'Sigo no azul.'); assert.equal(c.chamadas.length, antes + 2);
     assert.match(c.chamadas.at(-1)!.pedido, /Joel: azul ou verde\?[\s\S]*escritor \(você\): Prefiro o azul\./);
     assert.equal((await c.ler('tarefas')).tarefas.length, 0, 'conversa não enche o quadro');
   });
@@ -50,6 +61,46 @@ describe('conversas pelo servidor', () => {
     solta(); roteiro = () => fim('agora foi');
     await c.fazer('de-novo', { id: a.id });
     await c.ate(async () => (await deles()).at(-1).texto === 'agora foi');
+  });
+
+  test('mensagem no meio do trabalho entra no que ele está fazendo; "para" para', async () => {
+    let solta!: () => void; const preso = new Promise<void>((ok) => { solta = ok; }); let vez = 0;
+    roteiro = async ({ sair, sinal }) => { if (vez++ === 0) { sair(linha({ type: 'assistant', message: { content: [{ type: 'text', text: 'Vou abrir o briefing.' }] } })); sair(usou('Read', { file_path: 'a.md' })); await Promise.race([preso, new Promise((ok) => sinal.addEventListener('abort', ok, { once: true }))]); return fim('Fiz para homens.'); } return fim('Refiz para mulheres.'); };
+    const { id } = await c.fazer('enviar', { canal: 'bot:leitor', texto: 'escreve a página' });
+    const minha = () => c.ler('mensagens', { canal: 'bot:leitor' }).then((r) => r.mensagens.find((m: any) => m.meta.pedido === id));
+    await c.ate(async () => (await minha())?.estado === 'trabalhando' && vez === 1);
+    const cursos = await c.ate(async () => { const r = await c.ler('mensagens', { canal: 'bot:leitor' }); return r.cursos?.[0]?.falas?.length ? r.cursos : null; });
+    assert.deepEqual(cursos[0].falas, ['Vou abrir o briefing.']);
+    await c.fazer('enviar', { canal: 'bot:leitor', texto: 'é para mulheres' }); solta();
+    const m = await c.ate(async () => { const x = await minha(); return x.estado === 'feita' ? x : null; });
+    assert.equal(m.texto, 'Refiz para mulheres.'); assert.match(c.chamadas.at(-1)!.pedido, /é para mulheres/); assert.ok(c.chamadas.at(-1)!.cmd.args.includes('--resume'));
+    vez = 0; const nunca = new Promise<void>(() => undefined);
+    roteiro = async ({ sinal }) => { vez++; await Promise.race([nunca, new Promise((ok) => sinal.addEventListener('abort', ok, { once: true }))]); return ''; };
+    const b = await c.fazer('enviar', { canal: 'bot:leitor', texto: 'outra' }); await c.ate(() => vez === 1);
+    await c.fazer('enviar', { canal: 'bot:leitor', texto: 'para aí' });
+    await c.ate(async () => (await c.ler('mensagens', { canal: 'bot:leitor' })).mensagens.find((x: any) => x.meta.pedido === b.id)?.estado === 'parada');
+  });
+
+  test('o sim escrito na conversa decide, e o que não é sim nem não volta para o bot como resposta', async () => {
+    const d: string[] = [];
+    roteiro = async ({ porta }) => { const r = await porta.usar('rodar_comando', { comando: 'echo oi', para: 'ver' }); d.push(r.texto); return fim('ok'); };
+    const pede = async (resposta: string) => {
+      const { id } = await c.fazer('enviar', { canal: 'bot:escritor', texto: 'roda' });
+      await c.ate(async () => (await c.ler('inicio')).aprovacoes?.length === 1);
+      await c.fazer('enviar', { canal: 'bot:escritor', texto: resposta });
+      await c.ate(async () => (await c.ler('mensagens', { canal: 'bot:escritor' })).mensagens.find((x: any) => x.meta.pedido === id)?.estado === 'feita');
+      return d.at(-1)!;
+    };
+    assert.match(await pede('usa outra pasta'), /usa outra pasta/); assert.match(await pede('não'), /disse não/); assert.match(await pede('pode mandar'), /código 0/);
+  });
+
+  test('perguntas de tocar viram a resposta da pessoa, uma vez só; o que guardou aparece', async () => {
+    roteiro = async ({ porta }) => { await porta.usar('lembrar', { texto: 'O público é de mulheres.' }); await porta.usar('perguntar', { perguntas: [{ pergunta: 'Qual preço?', opcoes: [{ texto: 'R$ 19' }, { texto: 'R$ 27' }] }] }); return fim('Me diz o preço.'); };
+    const [m] = await c.conversar('bot:escritor', 'monta a oferta');
+    assert.equal(m.meta.perguntas[0].opcoes.length, 2); assert.equal(m.meta.guardou.length, 1);
+    roteiro = () => fim('Fechado.'); await c.fazer('responder-perguntas', { id: m.id, respostas: ['R$ 27'] });
+    await c.ate(() => /R\$ 27/.test(c.chamadas.at(-1)!.pedido)); await assert.rejects(c.fazer('responder-perguntas', { id: m.id, respostas: ['R$ 19'] }), /já respondeu/);
+    await c.ate(async () => (await c.ler('mensagens', { canal: 'bot:escritor' })).mensagens.at(-1).texto === 'Fechado.');
   });
 
   test('ao vivo: o passo de agora chega pela linha de eventos', async () => {

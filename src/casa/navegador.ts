@@ -5,6 +5,7 @@
 // Travas: só http e https, nunca este computador nem a rede de casa; botão que compra, publica, envia ou apaga espera o
 // sim do Joel; senha guardada no cofre entra no campo sem o bot ver, e só no site dela.
 
+import { respostaDoNao, type Decisao } from './aprovacoes.ts';
 import { existsSync, mkdirSync } from 'node:fs';
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
@@ -75,7 +76,7 @@ const LER = `(() => {
 export interface OpcoesDosNavegadores {
   pasta: string;
   /** Pergunta ao Joel antes de um clique que muda algo. */
-  aprovar: (p: { bot: string; ferramenta: string; resumo: string; detalhe: string }, sinal?: AbortSignal) => Promise<'sim' | 'nao' | 'venceu'>;
+  aprovar: (p: { bot: string; ferramenta: string; resumo: string; detalhe: string }, sinal?: AbortSignal) => Promise<Decisao>;
   /** Senha do cofre que este bot pode usar, com o site dela. */
   segredo: (bot: string, nome: string) => { valor: string; site: string } | null;
   aoMudar?: (bot: string) => void;
@@ -175,7 +176,7 @@ export class Navegadores {
   }
   private async pedirSim(bot: string, a: Aba, oque: string, sinal?: AbortSignal): Promise<void> {
     const r = await this.o.aprovar({ bot, ferramenta: 'navegador', resumo: oque, detalhe: `Na página ${a.page.url()}` }, sinal);
-    if (r !== 'sim') throw new Error(r === 'nao' ? 'o Joel disse não' : 'o Joel não respondeu a tempo');
+    if (r !== 'sim') throw new Error(respostaDoNao(r));
   }
 
   async clicar(bot: string, n: number, sinal?: AbortSignal): Promise<string> {

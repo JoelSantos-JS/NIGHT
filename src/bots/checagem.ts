@@ -78,6 +78,8 @@ export function conferirPorRegras(e: EntradaDaConferencia): Conferencia {
   // Conversa: papo e pergunta não têm entrega. Se ele criou ou rodou algo, ou usou o bloco, vale a regra de sempre.
   if (e.modo === 'conversa' && !bloco.status && !t.ferramentas.some((f) => FAZ.has(f.nome))) return { ...base, veredito: 'pronto', falta: [], por: 'conversa' };
   if (bloco.status === 'perguntar' || bloco.status === 'bloqueado') return { ...base, veredito: bloco.status, falta: [] };
+  // Na conversa, esquecer as linhas do fim não faz o Joel esperar outra rodada só pelo formato.
+  if (e.modo === 'conversa' && !bloco.status) return { ...base, veredito: 'pronto', falta: [], por: 'conversa' };
   if (!bloco.status) falta.push('termine a resposta com o bloco Status / Resultado / Prova');
   if (e.modo === 'opiniao') {
     return { ...base, veredito: falta.length ? 'continuar' : (bloco.status ?? 'continuar'), falta };
@@ -85,11 +87,11 @@ export function conferirPorRegras(e: EntradaDaConferencia): Conferencia {
   const leuAlguma = e.bot.skills.some((s) => t.skillsLidas.includes(s));
   const skillIgnorada = e.bot.skills.length && !leuAlguma ? e.bot.skills[0]! : null;
   // Bot que escreve tem que abrir a skill antes; o que só lê (Chefe) fica gravado para o Dr. Night, sem voltar.
-  if (skillIgnorada && e.bot.autonomia !== 'investigar') falta.push(`abra o SKILL.md das suas skills (${e.bot.skills.join(', ')}) e siga a que servir`);
+  if (skillIgnorada && e.bot.autonomia !== 'investigar' && (e.modo !== 'conversa' || t.arquivosEscritos.length)) falta.push(`abra o SKILL.md das suas skills (${e.bot.skills.join(', ')}) e siga a que servir`);
   const usou = t.ferramentas.filter((f) => f.nome !== 'Skill');
   const escreve = e.bot.autonomia !== 'investigar';
   // Quem só lê fez algo se leu um arquivo ou abriu uma skill; quem escreve, se criou ou rodou algo.
-  const fezAlgo = escreve ? usou.some((f) => FAZ.has(f.nome)) : usou.length > 0 || t.skillsLidas.length > 0 || e.bot.skills.length === 0;
+  const fezAlgo = e.modo === 'conversa' ? usou.length > 0 || t.skillsLidas.length > 0 : escreve ? usou.some((f) => FAZ.has(f.nome)) : usou.length > 0 || t.skillsLidas.length > 0 || e.bot.skills.length === 0;
   const semProva = bloco.status === 'pronto' && !fezAlgo;
   if (semProva) falta.push(escreve ? 'você disse pronto sem criar ou rodar nada: faça a entrega de verdade' : 'você disse pronto sem ler nada: confira antes de responder');
   // "Pronto quando" que cita uma verificação (verificar-design...): o comando dela tem que aparecer na transcrição.
