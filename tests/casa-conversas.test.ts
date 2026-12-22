@@ -159,6 +159,10 @@ describe('conversas pelo servidor', () => {
     const pedido = await c.casa.store.criarMensagem({ canal: 'bot:chefe', autor: 'voce', texto: 'relatório do jacarandá' });
     const m = await c.casa.store.criarMensagem({ canal: 'bot:chefe', autor: 'chefe', texto: '', estado: 'trabalhando', meta: { pedido: pedido.id } });
     await c.casa.conversas.abrir(); assert.equal((await c.casa.store.mensagem(m.id))!.estado, 'parada');
+    // Ele continua sozinho, uma vez, sabendo que foi cortado; cortado de novo, espera o dono.
+    const antes = c.chamadas.length; assert.equal(await c.casa.conversas.retomar(async () => 'pausado'), 0); await c.casa.store.mudarMensagem(m.id, { estado: 'trabalhando' }); await c.casa.conversas.abrir(); assert.equal(await c.casa.conversas.retomar(), 1);
+    const nova = await c.ate(async () => (await c.ler('mensagens', { canal: 'bot:chefe' })).mensagens.find((x: any) => x.meta.retomou && x.estado === 'feita')); assert.match(c.chamadas[antes]!.pedido, /fechou no meio deste pedido[\s\S]*relatório do jacarandá/);
+    await c.casa.store.mudarMensagem(nova.id, { estado: 'trabalhando' }); await c.casa.conversas.abrir(); assert.equal(await c.casa.conversas.retomar(), 0);
     assert.equal((await c.ler('procurar', { q: 'JACARAND' })).mensagens[0].canalNome, 'chefe');
     assert.equal((await c.ler('procurar', { q: '100%_' })).mensagens.length, 0);
   });

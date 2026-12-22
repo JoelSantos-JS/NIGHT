@@ -147,6 +147,8 @@ export class Conversas {
   private readonly chegou = new Set<string>();
   private readonly timers = new Set<NodeJS.Timeout>();
   private fechado = false;
+  /** O que estava no meio quando o DarkLune fechou, para retomar. */
+  private readonly cortados: string[] = [];
 
   constructor(private readonly o: OpcoesDasConversas) {}
 
@@ -154,9 +156,12 @@ export class Conversas {
   async abrir(): Promise<void> {
     await this.o.store.garantirCanal({ id: CANAL_NIGHT, tipo: 'direto', nome: 'DarkLune', bots: [] });
     await this.conversasDosBots();
-    // O que foi passado a outros bots parou junto: dá para tocar em Continuar.
-    for (const m of await this.o.store.comAjudaAberta()) await this.o.store.mudarMensagem(m.id, { meta: { status: 'continuar', ajuda: (m.meta.ajuda as Ajuda[]).map((a) => (a.estado === 'trabalhando' ? { ...a, estado: 'parou', texto: 'o DarkLune fechou antes de terminar' } : a)) } });
-    for (const m of await this.o.store.emEstado('trabalhando')) await this.o.store.mudarMensagem(m.id, { estado: 'parada', meta: { motivo: 'o DarkLune fechou antes de terminar' } });
+    // O que foi passado a outros bots parou junto. Tudo isto continua sozinho em retomar(), ou no botão Continuar.
+    for (const m of await this.o.store.comAjudaAberta()) { if (Date.now() - Date.parse(m.criadoEm) < 12 * 3_600_000) this.cortados.push(m.id); await this.o.store.mudarMensagem(m.id, { meta: { status: 'continuar', ajuda: (m.meta.ajuda as Ajuda[]).map((a) => (a.estado === 'trabalhando' ? { ...a, estado: 'parou', texto: 'o DarkLune fechou antes de terminar' } : a)) } }); }
+    for (const m of await this.o.store.emEstado('trabalhando')) {
+      if (!m.meta.instrucao && !m.meta.fecho && Date.now() - Date.parse(m.criadoEm) < 12 * 3_600_000) this.cortados.push(m.id);
+      await this.o.store.mudarMensagem(m.id, { estado: 'parada', meta: { motivo: 'o DarkLune fechou antes de terminar' } });
+    }
     // O que só esperava a vez não tinha começado: segue na ordem. Pedido velho espera a pessoa dizer que ainda quer.
     for (const m of await this.o.store.emEstado('fila')) {
       // Vez de reunião, entrevista ou ligação: quem esperava a resposta não existe mais.
@@ -164,6 +169,21 @@ export class Conversas {
       if (Date.now() - Date.parse(m.criadoEm) > 12 * 3_600_000 || !this.bot(m.autor)) await this.o.store.mudarMensagem(m.id, { estado: 'parada', meta: { motivo: 'o DarkLune ficou fechado antes de começar' } });
       else { const t = setTimeout(() => { this.timers.delete(t); void this.andarFila(m.autor); }, this.o.esperaMs ?? 1500); this.timers.add(t); }
     }
+  }
+
+  /**
+   * O trabalho que o fechamento cortou continua sozinho, uma vez: ninguém precisa voltar para tocar em Continuar. Só o
+   * de até 12 horas; cortado de novo, espera a pessoa, para um pedido que derruba o programa não ficar em círculo.
+   */
+  async retomar(impede: () => Promise<string | null> = async () => null): Promise<number> {
+    const l = this.cortados.splice(0); let n = 0;
+    for (const id of l) {
+      const m = await this.o.store.mensagem(id); if (this.fechado || !m || m.meta.seguiu || m.meta.retomou || !this.bot(m.autor)) continue;
+      const pedido = await this.o.store.mensagem(String(m.meta.pedido ?? '')); if (!pedido || await impede()) continue;
+      await this.o.store.mudarMensagem(id, { meta: { seguiu: true } }); this.contar(m);
+      await this.porNaFila(m.autor, pedido, true, true); n++;
+    }
+    return n;
   }
 
   async conversasDosBots(): Promise<void> {
@@ -287,8 +307,8 @@ export class Conversas {
     return m;
   }
 
-  private async porNaFila(bot: string, pedido: MensagemCasa, continuar = false): Promise<void> {
-    const m = await this.o.store.criarMensagem({ canal: pedido.canal, autor: bot, texto: '', fio: pedido.fio, estado: 'fila', meta: { pedido: pedido.id, ...(continuar ? { continuar: true } : {}) } });
+  private async porNaFila(bot: string, pedido: MensagemCasa, continuar = false, retomou = false): Promise<void> {
+    const m = await this.o.store.criarMensagem({ canal: pedido.canal, autor: bot, texto: '', fio: pedido.fio, estado: 'fila', meta: { pedido: pedido.id, ...(continuar ? { continuar: true } : {}), ...(retomou ? { retomou: true } : {}) } });
     this.contar(m);
     void this.andarFila(bot);
   }
@@ -353,7 +373,8 @@ export class Conversas {
       const completo = com(await this.contexto(canal, ate, nome));
       const novidades = antes ? com(await this.contexto(canal, ate, nome, antes)) : completo;
       const em = new Date().toISOString();
-      const texto = fecho && m.meta.refaz ? `(Do DarkLune, não do Joel.) ${fecho}` : fecho ? `(Do DarkLune, não do Joel.) ${fecho}${canal.tipo === 'grupo' ? ' O Joel já leu o que cada um respondeu: não repita, junte e decida.' : ' O Joel não leu essas respostas: conte o resultado com as suas palavras, sem repetir o que você já tinha dito.'}${elo < MAX_ELOS ? ' Se o próximo passo é de outro bot, passe agora; se acabou, só feche.' : ' Não passe trabalho novo agora.'}` : m.meta.continuar && antes ? 'Continue de onde você parou, até terminar o que eu pedi.' : todos.map((x) => `${x.autor === VOCE ? '' : `(Quem escreveu isto foi o ${x.autor === CANAL_NIGHT ? 'DarkLune' : `bot ${x.autor}`}, não o Joel.) `}${this.pedidoComAnexos(x)}`).join('\n\n');
+      const texto = fecho && m.meta.refaz ? `(Do DarkLune, não do Joel.) ${fecho}` : fecho ? `(Do DarkLune, não do Joel.) ${fecho}${canal.tipo === 'grupo' ? ' O Joel já leu o que cada um respondeu: não repita, junte e decida.' : ' O Joel não leu essas respostas: conte o resultado com as suas palavras, sem repetir o que você já tinha dito.'}${elo < MAX_ELOS ? ' Se o próximo passo é de outro bot, passe agora; se acabou, só feche.' : ' Não passe trabalho novo agora.'}` : m.meta.retomou ? `(Do DarkLune, não do Joel.) O programa fechou no meio deste pedido e abriu de novo. Veja primeiro o que você já deixou pronto na sua pasta. Algo que manda, publica ou muda fora daqui pode já ter saído: olhe lá antes de repetir. Depois termine, sem falar desta interrupção.\n\nO pedido:\n${todos.map((x) => this.pedidoComAnexos(x)).join('\n\n')}`
+        : m.meta.continuar && antes ? 'Continue de onde você parou, até terminar o que eu pedi.' : todos.map((x) => `${x.autor === VOCE ? '' : `(Quem escreveu isto foi o ${x.autor === CANAL_NIGHT ? 'DarkLune' : `bot ${x.autor}`}, não o Joel.) `}${this.pedidoComAnexos(x)}`).join('\n\n');
       // Correção não é só para esta resposta: o bot conserta e guarda, e o Dr. Lune vê o caso na leitura dele.
       const corrige = !fecho && !convidado && pedido.autor === VOCE && todos.some((x) => pareceCorrecao(x.texto)) ? await this.corrigida(nome) : null;
       if (corrige && typeof corrige.meta.rodada === 'string') await this.o.aoCorrigir?.(corrige.meta.rodada, todos.map((x) => x.texto).join(' ').slice(0, 400));

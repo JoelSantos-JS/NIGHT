@@ -289,7 +289,9 @@ export class Casa {
 
   async abrir(): Promise<void> { await this.aprovacoes.abrir(); await this.conversas.abrir(); }
   /** O que roda sozinho: vigias e a ronda. Só na janela com a trava. */
-  iniciarSozinhos(): void { this.vigias.iniciar(); if (process.env.NIGHT_RONDA !== 'off') this.ronda.iniciar(); }
+  iniciarSozinhos(): void {
+    void this.conversas.retomar(async () => (await this.o.agenda.pausadaTudo()) ? 'pausado' : await this.o.teto?.() ?? null).catch((e: Error) => console.error(`[retomar] ${e.message}`));
+    this.vigias.iniciar(); if (process.env.NIGHT_RONDA !== 'off') this.ronda.iniciar(); }
   async fechar(): Promise<void> { this.vigias.parar(); this.ronda.parar(); this.conversas.parar(); this.conectores.fechar(); await this.navegadores?.fecharTudo(); await this.store.close(); }
 
   private async escolher(texto: string, bots: Bot[]): Promise<string[]> {
