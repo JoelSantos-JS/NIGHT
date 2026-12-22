@@ -384,6 +384,7 @@ export class BotRunner {
       let atual = bot;
       let texto = pedido;
       let circulos = 0;
+      let jaFez = false;
       let dados = opts.dados;
       const comRecado = (x: string | undefined) => [x, recado].filter(Boolean).join('\n\n') || undefined;
       const guarda = opts.sessao && !opts.convidado && opts.modo === 'conversa' ? opts.sessao : null;
@@ -392,7 +393,7 @@ export class BotRunner {
       let sessao = guarda?.id && guarda.motor === chave(bot) ? { id: guarda.id, retomar: true } : null;
       if (guarda && !sessao && guarda.completo !== undefined) dados = guarda.completo;
       for (let volta = 0; ; volta++) {
-        const pedir = () => this.umaRodada(atual, texto, { tarefaId, volta, dados: volta ? dados : comRecado(dados), parte: Boolean(opts.parteDe), sessao: guarda ? sessao ?? { id: randomUUID(), retomar: false } : null, ultima: volta >= maxVoltas || circulos > 0, juiz: juizDe(atual.motor), modo: opts.modo ?? 'entrega', imagens: opts.imagens, pastas: opts.pastas, convidado: opts.convidado }, controle.signal);
+        const pedir = () => this.umaRodada(atual, texto, { tarefaId, volta, dados: volta ? dados : comRecado(dados), parte: Boolean(opts.parteDe), sessao: guarda ? sessao ?? { id: randomUUID(), retomar: false } : null, ultima: volta >= maxVoltas || circulos > 0, jaFez, juiz: juizDe(atual.motor), modo: opts.modo ?? 'entrega', imagens: opts.imagens, pastas: opts.pastas, convidado: opts.convidado }, controle.signal);
         let r = await pedir();
         if (sessao?.retomar && r.rodada.estado === 'falhou' && !controle.signal.aborted && !r.transcricao.ferramentas.length && SESSAO_SUMIU.test([r.transcricao.resultado, ...r.transcricao.outros].join('\n'))) {
           sessao = null;
@@ -412,8 +413,9 @@ export class BotRunner {
           return { ...r, rodadas: volta + 1, ...(guarda && r.sessaoId ? { sessao: { id: r.sessaoId, motor: chave(atual) } } : {}) };
         }
         if (r.conferencia.circulo) circulos++;
+        jaFez ||= !!guarda && r.transcricao.ferramentas.length > 0;
         // Na mesma sessão ele lembra do pedido e do que respondeu: basta dizer o que falta.
-        if (guarda && r.sessaoId) { sessao = { id: r.sessaoId, retomar: true }; dados = undefined; texto = `${DO_NIGHT} Ainda falta: ${r.conferencia.falta.join('; ')}.\nFaça agora e responda ao Joel de novo, inteiro, sem falar desta conferência.`; } else texto = pedidoDeVolta(pedido, r.transcricao.resultado, r.conferencia, volta + 1);
+        if (guarda && r.sessaoId) { sessao = { id: r.sessaoId, retomar: true }; dados = undefined; texto = `${DO_NIGHT} ${r.conferencia.falta.length ? `Ainda falta: ${r.conferencia.falta.join('; ')}.` : 'Você disse que ainda não acabou: siga de onde parou.'}\nFaça agora e responda ao Joel de novo, inteiro, sem falar desta conferência.`; } else texto = pedidoDeVolta(pedido, r.transcricao.resultado, r.conferencia, volta + 1);
       }
     } finally {
       this.emAndamento.delete(vaga);
@@ -442,7 +444,7 @@ export class BotRunner {
   }
 
   private async umaRodada(
-    bot: Bot, pedido: string, o: { parte?: boolean; tarefaId: string; volta: number; dados?: string; ultima: boolean; juiz: Juiz | null; modo: ModoDaRodada; imagens?: string[]; pastas?: string[]; convidado?: boolean; sessao?: { id: string; retomar: boolean } | null }, sinal: AbortSignal,
+    bot: Bot, pedido: string, o: { parte?: boolean; tarefaId: string; volta: number; dados?: string; ultima: boolean; jaFez?: boolean; juiz: Juiz | null; modo: ModoDaRodada; imagens?: string[]; pastas?: string[]; convidado?: boolean; sessao?: { id: string; retomar: boolean } | null }, sinal: AbortSignal,
   ): Promise<Omit<ResultadoDaRodada, 'rodadas' | 'sessao'> & { sessaoId: string | null }> {
     const temp = mkdtempSync(path.join(tmpdir(), `night-bot-${bot.nome}-`));
     const casa = this.o.casa;
@@ -534,7 +536,7 @@ export class BotRunner {
           : saida.stderr.trim().split(/\r?\n/).slice(-3).join(' ') || `saiu com código ${saida.code}`;
       }
       if (transcricao.tokens) contarUso({ origem: `bot:${bot.nome}`, modelo: bot.motor, ...transcricao.tokens, entrada: transcricao.tokens.entrada + transcricao.tokens.cache });
-      let conferencia = await conferir({ bot, pedido, skills, transcricao, falhou, modo: o.modo, regrasDoDono }, falhou ? null : o.juiz);
+      let conferencia = await conferir({ bot, pedido, skills, transcricao, falhou, modo: o.modo, regrasDoDono, ...(o.jaFez ? { jaFez: true } : {}) }, falhou ? null : o.juiz);
       if (!falhou) conferencia = regrasDuras(bot, pasta, transcricao, conferencia, inicio, o.modo);
       // Círculo: volta uma vez mandando mudar de caminho; na segunda, vai para o Joel.
       if (parado) conferencia = { ...conferencia, veredito: 'continuar', circulo: parado, falta: [`você ${parado}. Não repita: mude de caminho (outro comando, outra ferramenta, um passo menor) ou, se depende do Joel, use Status: perguntar com a linha Desbloqueia`] };

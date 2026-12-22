@@ -9,6 +9,8 @@ import type { Motor } from './registry.ts';
 
 const REPETIDAS = 4;
 const JANELA = 8;
+/** Ferramenta do NIGHT mostra o time e as conversas, que mudam sozinhos: olhar de novo não é círculo tão cedo. */
+const repetidas = (chave: string) => (/^mcp__night__/.test(chave) ? JANELA : REPETIDAS);
 const MESMO_ERRO = 3;
 const ERROS_SEGUIDOS = 6;
 const ESCREVE = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
@@ -60,7 +62,7 @@ export class DetectorDeCirculo {
     this.chamadas.push(chave);
     if (this.chamadas.length > JANELA) this.chamadas.shift();
     const vezes = this.chamadas.filter((c) => c === chave).length;
-    if (vezes >= REPETIDAS) return `fez a mesma coisa ${vezes} vezes sem mudar nada no meio (${curto(nome)})`;
+    if (vezes >= repetidas(chave)) return `fez a mesma coisa ${vezes} vezes sem mudar nada no meio (${curto(nome)})`;
     // Escreveu algo: repetir a mesma verificação depois disso é o jeito certo de trabalhar.
     if (escreveu) this.chamadas.splice(0, this.chamadas.length, ...this.chamadas.filter((c) => c === chave));
     return null;

@@ -14,7 +14,7 @@ import { agentEnv } from '../agents/env.ts';
 import { abrirCli } from '../agents/processo.ts';
 import { findClaudeBin, findCodexBin } from '../agents/research.ts';
 import { contarUso, usoDoClaude, usoDoCodex } from '../agents/uso.ts';
-import type { SkillResumo } from './prompt.ts';
+import { BLOCO_MANDAR, type SkillResumo } from './prompt.ts';
 import type { Bot, Motor } from './registry.ts';
 import type { Veredito } from './store.ts';
 import { lerBlocoFinal, lerPlano, provaDaGravacao, type Plano, type Transcricao } from './transcricao.ts';
@@ -48,6 +48,8 @@ export interface EntradaDaConferencia {
   falhou: boolean;
   /** 'opiniao' (sala de ideia): só se confere o bloco final; não há entrega para provar. */
   modo?: 'entrega' | 'opiniao' | 'conversa';
+  /** Na mesma conversa, uma volta anterior já trabalhou: esta não precisa fazer tudo de novo para valer. */
+  jaFez?: boolean;
   /** Regras que o Joel deu ao bot na conversa: o juiz confere se a entrega as seguiu. */
   regrasDoDono?: string[];
 }
@@ -79,6 +81,8 @@ export function conferirPorRegras(e: EntradaDaConferencia): Conferencia {
   }
   // Conversa: papo e pergunta não têm entrega. Se ele criou ou rodou algo, ou usou o bloco, vale a regra de sempre.
   if (e.modo === 'conversa' && !bloco.status && !t.ferramentas.some((f) => FAZ.has(f.nome))) return { ...base, veredito: 'pronto', falta: [], por: 'conversa' };
+  // Na conversa, "não acabou" porque passou uma parte a outro bot não é volta dele: o resultado chega sozinho.
+  if (e.modo === 'conversa' && bloco.status === 'continuar' && t.resultado.includes(`\`\`\`${BLOCO_MANDAR}`)) return { ...base, veredito: 'pronto', falta: [] };
   if (bloco.status === 'perguntar' || bloco.status === 'bloqueado') return { ...base, veredito: bloco.status, falta: [] };
   // Na conversa, esquecer as linhas do fim não faz o Joel esperar outra rodada só pelo formato.
   if (e.modo === 'conversa' && !bloco.status) return { ...base, veredito: 'pronto', falta: [], por: 'conversa' };
@@ -88,13 +92,13 @@ export function conferirPorRegras(e: EntradaDaConferencia): Conferencia {
   }
   const leuAlguma = e.bot.skills.some((s) => t.skillsLidas.includes(s));
   const skillIgnorada = e.bot.skills.length && !leuAlguma ? e.bot.skills[0]! : null;
-  // Bot que escreve tem que abrir a skill antes; o que só lê (Chefe) fica gravado para o Dr. Night, sem voltar.
-  if (skillIgnorada && e.bot.autonomia !== 'investigar' && (e.modo !== 'conversa' || t.arquivosEscritos.length)) falta.push(`abra o SKILL.md das suas skills (${e.bot.skills.join(', ')}) e siga a que servir`);
+  // Quem comanda faz também o que está fora das skills dele. Bot que escreve tem que abrir a skill antes; o que só lê (Chefe) fica gravado para o Dr. Night, sem voltar.
+  if (skillIgnorada && !e.bot.comanda && e.bot.autonomia !== 'investigar' && (e.modo !== 'conversa' || t.arquivosEscritos.length)) falta.push(`abra o SKILL.md das suas skills (${e.bot.skills.join(', ')}) e siga a que servir`);
   const usou = t.ferramentas.filter((f) => f.nome !== 'Skill');
   const escreve = e.bot.autonomia !== 'investigar';
   // Quem só lê fez algo se leu um arquivo ou abriu uma skill; quem escreve, se criou, rodou ou pesquisou algo.
   const fezAlgo = e.modo === 'conversa' ? usou.length > 0 || t.skillsLidas.length > 0 : escreve ? usou.some((f) => FAZ.has(f.nome) || PESQUISA.test(f.nome)) : usou.length > 0 || t.skillsLidas.length > 0 || e.bot.skills.length === 0;
-  const semProva = bloco.status === 'pronto' && !fezAlgo;
+  const semProva = bloco.status === 'pronto' && !fezAlgo && !e.jaFez;
   if (semProva) falta.push(escreve ? 'você disse pronto sem criar ou rodar nada: faça a entrega de verdade' : 'você disse pronto sem ler nada: confira antes de responder');
   // "Pronto quando" que cita uma verificação (verificar-design...): o comando dela tem que aparecer na transcrição.
   const verificacoes = [...new Set([...e.bot.secoes['Pronto quando'].matchAll(VERIFICACAO)].map((m) => m[1]!))];
@@ -105,7 +109,8 @@ export function conferirPorRegras(e: EntradaDaConferencia): Conferencia {
     if (ultima?.erro && ultima.codigo !== 2) falta.push(`a última vez que a verificação ${v} rodou, ela falhou: conserte e rode de novo`);
     if (!ultima) falta.push(`rode a verificação ${v} (o script da skill) e ponha o resultado na Prova`);
   }
-  if (bloco.status === 'pronto' && /n[aã]o conferi/i.test(bloco.prova)) falta.push('confira a entrega antes de dizer pronto');
+  // Na conversa, dizer com franqueza o que não deu para conferir é resposta, não falha.
+  if (e.modo !== 'conversa' && bloco.status === 'pronto' && /n[aã]o conferi/i.test(bloco.prova)) falta.push('confira a entrega antes de dizer pronto');
   // O bot escreveu as próprias checagens na abertura: dizer pronto sem responder, ou com um "não", não vale.
   const plano = lerPlano(t);
   if (bloco.status === 'pronto') {
