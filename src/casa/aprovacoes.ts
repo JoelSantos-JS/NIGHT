@@ -14,7 +14,7 @@ export interface Rascunho { texto: string; assunto?: string }
 
 /** O que o bot lê quando a resposta não foi sim. */
 export function respostaDoNao(r: Exclude<Decisao, 'sim'>, semNota = 'Não tente por outro caminho; siga sem isso ou pergunte a ele'): string {
-  if (typeof r === 'object') return `o Joel ainda não aprovou e escreveu: "${r.nao}". Atenda isso; se ainda fizer sentido, peça de novo do jeito que ele quer`;
+  if (typeof r === 'object') return `o Joel ainda não aprovou e escreveu: "${r.nao}". Atenda isso; se ainda fizer sentido, peça de novo do jeito que ele quer. Se o motivo vale para as próximas vezes, guarde com lembrar`;
   return r === 'nao' ? `o Joel disse não. ${semNota}` : 'o Joel não respondeu a tempo. Pare e diga o que falta (Status: perguntar)';
 }
 
@@ -22,6 +22,9 @@ export class Aprovacoes {
   private readonly esperando = new Map<string, (sim: boolean, nota: string) => void>();
   private readonly pedidos = new Map<string, Aprovacao>();
   private readonly rascunhos = new Map<string, Rascunho>();
+  /** Ferramentas que o Joel liberou até o fim de uma resposta, pelo sinal daquela rodada. */
+  private readonly liberadas = new WeakMap<AbortSignal, Set<string>>();
+  private readonly sinais = new Map<string, AbortSignal>();
   constructor(private readonly store: CasaStore, private readonly eventos: Eventos, private readonly aoPedir?: (a: Aprovacao) => void, private readonly esperaMs = ESPERA_MS) {}
 
   /** Ao abrir: quem pediu antes de o NIGHT fechar não está mais esperando. */
@@ -30,6 +33,8 @@ export class Aprovacoes {
   /** `rascunho`: o que dá para corrigir no cartão. Se ele mudar, o próprio objeto fica com o texto novo. */
   async pedir(p: { bot: string; ferramenta: string; resumo: string; detalhe: string }, sinal?: AbortSignal, rascunho?: Rascunho): Promise<Decisao> {
     const a = await this.store.pedirAprovacao(p);
+    // Liberada para este pedido: roda já, e fica no histórico como as outras.
+    if (sinal && !sinal.aborted && this.liberadas.get(sinal)?.has(p.ferramenta)) { await this.store.decidirAprovacao(a.id, 'sim'); return 'sim'; }
     this.eventos.emitir({ tipo: 'mudou', o: 'aprovacoes' });
     this.aoPedir?.(a);
     return new Promise((ok) => {
@@ -37,7 +42,7 @@ export class Aprovacoes {
         clearTimeout(t);
         sinal?.removeEventListener('abort', desistiu);
         this.esperando.delete(a.id);
-        this.pedidos.delete(a.id); this.rascunhos.delete(a.id);
+        this.pedidos.delete(a.id); this.rascunhos.delete(a.id); this.sinais.delete(a.id);
         ok(r);
       };
       const vencer = () => { void this.store.decidirAprovacao(a.id, 'venceu').then(() => this.eventos.emitir({ tipo: 'mudou', o: 'aprovacoes' }), () => undefined); fim('venceu'); };
@@ -46,11 +51,13 @@ export class Aprovacoes {
       t.unref();
       this.esperando.set(a.id, (sim, nota) => fim(sim ? 'sim' : nota ? { nao: nota } : 'nao'));
       this.pedidos.set(a.id, a);
+      if (sinal) this.sinais.set(a.id, sinal);
       if (rascunho) this.rascunhos.set(a.id, rascunho);
       if (sinal?.aborted) vencer(); else sinal?.addEventListener('abort', desistiu, { once: true });
     });
   }
 
+  pedido(id: string): Aprovacao | null { return this.pedidos.get(id) ?? null; }
   /** O que este bot pediu e ainda espera. */
   doBot(bot: string): Aprovacao[] { return [...this.pedidos.values()].filter((a) => a.bot === bot); }
 
@@ -58,8 +65,8 @@ export class Aprovacoes {
   rascunho(id: string): Rascunho | null { return this.rascunhos.get(id) ?? null; }
   esperandoDe(bot: string): boolean { return this.doBot(bot).length > 0; }
 
-  /** `nota`: por que não, nas palavras do Joel; volta para o bot. */
-  async decidir(id: string, sim: boolean, nota = '', corrigido?: Partial<Rascunho>): Promise<Aprovacao | null> {
+  /** `ateFim`: a mesma ferramenta não pergunta de novo até ele terminar esta resposta. `nota`: por que não, nas palavras do Joel; volta para o bot. */
+  async decidir(id: string, sim: boolean, nota = '', corrigido?: Partial<Rascunho>, ateFim = false): Promise<Aprovacao | null> {
     const espera = this.esperando.get(id);
     if (!espera) return null;
     const r = this.rascunhos.get(id);
@@ -68,6 +75,8 @@ export class Aprovacoes {
     const a = await this.store.decidirAprovacao(id, sim ? 'sim' : 'nao');
     if (!a) return null;
     if (sim && r && texto) { r.texto = texto; if (r.assunto !== undefined && assunto) r.assunto = assunto; }
+    const sinal = this.sinais.get(id);
+    if (sim && ateFim && sinal && a.ferramenta.includes('/')) this.liberadas.set(sinal, (this.liberadas.get(sinal) ?? new Set()).add(a.ferramenta));
     espera(sim, nota.trim().slice(0, 2000));
     this.eventos.emitir({ tipo: 'mudou', o: 'aprovacoes' });
     return a;

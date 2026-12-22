@@ -133,6 +133,9 @@ export class CasaStore {
   }
   /** As do bot e as de todos; sem bot = todas. */
   async memorias(bot?: string, limite = 200): Promise<Memoria[]> { return (await this.q(`SELECT * FROM casa_memorias WHERE $1::text IS NULL OR bot=$1 OR bot='' ORDER BY mudou_em DESC LIMIT $2`, [bot ?? null, limite])).map(memoria); }
+  /** O que entra na cabeça do bot: o que o Joel escreveu sempre, depois o mais novo. O resto continua guardado e volta quando ele procura. */
+  async memoriasEmUso(bot: string, limite: number): Promise<Memoria[]> { return (await this.q(`SELECT * FROM casa_memorias WHERE bot=$1 OR bot='' ORDER BY (origem='joel') DESC, mudou_em DESC LIMIT $2`, [bot, limite])).map(memoria); }
+  async usouMemorias(ids: string[]): Promise<void> { if (ids.length) await this.q('UPDATE casa_memorias SET mudou_em=now() WHERE id=ANY($1)', [ids]); }
   async memoria(id: string): Promise<Memoria | null> { const r = await this.q('SELECT * FROM casa_memorias WHERE id=$1', [id]); return r[0] ? memoria(r[0]) : null; }
   async mudarMemoria(id: string, texto: string): Promise<boolean> { return (await this.q('UPDATE casa_memorias SET texto=$2, mudou_em=now() WHERE id=$1 RETURNING id', [id, texto])).length === 1; }
   async esquecer(id: string): Promise<boolean> { return (await this.q('DELETE FROM casa_memorias WHERE id=$1 RETURNING id', [id])).length === 1; }

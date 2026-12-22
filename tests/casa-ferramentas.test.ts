@@ -134,6 +134,31 @@ describe('porta de ferramentas do bot', () => {
     assert.match((await c.fazer('conector-tirar', { id: 'notas' })).texto, /apagado/); assert.deepEqual((await c.ler('bot', { nome: 'escritor' })).ficha.conectores, []);
   });
 
+  test('aprovar até ele terminar: não pergunta de novo nesta resposta, pergunta na próxima; o que apaga pergunta sempre; o motivo do não vira lição', async () => {
+    mcp.visto.tokens.add('fixo'); await c.fazer('conector-salvar', { id: 'vez', nome: 'Vez', url: mcp.url, entrada: 'token', campo: 'Authorization', token: 'fixo' });
+    await c.fazer('bot-salvar', { ficha: { ...(await c.ler('bot', { nome: 'escritor' })).ficha, conectores: ['vez'] } });
+    const espera = async (): Promise<any> => c.ate(async () => (await c.ler('inicio')).aprovacoes[0]);
+    const r = await comPorta('escritor', async ({ porta }) => {
+      const um = porta.usar('vez__criar_pagina'); const t = (await c.fazer('aprovar', { id: (await espera()).id, sim: true, ateFim: true })).texto; await um;
+      const dois = await porta.usar('vez__criar_pagina');
+      const apaga = porta.usar('vez__apagar_tudo'); const t2 = (await c.fazer('aprovar', { id: (await espera()).id, sim: true, ateFim: true })).texto; await apaga;
+      const outra = porta.usar('vez__apagar_tudo'); await c.fazer('aprovar', { id: (await espera()).id, sim: false, nota: 'nunca apague página' });
+      return [t, dois.texto, t2, (await outra).texto];
+    });
+    assert.match(r[0], /até terminar/); assert.equal(r[1], 'fiz criar_pagina'); assert.match(r[2], /continua perguntando/); assert.match(r[3], /nunca apague página[\s\S]*guarde com lembrar/);
+    const n = await comPorta('escritor', async ({ porta }) => { const p = porta.usar('vez__criar_pagina'); await c.fazer('aprovar', { id: (await espera()).id, sim: false }); return p; }); assert.ok(n.erro, 'na resposta seguinte pergunta de novo');
+    await c.fazer('conector-tirar', { id: 'vez' });
+  });
+
+  test('memória passou do limite: o que o Joel escreveu fica, o mais velho sai da cabeça e volta quando ele procura', async () => {
+    await c.fazer('memoria-por', { bot: 'leitor', texto: 'O Joel prefere tabela curta.' });
+    await comPorta('leitor', async ({ porta }) => { await porta.usar('lembrar', { texto: 'A campanha azul usa pixel antigo.' }); for (let i = 0; i < 45; i++) await porta.usar('lembrar', { texto: `Fato numero ${i} da conta.` }); });
+    const sistema = async () => { await comPorta('leitor', async () => null); return c.chamadas.at(-1)!.sistema; };
+    let x = await sistema(); assert.match(x, /tabela curta/); assert.doesNotMatch(x, /pixel antigo/);
+    await comPorta('leitor', async ({ porta }) => { assert.match((await porta.usar('procurar', { texto: 'pixel antigo' })).texto, /campanha azul/); });
+    x = await sistema(); assert.match(x, /pixel antigo/); assert.match(x, /tabela curta/);
+  });
+
   test('parar o bot enquanto ele espera o sim cancela o pedido', async () => {
     mcp.visto.tokens.add('fixo'); await c.fazer('conector-salvar', { id: 'fixa', nome: 'Fixa', url: mcp.url, entrada: 'token', campo: 'Authorization', token: 'fixo' });
     await c.fazer('bot-salvar', { ficha: { ...(await c.ler('bot', { nome: 'chefe' })).ficha, conectores: ['fixa'] } });

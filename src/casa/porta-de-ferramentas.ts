@@ -195,6 +195,7 @@ export class PortaDeFerramentas {
         const q = t('texto', 200);
         if (q.length < 2) return texto('diga o que procurar', true);
         const r = await store.procurar(q, 8);
+        await store.usouMemorias(r.memorias.filter((m) => !m.bot || m.bot === bot).map((m) => m.id));
         const linhas = [
           ...r.docs.map((d) => `documento "${d.titulo}" (id ${d.id})`),
           ...r.memorias.filter((m) => !m.bot || m.bot === bot).map((m) => `memória: ${m.texto}`),

@@ -14,12 +14,12 @@ export const quandoVem = (d) => { const n = Math.round((new Date(d).setHours(0, 
 /** Aprovação de ferramenta: mostra exatamente o que vai rodar. */
 export function cartaoDeAprovacao(a, depois) {
   const t = a.rascunho ? area(a.rascunho.texto, { rows: Math.min(14, a.rascunho.texto.split('\n').length + 2), maxLength: 50000 }) : null; const as = a.rascunho?.assunto !== undefined ? texto(a.rascunho.assunto, { maxLength: 300 }) : null; let mudando = false;
-  const decidir = (sim, sempre) => async () => { const r = await fazer('aprovar', { id: a.id, sim, sempre, ...(sim && mudando ? { corrigido: { texto: t.value, ...(as ? { assunto: as.value } : {}) } } : {}) }); depois?.(); return r; };
+  const decidir = (sim, sempre, ateFim) => async () => { const r = await fazer('aprovar', { id: a.id, sim, sempre, ateFim, ...(sim && mudando ? { corrigido: { texto: t.value, ...(as ? { assunto: as.value } : {}) } } : {}) }); depois?.(); return r; };
   const nao = async () => { const n = area('', { rows: 3, maxLength: 2000, placeholder: 'O que ele deve mudar? Pode deixar vazio.' }); janela('Recusar', (fechar) => [n, h('div.acoes.fim', acao('b.forte', 'Recusar', async () => { const r = await fazer('aprovar', { id: a.id, sim: false, nota: n.value }); fechar(); depois?.(); return r; }))]); n.focus(); };
   const corpo = h('div.pede-corpo', a.detalhe ? h('pre.pede-d', a.detalhe) : null);
   const corrigir = t ? h('button.b', { type: 'button', onclick: (e) => { mudando = true; trocar(corpo, as ? h('label.campo', h('span', 'Assunto'), as) : null, h('label.campo', h('span', 'Texto'), t)); e.target.remove(); t.focus(); } }, 'Corrigir o texto') : null;
   return h('article.pede', h('div.pede-q', avatar(app.bot(a.bot)), h('div', h('strong', a.bot), h('span.sub', ` quer usar uma ferramenta, ${quando(a.criadoEm)}`))), h('p.pede-t', a.resumo), corpo,
-    h('div.acoes', acao('b.forte', 'Aprovar', decidir(true, false)), corrigir, h('button.b', { type: 'button', onclick: nao }, 'Recusar'), a.ferramenta.includes('/') ? acao('b.lk', 'Aprovar sempre esta ferramenta', decidir(true, true)) : null));
+    h('div.acoes', acao('b.forte', 'Aprovar', decidir(true, false)), corrigir, h('button.b', { type: 'button', onclick: nao }, 'Recusar'), a.ferramenta.includes('/') ? acao('b', 'Aprovar até ele terminar', decidir(true, false, true)) : null, a.ferramenta.includes('/') ? acao('b.lk', 'Aprovar sempre esta ferramenta', decidir(true, true)) : null));
 }
 /** Decisões que o Night já tinha: campanha, oferta, código, Dr. Night, bot com pergunta... */
 export function cartaoDeDecisao(d, depois) {

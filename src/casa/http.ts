@@ -270,18 +270,20 @@ async function fazer(casa: Casa, acao: string, d: D, endereco: string, local: bo
     }
     // Aprovações
     case 'aprovar': {
-      const a = await casa.aprovacoes.decidir(s(d, 'id'), d.sim === true, s(d, 'nota', 2000), d.corrigido && typeof d.corrigido === 'object' ? { texto: String((d.corrigido as any).texto ?? ''), assunto: String((d.corrigido as any).assunto ?? '') } : undefined);
+      const espera = casa.aprovacoes.pedido(s(d, 'id'));
+      const apaga = espera?.ferramenta.includes('/') && (d.sempre === true || d.ateFim === true) ? (await casa.conectores.ferramentas(espera.ferramenta.split('/')[0]!)).find((x) => x.name === espera.ferramenta.split('/').slice(1).join('/'))?.annotations?.destructiveHint === true : false;
+      const a = await casa.aprovacoes.decidir(s(d, 'id'), d.sim === true, s(d, 'nota', 2000), d.corrigido && typeof d.corrigido === 'object' ? { texto: String((d.corrigido as any).texto ?? ''), assunto: String((d.corrigido as any).assunto ?? '') } : undefined, d.ateFim === true && !apaga);
       if (!a) return { texto: 'Esse pedido não está mais esperando.' };
       await store.lerAvisos({ id: `aprovar:${a.id}` });
       mudou('avisos');
       if (d.sim === true && d.sempre === true && a.ferramenta.includes('/')) {
         const [con, ...f] = a.ferramenta.split('/');
         const ferramenta = f.join('/');
-        const dados = (await casa.conectores.ferramentas(con!)).find((x) => x.name === ferramenta);
-        if (dados?.annotations?.destructiveHint === true) return { texto: 'Aprovado desta vez. Esta ferramenta apaga ou troca coisas, então continua perguntando.' };
+        if (apaga) return { texto: 'Aprovado desta vez. Esta ferramenta apaga ou troca coisas, então continua perguntando.' };
         casa.conectores.liberar(con!, `${a.bot}/${ferramenta}`, true);
         return { texto: `Aprovado, e o bot ${a.bot} não pergunta mais para esta ferramenta. Dá para desfazer em Ferramentas.` };
       }
+      if (d.sim === true && d.ateFim === true) return { texto: apaga ? 'Aprovado desta vez. Esta ferramenta apaga ou troca coisas, então continua perguntando.' : 'Aprovado. Ele não pergunta de novo por esta ferramenta até terminar esta resposta.' };
       return { texto: d.sim === true ? 'Aprovado.' : 'Recusado.' };
     }
     // Bots

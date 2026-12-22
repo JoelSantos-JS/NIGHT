@@ -162,7 +162,7 @@ export class Casa {
       const usado = await this.o.uso.doMes(`bot:${bot.nome}`);
       return usado >= bot.limiteMes ? `o bot ${bot.nome} chegou no limite do mês (${usado.toLocaleString('pt-BR')} de ${bot.limiteMes.toLocaleString('pt-BR')} tokens). Aumente na página dele se quiser continuar` : null;
     };
-    g.memorias = async (bot) => (await this.store.memorias(bot, 40)).map((m) => m.texto);
+    g.memorias = async (bot) => (await this.store.memoriasEmUso(bot, 40)).map((m) => m.texto);
     g.porta = (bot, tarefa) => this.porta.abrir(bot, tarefa);
     g.provedor = (nome) => this.provedores.endereco(nome);
     g.esperando = (bot) => this.aprovacoes.esperandoDe(bot);

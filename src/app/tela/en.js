@@ -446,6 +446,7 @@ export const FRASES = {
   "sáb": "Sat",
   "Aprovar": "Approve",
   "Recusar": "Decline",
+  "Aprovar até ele terminar": "Approve until it finishes",
   "Aprovar sempre esta ferramenta": "Always approve this tool",
   "R$ por dia ": "R$ per day ",
   "Confirmo criar pausada com esse valor": "I confirm creating it paused with this amount",
