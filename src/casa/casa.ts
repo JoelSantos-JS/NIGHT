@@ -33,6 +33,7 @@ import { Acervo } from './acervo.ts';
 import { termos } from './busca.ts';
 import { Ronda } from './ronda.ts';
 import { Vigias } from './vigias.ts';
+import { Paineis } from './paineis.ts';
 import { precisaDoSim } from './conectores.ts';
 import { Gatilhos } from './gatilhos.ts';
 import { Habilidades } from './habilidades.ts';
@@ -103,6 +104,7 @@ export class Casa {
   readonly gatilhos: Gatilhos;
   readonly acervo: Acervo;
   readonly vigias: Vigias;
+  readonly paineis: Paineis;
   readonly ronda: Ronda;
   /** Que voz é feminina ou masculina, e se cada bot fala com a sua neste Codex. */
   readonly vozes: Vozes;
@@ -187,6 +189,7 @@ export class Casa {
       ...(o.parte ? { parte: o.parte } : {}),
       ...(o.leitor ? { perguntar: o.leitor } : {}),
       get acervo() { return casa.acervo; },
+      painel: async (p) => { const r = await this.paineis.criar(p); this.eventos.emitir({ tipo: 'mudou', o: 'rotinas' }); return `No ar: ${r.nome}. Os dados já entraram na página e trocam sozinhos a cada ${r.minutos} minutos, no mesmo endereço, sem gastar nada.${r.erro ? ` Uma fonte não respondeu agora: ${r.erro}.` : ''} Abra e confira. Ele vê em Início.`; },
       vigiar: async (p) => { const r = await this.vigias.criar(p); this.eventos.emitir({ tipo: 'mudou', o: 'rotinas' }); return `Vigiando: olho a cada ${r.vigia.minutos} minutos, sem gastar nada. O que já está lá (${r.linhas} linhas) não conta. Ele pode desligar em Rotinas.`; },
       sugerir: (s) => (this.ronda.sugerir({ ...s, chave: `s:${s.bot}:${termos(`${s.titulo} ${s.rotina?.quando ?? ''}`).sort().join(' ')}`.slice(0, 200) }) ? 'O cartão está no Início dele.' : 'Já sugeri isso, ou há sugestões demais esperando: não insista.'),
       licoes: {
@@ -230,18 +233,20 @@ export class Casa {
     this.acervo = new Acervo({ store: o.store, arquivos: this.arquivos, bots: () => o.orquestra.botsCompletos().map((b) => b.nome), habilidades: () => this.habilidades.listar().flatMap((h) => { const texto = this.habilidades.ler(h.nome); return texto ? [{ nome: h.nome, texto: texto.texto }] : []; }) });
     this.eventos.ouvir((e) => { if (e.tipo === 'mudou' && (e.o === 'memorias' || e.o === 'docs' || e.o === 'arquivos')) this.acervo.velho(); });
     const impede = async () => (await o.agenda.pausadaTudo()) ? 'o que roda sozinho está pausado' : await o.teto?.() ?? null;
+    const lerApp = async (id: string, f: string, args: Record<string, unknown>): Promise<string> => {
+      const achada = (await this.conectores.ferramentas(id)).find((x) => x.name === f);
+      if (!achada) throw new Error(`o app ${id} não tem a ferramenta ${f}`);
+      if (precisaDoSim(achada)) throw new Error('aqui só vale ferramenta de leitura');
+      const r = await this.conectores.chamar(id, f, args); const t = (r.content ?? []).map((x: { text?: string }) => x.text ?? '').join('\n');
+      if (r.isError) throw new Error(t.slice(0, 200) || 'o app respondeu com erro');
+      return t;
+    };
     this.vigias = new Vigias({
       arquivo: path.join(o.data, 'vigias.json'), impede, pedir: (bot, t, p, d) => this.pedirPorFora(bot, t, p, d), ...(o.buscarPagina ? { buscar: o.buscarPagina } : {}),
-      app: async (id, f, args) => {
-        const achada = (await this.conectores.ferramentas(id)).find((x) => x.name === f);
-        if (!achada) throw new Error(`o app ${id} não tem a ferramenta ${f}`);
-        if (precisaDoSim(achada)) throw new Error('a vigia só usa ferramenta de leitura');
-        const r = await this.conectores.chamar(id, f, args); const t = (r.content ?? []).map((x: { text?: string }) => x.text ?? '').join('\n');
-        if (r.isError) throw new Error(t.slice(0, 200) || 'o app respondeu com erro');
-        return t;
-      },
+      app: lerApp,
       avisar: (v, t) => { void this.avisar({ tipo: 'falha', titulo: `Vigia ${v.nome}`, texto: t, onde: 'rotinas' }); },
     });
+    this.paineis = new Paineis({ arquivo: path.join(o.data, 'paineis.json'), impede, app: lerApp, caminho: (b, a) => this.arquivos.doBot(b, a), ...(o.buscarPagina ? { buscar: o.buscarPagina } : {}), aoMudar: (bot) => { this.eventos.emitir({ tipo: 'mudou', o: 'arquivos', bot }); } });
     this.ronda = new Ronda({
       arquivo: path.join(o.data, 'ronda.json'), impede,
       falas: async (desde) => (await o.store.pedidosDoDono(desde)).map((x) => ({ ...x, bot: x.canal.slice(4) })).filter((x) => this.bot(x.bot)),
@@ -294,8 +299,8 @@ export class Casa {
   /** O que roda sozinho: vigias e a ronda. Só na janela com a trava. */
   iniciarSozinhos(): void {
     void this.conversas.retomar(async () => (await this.o.agenda.pausadaTudo()) ? 'pausado' : await this.o.teto?.() ?? null).catch((e: Error) => console.error(`[retomar] ${e.message}`));
-    this.vigias.iniciar(); if (process.env.NIGHT_RONDA !== 'off') this.ronda.iniciar(); }
-  async fechar(): Promise<void> { this.vigias.parar(); this.ronda.parar(); this.conversas.parar(); this.conectores.fechar(); await this.navegadores?.fecharTudo(); await this.store.close(); }
+    this.vigias.iniciar(); this.paineis.iniciar(); if (process.env.NIGHT_RONDA !== 'off') this.ronda.iniciar(); }
+  async fechar(): Promise<void> { this.vigias.parar(); this.paineis.parar(); this.ronda.parar(); this.conversas.parar(); this.conectores.fechar(); await this.navegadores?.fecharTudo(); await this.store.close(); }
 
   private async escolher(texto: string, bots: Bot[]): Promise<string[]> {
     const r = await this.o.perguntar!(`Escolha quem responde a mensagem num grupo. Só os bots abaixo existem.

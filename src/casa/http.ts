@@ -189,7 +189,7 @@ async function ler(casa: Casa, oque: string, q: URLSearchParams): Promise<unknow
     case 'projeto': return casa.comeco.projeto(g('canal'));
     case 'inicio': {
       const tarefas = (await o.botStore.tarefas({ estados: ['todo', 'working', 'blocked', 'review'], limite: 200 })).filter((t) => !ehConversa(t.id) && !t.pai);
-      return { vivos: vivosDe(casa), aprovacoes: (await store.aprovacoes('esperando')).map((a) => ({ ...a, rascunho: casa.aprovacoes.rascunho(a.id), canal: casa.conversas.emCurso(a.bot)?.canal ?? null })), problemas: await o.orquestra.problemas(), sugestoes: casa.ronda.sugestoes(), avisos: (await store.avisos(12)).filter((a) => !a.lidoEm),
+      return { vivos: vivosDe(casa), aprovacoes: (await store.aprovacoes('esperando')).map((a) => ({ ...a, rascunho: casa.aprovacoes.rascunho(a.id), canal: casa.conversas.emCurso(a.bot)?.canal ?? null })), problemas: await o.orquestra.problemas(), sugestoes: casa.ronda.sugestoes(), paineis: casa.paineis.listar(), avisos: (await store.avisos(12)).filter((a) => !a.lidoEm),
         tarefas: { aFazer: tarefas.filter((t) => t.estado === 'todo').length, paradas: tarefas.filter((t) => t.estado === 'blocked').length },
         rotinas: (await o.agenda.listar()).filter((r) => r.situacao === 'ligada').map((r) => ({ id: r.id, bot: r.bot, nome: r.nome, quando: r.quando, hora: r.hora, dias: r.dias, diaDoMes: r.diaDoMes })), pausada: await o.agenda.pausadaTudo() };
     }
@@ -217,7 +217,7 @@ async function ler(casa: Casa, oque: string, q: URLSearchParams): Promise<unknow
     };
     case 'versao-do-bot': return casa.equipe.versoes(g('nome')).find((v) => v.id === g('id')) ?? null;
     case 'tarefas': return { tarefas: (await o.botStore.tarefas({ limite: 400 })).filter((t) => !ehConversa(t.id)), mensagens: await o.botStore.mensagens({ limite: 60 }), rodando: o.orquestra.rodando() };
-    case 'rotinas': return { rotinas: await o.agenda.listar(), pausada: await o.agenda.pausadaTudo(), gatilhos: (await store.gatilhos()).map(({ chave, ...x }) => ({ ...x, depoisDe: x.tipo === 'bot' ? chave : null })), vigias: casa.vigias.listar(), rodando: o.orquestra.rodando() };
+    case 'rotinas': return { rotinas: await o.agenda.listar(), pausada: await o.agenda.pausadaTudo(), gatilhos: (await store.gatilhos()).map(({ chave, ...x }) => ({ ...x, depoisDe: x.tipo === 'bot' ? chave : null })), vigias: casa.vigias.listar(), paineis: casa.paineis.listar(), rodando: o.orquestra.rodando() };
     case 'arquivos': return { arquivos: casa.arquivos.listar(bots.map((b) => b.nome)), notas: await store.notasAbertas(), links: await store.links() };
     case 'arquivo': {
       const bot = g('bot'); const caminho = g('caminho');
@@ -407,6 +407,9 @@ async function fazer(casa: Casa, acao: string, d: D, endereco: string, local: bo
     }
     case 'gatilho-ligar': await store.ligarGatilho(s(d, 'id'), d.ligar === true); mudou('rotinas'); return { texto: d.ligar === true ? 'Ligado.' : 'Desligado.' };
     case 'vigia-nova': { const r = await casa.vigias.criar({ bot: bot(), nome: s(d, 'nome', 80), pedido: s(d, 'pedido', 1500), url: s(d, 'url', 2000), soSe: s(d, 'soSe', 400).split(','), minutos: Number(d.minutos) || 60 }); mudou('rotinas'); return { texto: `Vigiando ${r.vigia.nome}. O que já está na página não conta.` }; }
+    case 'painel-agora': { const p = await casa.paineis.agoraMesmo(s(d, 'id')); return { texto: p.erro ? `Não deu para atualizar tudo: ${p.erro}` : 'Atualizado.' }; }
+    case 'painel-parar': casa.paineis.ligar(s(d, 'id'), d.ligar === true); mudou('rotinas'); return { texto: d.ligar === true ? 'Ligado.' : 'Desligado: a página fica como está.' };
+    case 'painel-tirar': casa.paineis.tirar(s(d, 'id')); mudou('rotinas'); return { texto: 'Ele não se atualiza mais. A página continua em Arquivos.' };
     case 'vigia-ligar': casa.vigias.ligar(s(d, 'id'), d.ligar === true); mudou('rotinas'); return { texto: d.ligar === true ? 'Ligada.' : 'Desligada.' };
     case 'vigia-tirar': casa.vigias.tirar(s(d, 'id')); mudou('rotinas'); return { texto: 'Vigia tirada.' };
     case 'sugestao': return { texto: await casa.ronda.decidir(s(d, 'id', 20), d.aceita === true) };

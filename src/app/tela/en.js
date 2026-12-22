@@ -1,5 +1,10 @@
 // A tela em inglês. Frase que não está aqui sai em português. ¤ = o que muda; ‹s› = plural quando o português tem.
 export const FRASES = {
+  "Painéis": "Dashboards",
+  "Painéis que se atualizam": "Dashboards that update themselves",
+  "Ainda sem dado": "No data yet",
+  "Uma fonte não respondeu": "One source did not answer",
+  "Atualizar agora": "Update now",
   "O que ele melhorou no DarkLune": "What it improved in DarkLune",
   "O Dr. Lune conserta o próprio programa numa cópia, testa e mostra para você. Só entra com o seu sim.": "Dr. Lune fixes its own program in a copy, tests it and shows you. Nothing goes in without your yes.",
   "Desfeita: o DarkLune não abriu com ela.": "Undone: DarkLune would not open with it.",
@@ -722,6 +727,7 @@ export const FRASES = {
   "Site": "Website",
 };
 export const MODELOS = [
+  ["Atualizado ¤", "Updated ¤"],
   ["voz ¤", "voice ¤"],
   [", a mesma de ¤", ", shared with ¤"],
   ["¤ (feminina)", "¤ (female)"],
