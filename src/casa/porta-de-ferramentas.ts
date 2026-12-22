@@ -30,7 +30,7 @@ import type { Navegadores } from './navegador.ts';
 import type { CasaStore } from './store.ts';
 import type { Melhorias } from './melhorias.ts';
 
-interface Sessao { bot: Bot; tarefaId: string; avisos: number; fim: AbortController; mapa: Map<string, { conector: string; ferramenta: FerramentaMcp }>; lista: FerramentaMcp[]; apps: Map<string, FerramentaMcp[]> | null; achados: AppAchado[] }
+interface Sessao { bot: Bot; tarefaId: string; avisos: number; fim: AbortController; mapa: Map<string, { conector: string; ferramenta: FerramentaMcp }>; lista: FerramentaMcp[]; apps: Map<string, FerramentaMcp[]> | null; achados: AppAchado[]; porConferir: Map<string, { feito: string; com: string[] }> }
 type Rpc = { jsonrpc?: string; id?: string | number | null; method?: string; params?: Record<string, any> };
 
 export interface OpcoesDaPorta {
@@ -158,15 +158,22 @@ const DO_NAVEGADOR: FerramentaMcp[] = [
   { name: 'navegador_foto', description: 'Tira uma foto da página, guarda na sua pasta e mostra para você.', inputSchema: obj({ nome: S('nome do arquivo, sem extensão'), inteira: { type: 'boolean' } }, ['nome']) },
 ];
 
+/** As ferramentas de leitura do mesmo app que melhor mostram o que `f` mudou: as que falam da mesma coisa primeiro. */
+export function paraLer(f: FerramentaMcp, todas: FerramentaMcp[]): string[] {
+  const partes = (n: string) => n.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase().split(/[^a-z]+/).filter((x) => x.length > 3).map((x) => x.replace(/s$/, ''));
+  const eu = partes(f.name);
+  return todas.filter((x) => !precisaDoSim(x)).map((x) => ({ n: x.name, p: partes(x.name).filter((y) => eu.includes(y)).length })).filter((x) => x.p > 0).sort((a, b) => b.p - a.p).slice(0, 2).map((x) => x.n);
+}
+
 export class PortaDeFerramentas {
   private readonly sessoes = new Map<string, Sessao>();
   constructor(private readonly o: OpcoesDaPorta) {}
 
   /** Abre a porta para uma rodada. */
-  async abrir(bot: Bot, tarefaId: string): Promise<{ url: string; token: string; ferramentas: string[]; fechar(): void } | null> {
+  async abrir(bot: Bot, tarefaId: string): Promise<{ url: string; token: string; ferramentas: string[]; fechar(): void; porConferir(): string | null } | null> {
     const base = this.o.base();
     if (!base) return null;
-    const s: Sessao = { bot, tarefaId, avisos: 0, fim: new AbortController(), mapa: new Map(), apps: null, achados: [], lista: [...(bot.comanda && this.o.melhorias && !this.o.melhorias.impede() ? NO_CODIGO : []), ...DO_NIGHT.filter((f) => bot.autonomia !== 'investigar' || f.name !== 'documento_escrever'), ...(this.o.comando && this.o.comando.falando(bot.nome) ? NA_CONVERSA.filter((f) => (!bot.comanda || f.name !== 'mudar_em_mim') && (this.o.licoes || f.name !== 'aprender') && (this.o.vigiar || f.name !== 'vigiar')) : []), ...(bot.autonomia !== 'investigar' ? [COMANDO, BAIXAR] : []), ...(bot.criaBots && this.o.oficina ? (bot.comanda ? CRIAR.filter((f) => f.name !== 'equipe_ver').map((f) => ({ ...f, description: (f.description ?? '').replace(/ O Joel (lê e aprova|vê a ficha inteira e aprova; só então ele existe)\./, ' Existe na hora; o Joel vê e pode desfazer.') })) : CRIAR) : []), ...(bot.comanda && this.o.comando ? NO_COMANDO : []), ...(bot.comanda && this.o.apps ? APPS : []), ...(bot.auto && this.o.parte ? [PARTE] : []), ...(this.o.aoMostrar ? [MOSTRAR] : []), ...(bot.comanda && this.o.sugerir ? [SUGERIR] : []), ...(this.o.perguntar && this.o.arquivos ? [LEITOR] : []), ...(this.o.correio?.pode(bot.nome) ? EMAIL : []), ...(bot.navegador && this.o.navegadores?.disponivel() ? DO_NAVEGADOR : [])] };
+    const s: Sessao = { bot, tarefaId, avisos: 0, fim: new AbortController(), mapa: new Map(), apps: null, achados: [], porConferir: new Map(), lista: [...(bot.comanda && this.o.melhorias && !this.o.melhorias.impede() ? NO_CODIGO : []), ...DO_NIGHT.filter((f) => bot.autonomia !== 'investigar' || f.name !== 'documento_escrever'), ...(this.o.comando && this.o.comando.falando(bot.nome) ? NA_CONVERSA.filter((f) => (!bot.comanda || f.name !== 'mudar_em_mim') && (this.o.licoes || f.name !== 'aprender') && (this.o.vigiar || f.name !== 'vigiar')) : []), ...(bot.autonomia !== 'investigar' ? [COMANDO, BAIXAR] : []), ...(bot.criaBots && this.o.oficina ? (bot.comanda ? CRIAR.filter((f) => f.name !== 'equipe_ver').map((f) => ({ ...f, description: (f.description ?? '').replace(/ O Joel (lê e aprova|vê a ficha inteira e aprova; só então ele existe)\./, ' Existe na hora; o Joel vê e pode desfazer.') })) : CRIAR) : []), ...(bot.comanda && this.o.comando ? NO_COMANDO : []), ...(bot.comanda && this.o.apps ? APPS : []), ...(bot.auto && this.o.parte ? [PARTE] : []), ...(this.o.aoMostrar ? [MOSTRAR] : []), ...(bot.comanda && this.o.sugerir ? [SUGERIR] : []), ...(this.o.perguntar && this.o.arquivos ? [LEITOR] : []), ...(this.o.correio?.pode(bot.nome) ? EMAIL : []), ...(bot.navegador && this.o.navegadores?.disponivel() ? DO_NAVEGADOR : [])] };
     const linhas = [
       'perguntar: quando falta uma decisão dele, mostre as respostas prontas para tocar em vez de escrever um menu',
       ...(this.o.licoes && this.o.comando?.falando(bot.nome) ? ['aprender: ele corrigiu você ou disse como quer daqui para frente? Guarde a regra na hora, com conferência quando der. O mesmo erro duas vezes é o pior erro'] : []),
@@ -208,7 +215,7 @@ export class PortaDeFerramentas {
     }
     const token = randomBytes(24).toString('base64url');
     this.sessoes.set(token, s);
-    return { url: `${base}/mcp-bot`, token, ferramentas: linhas, fechar: () => { s.fim.abort(); this.sessoes.delete(token); } };
+    return { url: `${base}/mcp-bot`, token, ferramentas: linhas, porConferir: () => { const x = [...s.porConferir.values()][0]; return x ? `você usou ${x.feito} e não olhou lá se aconteceu: leia de volta com ${x.com.join(' ou ')}, compare com o que era para ficar e diga o que viu` : null; }, fechar: () => { s.fim.abort(); this.sessoes.delete(token); } };
   }
 
   /** Um pedido MCP; null = token que não vale (401). undefined = aviso sem resposta. */
@@ -580,7 +587,15 @@ export class PortaDeFerramentas {
       if (r !== 'sim') return texto(respostaDoNao(r), true);
     }
     const r = await this.o.conectores.chamar(conector, f.name, args);
-    return s.bot.autonomia === 'investigar' ? r : this.guardarMidia(s, conector, f, r);
+    // "Enviado" na resposta do app não prova que chegou: quem mudou algo lá fora lê de volta, quando o app deixa ler.
+    let aviso = '';
+    if (!precisaDoSim(f)) { if (!r.isError) s.porConferir.delete(conector); }
+    else if (!r.isError && !podeGastar(f)) {
+      const com = paraLer(f, await this.o.conectores.ferramentas(conector).catch(() => []));
+      if (com.length) { s.porConferir.set(conector, { feito: `${c.nome}, ${f.annotations?.title ?? f.name}`, com }); aviso = `Agora olhe lá se ficou como devia, com ${com.join(' ou ')}, antes de dizer que está feito.`; }
+    }
+    const fim = s.bot.autonomia === 'investigar' ? r : this.guardarMidia(s, conector, f, r);
+    return aviso ? { ...fim, content: [...(fim.content ?? []), { type: 'text', text: aviso }] } : fim;
   }
 
   /** Imagem, áudio e arquivo que vêm na resposta viram arquivo na pasta do bot; áudio em base64 no texto só gastaria tokens. */

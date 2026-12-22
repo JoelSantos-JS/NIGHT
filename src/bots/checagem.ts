@@ -54,6 +54,8 @@ export interface EntradaDaConferencia {
   continua?: boolean;
   /** O DarkLune já mandou seguir uma vez neste pedido: a segunda resposta vale como está. */
   cobrado?: boolean;
+  /** Mudou algo num app lá fora e não leu de volta: a ordem para conferir. */
+  semLer?: string | null;
   /** Regras que o Joel deu ao bot na conversa: o juiz confere se a entrega as seguiu. */
   regrasDoDono?: string[];
 }
@@ -71,6 +73,9 @@ const VERIFICACAO = /\b(verificar-[a-z0-9-]+)\b/g;
 const PESQUISA = /^(WebSearch|WebFetch|web_search)$/;
 /** Ferramentas que contam como "fez algo" para o bot que escreve. */
 const FAZ = new Set(['Write', 'Edit', 'MultiEdit', 'Bash', 'NotebookEdit', 'comando', 'arquivo']);
+
+/** Trabalho feito pela porta do DarkLune: num app conectado, no navegador, num documento, num e-mail. */
+const FAZ_PELA_PORTA = /^mcp__night__([a-z0-9-]+__[\w-]+|app_usar|documento_escrever|tarefa_criar|email_enviar|navegador_\w+|rodar_comando|parte_com)$/;
 
 /** O que é do dono: parar nisso é certo, e o DarkLune nunca empurra. */
 const SO_DO_DONO = /(Joel|voc[eê]) (me )?(mand|pass|entreg|cola|abr|mostr)|gast|pag(ar|amento|o\b)|compr|assin|cr[eé]dito|cart[aã]o|dinheiro|or[cç]amento|pre[cç]o|public|post(ar|e\b)|sub(ir|a) (o|a) (an[uú]ncio|campanha)|envi|mand(ar|e|o) (para|pro|pra|o e-?mail|a mensagem)|e-?mail|apag|exclu|delet|instal|senha|login|conta\b|entrar n|acesso|chave|token|autoriz|aprov|permiss|sim (dele|do Joel|seu)|seu sim|depoimento|documento pessoal|cpf|cnpj/i;
@@ -120,6 +125,7 @@ export function conferirPorRegras(e: EntradaDaConferencia): Conferencia {
   if (bloco.status === 'bloqueado' && !bloco.desbloqueia && e.modo !== 'opiniao') {
     return { ...base, veredito: 'continuar', falta: ['você disse bloqueado sem dizer o que destrava: escreva a linha "Desbloqueia:" com o que falta e de quem'] };
   }
+  if (e.semLer && !e.cobrado && bloco.status !== 'bloqueado') return { ...base, veredito: 'continuar', falta: [e.semLer] };
   const seguir = seguirSozinho(e, bloco);
   if (seguir) return { ...base, veredito: 'continuar', falta: [seguir] };
   // Conversa: papo e pergunta não têm entrega. Se ele criou ou rodou algo, ou usou o bloco, vale a regra de sempre.
@@ -140,7 +146,7 @@ export function conferirPorRegras(e: EntradaDaConferencia): Conferencia {
   const usou = t.ferramentas.filter((f) => f.nome !== 'Skill');
   const escreve = e.bot.autonomia !== 'investigar';
   // Quem só lê fez algo se leu um arquivo ou abriu uma skill; quem escreve, se criou, rodou ou pesquisou algo.
-  const fezAlgo = e.modo === 'conversa' ? usou.length > 0 || t.skillsLidas.length > 0 : escreve ? usou.some((f) => FAZ.has(f.nome) || PESQUISA.test(f.nome)) : usou.length > 0 || t.skillsLidas.length > 0 || e.bot.skills.length === 0;
+  const fezAlgo = e.modo === 'conversa' ? usou.length > 0 || t.skillsLidas.length > 0 : escreve ? usou.some((f) => FAZ.has(f.nome) || PESQUISA.test(f.nome) || FAZ_PELA_PORTA.test(f.nome)) : usou.length > 0 || t.skillsLidas.length > 0 || e.bot.skills.length === 0;
   const semProva = bloco.status === 'pronto' && !fezAlgo && !e.jaFez;
   if (semProva) falta.push(escreve ? 'você disse pronto sem criar ou rodar nada: faça a entrega de verdade' : 'você disse pronto sem ler nada: confira antes de responder');
   // "Pronto quando" que cita uma verificação (verificar-design...): o comando dela tem que aparecer na transcrição.
