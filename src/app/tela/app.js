@@ -52,7 +52,7 @@ export async function desenhar() {
   try {
     const r = await fn(palco, args);
     if (atual === minha && r) Object.assign(minha, r); else r?.sair?.();
-  } catch (e) { if (atual === minha) trocar(palco, h('div.vazio', h('p.vazio-t', 'Não abriu.'), h('p.sub', e.message), h('div.acoes', acao('b', 'Tentar de novo', desenhar)))); }
+  } catch (e) { if (atual === minha) trocar(palco, h('div.vazio', h('p.vazio-t', 'Não abriu.'), h('p.sub', e.message), h('div.acoes', acao('b', 'Tentar de novo', desenhar), h('a.b', { href: '#/inicio' }, 'Ir para o Início')))); }
 }
 
 function itemDeConversa(c, classe = '') {

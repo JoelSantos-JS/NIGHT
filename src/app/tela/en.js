@@ -190,6 +190,8 @@ export const FRASES = {
   "Habilidades": "Skills",
   "Ferramentas": "Tools",
   "Não abriu.": "It didn't open.",
+  "O Night não respondeu. Veja se ele está aberto no computador.": "Night didn't answer. Check that it is open on your computer.",
+  "Ir para o Início": "Go to Home",
   "Night, início": "Night, home",
   "Conversas": "Conversations",
   "Novo grupo": "New group",

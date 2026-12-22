@@ -55,16 +55,18 @@ const I = {
 };
 export function icone(n) { const t = document.createElement('template'); t.innerHTML = `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${I[n] || ''}</svg>`; return t.content.firstChild; }
 
+/** O servidor não atendeu: diz isso em vez do erro do navegador. */
+const pedir = (u, o) => fetch(u, o).catch(() => { throw new Error('O Night não respondeu. Veja se ele está aberto no computador.'); });
 export async function ler(oque, q = {}) {
   const u = new URL(`/api/casa/${oque}`, location.origin);
   for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== null && v !== '') u.searchParams.set(k, v);
-  return resposta(await fetch(u, { cache: 'no-store' }));
+  return resposta(await pedir(u, { cache: 'no-store' }));
 }
-export const fazer = async (acao, dados = {}) => resposta(await fetch(`/api/casa/${acao}`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Night': TOKEN }, body: JSON.stringify(dados) }));
-export const subir = async (arq) => resposta(await fetch(`/api/casa/anexo?nome=${encodeURIComponent(arq.name || 'imagem.png')}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'X-Night': TOKEN }, body: arq }));
+export const fazer = async (acao, dados = {}) => resposta(await pedir(`/api/casa/${acao}`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Night': TOKEN }, body: JSON.stringify(dados) }));
+export const subir = async (arq) => resposta(await pedir(`/api/casa/anexo?nome=${encodeURIComponent(arq.name || 'imagem.png')}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'X-Night': TOKEN }, body: arq }));
 /** Rotas antigas do painel (decisões e voz): o token vai no corpo. */
-export const postar = async (rota, dados) => { const r = await fetch(rota, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...dados, token: TOKEN }) }); return r.json().catch(() => ({ texto: 'O Night não respondeu direito.' })); };
-export const estado = async () => resposta(await fetch('/api/estado', { cache: 'no-store' }));
+export const postar = async (rota, dados) => { const r = await pedir(rota, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...dados, token: TOKEN }) }); return r.json().catch(() => ({ texto: 'O Night não respondeu direito.' })); };
+export const estado = async () => resposta(await pedir('/api/estado', { cache: 'no-store' }));
 async function resposta(r) {
   if (r.status === 401) { location.href = '/entrar'; throw new Error('Entre de novo.'); }
   const v = await r.json().catch(() => null);

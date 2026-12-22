@@ -181,7 +181,7 @@ async function ler(casa: Casa, oque: string, q: URLSearchParams): Promise<unknow
     }
     case 'mensagens': {
       const canal = await store.canal(g('canal'));
-      if (!canal) throw new Recusa(404, 'essa conversa não existe');
+      if (!canal) throw new Recusa(404, 'Essa conversa não existe.');
       const antes = Number(g('antes'));
       const m = await store.mensagens(canal.id, { ...(g('fio') ? { fio: g('fio') } : {}), ...(antes > 0 ? { antes } : {}), limite: 60 });
       return { canal, mensagens: m, fios: await store.respostasPorFio(canal.id), vivos: vivosDe(casa), cursos: canal.bots.flatMap((b) => { const x = casa.conversas.emCurso(b); return x && x.canal === canal.id ? [{ bot: b, ...x }] : []; }) };

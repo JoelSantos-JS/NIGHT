@@ -242,7 +242,7 @@ describe('o principal no comando', () => {
 
   test('"para" depois de passar o trabalho: para quem está com ele, não fecha à toa e dá para continuar', async () => {
     roteiro = async ({ sistema, sinal }) => { if (quemE(sistema) === 'radar') { await new Promise<void>((ok) => sinal.addEventListener('abort', () => ok())); return ''; } return pronto('Passei para o radar.', mandar([{ para: 'radar', objetivo: 'pesquisa longa' }, { para: 'radar', objetivo: 'outra depois' }])); };
-    const [m] = await c.conversar('bot:dr-night', 'pesquisa isso com calma'); await c.ate(() => c.orquestra.rodando().includes('radar'));
+    const [m] = await c.conversar('bot:dr-night', 'pesquisa isso com calma'); const jaTinha = c.chamadas.length; await c.ate(() => c.orquestra.rodando().includes('radar') && c.chamadas.some((x, i) => i >= jaTinha - 1 && quemE(x.sistema) === 'radar'));
     const antes = c.chamadas.length;
     await c.fazer('enviar', { canal: 'bot:dr-night', texto: 'para' }); await c.ate(() => !c.orquestra.rodando().length); await new Promise((ok) => setTimeout(ok, 200));
     const l = (await c.ler('mensagens', { canal: 'bot:dr-night' })).mensagens; const x = l.find((y: any) => y.id === m.id);
