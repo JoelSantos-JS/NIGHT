@@ -131,6 +131,8 @@ export function validarEntrega(pasta: string, saida: SaidaDoBot, desdeMs = 0): s
   const problemas: string[] = [];
   for (const e of saida.entregas) {
     for (const rel of acharArquivos(pasta, e.arquivo)) {
+      // O relatório que o script da verificação grava não é a entrega.
+      if (/(^|\/)verificacao\//.test(rel)) continue;
       const caminho = path.join(pasta, rel);
       if (statSync(caminho).mtimeMs < desdeMs) continue;
       const texto = readFileSync(caminho, 'utf8');

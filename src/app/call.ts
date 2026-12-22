@@ -14,6 +14,8 @@ const TODOS = /\b(todo mundo|todos( os bots)?|o time( todo| inteiro)?|a equipe( 
 const CHAMAR = /\b(chama|chame|chamar|traz|traga|adiciona|adicione|bota|coloca|coloque|convida|liga pro|liga para o|quero falar com|entra)\b/;
 const TIRAR = /\b(tira|tire|tirar|dispensar|liberar|dispensa|dispense|libera|libere|pode sair|manda embora)\b/;
 const SAIR = /^\s*(tchau|encerra\w*|desliga\w*|pode desligar|acabou|fim)\b.{0,40}$|\b(encerra|desliga|termina|fecha)\w*\b.{0,20}\b(call|ligacao|chamada|reuniao)\b/;
+/** Despedida no fim da frase: ninguém trabalha para responder "tchau". O que ele combinou já está anotado. */
+const DESPEDIDA = /\b(tchau|ate mais|ate logo|falo com voces depois|valeu pessoal|boa noite pessoal)\b[\s,.!]*(pessoal|gente|galera|todos)?[\s,.!]*$/;
 const VOCATIVO = (n: string) => new RegExp(`(^|[,.;!?]\\s*|\\be (ai )?|\\bfala,? |\\b(pergunta|fala|pede) (pro|pra|para o|para a|ao|a|com o|com a) )(o |a )?${n}\\b`);
 
 export interface DepsDaCall {
@@ -68,7 +70,7 @@ export class CallComBots {
   async pedir(texto: string): Promise<RespostaNight> {
     const t = semAcento(texto);
     if (!this.aberta) return { texto: 'A ligação já acabou.' };
-    if (SAIR.test(t) && t.split(/\s+/).length <= 8) { await this.encerrar(); return { texto: 'Até mais.' }; }
+    if ((SAIR.test(t) && t.split(/\s+/).length <= 8) || (DESPEDIDA.test(t) && t.split(/\s+/).length <= 10 && !t.includes('?'))) { await this.encerrar(); return { texto: 'Até mais.' }; }
     const todosOsBots = this.o.bots().map((b) => b.nome).filter((n) => n !== this.o.lead);
     const citados = todosOsBots.filter((n) => new RegExp(`(^|[^a-z0-9-])${n.replace(/-/g, '[- ]')}([^a-z0-9-]|$)`).test(t)).sort((a, b) => t.indexOf(a) - t.indexOf(b));
     const todos = TODOS.test(t);
@@ -99,7 +101,7 @@ export class CallComBots {
     const pronto = this.o.responder(canal, texto, quem, [this.o.lead, ...this.dentro], (bot, fala) => { if (bot === this.o.lead) doLead = fala; else this.dizer(bot, fala); });
     if (quem.length === 1 && quem[0] === this.o.lead) { await pronto; return { texto: doLead || 'Não consegui responder agora.' }; }
     // Quem responde é outro bot, na voz dele. Se der errado, quem ouve conta.
-    return { texto: quem.length === 1 ? `${nome(quem[0]!)}, é com você.` : 'Um de cada vez.', depois: pronto.then(() => this.fila).then(() => '', (err: Error) => `Não deu: ${err.message}`) };
+    return { texto: quem.length === 1 ? `${nome(quem[0]!)}, é com você.` : 'Vai lá, um de cada vez.', depois: pronto.then(() => this.fila).then(() => '', (err: Error) => `Não deu: ${err.message}`) };
   }
 
   /** Uma voz de cada vez, na ordem em que as respostas chegam. */
