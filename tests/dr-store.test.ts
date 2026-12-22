@@ -3,7 +3,7 @@ import { after, before, describe, test } from 'node:test';
 import { PgDrStore } from '../src/bots/dr/store.ts';
 import { resetTestDb, TEST_URL } from './helpers.ts';
 
-describe('Dr. Eclipse no PostgreSQL (migração 017)', () => {
+describe('Dr. Lune no PostgreSQL (migração 017)', () => {
   let store: PgDrStore;
   before(async () => { await resetTestDb(); store = await PgDrStore.open(TEST_URL); });
   after(async () => { await store.close(); });

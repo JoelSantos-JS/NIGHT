@@ -1,5 +1,5 @@
 // Mensagens entre bots (fase 3 do guia). O bot pede trabalho a outro bot num bloco ```night_mandar no fim da
-// resposta; quem lê o bloco é o EcliBot, não outro modelo. Por isso o remetente é sempre quem o EcliBot rodou (um bot não
+// resposta; quem lê o bloco é o DarkLune, não outro modelo. Por isso o remetente é sempre quem o DarkLune rodou (um bot não
 // consegue se passar por outro) e o destinatário tem que estar no pode_falar_com dele: fora do grafo, o código recusa.
 
 import { createHash } from 'node:crypto';

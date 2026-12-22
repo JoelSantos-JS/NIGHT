@@ -1,9 +1,9 @@
-// Conversas com os bots: uma própria com cada bot, uma com o EcliBot e grupos com vários. Cada mensagem fica no banco;
+// Conversas com os bots: uma própria com cada bot, uma com o DarkLune e grupos com vários. Cada mensagem fica no banco;
 // a de um bot nasce na fila, aparece trabalhando com o passo de agora e fecha com o texto dele.
 //
 // - Quem responde num grupo: quem foi chamado com @; num fio, quem já fala nele; senão a escolha por palavras do papel
 //   de cada bot e, na dúvida, um modelo pequeno. Escolher quem responde nunca dá permissão a ninguém.
-// - Um bot faz uma coisa por vez: o resto espera na fila, na ordem. Ao abrir o EcliBot, o que estava no meio fica
+// - Um bot faz uma coisa por vez: o resto espera na fila, na ordem. Ao abrir o DarkLune, o que estava no meio fica
 //   parado com "tentar de novo"; nada recomeça sozinho.
 
 import { apelidoDoPrincipal, ID_PRINCIPAL } from '../core/nome.ts';
@@ -17,7 +17,7 @@ import type { Aprovacoes } from './aprovacoes.ts';
 import type { Ajuda, Eventos } from './eventos.ts';
 import type { Anexo, Canal, CasaStore, MensagemCasa } from './store.ts';
 
-/** Autor das mensagens do Joel e do EcliBot (nome de bot nunca é um destes). */
+/** Autor das mensagens do Joel e do DarkLune (nome de bot nunca é um destes). */
 export const VOCE = 'voce';
 export const CANAL_NIGHT = 'night';
 export const MAX_TEXTO = 20_000;
@@ -38,7 +38,7 @@ export interface OpcoesDasConversas {
   store: CasaStore;
   time: TimeDeBots;
   eventos: Eventos;
-  /** A conversa com o EcliBot (o coordenador de sempre). */
+  /** A conversa com o DarkLune (o coordenador de sempre). */
   night?: (texto: string) => Promise<{ texto: string; depois?: Promise<string> }>;
   /** Caminho no disco de um anexo guardado. */
   caminhoDoAnexo?: (a: Anexo) => string;
@@ -145,18 +145,18 @@ export class Conversas {
 
   constructor(private readonly o: OpcoesDasConversas) {}
 
-  /** Cria a conversa do EcliBot e a de cada bot; marca como parado o que ficou no meio quando o EcliBot fechou. */
+  /** Cria a conversa do DarkLune e a de cada bot; marca como parado o que ficou no meio quando o DarkLune fechou. */
   async abrir(): Promise<void> {
-    await this.o.store.garantirCanal({ id: CANAL_NIGHT, tipo: 'direto', nome: 'EcliBot', bots: [] });
+    await this.o.store.garantirCanal({ id: CANAL_NIGHT, tipo: 'direto', nome: 'DarkLune', bots: [] });
     await this.conversasDosBots();
     // O que foi passado a outros bots parou junto: dá para tocar em Continuar.
-    for (const m of await this.o.store.comAjudaAberta()) await this.o.store.mudarMensagem(m.id, { meta: { status: 'continuar', ajuda: (m.meta.ajuda as Ajuda[]).map((a) => (a.estado === 'trabalhando' ? { ...a, estado: 'parou', texto: 'o EcliBot fechou antes de terminar' } : a)) } });
-    for (const m of await this.o.store.emEstado('trabalhando')) await this.o.store.mudarMensagem(m.id, { estado: 'parada', meta: { motivo: 'o EcliBot fechou antes de terminar' } });
+    for (const m of await this.o.store.comAjudaAberta()) await this.o.store.mudarMensagem(m.id, { meta: { status: 'continuar', ajuda: (m.meta.ajuda as Ajuda[]).map((a) => (a.estado === 'trabalhando' ? { ...a, estado: 'parou', texto: 'o DarkLune fechou antes de terminar' } : a)) } });
+    for (const m of await this.o.store.emEstado('trabalhando')) await this.o.store.mudarMensagem(m.id, { estado: 'parada', meta: { motivo: 'o DarkLune fechou antes de terminar' } });
     // O que só esperava a vez não tinha começado: segue na ordem. Pedido velho espera a pessoa dizer que ainda quer.
     for (const m of await this.o.store.emEstado('fila')) {
       // Vez de reunião, entrevista ou ligação: quem esperava a resposta não existe mais.
-      if (m.meta.instrucao) { await this.o.store.mudarMensagem(m.id, { estado: 'parada', meta: { motivo: 'o EcliBot fechou no meio' } }); continue; }
-      if (Date.now() - Date.parse(m.criadoEm) > 12 * 3_600_000 || !this.bot(m.autor)) await this.o.store.mudarMensagem(m.id, { estado: 'parada', meta: { motivo: 'o EcliBot ficou fechado antes de começar' } });
+      if (m.meta.instrucao) { await this.o.store.mudarMensagem(m.id, { estado: 'parada', meta: { motivo: 'o DarkLune fechou no meio' } }); continue; }
+      if (Date.now() - Date.parse(m.criadoEm) > 12 * 3_600_000 || !this.bot(m.autor)) await this.o.store.mudarMensagem(m.id, { estado: 'parada', meta: { motivo: 'o DarkLune ficou fechado antes de começar' } });
       else { const t = setTimeout(() => { this.timers.delete(t); void this.andarFila(m.autor); }, this.o.esperaMs ?? 1500); this.timers.add(t); }
     }
   }
@@ -268,14 +268,14 @@ export class Conversas {
   /** Dá a vez a um bot numa mensagem que já está na conversa e espera a resposta dele. `instrucao` vai só para ele. */
   async vez(bot: string, m: MensagemCasa, instrucao = ''): Promise<MensagemCasa> {
     if (!this.bot(bot)) throw new Error(`não tenho o bot ${bot}`);
-    if (this.fechado) throw new Error('o EcliBot está fechando');
+    if (this.fechado) throw new Error('o DarkLune está fechando');
     const r = await this.o.store.criarMensagem({ canal: m.canal, autor: bot, texto: '', fio: m.fio, estado: 'fila', meta: { pedido: m.id, ...(instrucao ? { instrucao } : {}) } });
     this.contar(m);
     const fim = new Promise<MensagemCasa>((ok) => this.aoFechar.set(r.id, ok));
     void this.andarFila(bot);
     return fim;
   }
-  /** Fala de um bot (ou do EcliBot) na conversa, sem rodar ninguém. */
+  /** Fala de um bot (ou do DarkLune) na conversa, sem rodar ninguém. */
   async dizer(canal: string, autor: string, texto: string, meta: Record<string, unknown> = {}, fio: string | null = null): Promise<MensagemCasa> {
     const m = await this.o.store.criarMensagem({ canal, autor, texto, meta, fio });
     this.contar(m);
@@ -345,7 +345,7 @@ export class Conversas {
       const completo = com(await this.contexto(canal, ate, nome));
       const novidades = antes ? com(await this.contexto(canal, ate, nome, antes)) : completo;
       const em = new Date().toISOString();
-      const texto = fecho ? `(Do EcliBot, não do Joel.) ${fecho}${canal.tipo === 'grupo' ? ' O Joel já leu o que cada um respondeu: não repita, junte e decida.' : ' O Joel não leu essas respostas: conte o resultado com as suas palavras, sem repetir o que você já tinha dito.'}${elo < MAX_ELOS ? ' Se o próximo passo é de outro bot, passe agora; se acabou, só feche.' : ' Não passe trabalho novo agora.'}` : m.meta.continuar && antes ? 'Continue de onde você parou, até terminar o que eu pedi.' : todos.map((x) => `${x.autor === VOCE ? '' : `(Quem escreveu isto foi o ${x.autor === CANAL_NIGHT ? 'EcliBot' : `bot ${x.autor}`}, não o Joel.) `}${this.pedidoComAnexos(x)}`).join('\n\n');
+      const texto = fecho ? `(Do DarkLune, não do Joel.) ${fecho}${canal.tipo === 'grupo' ? ' O Joel já leu o que cada um respondeu: não repita, junte e decida.' : ' O Joel não leu essas respostas: conte o resultado com as suas palavras, sem repetir o que você já tinha dito.'}${elo < MAX_ELOS ? ' Se o próximo passo é de outro bot, passe agora; se acabou, só feche.' : ' Não passe trabalho novo agora.'}` : m.meta.continuar && antes ? 'Continue de onde você parou, até terminar o que eu pedi.' : todos.map((x) => `${x.autor === VOCE ? '' : `(Quem escreveu isto foi o ${x.autor === CANAL_NIGHT ? 'DarkLune' : `bot ${x.autor}`}, não o Joel.) `}${this.pedidoComAnexos(x)}`).join('\n\n');
       const anexos = fecho ? [] : todos.flatMap((x) => x.anexos);
       const sessao: SessaoDoBot = { id: antes?.id ?? null, ...(antes ? { motor: antes.motor } : {}), completo: completo ?? '' };
       // O arquivo mandado antes nesta conversa continua valendo ("e aquele que te mandei?"), para ele e para quem ele chamar.
@@ -492,7 +492,7 @@ export class Conversas {
       if (p && canal) this.o.aoResponder?.(canal, p);
     };
     try {
-      if (!this.o.night) throw new Error('o EcliBot não está ligado nesta janela');
+      if (!this.o.night) throw new Error('o DarkLune não está ligado nesta janela');
       const r = await this.o.night(this.pedidoComAnexos(pedido));
       await fechar(m.id, r.texto, 'feita');
       if (r.depois) {

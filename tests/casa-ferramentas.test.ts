@@ -168,7 +168,7 @@ describe('porta de ferramentas do bot', () => {
     assert.match((await c.fazer('aprovar', { id: a.id, sim: true })).texto, /não está mais esperando/);
   });
 
-  test('comando: só roda depois do sim, na pasta do bot, sem as chaves do EcliBot; não e parar valem', async () => {
+  test('comando: só roda depois do sim, na pasta do bot, sem as chaves do DarkLune; não e parar valem', async () => {
     process.env.NIGHT_MCP_TOKEN = 'segredo-do-night'; const no = process.platform === 'win32' ? 'echo oi> x.txt & set' : 'echo oi > x.txt; env'; const decide = async (sim: boolean) => { const a: any = await c.ate(async () => (await c.ler('inicio')).aprovacoes[0]); assert.ok(a.detalhe.startsWith(no)); assert.ok(!existsSync(join(c.data, 'bots', 'escritor', 'x.txt')), 'nada roda antes'); await c.fazer('aprovar', { id: a.id, sim, sempre: true }); };
     const r = await comPorta('escritor', async ({ porta }) => { const a = porta.usar('rodar_comando', { comando: no, para: 'testar' }); await decide(false); const nega = await a; const b = porta.usar('rodar_comando', { comando: no, para: 'testar' }); await decide(true); return [nega, await b, await porta.usar('rodar_comando', { comando: 'rm x\u202e', para: 'x' })]; });
     delete process.env.NIGHT_MCP_TOKEN; assert.match(r[0].texto, /disse não/); assert.match(r[1].texto, /código 0/); assert.doesNotMatch(r[1].texto, /segredo-do-night/); assert.ok(r[2].erro); assert.equal(readFileSync(join(c.data, 'bots', 'escritor', 'x.txt'), 'utf8').trim(), 'oi');

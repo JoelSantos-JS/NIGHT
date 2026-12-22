@@ -363,7 +363,7 @@ describe('agente de vídeo local (V07 + V08)', () => {
     assert.equal(synth.texts.length, 0, 'a imagem vem antes da narração');
     assert.equal(render.calls.length, 0, 'sem todas as imagens não há render');
 
-    // O Flow entregou o que faltava; novo EcliBot (nova instância) retoma o mesmo job.
+    // O Flow entregou o que faltava; novo DarkLune (nova instância) retoma o mesmo job.
     await images.fornecer(2);
     await images.fornecer(3);
     images.calls.length = 0;

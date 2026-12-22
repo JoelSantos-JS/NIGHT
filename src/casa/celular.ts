@@ -1,4 +1,4 @@
-// O EcliBot no celular sem servidor: pelo Tailscale (grátis, liga os aparelhos do dono numa rede só dele, já cifrada).
+// O DarkLune no celular sem servidor: pelo Tailscale (grátis, liga os aparelhos do dono numa rede só dele, já cifrada).
 // Só atende no endereço que o Tailscale deu a este computador, sempre com a senha do dono. Nasce desligado. Wi-Fi comum
 // não entra: sem https, a senha passaria aberta pela rede.
 
@@ -29,7 +29,7 @@ export class Celular {
   private ip(): string | null { return this.redes()[0] ?? null; }
   private querLigado(): boolean { return existsSync(this.arquivo) && (JSON.parse(readFileSync(this.arquivo, 'utf8')) as { ligado?: boolean }).ligado === true; }
 
-  /** Ao abrir o EcliBot: volta como estava. O Tailscale desligado não impede o resto de abrir. */
+  /** Ao abrir o DarkLune: volta como estava. O Tailscale desligado não impede o resto de abrir. */
   async abrir(): Promise<void> { if (this.querLigado()) await this.comecar(); }
   private async comecar(): Promise<void> {
     if (this.aberto) return;

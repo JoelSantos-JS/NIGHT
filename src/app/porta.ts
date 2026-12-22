@@ -1,4 +1,4 @@
-// Porta do modo servidor (instalador, passo 5): quando o EcliBot atende fora do computador do dono, ninguém entra sem
+// Porta do modo servidor (instalador, passo 5): quando o DarkLune atende fora do computador do dono, ninguém entra sem
 // login. Um dono só. A primeira conta nasce por um link de uso único, impresso ao ligar; do link, da senha e das
 // sessões só o hash fica no disco (NIGHT_DATA/dono.json).
 //
@@ -150,7 +150,7 @@ export class Porta {
     const pessoa = nome.trim() ? pessoas?.find((p) => nomeIgual(p.nome, nome) && p.senha && p.sal) : undefined;
     // Nome que não existe gasta o mesmo tempo e dá o mesmo recado: a tela não conta quem foi convidado.
     const dono = nome.trim() ? { sal: pessoa?.sal ?? '00'.repeat(16), senha: pessoa?.senha ?? '' } : oDono;
-    if (!dono) return { ok: false, motivo: 'Este EcliBot ainda não tem dono: use o link que apareceu ao ligar o servidor.' };
+    if (!dono) return { ok: false, motivo: 'Este DarkLune ainda não tem dono: use o link que apareceu ao ligar o servidor.' };
     if (senha.length > 200 || !igual(await derivar(senha, dono.sal), dono.senha)) return this.errou(nome.trim() ? 'Nome ou senha errados.' : 'Senha errada.');
     this.erros = 0;
     return { ok: true, sessao: this.abrirSessao(pessoa?.id) };

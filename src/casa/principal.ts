@@ -1,4 +1,4 @@
-// O bot principal ("comanda: sim" no BOT.md; de fábrica, o Dr. Eclipse). Ele vê o time inteiro, cria bots e habilidades,
+// O bot principal ("comanda: sim" no BOT.md; de fábrica, o Dr. Lune). Ele vê o time inteiro, cria bots e habilidades,
 // melhora os que existem, entrevista e troca o cargo de quem não serve, tudo por conta própria. Cada mudança fica
 // guardada com a versão de antes, aparece para o Joel e volta com um toque.
 //

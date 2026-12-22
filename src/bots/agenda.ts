@@ -1,6 +1,6 @@
-// Agenda das rotinas do Dr. Eclipse (fase 4 do guia). Lê bots/agenda.json (o Dr. Eclipse pode propor mudar, com
-// aprovação) e roda cada rotina uma vez no horário, na hora local do PC. Só roda na janela do EcliBot que tem a trava de
-// execução. Se o EcliBot estava fechado no horário, roda quando abrir (uma vez, não uma por dia perdido).
+// Agenda das rotinas do Dr. Lune (fase 4 do guia). Lê bots/agenda.json (o Dr. Lune pode propor mudar, com
+// aprovação) e roda cada rotina uma vez no horário, na hora local do PC. Só roda na janela do DarkLune que tem a trava de
+// execução. Se o DarkLune estava fechado no horário, roda quando abrir (uma vez, não uma por dia perdido).
 // O src/agents/scheduler.ts é outra coisa: roda tarefas de código.
 
 import { existsSync, readFileSync } from 'node:fs';

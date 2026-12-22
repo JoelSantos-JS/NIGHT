@@ -47,7 +47,7 @@ describe('runtime dos bots', () => {
   test('prompt fixo: identidade, seções do BOT.md, skills com a regra de ler o SKILL.md, regras e formato, nessa ordem', () => {
     const bot = carregarBots(join(RAIZ, 'bots'), SKILLS).bots.get('design')!;
     const p = promptDoBot(bot, { pasta: 'D:/NIGHT-data/bots/design', skills: [{ nome: 'frontend-design', descricao: 'Guidance\nfor design' }] });
-    const ordem = ['Você é o bot "design"', '# Papel', '# Entradas', '# Saída', '# Pronto quando', '# Nunca', '# Skills', '# Regras do EcliBot', '# Resposta'];
+    const ordem = ['Você é o bot "design"', '# Papel', '# Entradas', '# Saída', '# Pronto quando', '# Nunca', '# Skills', '# Regras do DarkLune', '# Resposta'];
     const posicoes = ordem.map((t) => p.indexOf(t));
     assert.ok(posicoes.every((x) => x >= 0), JSON.stringify(posicoes));
     assert.deepEqual([...posicoes].sort((a, b) => a - b), posicoes);
@@ -101,11 +101,11 @@ describe('runtime dos bots', () => {
       assert.equal(ch!.cmd.bin, 'claude-falso');
       assert.equal(ch!.cmd.cwd, join(trabalho, 'design'));
       assert.deepEqual(ch!.skillsNaPasta, ['frontend-design', 'ui-ux-pro-max', 'verificar-design'], 'as skills do bot, e só elas, na pasta do Claude');
-      assert.equal(ch!.cmd.env.NIGHT_ROOT, RAIZ, 'o script de verificação acha o playwright-core do EcliBot');
+      assert.equal(ch!.cmd.env.NIGHT_ROOT, RAIZ, 'o script de verificação acha o playwright-core do DarkLune');
       assert.ok(existsSync(join(trabalho, 'design', '.agents', 'skills', 'ui-ux-pro-max', 'SKILL.md')), 'e na do Codex');
       assert.match(ch!.prompt!, /# Papel\nVocê faz a página de vendas/);
       assert.match(ch!.cmd.args[1]!, /Pedido do Joel:\nfaz a oferta da oferta 3[\s\S]*<dados_do_night>\nOferta 3: curso de inglês/);
-      assert.equal(ch!.cmd.env.NIGHT_TESTE_SEGREDO_API_KEY, undefined, 'segredo do EcliBot não vai para o bot');
+      assert.equal(ch!.cmd.env.NIGHT_TESTE_SEGREDO_API_KEY, undefined, 'segredo do DarkLune não vai para o bot');
       assert.equal(r.status, 'pronto');
       assert.equal(r.rodada.estado, 'terminou');
       const gravada = await store.rodada(r.rodada.id);
@@ -200,7 +200,7 @@ describe('conferência no runner (fase 2)', () => {
     const r = await runner.rodar('marketing', 'escreve a copy da oferta 2');
     assert.equal(r.status, 'pronto');
     assert.equal(r.rodadas, 2);
-    assert.match(chamadas[1]!.cmd.args[1]!, /Conferência do EcliBot \(volta 1\)[\s\S]*A conferência achou que falta: .*SKILL\.md.*sem criar ou rodar nada/);
+    assert.match(chamadas[1]!.cmd.args[1]!, /Conferência do DarkLune \(volta 1\)[\s\S]*A conferência achou que falta: .*SKILL\.md.*sem criar ou rodar nada/);
     const rodadas = await store.rodadas();
     assert.equal(rodadas.length, 2);
     assert.equal(rodadas[0]!.tarefaId, rodadas[1]!.tarefaId, 'mesmo pedido');

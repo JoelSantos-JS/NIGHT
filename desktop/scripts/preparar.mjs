@@ -8,7 +8,7 @@ const raiz = path.resolve(desktop, '..');
 const saida = path.join(desktop, 'build', 'night');
 const node = process.execPath;
 
-if (!existsSync(path.join(raiz, 'node_modules', 'typescript'))) throw new Error('Rode antes, na raiz do EcliBot: pnpm install');
+if (!existsSync(path.join(raiz, 'node_modules', 'typescript'))) throw new Error('Rode antes, na raiz do DarkLune: pnpm install');
 rmSync(saida, { recursive: true, force: true });
 mkdirSync(saida, { recursive: true });
 

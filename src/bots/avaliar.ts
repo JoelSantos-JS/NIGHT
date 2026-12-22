@@ -39,7 +39,7 @@ export interface Caso {
   checagens: Checagem[];
 }
 
-/** Uma versão do mundo: arquivos (relativos à raiz do EcliBot) que trocam em relação ao repositório. */
+/** Uma versão do mundo: arquivos (relativos à raiz do DarkLune) que trocam em relação ao repositório. */
 export interface Variante {
   nome: string;
   arquivos: Record<string, string>;
@@ -94,7 +94,7 @@ export function montarMundo(raiz: string, variante: Variante, destino: string): 
     if (existsSync(path.join(raiz, pasta))) cpSync(path.join(raiz, pasta), path.join(destino, pasta), { recursive: true });
   }
   for (const [rel, conteudo] of Object.entries(variante.arquivos)) {
-    if (rel.includes('..') || path.isAbsolute(rel)) throw new Error(`arquivo fora do EcliBot: ${rel}`);
+    if (rel.includes('..') || path.isAbsolute(rel)) throw new Error(`arquivo fora do DarkLune: ${rel}`);
     const alvo = path.join(destino, rel);
     mkdirSync(path.dirname(alvo), { recursive: true });
     writeFileSync(alvo, conteudo);
@@ -241,7 +241,7 @@ Responda só com JSON: {"melhor": "X" | "Y" | "empate"}`);
   }
 }
 
-/** Placar no formato que o Dr. Eclipse guarda na proposta (casos distintos, não multiplicados por motor). */
+/** Placar no formato que o Dr. Lune guarda na proposta (casos distintos, não multiplicados por motor). */
 export function testeDaProposta(p: Placar): NonNullable<Proposta['teste']> {
   return { casos: p.casos, antes: p.antes, depois: p.depois, motores: p.motores };
 }
@@ -267,7 +267,7 @@ export function casosDaProposta(raiz: string, p: Pick<Proposta, 'bot'>, arquivo:
 
 export interface OpcoesDoTestador {
   raiz: string;
-  /** Onde gravar registro e decisoes.tsv dos testes do Dr. Eclipse (fora do repositório: NIGHT_DATA/dr/testes). */
+  /** Onde gravar registro e decisoes.tsv dos testes do Dr. Lune (fora do repositório: NIGHT_DATA/dr/testes). */
   pastaResultados: string;
   motores?: Motor[];
   maxCasos?: number;
@@ -277,7 +277,7 @@ export interface OpcoesDoTestador {
   juiz?: (motor: Motor) => Juiz | null;
 }
 
-/** O testador que o Dr. Eclipse usa: versão atual (A) contra a proposta (B), nos dois motores. Vence só se melhorar. */
+/** O testador que o Dr. Lune usa: versão atual (A) contra a proposta (B), nos dois motores. Vence só se melhorar. */
 export function testadorDeProposta(o: OpcoesDoTestador): Testador {
   return async (p, arquivo, depois, rodadas): Promise<ResultadoDoTeste | null> => {
     const casos = casosDaProposta(o.raiz, p, arquivo, rodadas, o.maxCasos ?? 5);

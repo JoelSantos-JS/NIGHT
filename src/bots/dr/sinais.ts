@@ -34,7 +34,7 @@ export function chave(texto: string, palavras = 8): string {
     .replace(/\d+/g, '#').replace(/[^a-z#\s-]/g, ' ').split(/\s+/).filter(Boolean).slice(0, palavras).join(' ');
 }
 
-/** Os sinais de uma rodada. Só usa o que o EcliBot gravou (conferência, correção do Joel), nunca texto de página. */
+/** Os sinais de uma rodada. Só usa o que o DarkLune gravou (conferência, correção do Joel), nunca texto de página. */
 export function sinaisDaRodada(r: Rodada): Sinal[] {
   const pedido = r.tarefaId ?? r.id;
   const base = { bot: r.bot, rodada: r.id, pedido };

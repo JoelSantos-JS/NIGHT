@@ -1,5 +1,5 @@
 // Ambiente mínimo para os processos dos agentes (Claude Code, Codex). Revisão do Codex, 04/11:
-// herdar o ambiente do EcliBot levaria junto chaves e, pior, uma ANTHROPIC_API_KEY/OPENAI_API_KEY faria a CLI
+// herdar o ambiente do DarkLune levaria junto chaves e, pior, uma ANTHROPIC_API_KEY/OPENAI_API_KEY faria a CLI
 // cobrar por API em vez de usar a assinatura (blueprint §9: nunca API paga sem o Joel pedir).
 // Lista fechada do que passa; todo o resto (inclusive NIGHT_DATABASE_URL, PG*, *_TOKEN) fica de fora.
 

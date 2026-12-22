@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-/** Limites do EcliBot por formato (caracteres). null = o formato não usa o campo. */
+/** Limites do DarkLune por formato (caracteres). null = o formato não usa o campo. */
 export const LIMITES = {
   feed: { titulo: 40, texto: 125, descricao: 30 },
   stories: { titulo: 40, texto: 125, descricao: null },

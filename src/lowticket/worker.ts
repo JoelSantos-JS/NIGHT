@@ -4,7 +4,7 @@
 // espera. Publicar a página e vender continuam sendo ações do Joel.
 //
 // Retomada: cada Markdown é gravado como 'conteudo-<n>.md' e cada PDF fica no ArtifactStore.
-// Reiniciar o EcliBot e chamar start de novo reaproveita o que já está pronto, sem repetir
+// Reiniciar o DarkLune e chamar start de novo reaproveita o que já está pronto, sem repetir
 // chamada ao gerador para item que já existe. Espera/falha/cancelamento encerram a tentativa;
 // a próxima começa outra execução, como manda o contrato JobWorker.
 
@@ -24,7 +24,7 @@ import type { BuildPdfsOptions, PdfRunner } from './pdf.ts';
 import { buildProductPdfs } from './pdf.ts';
 import { buildSalesPage, saveSalesPage } from './sales-page.ts';
 
-/** Texto exato do pacote: o EcliBot não publica nem vende por conta própria. */
+/** Texto exato do pacote: o DarkLune não publica nem vende por conta própria. */
 export const PUBLICACAO_DO_PACOTE =
   'não publicado — publicar a página e vender são ações do Joel';
 

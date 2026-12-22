@@ -183,14 +183,14 @@ describe('voz ao vivo: sessão', () => {
       const texto = paramsDe(falso, 'thread/realtime/appendText');
       assert.equal(texto.threadId, 't1');
       assert.equal(texto.role, 'user');
-      assert.match(texto.text, /voz do EcliBot/);
+      assert.match(texto.text, /voz do DarkLune/);
       assert.equal(voz.ativa, true);
     } finally {
       await voz.pararTudo();
     }
   });
 
-  test('pedido pedir_ao_night vai ao EcliBot e a resposta volta para a ponte', async () => {
+  test('pedido pedir_ao_night vai ao DarkLune e a resposta volta para a ponte', async () => {
     const { voz, falso, pedidosAoNight } = bancada();
     try {
       await voz.iniciar('v=0 oferta');
@@ -222,7 +222,7 @@ describe('voz ao vivo: sessão', () => {
     }
   });
 
-  test('método, thread, namespace ou ferramenta errados são recusados sem chamar o EcliBot', async () => {
+  test('método, thread, namespace ou ferramenta errados são recusados sem chamar o DarkLune', async () => {
     const { voz, falso, pedidosAoNight } = bancada();
     try {
       await voz.iniciar('v=0 oferta');
@@ -240,7 +240,7 @@ describe('voz ao vivo: sessão', () => {
     }
   });
 
-  test('EcliBot lento: avisa que está trabalhando e fala a resposta quando chega', async () => {
+  test('DarkLune lento: avisa que está trabalhando e fala a resposta quando chega', async () => {
     let soltar!: (r: RespostaNight) => void;
     const { voz, falso } = bancada({
       esperaMs: 20,
@@ -386,7 +386,7 @@ describe('voz ao vivo: correções da revisão', () => {
     assert.ok(!falso.pedidos.some((p) => p.method === 'thread/start'), 'não pode abrir a ponte sem desligar os MCP');
   });
 
-  test('o mesmo pedido em seguida não vai duas vezes ao EcliBot', async () => {
+  test('o mesmo pedido em seguida não vai duas vezes ao DarkLune', async () => {
     const { voz, falso, pedidosAoNight } = bancada();
     try {
       await voz.iniciar('v=0 oferta');
@@ -470,12 +470,12 @@ describe('voz ao vivo: voz e personalidade por sessão', () => {
     } finally {
       await voz.pararTudo();
     }
-    // Sem opções, continua a voz padrão do EcliBot.
+    // Sem opções, continua a voz padrão do DarkLune.
     const outro = new FakeRpc();
     const padrao = new VozAoVivo({ pedir: async (t) => ({ texto: t }), criarCliente: () => outro, voz: 'marin' });
     await padrao.iniciar('v=0 oferta');
     assert.equal(paramsDe(outro, 'thread/realtime/start').voice, 'marin');
-    assert.match(String(paramsDe(outro, 'thread/realtime/appendText').text), /Você é a voz do EcliBot/);
+    assert.match(String(paramsDe(outro, 'thread/realtime/appendText').text), /Você é a voz do DarkLune/);
     await padrao.pararTudo();
   });
 

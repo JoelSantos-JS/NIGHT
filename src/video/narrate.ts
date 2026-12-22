@@ -3,7 +3,7 @@
 // cena (sceneCacheKey) com o texto que vai de fato para a voz (depois do léxico), então
 // mudar uma cena ou a pronúncia de uma palavra não regera as outras cenas.
 //
-// A voz (Kokoro) é a mesma do serviço de voz do EcliBot. Voz diferente por canal
+// A voz (Kokoro) é a mesma do serviço de voz do DarkLune. Voz diferente por canal
 // exige outro parâmetro no serviço Python; fica como pendência registrada, não
 // é implementado aqui.
 
@@ -21,7 +21,7 @@ export type Synth = (
   file: string,
 ) => Promise<{ audioSeconds: number }>;
 
-/** Léxico de pronúncia separado da voz do EcliBot: chave = como está escrito. */
+/** Léxico de pronúncia separado da voz do DarkLune: chave = como está escrito. */
 export type VideoLexicon = Record<string, string>;
 
 export interface PronunciationNote {

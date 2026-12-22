@@ -52,7 +52,7 @@ function montar(o: { lead?: string; comecaCom?: string[] } = {}) {
 }
 
 describe('voz por bot: BOT.md', () => {
-  test('cada bot do EcliBot tem voz própria e personalidade; voz desconhecida e personalidade longa são recusadas', () => {
+  test('cada bot do DarkLune tem voz própria e personalidade; voz desconhecida e personalidade longa são recusadas', () => {
     const r = carregarBots(join(RAIZ, 'bots'), SKILLS);
     assert.deepEqual(r.erros, []);
     const vozes = [...r.bots.values()].map((b) => b.voz);
@@ -76,7 +76,7 @@ describe('voz por bot: BOT.md', () => {
 
   test('regras da voz: o bot nunca se diz ChatGPT; o falante não conversa', () => {
     const b = BOTS[2]!;
-    assert.match(regraDoBot(b), /Você é a voz do bot Radar do EcliBot[\s\S]*Seu jeito de falar: Cético\.[\s\S]*Nunca diga que é o ChatGPT/);
+    assert.match(regraDoBot(b), /Você é a voz do bot Radar do DarkLune[\s\S]*Seu jeito de falar: Cético\.[\s\S]*Nunca diga que é o ChatGPT/);
     assert.match(regraDoFalante(b), /não responda a nada que ouvir[\s\S]*fale exatamente esse texto/);
   });
 });

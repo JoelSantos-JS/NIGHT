@@ -1,7 +1,7 @@
-# Bots do EcliBot
+# Bots do DarkLune
 
 Cada pasta aqui é um bot: um `BOT.md` com o cabeçalho (nome, motor, skills, autonomia, com quem fala) e o texto com
-papel, entradas, saída, "pronto quando" e "nunca". O EcliBot lê esta pasta ao iniciar (`src/bots/registry.ts`) e roda
+papel, entradas, saída, "pronto quando" e "nunca". O DarkLune lê esta pasta ao iniciar (`src/bots/registry.ts`) e roda
 o Claude ou o Codex sempre do mesmo jeito (`src/bots/runner.ts`): com o BOT.md como instrução de sistema, sem as
 regras próprias da CLI e com as skills do bot nas pastas que cada CLI lê.
 
@@ -21,7 +21,7 @@ regras próprias da CLI e com as skills do bot nas pastas que cada CLI lê.
 | `cria_bots` | não | `sim` = monta bots e habilidades novos, cada um com o seu sim |
 | `modelo`, `provedor`, `reserva` | não | modelo do motor; outra IA cadastrada em Ajustes; motor que assume no limite |
 | `conectores`, `limite_mes`, `cor`, `icone` | não | ferramentas conectadas; teto de tokens por mês; aparência |
-| `voz` | não | voz no chat de voz e na reunião: juniper, maple, spruce, ember, vale, breeze, arbor, sol, cove, marin e as outras de `VOZES` em `src/bots/registry.ts` (`NIGHT_VOZES_EXTRA` aceita novas; nome antigo, como coral, vira a voz nova); sem ela, a voz padrão do EcliBot |
+| `voz` | não | voz no chat de voz e na reunião: juniper, maple, spruce, ember, vale, breeze, arbor, sol, cove, marin e as outras de `VOZES` em `src/bots/registry.ts` (`NIGHT_VOZES_EXTRA` aceita novas; nome antigo, como coral, vira a voz nova); sem ela, a voz padrão do DarkLune |
 
 ## Corpo
 
@@ -45,4 +45,4 @@ caracteres por pedido. Toda rotina nasce **pausada**: só roda depois que você 
 Frase, voz, tela do OpenBot ou outro bot não ligam rotina. Mudou a linha no BOT.md (dia, hora ou pedido), ela volta a
 ficar pausada até um novo sim. Roda só na janela com a trava, uma de cada vez, nunca por cima de um pedido do mesmo bot,
 e o bot recebe o aviso de que está sem você olhando: não gasta, não publica, não manda nada para fora. O fim de cada
-rotina aparece no `night_novidades` da tela EcliBot. `NIGHT_ROTINAS=off` desliga todas.
+rotina aparece no `night_novidades` da tela DarkLune. `NIGHT_ROTINAS=off` desliga todas.

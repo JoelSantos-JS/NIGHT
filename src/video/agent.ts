@@ -4,7 +4,7 @@
 // FFmpeg e sem serviço de voz: a produção usa renderVideo e runReview de verdade.
 //
 // Retomada: cada etapa grava artefatos com nome determinístico no ArtifactStore e só
-// é refeita quando o artefato não existe (ou foi alterado). Reiniciar o EcliBot e chamar
+// é refeita quando o artefato não existe (ou foi alterado). Reiniciar o DarkLune e chamar
 // start de novo no mesmo job reaproveita imagens, áudio, prévia e revisão.
 //
 // O agente NUNCA inventa imagem: cena sem imagem importada vira dependência do Flow.
@@ -56,7 +56,7 @@ export interface ImageProvider {
   originFor?(jobId: string, scene: Scene): string | undefined;
   /**
    * Opcional: grava a folha de prompts no local do provider e devolve a pasta usada.
-   * É o caminho manual do Flow gratuito: o Joel gera no navegador e o EcliBot retoma.
+   * É o caminho manual do Flow gratuito: o Joel gera no navegador e o DarkLune retoma.
    */
   writePromptSheet?(jobId: string, manifest: VideoManifest): Promise<string | null>;
 }
@@ -547,7 +547,7 @@ export class VideoAgent implements JobWorker {
 
     const tema = typeof request.params.topic === 'string' ? request.params.topic.trim() : '';
     if (tema === '') {
-      // Sem manifesto e sem tema não há roteiro; o EcliBot não inventa assunto.
+      // Sem manifesto e sem tema não há roteiro; o DarkLune não inventa assunto.
       await this.finish(
         run, 'failed', 'sem roteiro',
         'informe params.manifest ou params.topic para o trabalho de vídeo',

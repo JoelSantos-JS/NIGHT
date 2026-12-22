@@ -1,4 +1,4 @@
-// Prova o EcliBot num servidor já ligado: cria a senha pelo convite, entra, vê a equipe e conversa com o banco.
+// Prova o DarkLune num servidor já ligado: cria a senha pelo convite, entra, vê a equipe e conversa com o banco.
 // Uso: node scripts/provar-servidor.mjs <link do convite> | node scripts/provar-servidor.mjs <https://endereço> <senha>
 import assert from 'node:assert/strict';
 const [alvo, senhaDada] = process.argv.slice(2); const u = new URL(alvo); const base = u.origin; const convite = u.searchParams.get('convite');

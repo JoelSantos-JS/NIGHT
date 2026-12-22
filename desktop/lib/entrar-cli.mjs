@@ -1,4 +1,4 @@
-// Abre o login do Claude Code ou do Codex numa janela de terminal. O EcliBot nunca vê a senha: quem cuida é a CLI.
+// Abre o login do Claude Code ou do Codex numa janela de terminal. O DarkLune nunca vê a senha: quem cuida é a CLI.
 import { spawn } from 'node:child_process';
 
 export const INSTALAR = {

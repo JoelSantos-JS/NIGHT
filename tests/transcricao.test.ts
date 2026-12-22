@@ -119,7 +119,7 @@ describe('transcrição: o trabalho', () => {
     const r = await m.s.pedir('https://youtu.be/dQw4w9WgXcQ');
     assert.equal(r.texto, 'Comecei a transcrição 1 (youtube). Te aviso com o resumo.');
     const fim = await r.depois!;
-    assert.match(fim, /^Transcrição 1 pronta: "Ganchos que vendem" \(5 min, legenda automática\)\. O vídeo ensina ganchos[\s\S]*\[00:40\] depois a oferta[\s\S]*Para o EcliBot: usar no bot video/);
+    assert.match(fim, /^Transcrição 1 pronta: "Ganchos que vendem" \(5 min, legenda automática\)\. O vídeo ensina ganchos[\s\S]*\[00:40\] depois a oferta[\s\S]*Para o DarkLune: usar no bot video/);
     for (const a of m.chamadas) {
       assert.ok(a.includes('--ignore-config') && a.at(-2) === '--', 'sem config do usuário e o link depois de --');
       assert.ok(!a.some((x) => /^(-x|--extract-audio|-f|--format)$/.test(x)), 'não baixa áudio nem vídeo');

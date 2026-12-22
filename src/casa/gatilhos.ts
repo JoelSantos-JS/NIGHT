@@ -58,7 +58,7 @@ export class Gatilhos {
     const g = (await this.store.gatilhos()).find((x) => x.id === id && x.tipo === 'endereco');
     const certo = g && timingSafeEqual(Buffer.from(g.chave), Buffer.from(sha(segredo)));
     if (!g || !certo) return { status: 404, texto: 'não encontrado' };
-    if (!g.ligado) return { status: 409, texto: 'este gatilho está desligado no EcliBot' };
+    if (!g.ligado) return { status: 409, texto: 'este gatilho está desligado no DarkLune' };
     const motivo = await this.disparar(g, corpo.slice(0, 20_000));
     return motivo ? { status: 429, texto: motivo } : { status: 202, texto: 'recebido' };
   }

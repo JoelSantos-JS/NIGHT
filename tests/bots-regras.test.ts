@@ -107,7 +107,7 @@ describe('regras duras (fase 6): no runner', () => {
     let n = 0;
     const executar = async (cmd: Comando): Promise<Saida> => {
       n += 1;
-      pedidos.push(cmd.args.join(' ').includes('Conferência do EcliBot') ? 'volta' : 'primeira');
+      pedidos.push(cmd.args.join(' ').includes('Conferência do DarkLune') ? 'volta' : 'primeira');
       escrever(cmd.cwd, 'planner/index.html', n === 1 ? '<html><body>R$ XX</body></html>' : '<html lang="pt-BR"><body>R$ 27</body></html>');
       escrever(cmd.cwd, 'planner/verificacao/relatorio.json', '{"passou": true}');
       const eventos = [

@@ -103,7 +103,7 @@ export async function rotaDeFora(casa: Casa, req: IncomingMessage, res: ServerRe
     return true;
   }
   if (p === '/conector/volta' && req.method === 'GET') {
-    let recado = 'Pronto, a conta entrou. Pode fechar esta aba e voltar ao EcliBot.';
+    let recado = 'Pronto, a conta entrou. Pode fechar esta aba e voltar ao DarkLune.';
     try {
       const estado = url.searchParams.get('state') ?? '';
       const codigo = url.searchParams.get('code') ?? '';
@@ -112,9 +112,9 @@ export async function rotaDeFora(casa: Casa, req: IncomingMessage, res: ServerRe
       casa.eventos.emitir({ tipo: 'mudou', o: 'conectores' });
       await casa.conectores.ferramentas(id).catch(() => undefined);
       casa.eventos.emitir({ tipo: 'mudou', o: 'conectores' });
-    } catch (err) { recado = `Não entrou: ${(err as Error).message}. Volte ao EcliBot e tente de novo.`; }
+    } catch (err) { recado = `Não entrou: ${(err as Error).message}. Volte ao DarkLune e tente de novo.`; }
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'", 'Referrer-Policy': 'no-referrer' });
-    res.end(`<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>EcliBot</title><body style="font:17px/1.5 system-ui;max-width:32em;margin:20vh auto;padding:0 20px;background:#101114;color:#eee"><p>${recado.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)}</p></body></html>`);
+    res.end(`<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>DarkLune</title><body style="font:17px/1.5 system-ui;max-width:32em;margin:20vh auto;padding:0 20px;background:#101114;color:#eee"><p>${recado.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)}</p></body></html>`);
     return true;
   }
   const cliente = /^\/cliente\/([\w-]{20,80})(\/responder)?$/.exec(p);
@@ -294,7 +294,7 @@ async function fazer(casa: Casa, acao: string, d: D, endereco: string, local: bo
       const p = casa.principal.bot(); if (!p) throw new Recusa(400, 'ninguém está no comando do time');
       const canal = `bot:${p.nome}`; const vaga = s(d, 'vaga', 200);
       await conversas.enviar(canal, { texto: `Entreviste o ${bot()} para ${vaga || 'a função que ele tem hoje'}. Se ele não passar, dê a ele um cargo que combine mais.` });
-      return { texto: 'O Dr. Eclipse vai entrevistar.', canal };
+      return { texto: 'O Dr. Lune vai entrevistar.', canal };
     }
     case 'bot-criar': {
       // Com alguém no comando, criar é uma conversa: ele escreve, o bot já existe e dá para ajustar falando.
@@ -444,15 +444,15 @@ async function fazer(casa: Casa, acao: string, d: D, endereco: string, local: bo
       casa.cofre.guardar(nome, precisa(String(d.valor ?? ''), 'o valor'), { site, bots: Array.isArray(d.bots) ? d.bots.map(String).filter((b: string) => b === 'todos' || casa.bot(b)) : [] });
       return { texto: 'Guardado. Ninguém vê o valor, nem o bot.' };
     }
-    case 'cofre-tirar': { const nome = s(d, 'nome', 80); if (nome.includes(':')) throw new Recusa(400, 'esse item é do EcliBot'); casa.cofre.tirar(nome); return ok; }
+    case 'cofre-tirar': { const nome = s(d, 'nome', 80); if (nome.includes(':')) throw new Recusa(400, 'esse item é do DarkLune'); casa.cofre.tirar(nome); return ok; }
     case 'push-ligar': { if (!inscricaoValida(d.inscricao)) throw new Recusa(400, 'este navegador não mandou uma inscrição válida'); await store.guardarAparelho(d.inscricao); return { texto: 'Avisos ligados neste aparelho.' }; }
-    case 'push-testar': await casa.avisar({ id: 'teste', tipo: 'teste', titulo: 'Os avisos funcionam', texto: 'É assim que o EcliBot vai te chamar.' }); return ok;
+    case 'push-testar': await casa.avisar({ id: 'teste', tipo: 'teste', titulo: 'Os avisos funcionam', texto: 'É assim que o DarkLune vai te chamar.' }); return ok;
     case 'correio-salvar': await casa.correio.salvar({ endereco: s(d, 'endereco', 320), nome: s(d, 'nome', 80), senha: s(d, 'senha', 500), imap: s(d, 'imap', 260), smtp: s(d, 'smtp', 260), bots: (Array.isArray(d.bots) ? d.bots.map(String) : []).filter((b: string) => casa.bot(b)) }); mudou('conectores'); return { texto: 'E-mail conectado.' };
     case 'correio-tirar': casa.correio.tirar(); mudou('conectores'); return { texto: 'E-mail desconectado e senha apagada.' };
     // Pessoas convidadas: entram só nos grupos escolhidos
     case 'pessoa-convidar': case 'pessoa-link': case 'pessoa-mudar': case 'pessoa-tirar': {
       const e = casa.entrada?.();
-      if (!e) throw new Recusa(400, 'ligue o acesso pelo celular em Ajustes, ou use o EcliBot num servidor');
+      if (!e) throw new Recusa(400, 'ligue o acesso pelo celular em Ajustes, ou use o DarkLune num servidor');
       const grupos = new Set((await store.canais()).filter((c) => c.tipo === 'grupo').map((c) => c.id));
       const canais = (Array.isArray(d.canais) ? d.canais.map(String) : []).filter((c: string) => grupos.has(c));
       const link = (convite: string) => `${e.endereco}/entrar?convite=${convite}`;
@@ -461,7 +461,7 @@ async function fazer(casa: Casa, acao: string, d: D, endereco: string, local: bo
       if (acao === 'pessoa-mudar') { e.porta.mudarPessoa(s(d, 'id', 40), canais); return { texto: 'Mudado.' }; }
       e.porta.tirarPessoa(s(d, 'id', 40)); return { texto: 'Tirei. Os aparelhos dessa pessoa já não entram mais.' };
     }
-    case 'celular-ligar': { if (!casa.celular) throw new Recusa(400, 'este EcliBot já roda num servidor'); await casa.celular.ligar(d.sim === true); return casa.celular.estado(); }
+    case 'celular-ligar': { if (!casa.celular) throw new Recusa(400, 'este DarkLune já roda num servidor'); await casa.celular.ligar(d.sim === true); return casa.celular.estado(); }
     case 'celular-senha': { if (!casa.celular || !local) throw new Recusa(403, 'só dá para trocar a senha neste computador'); casa.celular.esquecerSenha(); return casa.celular.estado(); }
     case 'avisos-ler': await store.lerAvisos(d.id ? { id: s(d, 'id') } : {}); mudou('avisos'); return ok;
     // Navegador

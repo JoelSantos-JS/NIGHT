@@ -1,9 +1,9 @@
 ---
 name: verificar-night
-description: Use quando o pedido é vago ("a página tá estranha", "o radar não achou nada") ou cita uma parte do EcliBot. É o mapa de onde fica cada coisa: o que é, como chegar, como dirigir, onde fica a saída e as armadilhas de cada área. Leia o arquivo da área antes de dividir o trabalho ou responder.
+description: Use quando o pedido é vago ("a página tá estranha", "o radar não achou nada") ou cita uma parte do DarkLune. É o mapa de onde fica cada coisa: o que é, como chegar, como dirigir, onde fica a saída e as armadilhas de cada área. Leia o arquivo da área antes de dividir o trabalho ou responder.
 ---
 
-# Mapa do EcliBot
+# Mapa do DarkLune
 
 Um arquivo por área em `mapa/`. Leia só o da área do pedido.
 

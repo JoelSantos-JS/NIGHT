@@ -1,12 +1,12 @@
 // Portão antes do ar e teto de gasto (lista do DougBot, item 3).
 //
-// Papéis separados: só o código do EcliBot (buildPausedCampaign, com o sim do Joel no painel) escreve na Meta; nenhum
+// Papéis separados: só o código do DarkLune (buildPausedCampaign, com o sim do Joel no painel) escreve na Meta; nenhum
 // bot tem ferramenta da Meta. Antes, o bot Revisor olha cada peça (quadros do vídeo ou a imagem, textos e a página de
 // destino) e grava PASSA, AVISA ou BLOQUEIA preso ao hash da peça. O hash vem dos BYTES da mídia baixada mais os
 // textos e o destino: se a peça mudar depois da revisão, o hash muda e a montagem recusa até revisar de novo.
 //
-// Teto: o arquivo trafego/teto.json na pasta de dados do EcliBot guarda o teto do dia e do mês em centavos. O Joel
-// edita à mão; nenhum bot e nenhuma proposta do Dr. Eclipse mexem nele. O teto fixo de R$ 200 por dia continua valendo.
+// Teto: o arquivo trafego/teto.json na pasta de dados do DarkLune guarda o teto do dia e do mês em centavos. O Joel
+// edita à mão; nenhum bot e nenhuma proposta do Dr. Lune mexem nele. O teto fixo de R$ 200 por dia continua valendo.
 
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';

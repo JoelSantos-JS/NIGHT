@@ -2,9 +2,9 @@
 //
 // Como funciona (mesmo tipo de conexão que o OpenBot usa; código nosso):
 // - O painel cria a conexão WebRTC e manda a oferta (SDP). Aqui, um Codex sem ferramentas abre a voz da
-//   OpenAI e devolve a resposta (SDP). O ÁUDIO vai direto do navegador para a OpenAI; o EcliBot não o vê.
+//   OpenAI e devolve a resposta (SDP). O ÁUDIO vai direto do navegador para a OpenAI; o DarkLune não o vê.
 // - A voz entrega cada pedido falado a uma "ponte" (um modelo pequeno do Codex), que só pode chamar uma
-//   ferramenta: pedir_ao_night. O EcliBot responde e a voz fala a resposta.
+//   ferramenta: pedir_ao_night. O DarkLune responde e a voz fala a resposta.
 // - O pedido passa por modelos da OpenAI antes de chegar aqui, então entra com origem 'voz': aprovar,
 //   cancelar e campanha com R$ devolvem o link do painel, nunca executam pela voz ao vivo.
 // - A ponte não tem shell, arquivos, internet nem MCP do Joel: tudo desligado no thread/start, e ela roda
@@ -23,7 +23,7 @@ import { agentEnv } from '../agents/env.ts';
 import { findCodexBin, redactKeyLike } from '../agents/research.ts';
 import { forSpeech } from './coordinator.ts';
 
-/** O que a voz ao vivo pede ao EcliBot. `depois` = resposta que chega mais tarde (pesquisa). */
+/** O que a voz ao vivo pede ao DarkLune. `depois` = resposta que chega mais tarde (pesquisa). */
 export interface RespostaNight { texto: string; depois?: Promise<string> }
 
 export interface VozAoVivoDeps {
@@ -32,7 +32,7 @@ export interface VozAoVivoDeps {
   criarCliente?: () => RpcCliente;
   /** Voz da OpenAI (cove, marin, ember...). Vazio = a OpenAI escolhe. */
   voz?: string;
-  /** Quanto a ponte espera o EcliBot antes de dizer "ainda estou trabalhando". */
+  /** Quanto a ponte espera o DarkLune antes de dizer "ainda estou trabalhando". */
   esperaMs?: number;
   /** Quanto espera a OpenAI responder a oferta. */
   esperaSdpMs?: number;
@@ -46,11 +46,11 @@ export interface VozAoVivoDeps {
 export interface OpcoesDaSessao {
   /** Voz da OpenAI desta sessão; sem ela, a voz padrão (deps.voz). */
   voz?: string | null;
-  /** Primeira mensagem para a voz (quem ela é). Sem ela, a do EcliBot. */
+  /** Primeira mensagem para a voz (quem ela é). Sem ela, a do DarkLune. */
   regra?: string;
   /** Para onde vão os pedidos falados; sem ela, deps.pedir. */
   pedir?: (texto: string) => Promise<RespostaNight>;
-  /** Nome que aparece na legenda (o bot); sem ele, EcliBot. */
+  /** Nome que aparece na legenda (o bot); sem ele, DarkLune. */
   quem?: string;
   /** false = voz que só fala (bot na reunião): não atende pedido nenhum. */
   ouvir?: boolean;
@@ -194,13 +194,13 @@ const PRAZO_SEM_PAINEL_MS = 30_000;
 const MAX_PEDIDOS_MINUTO = 8;
 
 const INSTRUCOES_PONTE = 'Você só repassa pedidos. Para cada pedido do usuário, chame pedir_ao_night uma vez, com o pedido '
-  + 'exatamente como ele falou. Nunca responda por conta própria. O resultado da ferramenta é a resposta do EcliBot, e uma voz '
+  + 'exatamente como ele falou. Nunca responda por conta própria. O resultado da ferramenta é a resposta do DarkLune, e uma voz '
   + `vai falar a sua resposta. Se a primeira linha do resultado for ${MARCA_LONGA}, responda com um resumo de no máximo 80 `
   + 'palavras, no idioma da resposta, só com fatos dela, em frases simples, e termine dizendo que o resto está no painel. '
   + 'Sem essa marca, responda com o resultado inteiro, palavra por palavra.';
 
-/** Primeira mensagem para a voz: quem ela é e que tudo vai para o EcliBot. A voz lê como se fosse do usuário. */
-export const REGRA_VOZ = 'Você é a voz do EcliBot, o assistente do Joel. Quando eu perguntar quem você é, você é o EcliBot. Nunca diga que '
+/** Primeira mensagem para a voz: quem ela é e que tudo vai para o DarkLune. A voz lê como se fosse do usuário. */
+export const REGRA_VOZ = 'Você é a voz do DarkLune, o assistente do Joel. Quando eu perguntar quem você é, você é o DarkLune. Nunca diga que '
   + 'é o ChatGPT, o Codex ou outro assistente da OpenAI. A partir de agora, entregue todo pedido meu ao agente de fundo, até '
   + 'perguntas simples e conversa à toa. Se eu parar no meio de uma frase para pensar, espere em silêncio pelo resto e entregue '
   + 'o pedido inteiro de uma vez. Nunca responda com o seu próprio conhecimento. Espere o resultado do agente e diga só o que '
@@ -326,7 +326,7 @@ export class VozAoVivo {
 
     try {
       rpc.iniciar();
-      const inicio = await rpc.pedir('initialize', { clientInfo: { name: 'night-voz', title: 'EcliBot voz ao vivo', version: '0.1.0' }, capabilities: { experimentalApi: true } });
+      const inicio = await rpc.pedir('initialize', { clientInfo: { name: 'night-voz', title: 'DarkLune voz ao vivo', version: '0.1.0' }, capabilities: { experimentalApi: true } });
       rpc.avisar('initialized');
       // MCP do config do Joel (codegraph etc.) fica desligado na ponte. Sem ler o config, não abre: sem a lista,
       // não dá para desligar os servidores, e eles ficariam ao alcance de quem fala com a OpenAI.
@@ -343,9 +343,9 @@ export class VozAoVivo {
         sandbox: 'read-only',
         approvalPolicy: 'never',
         dynamicTools: [{
-          type: 'namespace', name: NAMESPACE, description: 'O EcliBot, que faz o trabalho.',
+          type: 'namespace', name: NAMESPACE, description: 'O DarkLune, que faz o trabalho.',
           tools: [{
-            type: 'function', name: FERRAMENTA, description: 'Entrega ao EcliBot o pedido falado do usuário e devolve a resposta dele.',
+            type: 'function', name: FERRAMENTA, description: 'Entrega ao DarkLune o pedido falado do usuário e devolve a resposta dele.',
             inputSchema: { type: 'object', properties: { pedido: { type: 'string', description: 'O pedido, exatamente como foi falado.' } }, required: ['pedido'], additionalProperties: false },
           }],
         }],
@@ -450,10 +450,10 @@ export class VozAoVivo {
     const id = m.id!;
     const p = m.params ?? {};
     if (m.method !== 'item/tool/call' || p.threadId !== s.threadId || p.namespace !== NAMESPACE || p.tool !== FERRAMENTA) {
-      s.rpc.responderErro(id, -32601, 'A voz do EcliBot só atende pedir_ao_night.');
+      s.rpc.responderErro(id, -32601, 'A voz do DarkLune só atende pedir_ao_night.');
       return;
     }
-    if (s.opcoes.ouvir === false) { s.rpc.responder(id, resultado(false, 'Esta voz só fala na reunião; os pedidos vão pela voz do Dr. Eclipse.')); return; }
+    if (s.opcoes.ouvir === false) { s.rpc.responder(id, resultado(false, 'Esta voz só fala na reunião; os pedidos vão pela voz do Dr. Lune.')); return; }
     const args = (p.arguments ?? {}) as { pedido?: unknown };
     const texto = typeof args.pedido === 'string' ? limparDelegacao(args.pedido) : '';
     if (!texto) { s.rpc.responder(id, resultado(false, 'O pedido veio vazio.')); return; }
@@ -461,7 +461,7 @@ export class VozAoVivo {
     if (recusa) { s.rpc.responder(id, resultado(false, recusa)); return; }
     this.registrar({ tipo: 'pedido', texto });
     this.repassar(s, id, texto).catch((err: unknown) => {
-      if (s.viva) s.rpc.responder(id, resultado(false, `O EcliBot falhou: ${redactKeyLike(String((err as Error)?.message ?? err))}`));
+      if (s.viva) s.rpc.responder(id, resultado(false, `O DarkLune falhou: ${redactKeyLike(String((err as Error)?.message ?? err))}`));
     });
   }
 
@@ -474,13 +474,13 @@ export class VozAoVivo {
       r = await Promise.race([trabalho, demorou]);
     } catch (err) {
       clearTimeout(timer);
-      if (s.viva) s.rpc.responder(id, resultado(false, `O EcliBot falhou: ${redactKeyLike((err as Error).message)}`));
+      if (s.viva) s.rpc.responder(id, resultado(false, `O DarkLune falhou: ${redactKeyLike((err as Error).message)}`));
       return;
     }
     clearTimeout(timer);
     if (!s.viva) return;
     if (r === null) {
-      s.rpc.responder(id, resultado(true, 'O EcliBot ainda está trabalhando nisso. A resposta vai ser falada quando chegar.'));
+      s.rpc.responder(id, resultado(true, 'O DarkLune ainda está trabalhando nisso. A resposta vai ser falada quando chegar.'));
       trabalho.then((tarde) => { this.anotar(s, tarde.texto); this.falar(s, tarde.texto); this.seguir(s, tarde.depois); },
         (err: Error) => this.falar(s, `O pedido falhou: ${err.message}`));
       return;

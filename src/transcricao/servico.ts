@@ -25,7 +25,7 @@ export interface TranscricaoOptions {
   maxSegundos?: number;
   /** Quem ouve o áudio quando não há legenda (Whisper do serviço de voz). Sem ele, vídeo sem legenda fica em espera. */
   ouvinte?: Ouvinte | null;
-  /** Quem vê os quadros (modelo com visão pela assinatura). Sem ele, o EcliBot não vê o vídeo. */
+  /** Quem vê os quadros (modelo com visão pela assinatura). Sem ele, o DarkLune não vê o vídeo. */
   olho?: Olho | null;
   /**
    * Ver o vídeo: 'auto' (padrão) vê vídeos curtos (até `maxVerS`, criativos e reels) e qualquer um quando o Joel pede
@@ -248,5 +248,5 @@ export function mensagemDePronta(t: Transcricao): string {
   const viu = v.quadros ? `, vi ${v.quadros} quadros: ${v.formato ?? ''}, ${v.cortes ?? 0} cortes (${v.cortesPorMinuto ?? 0} por minuto)` : '';
   const c = v.criativo;
   const criativo = c ? ` Criativo: gancho: ${c.gancho}${c.ritmo ? `; ritmo: ${c.ritmo}` : ''}${c.textoNaTela ? `; texto na tela: ${c.textoNaTela}` : ''}${c.chamada ? `; chamada: ${c.chamada}` : ''}.` : '';
-  return `Transcrição ${t.numero} pronta: "${t.titulo}" (${minutos(t.duracaoS)}, ${fonte}${viu}). ${t.resumoPt || 'Sem resumo (o modelo não respondeu); o texto está na base.'}${criativo}${pontos ? ` Pontos: ${pontos}` : ''}${t.uso && t.uso.toLowerCase() !== 'nada' ? ` Para o EcliBot: ${t.uso}` : ''}`.replace(/\s+/g, ' ').trim();
+  return `Transcrição ${t.numero} pronta: "${t.titulo}" (${minutos(t.duracaoS)}, ${fonte}${viu}). ${t.resumoPt || 'Sem resumo (o modelo não respondeu); o texto está na base.'}${criativo}${pontos ? ` Pontos: ${pontos}` : ''}${t.uso && t.uso.toLowerCase() !== 'nada' ? ` Para o DarkLune: ${t.uso}` : ''}`.replace(/\s+/g, ' ').trim();
 }

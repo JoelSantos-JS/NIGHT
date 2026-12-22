@@ -116,7 +116,7 @@ describe('briefing de vídeo (V01)', () => {
     assert.deepEqual(b.limites, { maxImagens: 10, maxRenderMin: 5 });
   });
 
-  test('tema vazio é erro: o EcliBot não inventa tema', () => {
+  test('tema vazio é erro: o DarkLune não inventa tema', () => {
     assert.throws(() => buildBrief({ tema: '   ', plataforma: 'shorts' }), /tema/);
     assert.throws(() => buildBrief({ plataforma: 'shorts' }), /tema/);
   });

@@ -1,4 +1,4 @@
-// O que o EcliBot lê para o bot Tráfego antes de ele trabalhar (lista do DougBot, item 2). Quem lê é o código, com a
+// O que o DarkLune lê para o bot Tráfego antes de ele trabalhar (lista do DougBot, item 2). Quem lê é o código, com a
 // sessão de UMA ferramenta de leitura da Meta (ClaudeMcpMetaReader); o bot recebe só a tabela pronta, como dado, e
 // não tem acesso à Meta. Sem conta, sem login ou com erro, o dado diz "NÃO LIDO" e o motivo: o bot é obrigado a dizer
 // que não leu em vez de inventar número.
@@ -36,7 +36,7 @@ export class LeituraDoTrafego {
 
   async desempenho(): Promise<string> {
     if (!this.o.conta) return naoLido('a conta de anúncios não está configurada (NIGHT_META_AD_ACCOUNT)');
-    if (!this.o.leitor) return naoLido('a leitura da Meta não está ligada neste EcliBot');
+    if (!this.o.leitor) return naoLido('a leitura da Meta não está ligada neste DarkLune');
     const { ontem, semana } = periodosDe(this.o.agora?.() ?? new Date());
     let vendas: Venda[] | null = null;
     let avisoVendas = '';

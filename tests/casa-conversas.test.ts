@@ -139,10 +139,10 @@ describe('conversas pelo servidor', () => {
     for (const ruim of ['../time/chefe/BOT.md', '/etc/passwd', `${a.arquivo}/../../../bots-regras.json`]) await assert.rejects(c.fazer('enviar', { canal: 'bot:escritor', texto: 'x', anexos: [{ arquivo: ruim }] }));
   });
 
-  test('EcliBot responde na conversa dele; reação liga e desliga; aviso some quando a conversa é lida', async () => {
+  test('DarkLune responde na conversa dele; reação liga e desliga; aviso some quando a conversa é lida', async () => {
     const { id } = await c.fazer('enviar', { canal: 'night', texto: 'oi' });
     const m = await c.ate(async () => (await c.ler('mensagens', { canal: 'night' })).mensagens.find((x: any) => x.meta.pedido === id && x.estado === 'feita'));
-    assert.equal(m.texto, 'EcliBot: oi');
+    assert.equal(m.texto, 'DarkLune: oi');
     assert.equal((await c.fazer('reagir', { id: m.id, emoji: '👍' })).reacoes.length, 1); assert.equal((await c.fazer('reagir', { id: m.id, emoji: '👍' })).reacoes.length, 0);
     await assert.rejects(c.fazer('reagir', { id: m.id, emoji: '<b>' }));
     await c.casa.avisar({ tipo: 'x', titulo: 'olha', onde: 'night' }); const antes = (await c.ler('resumo')).avisosNovos; assert.ok(antes >= 1);
@@ -155,7 +155,7 @@ describe('conversas pelo servidor', () => {
     assert.equal((await fetch(`${c.base}/api/casa/enviar`, { method: 'POST', headers: { 'x-night': c.token }, body: '{}' })).status, 403);
   });
 
-  test('o que estava no meio quando o EcliBot fechou fica parado, e procurar acha', async () => {
+  test('o que estava no meio quando o DarkLune fechou fica parado, e procurar acha', async () => {
     const pedido = await c.casa.store.criarMensagem({ canal: 'bot:chefe', autor: 'voce', texto: 'relatório do jacarandá' });
     const m = await c.casa.store.criarMensagem({ canal: 'bot:chefe', autor: 'chefe', texto: '', estado: 'trabalhando', meta: { pedido: pedido.id } });
     await c.casa.conversas.abrir(); assert.equal((await c.casa.store.mensagem(m.id))!.estado, 'parada');

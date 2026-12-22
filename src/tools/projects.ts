@@ -193,13 +193,13 @@ export class WindowLauncher implements Launcher {
 
     if (url) {
       if (!(await answers(url, 8000))) {
-        return { ok: false, detail: alive(pid) ? `a janela abriu, mas o servidor não respondeu em ${url}; veja a janela "EcliBot: ${title}"` : 'a janela fechou sozinha; o comando falhou' };
+        return { ok: false, detail: alive(pid) ? `a janela abriu, mas o servidor não respondeu em ${url}; veja a janela "DarkLune: ${title}"` : 'a janela fechou sozinha; o comando falhou' };
       }
       spawn('cmd.exe', ['/c', 'start', '', url], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
       return { ok: true, detail: `servidor em ${url}, aberto no navegador` };
     }
     await sleep(2500);
     if (!alive(pid)) return { ok: false, detail: 'a janela fechou sozinha; o comando falhou' };
-    return { ok: true, detail: `janela "EcliBot: ${title}" rodando ${command}` };
+    return { ok: true, detail: `janela "DarkLune: ${title}" rodando ${command}` };
   }
 }

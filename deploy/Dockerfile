@@ -1,4 +1,4 @@
-# EcliBot em servidor (Linux). O workflow Plataformas monta e liga isto a cada mudança; servidor de verdade espera o sim do Joel.
+# DarkLune em servidor (Linux). O workflow Plataformas monta e liga isto a cada mudança; servidor de verdade espera o sim do Joel.
 FROM node:22-bookworm-slim AS base
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates chromium fonts-noto-color-emoji && rm -rf /var/lib/apt/lists/* \
  && npm install -g pnpm@10.14.0 @anthropic-ai/claude-code @openai/codex

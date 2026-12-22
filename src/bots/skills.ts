@@ -1,6 +1,6 @@
 // Skills nas pastas que cada CLI lê (fase 1 do guia). O Claude Code acha skills em <pasta>/.claude/skills e o
-// Codex em <pasta>/.agents/skills; o EcliBot copia as skills do bot para as duas antes de cada rodada.
-// Um manifesto guarda o hash de cada arquivo copiado: se alguém editou a cópia à mão, o EcliBot não sobrescreve e
+// Codex em <pasta>/.agents/skills; o DarkLune copia as skills do bot para as duas antes de cada rodada.
+// Um manifesto guarda o hash de cada arquivo copiado: se alguém editou a cópia à mão, o DarkLune não sobrescreve e
 // avisa, para a edição não sumir em silêncio.
 
 import { createHash } from 'node:crypto';
@@ -19,14 +19,14 @@ type Manifesto = Record<string, Record<string, string>>; // skill -> arquivo rel
 
 export interface ResultadoSync {
   copiadas: string[];
-  /** Arquivos que o EcliBot não sobrescreveu porque a cópia foi editada à mão. */
+  /** Arquivos que o DarkLune não sobrescreveu porque a cópia foi editada à mão. */
   preservados: string[];
   removidas: string[];
 }
 
 const sha = (b: Buffer | string) => createHash('sha256').update(b).digest('hex');
 
-/** Origem das skills: uma pasta ou várias, em ordem (skills/ do EcliBot antes de openbot/skills de terceiros). */
+/** Origem das skills: uma pasta ou várias, em ordem (skills/ do DarkLune antes de openbot/skills de terceiros). */
 export type OrigemSkills = string | readonly string[];
 
 /** A pasta da skill na primeira origem que tem o SKILL.md dela; null se nenhuma tem. */
@@ -79,7 +79,7 @@ export function sincronizarSkills(origem: OrigemSkills, skills: readonly string[
         const hashAntigo = antes[skill]?.[arq];
         if (existsSync(alvo)) {
           const atual = sha(readFileSync(alvo));
-          // Editado à mão: a cópia não bate com o que o EcliBot escreveu da última vez.
+          // Editado à mão: a cópia não bate com o que o DarkLune escreveu da última vez.
           if (atual !== hashNovo && (hashAntigo === undefined || atual !== hashAntigo)) {
             resultado.preservados.push(`${rel}/${skill}/${arq}`);
             depois[skill][arq] = hashAntigo ?? atual;

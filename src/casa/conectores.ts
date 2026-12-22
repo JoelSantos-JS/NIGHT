@@ -1,5 +1,5 @@
 // Ferramentas conectadas (MCP): o Joel cadastra uma vez no painel, por catálogo, endereço ou programa, e cada bot usa
-// só as que estão no BOT.md dele (conectores: [...]). Quem fala com o servidor é o EcliBot; o bot nunca vê o token.
+// só as que estão no BOT.md dele (conectores: [...]). Quem fala com o servidor é o DarkLune; o bot nunca vê o token.
 //
 // O cadastro fica em NIGHT_DATA/conectores.json (sem segredo); token e login ficam no cofre.
 
@@ -74,7 +74,7 @@ export class Conectores {
   /** Cadastra ou muda. Só pelo painel: um programa local roda com o usuário do Joel. */
   salvar(d: { id: string; nome: string; url?: string; comando?: string; args?: string[]; entrada: string; campo?: string; token?: string }): Conector {
     if (!ID.test(d.id)) throw new Error('id inválido: minúsculas, números e hífen');
-    if (d.id === 'night') throw new Error('esse nome é do próprio EcliBot');
+    if (d.id === 'night') throw new Error('esse nome é do próprio DarkLune');
     const nome = d.nome.trim().slice(0, 80) || d.id;
     if (d.entrada !== 'nenhuma' && d.entrada !== 'token' && d.entrada !== 'conta') throw new Error('entrada inválida');
     const url = d.url?.trim();

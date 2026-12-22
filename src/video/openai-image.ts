@@ -1,4 +1,4 @@
-// Provedor de imagens com OpenAI GPT Image (gpt-image-1) para o agente de vídeos do EcliBot.
+// Provedor de imagens com OpenAI GPT Image (gpt-image-1) para o agente de vídeos do DarkLune.
 // Implementa ImageProvider com cache determinístico por prompt/tamanho/qualidade, teto de
 // imagens por execução, leitura isolada da chave (OPENAI_API_KEY ou ~/.openai/api_key)
 // e redação de segredos em qualquer erro ou log.

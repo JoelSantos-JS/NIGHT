@@ -15,7 +15,7 @@ describe('primeiro uso', () => {
     assert.equal(comONome('o Joel', ''), 'o Joel'); assert.equal(comONome('do Joel', "D'Ávila $&"), "de D'Ávila $&");
   });
 
-  test('todo caminho tem pergunta obrigatória, palavras explicadas e bots que vêm com o EcliBot', () => {
+  test('todo caminho tem pergunta obrigatória, palavras explicadas e bots que vêm com o DarkLune', () => {
     for (const t of TRILHAS) { assert.ok(t.perguntas.some((p) => !p.opcional), t.id); assert.ok(t.palavras.length, t.id); for (const p of t.passos) assert.ok(p.bots.some((b) => ['radar', 'produto', 'marketing', 'design', 'revisor', 'video', 'chefe'].includes(b)), p.titulo); }
   });
 

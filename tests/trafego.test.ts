@@ -67,7 +67,7 @@ describe('bot Tráfego: as contas são código', () => {
   });
 });
 
-describe('bot Tráfego: o que o EcliBot lê antes', () => {
+describe('bot Tráfego: o que o DarkLune lê antes', () => {
   const pasta = mkdtempSync(join(tmpdir(), 'trafego-'));
   const leitor = (falha?: string): MetaContaReader & { pedidos: string[] } => ({
     pedidos: [],

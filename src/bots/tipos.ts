@@ -18,7 +18,7 @@ export interface BotsLike {
   regras?: { adicionar(bot: string, texto: string): string; tirar(bot: string, numero: number): string; listar(bot?: string): string };
 }
 
-/** O que o coordenador usa do Dr. Eclipse (fase 4). */
+/** O que o coordenador usa do Dr. Lune (fase 4). */
 export interface DrLike {
   resumo(): Promise<string>;
   leitura(): Promise<{ propostas: { numero: number; estado: string; proposta: { problema: string } }[]; rodadas: number; pulou: boolean }>;

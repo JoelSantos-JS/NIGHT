@@ -1,4 +1,4 @@
-// Leva os dados de um banco do EcliBot para outro (do PostgreSQL do PC para o embutido do app, ou de volta para um
+// Leva os dados de um banco do DarkLune para outro (do PostgreSQL do PC para o embutido do app, ou de volta para um
 // servidor). Copia tudo de todas as tabelas; o destino precisa estar sem dados. A origem só é lida.
 
 import type pg from 'pg';
@@ -12,7 +12,7 @@ export async function levarBanco(de: pg.Pool, para: pg.Pool, avisar: (t: string)
     "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' AND table_name <> 'schema_migrations' ORDER BY 1")).rows.map((r) => r.table_name as string);
   const versoes = async (p: pg.Pool) => (await p.query('SELECT version FROM schema_migrations ORDER BY 1')).rows.map((r) => r.version as string);
   const [va, vb] = [await versoes(de), await versoes(para)];
-  if (va.join() !== vb.join()) throw new Error('Os dois bancos estão em versões diferentes. Abra o EcliBot uma vez na origem para ele se atualizar e tente de novo.');
+  if (va.join() !== vb.join()) throw new Error('Os dois bancos estão em versões diferentes. Abra o DarkLune uma vez na origem para ele se atualizar e tente de novo.');
   const nomes = await tabelas(de);
   // Tabela que já nasce com linhas pela migração não conta como dado do dono; qualquer outra linha impede.
   for (const t of nomes) {

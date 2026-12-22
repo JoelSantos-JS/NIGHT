@@ -1,4 +1,4 @@
-// A casa do EcliBot montada: junta conversas, equipe, habilidades, ferramentas conectadas, navegador, documentos,
+// A casa do DarkLune montada: junta conversas, equipe, habilidades, ferramentas conectadas, navegador, documentos,
 // arquivos, avisos, gatilhos e links num objeto só, que o servidor (src/casa/http.ts) mostra na tela.
 
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
@@ -44,17 +44,19 @@ export interface OpcoesDaCasa {
   regras: RegrasDoDono;
   /** NIGHT_DATA. */
   data: string;
-  /** Pastas do time: bots/ e as habilidades que vêm com o EcliBot. */
+  /** Pastas do time: bots/ e as habilidades que vêm com o DarkLune. */
   pastaBots: string;
   habilidadesProntas: string[];
   recarregar: () => void;
   erros: () => string[];
   pastaDoBot: (b: Bot) => string;
   night: (texto: string) => Promise<{ texto: string; depois?: Promise<string> }>;
-  /** Escreve um bot a partir da descrição (vai ao painel como proposta do Dr. Eclipse). */
+  /** Escreve um bot a partir da descrição (vai ao painel como proposta do Dr. Lune). */
   criarBot?: (descricao: string) => Promise<string>;
   /** Modelo pequeno para escolher quem responde no grupo. */
   perguntar?: (prompt: string) => Promise<string>;
+  /** Quem lê a primeira tela de uma página sem saber nada dela. */
+  leitor?: (prompt: string) => Promise<string>;
   teto?: () => Promise<string | null>;
   /** Só nos testes: o certificado do servidor de e-mail falso. */
   correioCa?: string;
@@ -137,7 +139,7 @@ export class Casa {
         aoMudarTime: (b, m) => { if (!this.conversas.mudou(b, { id: m.id, texto: m.resumo })) void this.avisar({ tipo: 'mudou', titulo: `${b} ${m.resumo}`, texto: 'Se não era isso, dá para desfazer em Equipe.', onde: 'equipe' }); },
       },
       ...(o.parte ? { parte: o.parte } : {}),
-      ...(o.perguntar ? { perguntar: o.perguntar } : {}),
+      ...(o.leitor ? { perguntar: o.leitor } : {}),
       aoGuardar: (bot, m) => this.conversas.guardou(bot, m), aoPerguntar: (bot, ps) => this.conversas.perguntou(bot, ps),
       store: o.store, conectores: this.conectores, aprovacoes: this.aprovacoes, navegadores: this.navegadores, eventos: this.eventos,
       oficina: this.oficina(), correio: this.correio, arquivos: this.arquivos, bots: () => o.orquestra.botsCompletos().map((b) => b.nome), base: () => this.base, pastaDoBot: o.pastaDoBot, avisar: (a) => this.avisar(a),
@@ -302,7 +304,7 @@ Responda só com uma lista JSON de 1 a 3 nomes, do mais indicado para o menos. U
     if (!c || !m || c.lidoSeq >= m.seq) return;
     const status = m.meta.status;
     await this.avisar({ id: `resposta:${canal}`, tipo: status === 'perguntar' ? 'pergunta' : m.estado === 'falhou' ? 'falha' : 'resposta',
-      titulo: status === 'perguntar' ? `${m.autor === CANAL_NIGHT ? 'EcliBot' : m.autor} tem uma pergunta` : c.tipo === 'grupo' ? `${m.autor} respondeu em ${nome}` : `${nome} respondeu`,
+      titulo: status === 'perguntar' ? `${m.autor === CANAL_NIGHT ? 'DarkLune' : m.autor} tem uma pergunta` : c.tipo === 'grupo' ? `${m.autor} respondeu em ${nome}` : `${nome} respondeu`,
       texto: m.texto.replace(/[*_`#>]/g, '').slice(0, 280), onde: canal }).catch(() => undefined);
   }
 

@@ -71,19 +71,19 @@ export function lado() {
   const nav = ([id, nome]) => h('a.nav', { href: `#/${id}`, class: app.tela === id || (id === 'mais' && emMais.includes(app.tela)) || (id === 'arquivos' && app.tela === 'arquivo') ? 'ativa' : '' }, icone(id === 'mais' ? 'pontos' : id), h('span', nome), id === 'inicio' && r.aprovacoes ? h('span.cont', String(r.aprovacoes)) : null);
   const l = $('#lado'); const rolagem = $('.lado-rola', l)?.scrollTop || 0;
   trocar(l,
-    h('div.lado-topo', h('a.marca', { href: '#/inicio', 'aria-label': 'EcliBot, início' }, h('img', { src: '/icone.svg', alt: '', width: 28, height: 28 }), h('strong', 'EcliBot')),
+    h('div.lado-topo', h('a.marca', { href: '#/inicio', 'aria-label': 'DarkLune, início' }, h('img', { src: '/icone.svg', alt: '', width: 28, height: 28 }), h('strong', 'DarkLune')),
       soConversa() ? null : [h('button.ib', { type: 'button', title: `Procurar (${navigator.platform.includes('Mac') ? '⌘' : 'Ctrl '}K)`, 'aria-label': 'Procurar', onclick: busca }, icone('busca')),
         h('a.ib', { href: '#/avisos', title: 'Avisos', 'aria-label': `Avisos${r.avisosNovos ? `, ${r.avisosNovos} novos` : ''}` }, icone('sino'), r.avisosNovos ? h('span.ponto') : null)]),
     h('div.lado-rola', chefia ? itemDeConversa(chefia, 'chefia') : null,
       grupos.length || soConversa() ? h('div.lado-t', h('span', 'Grupos')) : null, grupos.slice(0, soConversa() ? 99 : 3).map((c) => itemDeConversa(c)), !soConversa() && sobram > 0 ? h('a.ver-mais', { href: '#/conversas' }, `Ver mais ${sobram}`) : null,
       soConversa() ? null : [h('div.lado-t', h('span', 'Time'), h('button.ib', { type: 'button', title: 'Criar', 'aria-label': 'Criar bot ou grupo', onclick: (e) => menu(e.currentTarget, [{ texto: 'Criar um bot', fn: () => app.ir('#/novo-bot') }, { texto: 'Criar um grupo', fn: () => novoGrupo() }]) }, icone('mais'))),
-        diretos.length ? diretos.map((c) => itemDeConversa(c)) : h('p.falta-lua', 'Ninguém ainda. Conte ao Dr. Eclipse o que você precisa e ele monta o time.'), night ? itemDeConversa(night) : null]),
+        diretos.length ? diretos.map((c) => itemDeConversa(c)) : h('p.falta-lua', 'Ninguém ainda. Conte ao Dr. Lune o que você precisa e ele monta o time.'), night ? itemDeConversa(night) : null]),
     h('div.lado-pe', soConversa() ? h('form', { method: 'post', action: '/sair' }, h('p.sub', `${app.resumo.pessoa}, você entrou por convite.`), h('button.b.lk', 'Sair')) : [...MENU.slice(0, 4), ['mais', 'Mais']].map(nav)));
   $('.lado-rola', l).scrollTop = rolagem;
   const cel = soConversa() ? [['conversas', 'Conversas']] : [['inicio', 'Início'], ['conversas', 'Conversas'], ['tarefas', 'Tarefas'], ['avisos', 'Avisos'], ['mais', 'Mais']];
   const novas = r.canais.reduce((a, c) => a + c.novas, 0);
   trocar($('#barra'), ...cel.map(([id, n]) => h('a', { href: `#/${id}`, class: app.tela === id || (id === 'conversas' && app.tela === 'conversa') ? 'ativa' : '' }, icone({ conversas: 'fio', avisos: 'sino', mais: 'pontos' }[id] || id), h('span', n), (id === 'avisos' && r.avisosNovos) || (id === 'conversas' && novas) || (id === 'inicio' && r.aprovacoes) ? h('i.ponto') : null)));
-  document.title = `${r.avisosNovos + r.aprovacoes ? `(${r.avisosNovos + r.aprovacoes}) ` : ''}EcliBot`;
+  document.title = `${r.avisosNovos + r.aprovacoes ? `(${r.avisosNovos + r.aprovacoes}) ` : ''}DarkLune`;
 }
 
 function telaDeConversas(v) {
@@ -100,7 +100,7 @@ function telaMais(v) { trocar(v, h('header.topo', h('div.topo-t', h('h1', 'Mais'
 export function novoGrupo() {
   const nome = texto('', { maxLength: 60, placeholder: 'Lançamento de janeiro' }); const topico = texto('', { maxLength: 300, placeholder: 'Do que este grupo trata (os bots leem)' });
   const q = varias([], app.resumo.bots.map((b) => [b.nome, nomeDe(b.nome), b.titulo]));
-  janela('Novo grupo', (fechar) => [campo('Nome', nome), campo('Assunto', topico), h('div.campo', h('span', 'Quem participa'), q.e, h('small', 'Sem @, o EcliBot escolhe quem responde. Com @nome, responde quem você chamou.')),
+  janela('Novo grupo', (fechar) => [campo('Nome', nome), campo('Assunto', topico), h('div.campo', h('span', 'Quem participa'), q.e, h('small', 'Sem @, o DarkLune escolhe quem responde. Com @nome, responde quem você chamou.')),
     h('div.acoes.fim', acao('b.forte', 'Criar grupo', async () => { const c = await fazer('grupo-novo', { nome: nome.value, topico: topico.value, bots: q.valores() }); fechar(); await resumo(); app.ir(`#/conversa/${encodeURIComponent(c.id)}`); }))]);
   nome.focus();
 }

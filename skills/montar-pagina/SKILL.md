@@ -42,4 +42,4 @@ Faça a lista antes de criar. O mínimo:
 3. Olhe os dois prints como comprador: dá para saber o que é só pelas imagens? O olho vai ao botão? Alguma parte parece feita às pressas? Mude as 3 piores e tire os prints de novo.
 
 ## O ChatGPT não está ligado?
-Monte tudo o que não depende de imagem criada, use fotos das folhas ou telas reais do produto e deixe em `imagens.md` o pedido pronto de cada imagem que falta, com o nome do arquivo que ela vai ter na página. Diga ao Joel, em uma frase, que falta ligar o ChatGPT para as fotos.
+Monte tudo o que não depende de imagem criada, use fotos das folhas ou telas reais do produto, ou foto livre para uso comercial (Unsplash, Pexels), com o link no `LEIA.md`, e deixe em `imagens.md` o pedido pronto de cada imagem que falta, com o nome do arquivo que ela vai ter na página. Diga ao Joel, em uma frase, que falta ligar o ChatGPT para as fotos.

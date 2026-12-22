@@ -1,4 +1,4 @@
-// O servidor do EcliBot como processo filho do app: o próprio Electron faz o papel do Node, então ninguém instala nada.
+// O servidor do DarkLune como processo filho do app: o próprio Electron faz o papel do Node, então ninguém instala nada.
 import { fork } from 'node:child_process';
 import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -43,7 +43,7 @@ export class Servidor {
     return new Promise((ok, erro) => {
       let resolvido = false;
       const fim = (f, v) => { if (!resolvido) { resolvido = true; clearTimeout(limite); f(v); } };
-      const limite = setTimeout(() => { filho.kill(); fim(erro, new Error('O EcliBot demorou demais para ligar.')); }, this.tempoMs);
+      const limite = setTimeout(() => { filho.kill(); fim(erro, new Error('O DarkLune demorou demais para ligar.')); }, this.tempoMs);
       const filho = fork(path.join(this.programa, 'src', 'app', 'server-main.js'), [], {
         cwd: this.programa, env: this.ambiente, execPath: this.execPath, execArgv: ['--disable-warning=ExperimentalWarning'],
         stdio: ['ignore', 'pipe', 'pipe', 'ipc'], windowsHide: true,
@@ -60,7 +60,7 @@ export class Servidor {
       filho.on('error', (e) => { motivo ??= e.message; });
       filho.on('exit', (codigo) => {
         if (this.#filho === filho) this.#filho = null;
-        fim(erro, new Error(motivo ?? (this.rabo.trim().split('\n').slice(-3).join(' ') || `O EcliBot fechou ao ligar (código ${codigo}).`)));
+        fim(erro, new Error(motivo ?? (this.rabo.trim().split('\n').slice(-3).join(' ') || `O DarkLune fechou ao ligar (código ${codigo}).`)));
         if (!pronto || this.#parando) return;
         this.aoMudar({ ligado: false });
         this.#religar();

@@ -1,5 +1,5 @@
 // Sobe o servidor das telas a partir do terminal, da voz ou do `night:servidor`, com a mesma mensagem.
-// Falhar aqui não derruba o EcliBot: sem servidor, a voz e o terminal continuam funcionando.
+// Falhar aqui não derruba o DarkLune: sem servidor, a voz e o terminal continuam funcionando.
 import { join } from 'node:path';
 import { nightDataRoot } from './coordinator.ts';
 import { enderecoDoServidor, Porta } from './porta.ts';

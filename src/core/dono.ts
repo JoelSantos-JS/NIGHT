@@ -1,12 +1,12 @@
-// Quem usa este EcliBot. Os textos do programa nasceram chamando o dono de Joel; aqui vira o nome de quem usa.
+// Quem usa este DarkLune. Os textos do programa nasceram chamando o dono de Joel; aqui vira o nome de quem usa.
 let dono = '';
 let ingles = false;
 export const definirIdioma = (i: string): void => { ingles = i === 'en'; };
 /** No fim do prompt de quem fala com a pessoa, quando a tela está em inglês. */
-export const noIdioma = (prompt: string): string => (ingles ? `${prompt}\n\nA pessoa usa o EcliBot em inglês. Escreva para ela em inglês, também nos arquivos, a não ser que ela escreva em outro idioma. Só os nomes das linhas do bloco final (Objetivo, Checagens, Status, Resultado, Prova, Checagem, Desbloqueia) e os valores de Status, sim e não ficam em português: o programa lê essas palavras.` : prompt);
+export const noIdioma = (prompt: string): string => (ingles ? `${prompt}\n\nA pessoa usa o DarkLune em inglês. Escreva para ela em inglês, também nos arquivos, a não ser que ela escreva em outro idioma. Só os nomes das linhas do bloco final (Objetivo, Checagens, Status, Resultado, Prova, Checagem, Desbloqueia) e os valores de Status, sim e não ficam em português: o programa lê essas palavras.` : prompt);
 export const definirDono = (nome: string): void => { dono = nome; };
 
-/** Troca o nome que vem nos textos do EcliBot pelo nome de quem usa, sem errar "do" e "da". */
+/** Troca o nome que vem nos textos do DarkLune pelo nome de quem usa, sem errar "do" e "da". */
 export function comONome(texto: string, nome = dono): string {
   if (!nome || nome === 'Joel') return texto;
   const n = nome.replace(/\$/g, '$$$$');

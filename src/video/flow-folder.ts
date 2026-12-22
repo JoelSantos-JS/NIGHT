@@ -1,6 +1,6 @@
 // Caminho manual e honesto das imagens do Flow (V03, docs/PLANO_MESTRE_NIGHT.md).
 // O Flow gratuito não tem API: o Joel gera no navegador, baixa a imagem e salva numa
-// pasta com o nome combinado. O EcliBot lê essa pasta e retoma o vídeo sem inventar
+// pasta com o nome combinado. O DarkLune lê essa pasta e retoma o vídeo sem inventar
 // imagem nem prometer Flow autônomo com o computador desligado.
 //
 // Nomes aceitos por cena: cena-1.png, cena-01.jpg, cena-02.jpeg, cena-3.webp...
@@ -12,7 +12,7 @@ import type { ImageProvider } from './agent.ts';
 import type { Scene, VideoManifest } from './manifest.ts';
 import { buildImagePromptForScene } from './openai-image.ts';
 
-/** Pasta raiz padrão: fora do repositório, no disco de dados do EcliBot. */
+/** Pasta raiz padrão: fora do repositório, no disco de dados do DarkLune. */
 export const FLOW_FOLDER_PADRAO = 'D:/NIGHT-data/flow-import';
 
 const EXTENSOES = ['.png', '.jpg', '.jpeg', '.webp'] as const;

@@ -82,9 +82,9 @@ export type Intent =
   | { kind: 'bot-rules'; bot: string | null }
   /** "Abre uma sala sobre a ideia X" (fase 3): os bots dão a visão do seu papel e o Chefe junta o plano. */
   | { kind: 'bot-room'; ideia: string; convidados: string[] }
-  /** "Cria um bot que ..." (fase 4): o Dr. Eclipse escreve o BOT.md e ele vai ao painel como proposta. */
+  /** "Cria um bot que ..." (fase 4): o Dr. Lune escreve o BOT.md e ele vai ao painel como proposta. */
   | { kind: 'bot-create'; descricao: string }
-  /** "O que o Dr. Eclipse achou?" e "Dr. Eclipse, lê as conversas agora" (fase 4). Aprovar proposta só no painel. */
+  /** "O que o Dr. Lune achou?" e "Dr. Lune, lê as conversas agora" (fase 4). Aprovar proposta só no painel. */
   | { kind: 'dr-status' }
   | { kind: 'dr-run'; rotina: 'leitura' | 'auditoria' | 'semana' }
   /** Fase 8: "quanto gastei de token essa semana?" — tokens por origem e quanto veio do cache. */
@@ -226,7 +226,7 @@ export interface JobTransitionOptions {
 }
 
 export interface Memory {
-  /** Só resolve depois de gravado de verdade: aí o EcliBot pode dizer "salvei". */
+  /** Só resolve depois de gravado de verdade: aí o DarkLune pode dizer "salvei". */
   saveIdea(idea: NewIdea): Promise<Idea>;
   findIdeas(query: { projectId?: Id; text?: string; status?: IdeaStatus; limit?: number }): Promise<Idea[]>;
   setIdeaStatus(id: Id, status: IdeaStatus): Promise<void>;

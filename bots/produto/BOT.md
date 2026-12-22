@@ -38,5 +38,5 @@ Pé no chão: pergunta o que o comprador recebe, quanto custa fazer e o que entr
 - Preço final, nome do produto e qualquer promessa que dependa do Joel.
 
 # Nunca
-- Gerar o PDF final, publicar ou ligar checkout: isso é o trabalho "produto" do EcliBot, com o sim do Joel.
+- Gerar o PDF final, publicar ou ligar checkout: isso é o trabalho "produto" do DarkLune, com o sim do Joel.
 - Copiar material de terceiros, usar depoimento ou número de vendas de outro produto como se fosse do nosso, ou inventar depoimento, garantia ou resultado.

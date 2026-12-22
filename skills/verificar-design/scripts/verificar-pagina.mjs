@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Verificação da página (skill verificar-design). Uso: node verificar-pagina.mjs <pasta-com-index.html>
 // Código de saída: 0 passou, 1 falhou, 2 sem navegador (só a checagem do HTML rodou), 3 erro de uso.
-// Sem dependência própria: o playwright-core vem do EcliBot (variável NIGHT_ROOT, que o EcliBot passa ao bot).
+// Sem dependência própria: o playwright-core vem do DarkLune (variável NIGHT_ROOT, que o DarkLune passa ao bot).
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -127,7 +127,7 @@ async function main() {
   const pw = navegador ? carregarPlaywright() : null;
   let semNavegador = null;
   if (!navegador) semNavegador = 'não achei Edge nem Chrome (defina NIGHT_BROWSER)';
-  else if (!pw) semNavegador = 'não achei o playwright-core do EcliBot (NIGHT_ROOT)';
+  else if (!pw) semNavegador = 'não achei o playwright-core do DarkLune (NIGHT_ROOT)';
   else checagens.push(...await checarNavegador(arquivo, saida, navegador, pw));
   const passou = checagens.every((c) => c.passou);
   const relatorio = { pagina: arquivo, quando: new Date().toISOString(), passou: passou && !semNavegador, semNavegador, checagens };

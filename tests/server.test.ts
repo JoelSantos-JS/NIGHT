@@ -158,7 +158,7 @@ describe('servidor das telas e painel', () => {
   test('painel: página escura com ícone, sem dados embutidos', async () => {
     const r = await http(server.port, 'GET', '/painel');
     assert.equal(r.status, 200);
-    assert.match(r.body, /<title>EcliBot<\/title>/);
+    assert.match(r.body, /<title>DarkLune<\/title>/);
     assert.match(r.body, /<link rel="icon" href="\/icone\.svg"/);
     assert.match(r.body, /name="night-token" content="[0-9a-f]{48}"/);
     assert.match(r.body, /src="\/tela\/app\.js"/);
@@ -171,7 +171,7 @@ describe('servidor das telas e painel', () => {
   test('api/estado: agentes, decisões e conexões', async () => {
     jobs = [job({ kind: 'radar', number: 4, status: 'waiting', waitingFor: 'fonte' })];
     const e = JSON.parse((await http(server.port, 'GET', '/api/estado')).body);
-    assert.deepEqual(e.agentes.map((a: { nome: string }) => a.nome), ['EcliBot', 'Radar', 'Produto', 'Campanha', 'Código', 'Vídeo', 'Design', 'Marketing', 'Executor']);
+    assert.deepEqual(e.agentes.map((a: { nome: string }) => a.nome), ['DarkLune', 'Radar', 'Produto', 'Campanha', 'Código', 'Vídeo', 'Design', 'Marketing', 'Executor']);
     const radar = e.agentes.find((a: { tela: string }) => a.tela === 'radar');
     assert.equal(radar.resumo, '1 esperando');
     assert.deepEqual(radar.linhas, ['Radar 4: waiting (esperando: fonte)', '2 oferta(s), 1 aprovada(s)']);
@@ -360,14 +360,14 @@ describe('servidor: ligação com o OpenBot', () => {
     aprovacoes: { agenteId: string; pedidoId: string; decisao: 'accept' | 'decline' }[] = [];
     ouvintes: ((texto: string) => void)[] = [];
     estadoAtual: EstadoOpenBot = {
-      ligado: true, motivo: null, agentes: [{ id: 'a1', nome: 'EcliBot Radar' }], tarefas: [], pendentes: [], relatos: [],
+      ligado: true, motivo: null, agentes: [{ id: 'a1', nome: 'DarkLune Radar' }], tarefas: [], pendentes: [], relatos: [],
     };
 
     estado(): EstadoOpenBot { return this.estadoAtual; }
     relatar(tela: string, texto: string): void { this.relatos.push({ tela, texto }); }
     async responderAprovacao(agenteId: string, pedidoId: string, decisao: 'accept' | 'decline'): Promise<string> {
       this.aprovacoes.push({ agenteId, pedidoId, decisao });
-      return 'Aceito no EcliBot Radar do OpenBot.';
+      return 'Aceito no DarkLune Radar do OpenBot.';
     }
     ouvir(fn: (texto: string) => void): void { this.ouvintes.push(fn); }
     avisar(texto: string): void { for (const fn of this.ouvintes) fn(texto); }
@@ -433,18 +433,18 @@ describe('servidor: ligação com o OpenBot', () => {
     const ok = await postJson('/api/openbot/responder',
       { agenteId: 'a1', pedidoId: 'p1', decisao: 'accept', token }, { Origin: origin });
     assert.equal(ok.status, 200);
-    assert.deepEqual(JSON.parse(ok.body), { texto: 'Aceito no EcliBot Radar do OpenBot.' });
+    assert.deepEqual(JSON.parse(ok.body), { texto: 'Aceito no DarkLune Radar do OpenBot.' });
     assert.deepEqual(falso.aprovacoes, [{ agenteId: 'a1', pedidoId: 'p1', decisao: 'accept' }]);
   });
 
-  test('j) novidade do OpenBot chega em night_novidades da tela EcliBot', async () => {
+  test('j) novidade do OpenBot chega em night_novidades da tela DarkLune', async () => {
     falso.avisar('O Radar respondeu: X');
     const n = await call('night_novidades', { tela: 'night' });
     assert.match(n.content[0].text, /O Radar respondeu: X/);
   });
 });
 
-describe('lerDecisao: proposta do Dr. Eclipse (fase 4)', () => {
+describe('lerDecisao: proposta do Dr. Lune (fase 4)', () => {
   test('aceita as quatro ações e recusa o resto', () => {
     const p = (o: Record<string, string>) => lerDecisao(new URLSearchParams(o));
     assert.deepEqual(p({ tipo: 'proposta', numero: '3', acao: 'desfazer' }), { tipo: 'proposta', numero: 3, acao: 'desfazer' });
@@ -520,7 +520,7 @@ describe('voz por bot pelas rotas do painel', () => {
     assert.equal(r.status, 200);
     const rpc = rpcs.at(-1)!;
     assert.equal(rpc.param('thread/realtime/start').voice, 'juniper');
-    assert.match(rpc.param('thread/realtime/appendText').text, /bot Design do EcliBot[\s\S]*Objetivo\./);
+    assert.match(rpc.param('thread/realtime/appendText').text, /bot Design do DarkLune[\s\S]*Objetivo\./);
     rpc.emitir('pedido', { id: 5, method: 'item/tool/call', params: { threadId: 't1', namespace: 'night', tool: 'pedir_ao_night', arguments: { pedido: 'faz a landing do planner' } } });
     for (let i = 0; i < 50 && !rpc.respostas.length; i++) await new Promise((ok) => setTimeout(ok, 10));
     const h = coord.handled.find((x) => x.text === 'bot design, faz a landing do planner');

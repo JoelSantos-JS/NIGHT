@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "EcliBot para computador: o servidor, o banco e os bots num app só",
+  "description": "DarkLune para computador: o servidor, o banco e os bots num app só",
   "author": "Joel Santos",
   "main": "main.mjs",
   "scripts": {
@@ -24,7 +24,7 @@
   },
   "build": {
     "appId": "com.joelsantos.night",
-    "productName": "EcliBot",
+    "productName": "DarkLune",
     "copyright": "Joel Santos",
     "directories": {
       "output": "release",
@@ -63,13 +63,13 @@
         }
       ],
       "icon": "recursos/icone.png",
-      "artifactName": "EcliBot-Setup-${version}.${ext}"
+      "artifactName": "DarkLune-Setup-${version}.${ext}"
     },
     "nsis": {
       "oneClick": true,
       "perMachine": false,
       "deleteAppDataOnUninstall": false,
-      "shortcutName": "EcliBot",
+      "shortcutName": "DarkLune",
       "language": "1046",
       "installerLanguages": [
         "pt_BR"
@@ -90,7 +90,7 @@
       "identity": "-",
       "hardenedRuntime": false,
       "category": "public.app-category.productivity",
-      "artifactName": "EcliBot-${version}-${arch}.${ext}"
+      "artifactName": "DarkLune-${version}-${arch}.${ext}"
     },
     "linux": {
       "target": [
@@ -98,7 +98,7 @@
       ],
       "icon": "recursos/icone.png",
       "category": "Office",
-      "artifactName": "EcliBot-${version}.${ext}"
+      "artifactName": "DarkLune-${version}.${ext}"
     }
   }
 }

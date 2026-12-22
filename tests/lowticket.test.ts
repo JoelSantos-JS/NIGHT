@@ -254,7 +254,7 @@ describe('Markdown -> HTML -> PDF (L02)', () => {
       'Fim do material.',
     ].join('\n');
 
-    const html = markdownToHtml(md, { titulo: 'Guia 1', marca: 'Marca EcliBot' });
+    const html = markdownToHtml(md, { titulo: 'Guia 1', marca: 'Marca DarkLune' });
 
     // Nada de HTML cru do modelo passa.
     assert.ok(!html.includes('<script>'), 'script não pode virar tag');
@@ -265,7 +265,7 @@ describe('Markdown -> HTML -> PDF (L02)', () => {
     // Capa, sumário e capítulos.
     assert.ok(html.includes('Título do Guia'));
     assert.ok(html.includes('Subtítulo com'));
-    assert.ok(html.includes('Marca EcliBot'));
+    assert.ok(html.includes('Marca DarkLune'));
     assert.ok(html.includes('Sumário'));
     assert.ok(html.includes('href="#sec-1"'));
     assert.ok(html.includes('href="#sec-3"'));
@@ -359,7 +359,7 @@ describe('Markdown -> HTML -> PDF (L02)', () => {
 
       const pdfs = await buildProductPdfs(store, 'job-lowticket', conteudo.itens, {
         workDir,
-        marca: 'Marca EcliBot',
+        marca: 'Marca DarkLune',
         run,
         browser: 'C:/fake/msedge.exe',
       });
@@ -377,7 +377,7 @@ describe('Markdown -> HTML -> PDF (L02)', () => {
       }
 
       const html = await readFile(pdfs[0]!.html, 'utf8');
-      assert.ok(html.includes('Marca EcliBot'));
+      assert.ok(html.includes('Marca DarkLune'));
 
       const manifest = await store.manifest('job-lowticket');
       assert.equal(manifest?.items.length, 5);

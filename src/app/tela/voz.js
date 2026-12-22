@@ -1,4 +1,4 @@
-// Voz ao vivo: direto do navegador com o serviço de voz (WebRTC); o EcliBot só apresenta os dois. Uma conversa por vez,
+// Voz ao vivo: direto do navegador com o serviço de voz (WebRTC); o DarkLune só apresenta os dois. Uma conversa por vez,
 // que continua quando você troca de tela. Na ligação com o time, cada bot chamado ganha uma conexão só de ouvir, com a voz dele.
 import { $, h, por, icone, postar, recado, menu, avatar, duracao, nomeDe } from './nucleo.js';
 import { app } from './app.js';
@@ -16,7 +16,7 @@ const esperarIce = (pc, ms) => new Promise((ok) => {
   pc.addEventListener('icegatheringstatechange', ver);
 });
 
-/** A ligação ocupa a tela; dá para diminuir e continuar usando o EcliBot. */
+/** A ligação ocupa a tela; dá para diminuir e continuar usando o DarkLune. */
 function faixa() {
   let f = $('#voz');
   if (!V.ligada && !V.ligando) { f?.remove(); return; }
@@ -64,7 +64,7 @@ async function ligar(com, quem = com ? { bot: com } : {}) {
     if (!minha()) { if (r?.sessionId) postar('/api/voz/parar', { sessionId: r.sessionId }).catch(() => {}); return; }
     // Guarda já: se algo falhar daqui em diante, o desligar avisa o servidor.
     V.sessao = r?.sessionId || null;
-    if (!r?.sdp || !r.sessionId) throw new Error(r?.texto || 'o EcliBot não abriu a voz');
+    if (!r?.sdp || !r.sessionId) throw new Error(r?.texto || 'o DarkLune não abriu a voz');
     await pc.setRemoteDescription({ type: 'answer', sdp: r.sdp });
     if (!minha()) return;
     V.ligada = true; V.ligando = false; V.estado = 'Ouvindo'; V.comecou = new Date().toISOString(); V.timer = setInterval(consultar, 1000); faixa();
@@ -79,7 +79,7 @@ async function falante(nome) {
     const r = await postar('/api/voz/falante', { sdp: f.pc.localDescription.sdp, bot: nome });
     if (!r?.sdp) throw new Error(r?.texto || 'sem resposta');
     if (vale()) await f.pc.setRemoteDescription({ type: 'answer', sdp: r.sdp });
-  } catch { if (V.falantes[nome] === f) { f.pc.close(); delete V.falantes[nome]; } /* sem a voz do bot, o Dr. Eclipse lê a fala dele */ }
+  } catch { if (V.falantes[nome] === f) { f.pc.close(); delete V.falantes[nome]; } /* sem a voz do bot, o Dr. Lune lê a fala dele */ }
 }
 async function consultar() {
   if (!V.ligada || V.consultando) return;
@@ -98,12 +98,12 @@ async function consultar() {
 }
 addEventListener('pagehide', () => { if (V.sessao) fetch('/api/voz/parar', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: V.sessao, token: $('meta[name=night-token]').content }), keepalive: true }).catch(() => {}); });
 
-/** Num bot, liga para ele (e dá para chamar os outros falando). Num grupo, liga para todos dele. No EcliBot, escolhe. */
+/** Num bot, liga para ele (e dá para chamar os outros falando). Num grupo, liga para todos dele. No DarkLune, escolhe. */
 const botao = (rotulo, fn) => h('button.b.ligar', { type: 'button', title: rotulo, 'aria-label': rotulo, onclick: (e) => fn(e.currentTarget) }, icone('ligar'), h('span', 'Ligar'));
 export function botaoDeVoz(canal) {
   if (!navigator.mediaDevices?.getUserMedia) return null;
   const lead = app.resumo.bots.find((b) => b.comanda)?.nome;
   if (canal.tipo === 'grupo') return lead || canal.bots.length ? botao('Ligar para o grupo', () => { ligar('@time', { bot: canal.bots.includes(lead) || !canal.bots.length ? lead : canal.bots[0], com: canal.bots, canal: canal.id }); }) : null;
   if (canal.id !== 'night') return botao(`Ligar para ${nomeDe(canal.nome)}`, () => { ligar(canal.nome); });
-  return botao('Falar por voz', (b) => { if (V.ligada || V.ligando) return void desligar(); menu(b, [{ texto: 'Falar com o EcliBot', fn: () => { ligar(''); } }, lead ? { texto: 'Ligar para o time', fn: () => { ligar('@time', { bot: lead }); } } : null]); });
+  return botao('Falar por voz', (b) => { if (V.ligada || V.ligando) return void desligar(); menu(b, [{ texto: 'Falar com o DarkLune', fn: () => { ligar(''); } }, lead ? { texto: 'Ligar para o time', fn: () => { ligar('@time', { bot: lead }); } } : null]); });
 }

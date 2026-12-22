@@ -140,7 +140,7 @@ export class GraphMetaWriter implements MetaAdsWriter {
 
   // ---------- mídia e identidade ----------
 
-  /** A Meta não baixa imagem por URL no adimages: o EcliBot baixa e envia os bytes. */
+  /** A Meta não baixa imagem por URL no adimages: o DarkLune baixa e envia os bytes. */
   private async subirImagem(acct: string, url: string | null): Promise<string> {
     if (!url || !/^https:\/\//.test(url)) throw new Error('imagem do criativo precisa ser URL https');
     const res = await fetch(url);

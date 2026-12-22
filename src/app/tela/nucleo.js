@@ -56,7 +56,7 @@ const I = {
 export function icone(n) { const t = document.createElement('template'); t.innerHTML = `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${I[n] || ''}</svg>`; return t.content.firstChild; }
 
 /** O servidor não atendeu: diz isso em vez do erro do navegador. */
-const pedir = (u, o) => fetch(u, o).catch(() => { throw new Error('O EcliBot não respondeu. Veja se ele está aberto no computador.'); });
+const pedir = (u, o) => fetch(u, o).catch(() => { throw new Error('O DarkLune não respondeu. Veja se ele está aberto no computador.'); });
 export async function ler(oque, q = {}) {
   const u = new URL(`/api/casa/${oque}`, location.origin);
   for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== null && v !== '') u.searchParams.set(k, v);
@@ -65,12 +65,12 @@ export async function ler(oque, q = {}) {
 export const fazer = async (acao, dados = {}) => resposta(await pedir(`/api/casa/${acao}`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Night': TOKEN }, body: JSON.stringify(dados) }));
 export const subir = async (arq) => resposta(await pedir(`/api/casa/anexo?nome=${encodeURIComponent(arq.name || 'imagem.png')}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'X-Night': TOKEN }, body: arq }));
 /** Rotas antigas do painel (decisões e voz): o token vai no corpo. */
-export const postar = async (rota, dados) => { const r = await pedir(rota, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...dados, token: TOKEN }) }); return r.json().catch(() => ({ texto: 'O EcliBot não respondeu direito.' })); };
+export const postar = async (rota, dados) => { const r = await pedir(rota, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...dados, token: TOKEN }) }); return r.json().catch(() => ({ texto: 'O DarkLune não respondeu direito.' })); };
 export const estado = async () => resposta(await pedir('/api/estado', { cache: 'no-store' }));
 async function resposta(r) {
   if (r.status === 401) { location.href = '/entrar'; throw new Error('Entre de novo.'); }
   const v = await r.json().catch(() => null);
-  if (!r.ok) throw new Error(v?.texto || `O EcliBot respondeu ${r.status}.`);
+  if (!r.ok) throw new Error(v?.texto || `O DarkLune respondeu ${r.status}.`);
   return v;
 }
 
@@ -96,14 +96,14 @@ export const iconeBtn = (nome, rotulo, fn, classe = '') => { const b = acao(`ib$
 
 const cores = ['#6d83ff', '#23b08f', '#e0713a', '#d4558d', '#9a74ec', '#33a3d1', '#d3ab2a', '#6bb257', '#e5615c', '#b9a58a', '#4fc3c0', '#c86be0'];
 const soma = (t) => { let n = 0; for (const c of t) n = (n * 31 + c.charCodeAt(0)) >>> 0; return n; };
-/** Como o nome do bot aparece para quem lê: "dr-night" vira "Dr. Eclipse", "marketing" vira "Marketing". */
+/** Como o nome do bot aparece para quem lê: "dr-night" vira "Dr. Lune", "marketing" vira "Marketing". */
 const ACENTO = { video: 'Vídeo', trafego: 'Tráfego' };
 /** Cada bot do time com a sua cor: quem não escolheu ganha a primeira livre, para ninguém ficar igual ao vizinho. */
 export function pintarTime(bots) { const usadas = new Set(bots.map((b) => b.cor).filter(Boolean)); for (const b of bots) { if (b.cor) continue; const i = soma(b.nome); for (let k = 0; k < cores.length; k++) { const c = cores[(i + k) % cores.length]; if (!usadas.has(c) || usadas.size >= cores.length) { b.cor = c; usadas.add(c); break; } } } }
-export const nomeDe = (n) => ACENTO[n] || ( (n === 'night' || n === 'NIGHT' || n === 'EcliBot' ? 'EcliBot' : n === 'dr-night' ? 'Dr. Eclipse' : String(n || '').split('-').map((x, i) => (i ? x : x.charAt(0).toUpperCase() + x.slice(1))).join(' ')));
+export const nomeDe = (n) => ACENTO[n] || ( (n === 'night' || n === 'NIGHT' || n === 'DarkLune' ? 'DarkLune' : n === 'dr-night' ? 'Dr. Lune' : String(n || '').split('-').map((x, i) => (i ? x : x.charAt(0).toUpperCase() + x.slice(1))).join(' ')));
 /** A lua do bot. `fase`: 'anda' (trabalhando) ou 'pede' (esperando você); vazio = parado. */
 export function avatar(b, tam = '', fase = '') {
-  if (nomeDe(b.nome) === 'EcliBot') return h('span.av.night', { class: tam, 'aria-hidden': 'true' }, h('img', { src: '/icone.svg', alt: '' }));
+  if (nomeDe(b.nome) === 'DarkLune') return h('span.av.night', { class: tam, 'aria-hidden': 'true' }, h('img', { src: '/icone.svg', alt: '' }));
   const n = soma(b.nome);
   return h('span.av', { class: `${tam} ${b.comanda ? 'eclipse' : `r${(n >>> 3) % 5}`} ${fase}`, style: { '--c': b.cor || cores[n % cores.length] }, 'aria-hidden': 'true' }, b.icone && !b.comanda ? h('span', b.icone) : null);
 }

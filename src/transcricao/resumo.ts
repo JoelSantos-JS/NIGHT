@@ -6,7 +6,7 @@ export interface Ponto {
   texto: string;
 }
 
-/** Leitura de criativo (só quando o EcliBot viu o vídeo). */
+/** Leitura de criativo (só quando o DarkLune viu o vídeo). */
 export interface Criativo {
   /** O que aparece e o que se diz nos 3 primeiros segundos. */
   gancho: string;
@@ -22,7 +22,7 @@ export interface Resumo {
   criativo?: Criativo | null;
   pontos: Ponto[];
   tags: string[];
-  /** Como usar isso no EcliBot ou no negócio do Joel. */
+  /** Como usar isso no DarkLune ou no negócio do Joel. */
   uso: string;
 }
 
@@ -57,7 +57,7 @@ ${visual}
 </visual>
 ` : ''}
 Responda só com JSON, sem texto fora dele:
-{"resumo": "3 a 5 frases", "pontos": [{"t": "mm:ss", "texto": "uma frase"}], "tags": ["3 a 8 palavras"], "uso": "1 a 3 frases: como usar isso no EcliBot ou no negócio, ou 'nada' se não serve"${visual ? `,
+{"resumo": "3 a 5 frases", "pontos": [{"t": "mm:ss", "texto": "uma frase"}], "tags": ["3 a 8 palavras"], "uso": "1 a 3 frases: como usar isso no DarkLune ou no negócio, ou 'nada' se não serve"${visual ? `,
  "criativo": {"gancho": "o que aparece e o que se diz nos 3 primeiros segundos", "ritmo": "cortes, planos e ritmo", "texto_na_tela": "o texto escrito que importa", "chamada": "a chamada para ação, ou vazio"}` : ''}}
 Os pontos: de 5 a 10, em ordem, cada um com o tempo [mm:ss] de onde a ideia aparece${visual ? ' (na fala ou na imagem)' : ' na transcrição'}.`;
 }

@@ -56,7 +56,7 @@ export interface Bot {
   /** Rodada pedida por convidado: sem terminal nenhum (quem decide é o runner, nunca o BOT.md). */
   semTerminal?: boolean;
   pastaSaida: string;
-  /** Voz no chat de voz e na reunião (uma de VOZES); null = a voz padrão do EcliBot. */
+  /** Voz no chat de voz e na reunião (uma de VOZES); null = a voz padrão do DarkLune. */
   voz: string | null;
   /** Modelo do motor (vazio = o padrão da conta) e o endereço de outra IA cadastrada em Ajustes (src/casa/provedores.ts). */
   modelo: string | null;
@@ -82,7 +82,7 @@ export interface Bot {
   /** Corpo inteiro (depois do cabeçalho), como está no arquivo. */
   corpo: string;
   arquivo: string;
-  /** sha256 do arquivo: muda quando o BOT.md muda (o Dr. Eclipse usa para saber qual versão rodou). */
+  /** sha256 do arquivo: muda quando o BOT.md muda (o Dr. Lune usa para saber qual versão rodou). */
   hash: string;
 }
 
@@ -262,7 +262,7 @@ export function lerBot(arquivo: string, conteudo = readFileSync(arquivo, 'utf8')
 
 export interface Registro {
   bots: Map<string, Bot>;
-  /** Arquivos recusados, com o motivo: aparecem no painel em vez de derrubar o EcliBot. */
+  /** Arquivos recusados, com o motivo: aparecem no painel em vez de derrubar o DarkLune. */
   erros: string[];
 }
 

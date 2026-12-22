@@ -1,6 +1,6 @@
-// Entrar numa ferramenta conectada com a conta do Joel (OAuth 2.1 com PKCE, como o MCP define): o EcliBot descobre onde
+// Entrar numa ferramenta conectada com a conta do Joel (OAuth 2.1 com PKCE, como o MCP define): o DarkLune descobre onde
 // se entra, se apresenta, abre a página do serviço no navegador do Joel e guarda o acesso no cofre. A senha fica só
-// na página do serviço; o EcliBot nunca vê.
+// na página do serviço; o DarkLune nunca vê.
 
 import { createHash, randomBytes } from 'node:crypto';
 import type { Cofre } from './cofre.ts';
@@ -55,12 +55,12 @@ export class OAuthMcp {
     throw new Error('esse serviço não diz como entrar com a conta; use um token');
   }
 
-  /** Devolve o endereço para o Joel abrir. `volta` é a página do EcliBot que recebe o código. */
+  /** Devolve o endereço para o Joel abrir. `volta` é a página do DarkLune que recebe o código. */
   async comecar(conector: string, url: string, volta: string, www = ''): Promise<string> {
     const d = await this.descobrir(url, www);
     if (!d.registrar) throw new Error('esse serviço não deixa entrar por aqui sem cadastro prévio; use um token');
-    const c = await json(d.registrar, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ client_name: 'EcliBot', redirect_uris: [volta], grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: 'none' }) });
-    if (typeof c.client_id !== 'string') throw new Error('o serviço não aceitou o cadastro do EcliBot');
+    const c = await json(d.registrar, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ client_name: 'DarkLune', redirect_uris: [volta], grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: 'none' }) });
+    if (typeof c.client_id !== 'string') throw new Error('o serviço não aceitou o cadastro do DarkLune');
     const estado = b64(randomBytes(24));
     const verificador = b64(randomBytes(48));
     for (const [k, p] of this.pendentes) if (p.ate < this.agora()) this.pendentes.delete(k);

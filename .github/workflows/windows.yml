@@ -1,4 +1,4 @@
-# Testa o EcliBot e monta o instalador num Windows de verdade. Não publica nada: o .exe fica como arquivo da execução.
+# Testa o DarkLune e monta o instalador num Windows de verdade. Não publica nada: o .exe fica como arquivo da execução.
 name: Windows
 on:
   workflow_dispatch:
@@ -49,20 +49,20 @@ jobs:
       - name: Abrir o app empacotado
         shell: bash
         working-directory: desktop
-        run: NIGHT_EXE="$PWD/release/win-unpacked/EcliBot.exe" node scripts/provar.mjs fotos
+        run: NIGHT_EXE="$PWD/release/win-unpacked/DarkLune.exe" node scripts/provar.mjs fotos
       - name: Instalar de verdade e abrir o instalado
         shell: bash
         working-directory: desktop
         run: |
-          ./release/EcliBot-Setup-*.exe /S
+          ./release/DarkLune-Setup-*.exe /S
           # O instalador abre o app no fim (é o que o comprador vê). Fecha para o teste abrir o dele: só cabe um aberto.
-          for i in $(seq 20); do tasklist | grep -qi '^EcliBot.exe' && break; sleep 1; done
-          sleep 3; taskkill //F //T //IM EcliBot.exe; sleep 2
-          NIGHT_EXE="$(ls -d "$LOCALAPPDATA"/Programs/*/EcliBot.exe | head -1)" node scripts/provar.mjs fotos-instalado
+          for i in $(seq 20); do tasklist | grep -qi '^DarkLune.exe' && break; sleep 1; done
+          sleep 3; taskkill //F //T //IM DarkLune.exe; sleep 2
+          NIGHT_EXE="$(ls -d "$LOCALAPPDATA"/Programs/*/DarkLune.exe | head -1)" node scripts/provar.mjs fotos-instalado
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: EcliBot-Setup
+          name: DarkLune-Setup
           retention-days: 14
           path: |
             desktop/release/*.exe

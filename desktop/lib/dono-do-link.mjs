@@ -1,4 +1,4 @@
-// O que cada janela pode abrir: dentro do app, só o EcliBot escolhido; o resto vai para o navegador, e só http(s).
+// O que cada janela pode abrir: dentro do app, só o DarkLune escolhido; o resto vai para o navegador, e só http(s).
 export function destino(url, origem) {
   let u;
   try { u = new URL(url); } catch { return 'nada'; }

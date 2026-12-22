@@ -1,5 +1,5 @@
 // Cliente MCP pequeno: fala com um servidor de ferramentas por HTTP (Streamable HTTP) ou por um programa local
-// (stdio). Só o que o EcliBot usa: iniciar, listar ferramentas e chamar uma.
+// (stdio). Só o que o DarkLune usa: iniciar, listar ferramentas e chamar uma.
 
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { agentEnv } from '../agents/env.ts';

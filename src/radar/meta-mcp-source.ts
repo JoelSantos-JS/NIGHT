@@ -26,7 +26,7 @@ export interface MetaMcpAdSourceOptions {
   mcpUrl?: string;
   /**
    * Ferramentas de leitura liberadas na sessão (ex.: ['mcp__meta-ads__ads_library_search']).
-   * O nome real só se sabe depois do M01; o EcliBot lê de NIGHT_META_READ_TOOLS.
+   * O nome real só se sabe depois do M01; o DarkLune lê de NIGHT_META_READ_TOOLS.
    */
   readTools: string[];
   country?: string;

@@ -1,4 +1,4 @@
-// Orquestração de fontes de imagem para vídeos do EcliBot (Google Flow, OpenAI GPT Image e fallback programático).
+// Orquestração de fontes de imagem para vídeos do DarkLune (Google Flow, OpenAI GPT Image e fallback programático).
 
 import type { ImageProvider } from './agent.ts';
 import { FlowFolderProvider } from './flow-folder.ts';

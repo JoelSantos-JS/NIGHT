@@ -30,7 +30,7 @@ describe('ClaudeMcpMetaWriter', () => {
     const f = fake('{"id": "120000001"}');
     const w = new ClaudeMcpMetaWriter({ workDir: dir, run: f.run, bin: 'claude' });
     assert.deepEqual(await w.createCampaign({
-      adAccountId: 'act_1', nome: 'EcliBot abc · X', objetivo: 'OUTCOME_SALES', orcamentoDiarioCentavos: 1500, status: 'PAUSED',
+      adAccountId: 'act_1', nome: 'DarkLune abc · X', objetivo: 'OUTCOME_SALES', orcamentoDiarioCentavos: 1500, status: 'PAUSED',
     }), { id: '120000001' });
     const args = f.calls[0]!;
     assert.equal(allowed(args), 'mcp__meta-ads__ads_create_campaign');

@@ -1,4 +1,4 @@
-// Primeiro uso: como te chamar, o que você quer fazer e poucas perguntas. O resto o EcliBot monta.
+// Primeiro uso: como te chamar, o que você quer fazer e poucas perguntas. O resto o DarkLune monta.
 import { h, ler, fazer, acao, texto, campo, trocar, vazio, icone } from './nucleo.js';
 import { app, resumo } from './app.js';
 import { idioma } from './idioma.js';
@@ -11,7 +11,7 @@ export async function comeco(v, a) {
   const telaNome = () => {
     const i = texto(nome, { maxLength: 40, autocomplete: 'given-name' });
     const ir = async () => { nome = (await fazer('comeco-nome', { nome: i.value })).nome; await resumo(); telaEscolha(); };
-    trocar(v, h('div.comeco', topo('Como você quer ser chamado?', 'O EcliBot e os bots vão usar esse nome com você.'),
+    trocar(v, h('div.comeco', topo('Como você quer ser chamado?', 'O DarkLune e os bots vão usar esse nome com você.'),
       h('form', { onsubmit: (x) => { x.preventDefault(); x.currentTarget.querySelector('.forte').click(); } }, campo('Seu nome', i), h('div.acoes', acao('b.forte', 'Continuar', ir), acao('b.lk', idioma() === 'en' ? 'Português' : 'English', async () => { const n = idioma() === 'en' ? 'pt' : 'en'; localStorage.setItem('night-idioma', n); await fazer('idioma', { idioma: n }); location.reload(); }))))); i.focus();
   };
   const telaEscolha = () => {

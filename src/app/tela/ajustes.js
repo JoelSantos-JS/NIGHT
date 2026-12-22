@@ -4,7 +4,7 @@ import { app, resumo } from './app.js';
 import { IDIOMAS, idioma } from './idioma.js';
 import { listaDeMemorias } from './equipe.js';
 
-const NOMES = { chat: 'Conversa com o EcliBot', pesquisa: 'Pesquisa', 'pesquisa-pc': 'Pesquisa no computador', juiz: 'Conferência das entregas', escolha: 'Escolher quem responde', transcricao: 'Vídeos', 'resumo-conversa': 'Resumo das conversas' };
+const NOMES = { chat: 'Conversa com o DarkLune', pesquisa: 'Pesquisa', 'pesquisa-pc': 'Pesquisa no computador', juiz: 'Conferência das entregas', escolha: 'Escolher quem responde', transcricao: 'Vídeos', 'resumo-conversa': 'Resumo das conversas' };
 const novos = (l) => Math.max(0, l.entrada - l.cache) + l.saida;
 
 export async function gasto(v) {
@@ -32,12 +32,12 @@ export async function avisos(v) {
 
 const chaveB = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
 async function ligarAvisos(publica) {
-  if (!('Notification' in window)) throw new Error('Este navegador não mostra avisos. No iPhone, antes adicione o EcliBot à tela de início.');
+  if (!('Notification' in window)) throw new Error('Este navegador não mostra avisos. No iPhone, antes adicione o DarkLune à tela de início.');
   if (await Notification.requestPermission() !== 'granted') throw new Error('O navegador não deu permissão para avisos. Libere nas configurações do site.');
-  // No computador, com o EcliBot aberto, o aviso sai da própria página; o push serve para o celular e para o EcliBot num servidor.
-  if (!window.isSecureContext || !('PushManager' in window) || navigator.userAgent.includes('Electron')) return { texto: 'Avisos ligados enquanto o EcliBot estiver aberto aqui.' };
+  // No computador, com o DarkLune aberto, o aviso sai da própria página; o push serve para o celular e para o DarkLune num servidor.
+  if (!window.isSecureContext || !('PushManager' in window) || navigator.userAgent.includes('Electron')) return { texto: 'Avisos ligados enquanto o DarkLune estiver aberto aqui.' };
   const reg = await navigator.serviceWorker.ready;
-  try { const i = await reg.pushManager.getSubscription() || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: chaveB(publica) }); await fazer('push-ligar', { inscricao: i.toJSON() }); localStorage.setItem('night-push', '1'); await fazer('push-testar'); return { texto: 'Ligado. Mandei um aviso de teste.' }; } catch { return { texto: 'Avisos ligados enquanto o EcliBot estiver aberto aqui.' }; }
+  try { const i = await reg.pushManager.getSubscription() || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: chaveB(publica) }); await fazer('push-ligar', { inscricao: i.toJSON() }); localStorage.setItem('night-push', '1'); await fazer('push-testar'); return { texto: 'Ligado. Mandei um aviso de teste.' }; } catch { return { texto: 'Avisos ligados enquanto o DarkLune estiver aberto aqui.' }; }
 }
 
 /** O código para apontar a câmera, desenhado aqui mesmo (o link nunca sai para outro site). */
@@ -47,12 +47,12 @@ function desenho(linhas) {
 }
 function noCelular(c, pinta) {
   const mudar = (sim) => async () => { await fazer('celular-ligar', { sim }); await pinta(); };
-  if (!c.ligado) return [h('p.sub', c.rede ? 'O Tailscale está ligado neste computador. Ligue aqui e abra o EcliBot no celular, de qualquer lugar, com a sua senha.' : 'Com o Tailscale (grátis), o celular abre o EcliBot deste computador de qualquer lugar, com a sua senha. Instale o Tailscale aqui e no celular, entre com a mesma conta nos dois e ligue.'), h('div.acoes', acao('b.forte', 'Ligar no celular', mudar(true)))];
+  if (!c.ligado) return [h('p.sub', c.rede ? 'O Tailscale está ligado neste computador. Ligue aqui e abra o DarkLune no celular, de qualquer lugar, com a sua senha.' : 'Com o Tailscale (grátis), o celular abre o DarkLune deste computador de qualquer lugar, com a sua senha. Instale o Tailscale aqui e no celular, entre com a mesma conta nos dois e ligue.'), h('div.acoes', acao('b.forte', 'Ligar no celular', mudar(true)))];
   return [c.erro ? h('p.selo.perguntar', `Ligado, mas ${c.erro}.`) : [h('p.sub', c.temSenha ? 'Com o Tailscale ligado no celular, aponte a câmera e entre com a sua senha.' : 'Com o Tailscale ligado no celular, aponte a câmera e crie a sua senha. Este código vale uma vez, por 24 horas.'), desenho(c.desenho), h('p.sub', c.endereco)],
     h('div.acoes', c.erro ? acao('b.forte', 'Tentar de novo', mudar(true)) : null, acao('b', 'Desligar', mudar(false)), c.temSenha ? acao('b', 'Trocar a senha', async () => { if (!(await confirmar('Trocar a senha do celular?', 'Todos os aparelhos saem. Aparece um código novo para criar outra senha.', 'Trocar'))) return; await fazer('celular-senha'); await pinta(); }) : null)];
 }
 
-/** Quem mais entra neste EcliBot, e em quais grupos. */
+/** Quem mais entra neste DarkLune, e em quais grupos. */
 function pessoas(g, pinta) {
   const mostrarLink = (nome, link) => janela(`Convite de ${nome}`, [h('p', `Mande este link para ${nome}. Vale 24 horas e uma vez só.`), h('div.em-linha', h('pre', link), h('button.b', { type: 'button', onclick: (x) => copiar(link, x.currentTarget) }, 'Copiar')), /\/\/100\./.test(link) ? h('p.sub', 'O endereço é do seu Tailscale: a pessoa também precisa estar na sua rede do Tailscale para abrir.') : null]);
   const escolher = (p) => { const nome = texto(p?.nome || '', { maxLength: 40, disabled: !!p }); const q = varias(p?.canais || [], g.grupos.map((x) => [x.id, x.nome, x.bots.join(', ')]));
@@ -61,7 +61,7 @@ function pessoas(g, pinta) {
         p ? acao('b', 'Link novo', async () => { if (p.entrou && !(await confirmar('Mandar um link novo?', 'A senha de agora deixa de valer e a pessoa cria outra.', 'Criar link'))) return; const r = await fazer('pessoa-link', { id: p.id }); j.fechar(); pinta(); mostrarLink(p.nome, r.link); }) : null,
         acao('b.forte', p ? 'Salvar' : 'Criar convite', async () => { const r = await fazer(p ? 'pessoa-mudar' : 'pessoa-convidar', { id: p?.id, nome: nome.value, canais: q.valores() }); j.fechar(); pinta(); if (r.link) mostrarLink(nome.value, r.link); return p ? r : null; }))]); if (!p) nome.focus(); };
   return h('section.quadro', h('div.quadro-t', h('h2', 'Pessoas'), g.pode && g.grupos.length ? acao('b', 'Convidar', () => escolher(null)) : null),
-    !g.pode ? h('p.sub', 'Para convidar alguém, ligue "No celular" aqui em cima e crie a sua senha, ou use o EcliBot num servidor.') : !g.grupos.length ? h('p.sub', 'Crie um grupo primeiro: a pessoa entra só nos grupos que você escolher.') : g.pessoas.length ? null : h('p.sub', 'Só você entra. Convide alguém para um grupo e vocês conversam juntos com os bots.'),
+    !g.pode ? h('p.sub', 'Para convidar alguém, ligue "No celular" aqui em cima e crie a sua senha, ou use o DarkLune num servidor.') : !g.grupos.length ? h('p.sub', 'Crie um grupo primeiro: a pessoa entra só nos grupos que você escolher.') : g.pessoas.length ? null : h('p.sub', 'Só você entra. Convide alguém para um grupo e vocês conversam juntos com os bots.'),
     g.pessoas.map((p) => h('button.lin', { type: 'button', onclick: () => escolher(p) }, h('span.lin-t', h('strong', p.nome), h('span.sub', `${p.canais.map((c) => g.grupos.find((x) => x.id === c)?.nome).filter(Boolean).join(', ') || 'nenhum grupo'}${p.entrou ? '' : ', ainda não abriu o convite'}`)))));
 }
 
@@ -74,7 +74,7 @@ export async function ajustes(v) {
     const cofre = () => { const nome = texto('', { maxLength: 80, placeholder: 'Login da loja' }); const site = texto('', { placeholder: 'loja.com.br' }); const valor = texto('', { type: 'password', autocomplete: 'off' }); const q = varias([], [['todos', 'todos'], ...d.bots.map((b) => [b, b])]); const j = janela('Guardar no cofre', [campo('Nome', nome, 'É por este nome que o bot pede.'), campo('Site em que pode ser usada', site), campo('Senha ou valor', valor), h('div.campo', h('span', 'Quem pode usar'), q.e), h('div.acoes.fim', acao('b.forte', 'Guardar', async () => { const r = await fazer('cofre-por', { nome: nome.value, site: site.value, valor: valor.value, bots: q.valores() }); j.fechar(); await pinta(); return r; }))]); };
     const meuNome = texto(app.resumo.dono || '', { maxLength: 40, autocomplete: 'given-name' });
     trocar(v, cabeca('Ajustes'), h('div.estreita',
-      h('section.quadro', h('h2', 'Seu nome'), h('div.em-linha', meuNome, acao('b', 'Salvar', async () => { await fazer('comeco-nome', { nome: meuNome.value }); await resumo(); return { texto: 'Os bots vão usar esse nome.' }; })), h('p.sub', 'É como o EcliBot e os bots chamam você.')),
+      h('section.quadro', h('h2', 'Seu nome'), h('div.em-linha', meuNome, acao('b', 'Salvar', async () => { await fazer('comeco-nome', { nome: meuNome.value }); await resumo(); return { texto: 'Os bots vão usar esse nome.' }; })), h('p.sub', 'É como o DarkLune e os bots chamam você.')),
       h('section.quadro', h('h2', 'Idioma'), h('div.varias', IDIOMAS.map(([id, n]) => h('label.ficha-op', h('input', { type: 'radio', name: 'idioma', checked: idioma() === id, onchange: async () => { localStorage.setItem('night-idioma', id); await fazer('idioma', { idioma: id }); location.reload(); } }), h('span', n)))), h('p.sub', 'A tela e as respostas dos bots.')),
       h('section.quadro', h('h2', 'Aparência'), h('div.varias', [['escuro', 'Preto'], ['claro', 'Claro']].map(([id, n]) => h('label.ficha-op', h('input', { type: 'radio', name: 'tema', checked: tema === id, onchange: () => { document.documentElement.dataset.tema = id; localStorage.setItem('night-tema', id); } }), h('span', n))))),
       h('section.quadro', h('h2', 'Avisos neste aparelho'), h('p.sub', 'Quando um bot termina, pergunta algo ou precisa do seu sim.'), h('div.acoes', acao('b.forte', 'Ligar avisos aqui', () => ligarAvisos(d.push)), d.aparelhos ? h('span.sub', `${d.aparelhos} aparelho${d.aparelhos > 1 ? 's' : ''} recebendo`) : null)),

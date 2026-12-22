@@ -1,5 +1,5 @@
 {
-  "name": "EcliBot", "short_name": "EcliBot", "lang": "pt-BR", "start_url": "/painel", "scope": "/", "display": "standalone",
+  "name": "DarkLune", "short_name": "DarkLune", "lang": "pt-BR", "start_url": "/painel", "scope": "/", "display": "standalone",
   "background_color": "#131417", "theme_color": "#131417",
   "icons": [
     { "src": "/tela/icone-192.png", "sizes": "192x192", "type": "image/png" },

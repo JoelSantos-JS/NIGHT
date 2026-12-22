@@ -1,4 +1,4 @@
-// QR code pequeno (texto curto, correção M, versões 1 a 10), sem dependência: serve para abrir o EcliBot no celular.
+// QR code pequeno (texto curto, correção M, versões 1 a 10), sem dependência: serve para abrir o DarkLune no celular.
 // Segue a ISO/IEC 18004. Devolve as linhas do desenho: true = quadrado escuro.
 
 /** Por versão (1 a 10), na correção M: letras de correção por bloco e quantos blocos. */

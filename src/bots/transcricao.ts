@@ -1,6 +1,6 @@
 // Gravação da rodada (fase 1 do guia): o Claude roda com --output-format stream-json e o Codex com --json, e as
 // duas saídas viram o mesmo resumo: mensagens, ferramentas usadas, arquivos lidos e escritos, skills lidas e
-// tokens. É isso que vai para bots_rodadas e que o Dr. Eclipse lê depois.
+// tokens. É isso que vai para bots_rodadas e que o Dr. Lune lê depois.
 
 import { textoDoResultado } from './circulo.ts';
 
@@ -213,7 +213,7 @@ export function lerPlano(t: Pick<Transcricao, 'mensagens' | 'resultado'>): Plano
   return { objetivo: corta(objetivo, 300), checagens };
 }
 
-/** Prova que o EcliBot tira da gravação, sem depender do que o bot diz: arquivos escritos e comandos rodados (item 6). */
+/** Prova que o DarkLune tira da gravação, sem depender do que o bot diz: arquivos escritos e comandos rodados (item 6). */
 export function provaDaGravacao(t: Pick<Transcricao, 'ferramentas' | 'arquivosEscritos'>, limite = 6): string[] {
   const nome = (p: string) => p.replace(/\\/g, '/').split('/').slice(-2).join('/');
   const arquivos = t.arquivosEscritos.map((a) => `escreveu ${nome(a)}`);

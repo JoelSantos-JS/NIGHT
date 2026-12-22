@@ -9,7 +9,7 @@ function linkDoCliente(pecas, refaz) {
   const t = texto('', { maxLength: 120, placeholder: 'Capas da campanha de janeiro' });
   const j = janela('Link para o cliente', [h('p.sub', `O cliente vê ${pecas.length > 1 ? `estes ${pecas.length} arquivos` : 'este arquivo'}, aprova ou pede ajuste, sem conta. O link vale 14 dias.`), campo('Título da página', t), h('div.acoes.fim', acao('b.forte', 'Criar link', async () => {
     const r = await fazer('link-novo', { titulo: t.value, pecas: pecas.map((p) => ({ bot: p.bot, arquivo: p.caminho })) }); j.fechar(); refaz?.();
-    janela('Link pronto', [r.soAqui ? h('p', 'Este EcliBot roda só neste computador, então o link só abre aqui. Para o cliente abrir, o EcliBot precisa estar num servidor com endereço.') : h('p', 'Copie agora: ele não aparece de novo.'), h('pre', r.endereco), h('div.acoes.fim', h('button.b.forte', { type: 'button', onclick: (e) => copiar(r.endereco, e.currentTarget) }, 'Copiar link'))], { larga: true }); }))]); t.focus();
+    janela('Link pronto', [r.soAqui ? h('p', 'Este DarkLune roda só neste computador, então o link só abre aqui. Para o cliente abrir, o DarkLune precisa estar num servidor com endereço.') : h('p', 'Copie agora: ele não aparece de novo.'), h('pre', r.endereco), h('div.acoes.fim', h('button.b.forte', { type: 'button', onclick: (e) => copiar(r.endereco, e.currentTarget) }, 'Copiar link'))], { larga: true }); }))]); t.focus();
 }
 
 export async function arquivos(v) {

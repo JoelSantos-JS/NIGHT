@@ -82,13 +82,13 @@ describe('teste de skill (fase 5)', () => {
     assert.deepEqual(acharArquivos(d, '*/nada.md'), []);
   });
 
-  test('mundo da variante: troca só os arquivos dela e não sai do EcliBot', () => {
+  test('mundo da variante: troca só os arquivos dela e não sai do DarkLune', () => {
     const d = mkdtempSync(join(tmpdir(), 'night-mundo-'));
     montarMundo(RAIZ, { nome: 'b', arquivos: { 'skills/verificar-design/SKILL.md': 'novo' } }, join(d, 'x'));
     assert.equal(readFileSync(join(d, 'x', 'skills', 'verificar-design', 'SKILL.md'), 'utf8'), 'novo');
     assert.equal(readFileSync(join(d, 'x', 'bots', 'design', 'BOT.md'), 'utf8'), readFileSync(join(RAIZ, 'bots', 'design', 'BOT.md'), 'utf8'));
     assert.equal(readFileSync(join(RAIZ, 'skills', 'verificar-design', 'SKILL.md'), 'utf8').startsWith('---'), true, 'o repositório não muda');
-    assert.throws(() => montarMundo(RAIZ, { nome: 'c', arquivos: { '../fora.txt': 'x' } }, join(d, 'y')), /fora do EcliBot/);
+    assert.throws(() => montarMundo(RAIZ, { nome: 'c', arquivos: { '../fora.txt': 'x' } }, join(d, 'y')), /fora do DarkLune/);
   });
 
   test('com e sem a skill: registra antes, roda em pastas neutras, checa por código e grava a decisão', async () => {
@@ -165,7 +165,7 @@ describe('teste de skill (fase 5)', () => {
     assert.match(r.erros[0]!, /não devia chamar: "faz a página do zero"/);
   });
 
-  test('checagens fixas: as skills do EcliBot passam; skill quebrada mostra cada problema', () => {
+  test('checagens fixas: as skills do DarkLune passam; skill quebrada mostra cada problema', () => {
     for (const s of ['verificar-design', 'verificar-marketing', 'verificar-night', 'dr-leitura', 'criar-bot']) {
       assert.deepEqual(checarSkill(join(RAIZ, 'skills', s)), [], s);
     }
@@ -189,7 +189,7 @@ describe('teste de skill (fase 5)', () => {
     assert.deepEqual(casosDaProposta(RAIZ, { bot: null }, 'bots/agenda.json', []), []);
   });
 
-  test('testador do Dr. Eclipse: a proposta muda o arquivo só na cópia e vence quando melhora', async () => {
+  test('testador do Dr. Lune: a proposta muda o arquivo só na cópia e vence quando melhora', async () => {
     const raiz = mkdtempSync(join(tmpdir(), 'night-raiz-'));
     cpSync(join(RAIZ, 'bots'), join(raiz, 'bots'), { recursive: true });
     cpSync(join(RAIZ, 'skills'), join(raiz, 'skills'), { recursive: true });

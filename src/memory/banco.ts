@@ -5,7 +5,7 @@
 //   do app de computador.
 //
 // O PGlite tem UMA conexão. Aqui ela é dividida entre os "clientes" que o código já usa (pg.Pool): fora de transação,
-// uma consulta por vez; dentro de BEGIN...COMMIT, só quem abriu a transação consulta. O resto do EcliBot não muda.
+// uma consulta por vez; dentro de BEGIN...COMMIT, só quem abriu a transação consulta. O resto do DarkLune não muda.
 
 import { closeSync, mkdirSync, openSync, readFileSync, rmSync, writeSync } from 'node:fs';
 import path from 'node:path';
@@ -170,11 +170,11 @@ function travarPasta(pasta: string): void {
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
       const pid = Number(readFileSync(arquivoDaTrava(pasta), 'utf8'));
-      if (pid !== process.pid && pid > 0 && vivo(pid)) throw new Error('O EcliBot já está aberto neste computador (o banco dele está em uso).');
+      if (pid !== process.pid && pid > 0 && vivo(pid)) throw new Error('O DarkLune já está aberto neste computador (o banco dele está em uso).');
       rmSync(arquivoDaTrava(pasta), { force: true });
     }
   }
-  throw new Error('Não consegui abrir o banco do EcliBot: outro processo abriu na mesma hora.');
+  throw new Error('Não consegui abrir o banco do DarkLune: outro processo abriu na mesma hora.');
 }
 
 function soltarPasta(pasta: string): void {

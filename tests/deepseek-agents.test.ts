@@ -61,7 +61,7 @@ function chat(fn: typeof fetch, over: { model?: string; timeoutMs?: number } = {
 describe('cliente da API DeepSeek', () => {
   test('conversa: manda a persona e devolve o texto', async () => {
     const { fn, calls } = fakeFetch(() => reply('  Oi, Joel!  '));
-    const r = await chat(fn).reply([], 'Bom dia', 'pt-BR', 'contexto do EcliBot');
+    const r = await chat(fn).reply([], 'Bom dia', 'pt-BR', 'contexto do DarkLune');
     assert.equal(r, 'Oi, Joel!');
     assert.equal(calls.length, 1);
     assert.equal(calls[0]!.url, `${DEFAULT_BASE_URL}/chat/completions`);
@@ -70,10 +70,10 @@ describe('cliente da API DeepSeek', () => {
     const body = sentBody(calls[0]!);
     assert.equal(body.model, DEFAULT_MODEL);
     assert.equal(body.stream, false);
-    assert.match(body.messages[0]!.content, /Você é o EcliBot/);
+    assert.match(body.messages[0]!.content, /Você é o DarkLune/);
     assert.match(body.messages[0]!.content, /Você não tem internet nesta conversa/);
     assert.match(body.messages[0]!.content, /Bom dia/);
-    assert.match(body.messages[0]!.content, /contexto do EcliBot/);
+    assert.match(body.messages[0]!.content, /contexto do DarkLune/);
   });
 
   test('id identifica o modelo efetivo da reserva', () => {
@@ -95,7 +95,7 @@ describe('cliente da API DeepSeek', () => {
     }
   });
 
-  test('402 (sem saldo) vira QuotaError: o EcliBot tenta o próximo', async () => {
+  test('402 (sem saldo) vira QuotaError: o DarkLune tenta o próximo', async () => {
     const { fn } = fakeFetch(() => new Response('sem saldo', { status: 402 }));
     await assert.rejects(chat(fn).reply([], 'oi', 'pt-BR', ''), (err: unknown) => err instanceof QuotaError);
   });
@@ -198,7 +198,7 @@ describe('executor DeepSeek em modo --bare (D12/H01)', () => {
     assert.match(all, /-p mude o parser/);
     assert.match(all, /--model deepseek-flash/);
     assert.ok(!all.includes(KEY), 'a chave não pode ir nos args');
-    // --allowedTools é o que ele PODE fazer: sem git add e sem git commit (quem versiona é o EcliBot).
+    // --allowedTools é o que ele PODE fazer: sem git add e sem git commit (quem versiona é o DarkLune).
     const allowed = args.slice(args.indexOf('--allowedTools') + 1, args.indexOf('--disallowedTools')).join(' ');
     assert.doesNotMatch(allowed, /git (add|commit|push)/);
     assert.match(allowed, /Bash\(git diff:\*\)/);

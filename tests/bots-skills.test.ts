@@ -43,7 +43,7 @@ describe('skills nas pastas das CLIs', () => {
     assert.equal(readFileSync(editado, 'utf8'), 'minha versão');
     assert.match(readFileSync(join(bot, '.agents/skills/copywriting/SKILL.md'), 'utf8'), /nova/, 'a outra cópia não foi editada');
     assert.equal(readFileSync(join(bot, '.claude/skills/copywriting/references/a.md'), 'utf8'), 'ref nova');
-    // De novo: continua preservado (não vira "do EcliBot" só por ter sido visto uma vez).
+    // De novo: continua preservado (não vira "do DarkLune" só por ter sido visto uma vez).
     assert.deepEqual(sincronizarSkills(o, ['copywriting'], bot).preservados, ['.claude/skills/copywriting/SKILL.md']);
   });
 

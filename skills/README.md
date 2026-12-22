@@ -1,14 +1,14 @@
-# Skills do EcliBot
+# Skills do DarkLune
 
-Skills escritas para o EcliBot (as de terceiros ficam em `openbot/skills`, com a licença de cada uma). Quando um bot
-lista uma skill, o EcliBot procura primeiro aqui e depois em `openbot/skills`, e copia a pasta para `.claude/skills` e
+Skills escritas para o DarkLune (as de terceiros ficam em `openbot/skills`, com a licença de cada uma). Quando um bot
+lista uma skill, o DarkLune procura primeiro aqui e depois em `openbot/skills`, e copia a pasta para `.claude/skills` e
 `.agents/skills` da pasta de trabalho do bot.
 
 | Skill | Bot | O que faz |
 |---|---|---|
 | `verificar-design` | design | Abre a página num navegador sem tela, tira print em 390 px e 1440 px e confere links, erros e estouro de largura |
 | `verificar-marketing` | marketing | Confere o `anuncios.json`: tamanho de título e texto, fonte de cada promessa e frases proibidas |
-| `verificar-night` | chefe | Mapa de onde fica cada coisa no EcliBot, para reproduzir um pedido vago |
+| `verificar-night` | chefe | Mapa de onde fica cada coisa no DarkLune, para reproduzir um pedido vago |
 | `pesquisa-de-oferta` | radar | Compara o que já está à venda, com rótulo de certeza em cada linha, e tenta derrubar a lacuna antes de recomendar |
 | `modelar-oferta` | produto | Desmonta uma oferta que já vende e monta a nossa inteira, mais forte, com texto nosso |
 | `modelar-pagina` | marketing, design | Página de vendas na ordem de blocos da que vende |

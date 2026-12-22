@@ -1,7 +1,7 @@
 // Leitura do desempenho da campanha pelo MCP oficial da Meta (M07), no mesmo padrão do writer:
 // uma sessão do Claude Code com UMA ferramenta liberada, só de leitura. O conector ainda não foi
 // ligado: os testes usam um executor falso, sem rede. Aqui nada cria, ativa, edita nem gasta.
-// Venda e lucro não vêm da Meta: o EcliBot só mostra o que ela devolveu, com a data da leitura.
+// Venda e lucro não vêm da Meta: o DarkLune só mostra o que ela devolveu, com a data da leitura.
 
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -32,7 +32,7 @@ export interface CampaignInsights {
   /** Compras atribuídas pela Meta; venda real é a que o Joel informar. */
   compras?: number | null;
   periodo: InsightsPeriod;
-  /** Quando o EcliBot leu os números (ISO): a Meta não atualiza na hora. */
+  /** Quando o DarkLune leu os números (ISO): a Meta não atualiza na hora. */
   lidoEm: string;
 }
 
@@ -163,7 +163,7 @@ export class ClaudeMcpMetaReader implements MetaInsightsReader, MetaContaReader 
   /** Uma sessão, uma ferramenta. Saída validada como JSON; erro de login e limite com mensagem clara. */
   private async call(pedido: string): Promise<Record<string, unknown>> {
     const prompt = [
-      'Você opera o MCP oficial de anúncios da Meta em nome do EcliBot. Faça SOMENTE o pedido abaixo, com UMA chamada da ferramenta liberada.',
+      'Você opera o MCP oficial de anúncios da Meta em nome do DarkLune. Faça SOMENTE o pedido abaixo, com UMA chamada da ferramenta liberada.',
       'Esta sessão é só de leitura: nunca crie, edite, ative, pause, apague nem mexa em orçamento. Se a ferramenta falhar, não tente de novo: responda {"error": "<mensagem>"}.',
       'Não converta moeda, não some períodos e não estime venda ou lucro: só os números que a ferramenta mostrou.',
       pedido,
@@ -182,7 +182,7 @@ export class ClaudeMcpMetaReader implements MetaInsightsReader, MetaContaReader 
     const saida = `${r.stdout}\n${r.stderr}`;
     if (r.code !== 0) {
       if (AUTH_RE.test(saida)) throw new Error(SEM_LOGIN);
-      if (LIMIT_RE.test(saida)) throw new Error('limite de uso atingido; tente mais tarde (o EcliBot não repete sozinho)');
+      if (LIMIT_RE.test(saida)) throw new Error('limite de uso atingido; tente mais tarde (o DarkLune não repete sozinho)');
       throw new Error(`a sessão da Meta falhou (código ${r.code}): ${saida.trim().slice(-300)}`);
     }
     let texto = '';

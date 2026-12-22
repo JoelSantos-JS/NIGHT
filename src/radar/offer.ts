@@ -456,7 +456,7 @@ const FORMATO_JSON = JSON.stringify({
  */
 export function buildProposalPrompt(input: ProposalPromptInput): ProposalMessage[] {
   const system = [
-    'Você cria uma oferta original para o Radar de Ofertas do EcliBot: a sua versão, com marca própria, a partir de dados públicos de concorrentes.',
+    'Você cria uma oferta original para o Radar de Ofertas do DarkLune: a sua versão, com marca própria, a partir de dados públicos de concorrentes.',
     'Responda em português do Brasil e envie SOMENTE um objeto JSON, sem markdown, no formato:',
     FORMATO_JSON,
     'Regras obrigatórias:',

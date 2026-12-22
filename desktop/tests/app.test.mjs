@@ -92,13 +92,13 @@ describe('endereços e links', () => {
     assert.deepEqual(lerEndereco('http://100.90.1.2:4517'), { origem: 'http://100.90.1.2:4517' });
     for (const x of ['', 'http://exemplo.com', 'http://192.168.0.2', 'https://a:b@x.com', 'javascript:alert(1)', 'ftp://x.com']) assert.ok(lerEndereco(x).erro, x);
   });
-  test('confere se é um EcliBot', async () => {
+  test('confere se é um DarkLune', async () => {
     const r = (corpo, ok = true) => async () => ({ ok, json: async () => corpo });
     assert.deepEqual(await conferirServidor('https://x', r({ app: 'night', entrar: true })), { ok: true, entrar: true });
-    assert.match((await conferirServidor('https://x', r({ app: 'outro' }))).motivo, /não é um EcliBot/);
+    assert.match((await conferirServidor('https://x', r({ app: 'outro' }))).motivo, /não é um DarkLune/);
     assert.match((await conferirServidor('https://x', async () => { throw new Error(); })).motivo, /Não consegui/);
   });
-  test('janela só abre o EcliBot; o resto vai ao navegador ou a lugar nenhum', () => {
+  test('janela só abre o DarkLune; o resto vai ao navegador ou a lugar nenhum', () => {
     const o = 'http://127.0.0.1:4517';
     assert.equal(destino(`${o}/painel`, o), 'app');
     assert.equal(destino('https://x.com', o), 'navegador');

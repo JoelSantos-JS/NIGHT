@@ -18,7 +18,7 @@ describe('o que é pesquisa', () => {
     "What's the price of bitcoin right now?",
     'look up the weather forecast for São Paulo',
   ];
-  const no = ['Tô cansado de estudar hoje', 'O que é uma API?', 'What is a git branch?', 'Bom dia, EcliBot!', 'busca minhas ideias do Soaken'];
+  const no = ['Tô cansado de estudar hoje', 'O que é uma API?', 'What is a git branch?', 'Bom dia, DarkLune!', 'busca minhas ideias do Soaken'];
   for (const t of yes) test(`pesquisa: "${t}"`, () => assert.equal(kind(t), 'research'));
   for (const t of no) test(`não é pesquisa: "${t}"`, () => assert.notEqual(kind(t), 'research'));
 

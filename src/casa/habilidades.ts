@@ -44,7 +44,7 @@ export function habilidadesDoZip(arquivos: ArquivoZip[], dentroDe = '', existe: 
 }
 
 export class Habilidades {
-  /** `minhas`: onde as do Joel ficam (pasta de dados). `prontas`: as que vêm com o EcliBot, só leitura aqui. */
+  /** `minhas`: onde as do Joel ficam (pasta de dados). `prontas`: as que vêm com o DarkLune, só leitura aqui. */
   constructor(readonly minhas: string, private readonly prontas: string[], private readonly baixar: (url: string) => Promise<Buffer> = baixarZip) {}
 
   private onde(nome: string): string | null {
@@ -67,13 +67,13 @@ export class Habilidades {
     const p = this.onde(nome);
     return p ? { texto: readFileSync(path.join(p, 'SKILL.md'), 'utf8'), minha: path.dirname(p) === this.minhas } : null;
   }
-  /** Escreve uma habilidade. Mudar uma que vem com o EcliBot cria a versão do Joel com outro nome. */
+  /** Escreve uma habilidade. Mudar uma que vem com o DarkLune cria a versão do Joel com outro nome. */
   escrever(nome: string, texto: string): void {
     if (!NOME.test(nome)) throw new Error('nome inválido: minúsculas, números e hífen');
     if (!descricaoDaSkill(texto)) throw new Error('falta a linha "description:" no começo: é por ela que o bot sabe quando usar');
     if (texto.length > 100_000) throw new Error('texto grande demais');
     const p = this.onde(nome);
-    if (p && path.dirname(p) !== this.minhas) throw new Error('essa veio com o EcliBot; salve com outro nome');
+    if (p && path.dirname(p) !== this.minhas) throw new Error('essa veio com o DarkLune; salve com outro nome');
     mkdirSync(path.join(this.minhas, nome), { recursive: true });
     if (p) this.copiar(nome);
     writeFileSync(path.join(this.minhas, nome, 'SKILL.md'), texto);
@@ -83,7 +83,7 @@ export class Habilidades {
     mkdirSync(path.dirname(alvo), { recursive: true });
     cpSync(this.onde(nome)!, alvo, { recursive: true });
   }
-  /** O bot principal melhorou o texto: troca onde a habilidade está, inclusive a que veio com o EcliBot (a de antes fica guardada). */
+  /** O bot principal melhorou o texto: troca onde a habilidade está, inclusive a que veio com o DarkLune (a de antes fica guardada). */
   trocarTexto(nome: string, texto: string): void {
     const p = this.onde(nome);
     if (!p) throw new Error('essa habilidade não existe');
@@ -100,13 +100,13 @@ export class Habilidades {
   abrirZip(b: Buffer, pasta = ''): HabilidadeNoPacote[] {
     return habilidadesDoZip(lerZip(b), pasta, (n) => this.onde(n) !== null).map(({ conteudo: _c, ...h }) => h);
   }
-  /** Copia as escolhidas. A que já existe fica guardada antes de trocar; a que vem com o EcliBot não troca. */
+  /** Copia as escolhidas. A que já existe fica guardada antes de trocar; a que vem com o DarkLune não troca. */
   instalar(b: Buffer, pasta: string, nomes: string[]): string[] {
     const feitas: string[] = [];
     for (const h of habilidadesDoZip(lerZip(b), pasta)) {
       if (!nomes.includes(h.nome)) continue;
       const p = this.onde(h.nome);
-      if (p && path.dirname(p) !== this.minhas) throw new Error(`já existe uma habilidade ${h.nome} que vem com o EcliBot`);
+      if (p && path.dirname(p) !== this.minhas) throw new Error(`já existe uma habilidade ${h.nome} que vem com o DarkLune`);
       if (!h.descricao) throw new Error(`${h.nome} não tem a linha "description:"`);
       if (p) { this.copiar(h.nome); rmSync(p, { recursive: true, force: true }); }
       for (const a of h.conteudo) {
@@ -121,7 +121,7 @@ export class Habilidades {
   guardar(nome: string): void {
     const p = this.onde(nome);
     if (!p) throw new Error('essa habilidade não existe');
-    if (path.dirname(p) !== this.minhas) throw new Error('essa veio com o EcliBot; tire só do bot');
+    if (path.dirname(p) !== this.minhas) throw new Error('essa veio com o DarkLune; tire só do bot');
     const alvo = path.join(this.minhas, '.guardadas', `${nome}-${Date.now()}`);
     mkdirSync(path.dirname(alvo), { recursive: true });
     renameSync(p, alvo);

@@ -30,13 +30,13 @@ describe('agentes sabem uns dos outros', () => {
     await (await night2.handle('pesquisa quanto custa ele')).followUp;
 
     const ctx = claude.contexts[0]!;
-    assert.match(ctx, /Você é claude:haiku, um dos agentes do EcliBot\./);
+    assert.match(ctx, /Você é claude:haiku, um dos agentes do DarkLune\./);
     assert.match(ctx, /pesquisa com o Codex gpt-6-luna/);
     assert.match(ctx, /Joel: Pesquisa pra mim a versão mais nova do Ollama → codex:gpt-6-luna: O Ollama 0\.40\.14 saiu hoje/);
     assert.match(ctx, /Tarefas abertas:\n- \w+ \(claude, captured\): pede pro claude corrigir o bug do login no Soaken/);
   });
 
-  test('EcliBot reiniciado lembra da conversa, inclusive do que outro agente respondeu', async () => {
+  test('DarkLune reiniciado lembra da conversa, inclusive do que outro agente respondeu', async () => {
     const codex = new FakeResearcher('codex:gpt-6-luna', 'O dólar fechou em cinco reais.');
     await (await new NightCoordinator(mem, new NightRouter(llm, names), { chatters: [llm], researchers: [codex] }).handle('Qual a cotação do dólar hoje?')).followUp;
 

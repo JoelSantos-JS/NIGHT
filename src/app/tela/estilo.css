@@ -1,4 +1,4 @@
-/* EcliBot: preto de verdade, letra clara de lua. A cor vem só dos bots e do que pede atenção. */
+/* DarkLune: preto de verdade, letra clara de lua. A cor vem só dos bots e do que pede atenção. */
 @font-face { font-family: Onest; src: url(/tela/onest.woff2) format("woff2"); font-weight: 100 900; font-display: swap; }
 :root {
   color-scheme: dark;
@@ -126,7 +126,7 @@ input[role=switch]::after { content: ""; position: absolute; width: 14px; height
 .av.r4::before { background: radial-gradient(ellipse at 22% 44%, #0008 0 24%, transparent 25%), radial-gradient(ellipse at 62% 82%, #0007 0 20%, transparent 21%), radial-gradient(circle at 60% 24%, #0006 0 6%, transparent 7%); }
 .av.anda::after { animation: fase 3.4s linear infinite; } @keyframes fase { from { transform: translate(104%, 0); } to { transform: translate(-104%, 0); } }
 .av.pede { box-shadow: 0 0 0 2px var(--mesa), 0 0 0 4px var(--pede); } .av.pede::after { opacity: 0; }
-/* O Dr. Eclipse é o eclipse: o disco escuro na frente da luz. */
+/* O Dr. Lune é o eclipse: o disco escuro na frente da luz. */
 .av.eclipse { background: #f4f3ef; box-shadow: 0 0 0 1px #f4f3ef55, 0 0 18px #f4f3ef45; } .av.eclipse::before { display: none; } .av.eclipse::after { inset: 0; opacity: 1; transform: translate(5%, 6%) scale(.9); }
 [data-tema=claro] .av.eclipse:is(.av) { background: #e2a63a; box-shadow: 0 0 0 1px #1315162e; }
 .av.eclipse.anda { animation: gira 2.6s linear infinite; } .av.eclipse.anda::after { animation: none; } @keyframes gira { to { rotate: 1turn; } } .av.eclipse.pede { box-shadow: 0 0 0 2px var(--mesa), 0 0 0 4px var(--pede); } .av.eclipse.pede::after { opacity: 1; }
@@ -236,7 +236,7 @@ dialog { color: var(--tinta); } .janela { border: 1px solid var(--linha2); borde
 .b.ligar { padding: 7px 16px 7px 12px; } .b.ligar .ic { width: 18px; height: 18px; }
 .legenda { width: min(680px, 100%); min-height: 5.2em; text-align: center; font-size: 19px; line-height: 1.4; letter-spacing: -.01em; display: grid; gap: 4px; align-content: end; } .legenda .sub { font-size: 14px; } .legenda p { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .call-b { display: flex; gap: 22px; } .call-b button { display: grid; justify-items: center; gap: 7px; border: 0; background: none; font-size: 13px; color: var(--tinta2); } .call-b button > span:first-child { width: 62px; height: 62px; border-radius: 50%; display: grid; place-items: center; background: #1b1b1f; color: #f4f3ef; } .call-b button:hover > span:first-child { background: #2a2a30; } .call-b .ic { width: 25px; height: 25px; } .call-b [aria-pressed=true] > span:first-child { background: #f4f3ef; color: #000; } .call-b .sair > span:first-child, .call-b .sair:hover > span:first-child { background: #e5483f; color: #fff; }
-.sem-conexao .app::after { content: "Sem conexão com o EcliBot. Tentando de novo…"; position: fixed; top: 10px; left: 50%; translate: -50% 0; background: var(--pede); color: #221700; padding: 6px 14px; border-radius: 9px; font-size: 13.5px; font-weight: 550; z-index: 70; }
+.sem-conexao .app::after { content: "Sem conexão com o DarkLune. Tentando de novo…"; position: fixed; top: 10px; left: 50%; translate: -50% 0; background: var(--pede); color: #221700; padding: 6px 14px; border-radius: 9px; font-size: 13.5px; font-weight: 550; z-index: 70; }
 
 @media (max-width: 1100px) { .app.com-fio { grid-template-columns: var(--lado) minmax(0, 1fr); } .app.com-fio .vista { display: none; } .duas, .duas.larga { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 760px) {

@@ -12,7 +12,7 @@ export interface BotComVoz {
 
 const NUNCA_OPENAI = 'Nunca diga que é o ChatGPT, o Codex ou outro assistente da OpenAI.';
 
-/** Primeira mensagem da voz no chat individual com um bot (mesmas regras da voz do EcliBot, com outro nome e jeito). */
+/** Primeira mensagem da voz no chat individual com um bot (mesmas regras da voz do DarkLune, com outro nome e jeito). */
 export function regraDoBot(bot: BotComVoz, extra = ''): string {
   return [
     `Você é a voz do bot ${nomeDoBot(bot.nome)} do ${PRODUTO}, o assistente do Joel (${bot.titulo}).`,
@@ -39,5 +39,5 @@ export function regraDoFalante(bot: BotComVoz): string {
 }
 
 /** Na ligação com o time, quem ouve entrega tudo; quem responde pode ser outro bot, na voz dele. */
-export const REGRA_DA_CALL = 'Isto é uma ligação com o time de bots do EcliBot. Quando eu falar com outro bot, ou chamar alguém, '
+export const REGRA_DA_CALL = 'Isto é uma ligação com o time de bots do DarkLune. Quando eu falar com outro bot, ou chamar alguém, '
   + 'entregue ao agente de fundo do mesmo jeito: quem responde é o outro, na voz dele. Quando o resultado for só passar a palavra, diga só isso e fique em silêncio.';
