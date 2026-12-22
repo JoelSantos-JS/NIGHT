@@ -14,6 +14,7 @@ import type { BotStore } from '../bots/store.ts';
 import { ehConversa } from '../bots/orquestra.ts';
 import { Aprovacoes } from './aprovacoes.ts';
 import { Arquivos } from './arquivos.ts';
+import type { Celular } from './celular.ts';
 import { Cofre } from './cofre.ts';
 import { Conectores } from './conectores.ts';
 import { Conversas, NIGHT } from './conversas.ts';
@@ -68,6 +69,8 @@ export class Casa {
   readonly gatilhos: Gatilhos;
   readonly porta: PortaDeFerramentas;
   readonly store: CasaStore;
+  /** Entrada pelo celular; só existe no computador do dono (o servidor já tem endereço próprio). */
+  celular: Celular | null = null;
   private base: string | null = null;
   private readonly segredoDasPecas = randomBytes(32);
 

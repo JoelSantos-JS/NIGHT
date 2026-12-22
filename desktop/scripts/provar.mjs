@@ -41,7 +41,12 @@ passou('servidor ligado, IAs conferidas');
 await foto(w, '3-ias');
 if (!w.url().includes('/painel')) await abrirNight.click();
 await w.waitForURL(/\/painel/);
-await w.locator('#agentes button').first().waitFor();
+await w.locator('.lado .conv').first().waitFor();
+for (const t of ['tarefas', 'rotinas', 'arquivos', 'docs', 'equipe', 'habilidades', 'ferramentas', 'gasto', 'ajustes', 'inicio']) {
+  await w.locator(`.lado a[href="#/${t}"]`).first().click();
+  await w.locator(`.palco.t-${t} h1`).waitFor();
+  assert.equal(await w.getByText('Não abriu.').count(), 0, `a tela ${t} não abriu`);
+}
 passou('painel aberto');
 await foto(w, '4-painel');
 assert.equal(await w.evaluate(() => typeof window.night), 'undefined', 'o painel não fala com o computador');

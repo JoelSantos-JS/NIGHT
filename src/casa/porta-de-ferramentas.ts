@@ -7,6 +7,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Bot } from '../bots/registry.ts';
 import type { Aprovacoes } from './aprovacoes.ts';
+import { rodarComando } from './comando.ts';
 import type { Conectores } from './conectores.ts';
 import type { Eventos } from './eventos.ts';
 import type { FerramentaMcp, RespostaMcp } from './mcp-cliente.ts';
@@ -44,6 +45,7 @@ const DO_NIGHT: FerramentaMcp[] = [
   { name: 'tarefa_criar', description: 'Põe uma tarefa no quadro, em "a fazer". Ninguém começa sem o Joel mandar.', inputSchema: obj({ titulo: S('O que deve existir no fim'), bot: S('Quem faz; vazio = você') }, ['titulo']) },
   { name: 'avisar', description: 'Manda um aviso para o Joel (aparece no sino e no celular). Só para o que ele precisa saber agora; no máximo 2 por pedido.', inputSchema: obj({ titulo: S('Uma linha'), texto: S('Detalhe curto') }, ['titulo']) },
 ];
+const COMANDO: FerramentaMcp = { name: 'rodar_comando', description: 'Roda um comando no computador do Joel, na sua pasta, e devolve a saída. Cada comando espera o sim dele, que vê exatamente o texto. Use só quando o que você já pode fazer sozinho não basta. Até 10 minutos, sem perguntas no meio.', inputSchema: obj({ comando: S('O comando inteiro.'), para: S('Para quê, em uma frase simples que ele entenda.') }, ['comando', 'para']) };
 const DO_NAVEGADOR: FerramentaMcp[] = [
   { name: 'navegador_abrir', description: 'Abre uma página no seu navegador e devolve o texto e a lista numerada do que dá para usar.', inputSchema: obj({ endereco: S('https://...') }, ['endereco']) },
   { name: 'navegador_ver', description: 'Mostra a página aberta agora, com a lista numerada nova.', inputSchema: obj({}), annotations: so },
@@ -63,9 +65,10 @@ export class PortaDeFerramentas {
   async abrir(bot: Bot, tarefaId: string): Promise<{ url: string; token: string; ferramentas: string[]; fechar(): void } | null> {
     const base = this.o.base();
     if (!base) return null;
-    const s: Sessao = { bot, tarefaId, avisos: 0, fim: new AbortController(), mapa: new Map(), lista: [...DO_NIGHT.filter((f) => bot.autonomia !== 'investigar' || f.name !== 'documento_escrever'), ...(bot.navegador && this.o.navegadores?.disponivel() ? DO_NAVEGADOR : [])] };
+    const s: Sessao = { bot, tarefaId, avisos: 0, fim: new AbortController(), mapa: new Map(), lista: [...DO_NIGHT.filter((f) => bot.autonomia !== 'investigar' || f.name !== 'documento_escrever'), ...(bot.autonomia !== 'investigar' ? [COMANDO] : []), ...(bot.navegador && this.o.navegadores?.disponivel() ? DO_NAVEGADOR : [])] };
     const linhas = [
       'memória (lembrar), documentos do Joel (documentos, documento_ler, documento_escrever), procurar, tarefa_criar e avisar',
+      ...(bot.autonomia !== 'investigar' ? ['rodar_comando: qualquer comando no computador, um por vez, com o sim do Joel (instalar algo, converter um arquivo, rodar um programa)'] : []),
       ...(bot.navegador ? [this.o.navegadores?.disponivel() ? 'navegador próprio (navegador_abrir, navegador_clicar e outras): o Joel vê a tela e pode assumir. Precisa entrar numa conta? Peça a ele para assumir' : 'você teria um navegador, mas este computador não tem Edge nem Chrome'] : []),
     ];
     for (const id of bot.conectores) {
@@ -155,6 +158,18 @@ export class PortaDeFerramentas {
         const r = await this.o.criarTarefa(t('bot', 40) || bot, titulo);
         eventos.emitir({ tipo: 'mudou', o: 'tarefas' });
         return texto(r);
+      }
+      case 'rodar_comando': {
+        const comando = typeof a.comando === 'string' ? a.comando.trim() : '';
+        const para = t('para', 200).replace(/\s+/g, ' ');
+        if (!comando || !para) return texto('diga o comando e para quê', true);
+        if (comando.length > 4000 || /[\u0000-\u0008\u000b-\u001f\u202a-\u202e\u2066-\u2069]/.test(comando)) return texto('comando longo demais ou com letras escondidas; ponha num arquivo e rode o arquivo', true);
+        const pasta = this.o.pastaDoBot(s.bot);
+        const r = await this.o.aprovacoes.pedir({ bot, ferramenta: 'comando', resumo: `Rodar um comando no computador: ${para}`, detalhe: `${comando}\n\nNa pasta ${pasta}` }, s.fim.signal);
+        if (r !== 'sim') return texto(r === 'nao' ? 'o Joel disse não. Não tente por outro caminho' : 'o Joel não respondeu a tempo. Pare e diga o que falta (Status: perguntar)', true);
+        const x = await rodarComando(comando, pasta, s.fim.signal);
+        eventos.emitir({ tipo: 'mudou', o: 'arquivos', bot });
+        return texto(`${x.parado === 'tempo' ? 'Passou de 10 minutos e foi parado.' : x.parado ? 'Parado.' : `Terminou com código ${x.codigo}.`}\n${x.saida || '(sem saída)'}`, x.codigo !== 0);
       }
       case 'avisar': {
         if (++s.avisos > 2) return texto('você já mandou 2 avisos neste pedido', true);

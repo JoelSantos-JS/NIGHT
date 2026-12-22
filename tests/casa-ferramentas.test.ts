@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { Cofre } from '../src/casa/cofre.ts';
+import { rodarComando } from '../src/casa/comando.ts';
 import { Conectores } from '../src/casa/conectores.ts';
-import { ficha, fim, montarCasa, type Roteiro } from './casa-ajuda.ts';
+import { ficha, fim, linha, montarCasa, type Roteiro } from './casa-ajuda.ts';
 
 /** Servidor MCP falso com login OAuth (PKCE + cadastro na hora), resposta em SSE e uma sessão. */
 async function servidorMcp() {
@@ -116,6 +117,21 @@ describe('porta de ferramentas do bot', () => {
     await c.fazer('enviar', { canal: 'bot:chefe', texto: 'cria' }); const a: any = await c.ate(async () => (await c.ler('inicio')).aprovacoes[0]);
     await c.fazer('bot-parar', { bot: 'chefe' }); await c.ate(async () => (await c.ler('inicio')).aprovacoes.length === 0);
     assert.match((await c.fazer('aprovar', { id: a.id, sim: true })).texto, /não está mais esperando/);
+  });
+
+  test('comando: só roda depois do sim, na pasta do bot, sem as chaves do Night; não e parar valem', async () => {
+    process.env.NIGHT_MCP_TOKEN = 'segredo-do-night'; const no = process.platform === 'win32' ? 'echo oi> x.txt & set' : 'echo oi > x.txt; env'; const decide = async (sim: boolean) => { const a: any = await c.ate(async () => (await c.ler('inicio')).aprovacoes[0]); assert.ok(a.detalhe.startsWith(no)); assert.ok(!existsSync(join(c.data, 'bots', 'escritor', 'x.txt')), 'nada roda antes'); await c.fazer('aprovar', { id: a.id, sim, sempre: true }); };
+    const r = await comPorta('escritor', async ({ porta }) => { const a = porta.usar('rodar_comando', { comando: no, para: 'testar' }); await decide(false); const nega = await a; const b = porta.usar('rodar_comando', { comando: no, para: 'testar' }); await decide(true); return [nega, await b, await porta.usar('rodar_comando', { comando: 'rm x\u202e', para: 'x' })]; });
+    delete process.env.NIGHT_MCP_TOKEN; assert.match(r[0].texto, /disse não/); assert.match(r[1].texto, /código 0/); assert.doesNotMatch(r[1].texto, /segredo-do-night/); assert.ok(r[2].erro); assert.equal(readFileSync(join(c.data, 'bots', 'escritor', 'x.txt'), 'utf8').trim(), 'oi');
+    assert.ok((await comPorta('leitor', async ({ porta }) => porta.usar('rodar_comando', { comando: 'x', para: 'y' }))).erro, 'quem só lê não tem');
+    const parar = new AbortController(); setTimeout(() => parar.abort(), 300); const t = Date.now(); assert.equal((await rodarComando(`"${process.execPath}" -e "setTimeout(()=>{},60000)"`, c.data, parar.signal)).parado, 'joel'); assert.ok(Date.now() - t < 8000);
+  });
+
+  test('chegou no limite: a reserva assume o mesmo pedido; sem reserva, falha', async () => {
+    const f = (await c.ler('bot', { nome: 'chefe' })).ficha; await c.fazer('bot-salvar', { ficha: { ...f, conectores: [], reserva: 'codex' } }); const bins: string[] = [];
+    roteiro = ({ cmd }) => { bins.push(cmd.bin); return cmd.bin === 'c' ? linha({ type: 'result', subtype: 'success', is_error: true, result: "You've hit your 5-hour limit" }) : [linha({ type: 'item.completed', item: { type: 'agent_message', text: 'respondi pela reserva' } }), linha({ type: 'turn.completed', usage: { input_tokens: 5, output_tokens: 5 } })].join('\n'); };
+    const [m] = await c.conversar('bot:chefe', 'oi'); assert.deepEqual(bins, ['c', 'x']); assert.equal(m.texto, 'respondi pela reserva'); assert.equal(m.estado, 'feita');
+    await c.fazer('bot-salvar', { ficha: { ...(await c.ler('bot', { nome: 'chefe' })).ficha, reserva: '' } }); assert.equal((await c.conversar('bot:chefe', 'oi'))[0].estado, 'falhou');
   });
 
   test('limite do mês: passou, o bot não começa', async () => {

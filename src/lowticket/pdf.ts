@@ -297,11 +297,12 @@ export function fileUrl(caminho: string): string {
 export type PdfRunner = (bin: string, args: string[]) => Promise<{ code: number; stderr: string }>;
 
 /** Executa o navegador sem shell; os argumentos vão em array, um a um. */
+/** Dentro do contêiner (NIGHT_CONTEINER) ou como root, o Chrome não abre com a caixa de areia dele; quem isola é o contêiner. */
+export const semCaixa = (): boolean => process.platform === 'linux' && (process.getuid?.() === 0 || process.env.NIGHT_CONTEINER === '1');
+
 function runBrowser(bin: string, args: string[]): Promise<{ code: number; stderr: string }> {
   return new Promise((resolve, reject) => {
-    // Dentro do contêiner do servidor o NIGHT roda como root, e o Chrome não abre como root sem isto.
-    const comoRoot = process.platform === 'linux' && process.getuid?.() === 0 ? ['--no-sandbox'] : [];
-    const filho = spawn(bin, [...comoRoot, ...args], { shell: false });
+    const filho = spawn(bin, [...(semCaixa() ? ['--no-sandbox'] : []), ...args], { shell: false });
     let stderr = '';
     filho.stderr.setEncoding('utf8');
     filho.stderr.on('data', (trecho: string) => {

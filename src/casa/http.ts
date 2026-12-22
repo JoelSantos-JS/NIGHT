@@ -208,6 +208,7 @@ async function ler(casa: Casa, oque: string, q: URLSearchParams): Promise<unknow
     case 'conectores': return { conectores: casa.conectores.listar(), catalogo: CATALOGO, usos: Object.fromEntries(casa.conectores.ids().map((id) => [id, bots.filter((b) => b.conectores.includes(id)).map((b) => b.nome)])), aprovacoes: await store.aprovacoes(undefined, 30) };
     case 'ferramentas': return (await casa.conectores.ferramentas(g('id'), true)).map((f) => ({ nome: f.name, para: f.description?.slice(0, 200) ?? '', leitura: f.annotations?.readOnlyHint === true }));
     case 'ajustes': return { ias: casa.provedores.listar(), iasProntas: IAS, cofre: casa.cofre.listar(), aparelhos: (await store.aparelhos()).length, push: chaveDoServidor(casa.cofre).publica, bots: bots.map((b) => b.nome), navegador: casa.navegadores?.disponivel() ?? false };
+    case 'celular': return casa.celular?.estado() ?? null;
     case 'gasto': return o.uso.porDia(Math.min(90, Math.max(1, Number(g('dias')) || 30)));
     case 'procurar': { const t = g('q').trim(); return t.length < 2 ? null : { ...(await store.procurar(t)), arquivos: casa.arquivos.listar(bots.map((b) => b.nome), 5000).filter((a) => a.caminho.toLowerCase().includes(t.toLowerCase())).slice(0, 12), bots: bots.filter((b) => `${b.nome} ${b.titulo}`.toLowerCase().includes(t.toLowerCase())).map((b) => ({ nome: b.nome, titulo: b.titulo })) }; }
     case 'navegadores': return casa.navegadores?.estados() ?? [];
@@ -216,7 +217,7 @@ async function ler(casa: Casa, oque: string, q: URLSearchParams): Promise<unknow
 }
 
 /** O que o Joel faz na tela. Cada ação devolve { texto } ou dados. */
-async function fazer(casa: Casa, acao: string, d: D, endereco: string): Promise<unknown> {
+async function fazer(casa: Casa, acao: string, d: D, endereco: string, local: boolean): Promise<unknown> {
   const { store, o, conversas, eventos } = casa;
   const mudou = (x: 'canais' | 'avisos' | 'tarefas' | 'bots' | 'docs' | 'arquivos' | 'conectores' | 'rotinas' | 'memorias') => eventos.emitir({ tipo: 'mudou', o: x });
   const bot = (k = 'bot') => { const n = s(d, k, 40); if (!casa.bot(n)) throw new Recusa(400, 'esse bot não existe'); return n; };
@@ -413,6 +414,8 @@ async function fazer(casa: Casa, acao: string, d: D, endereco: string): Promise<
     case 'cofre-tirar': { const nome = s(d, 'nome', 80); if (nome.includes(':')) throw new Recusa(400, 'esse item é do Night'); casa.cofre.tirar(nome); return ok; }
     case 'push-ligar': { if (!inscricaoValida(d.inscricao)) throw new Recusa(400, 'este navegador não mandou uma inscrição válida'); await store.guardarAparelho(d.inscricao); return { texto: 'Avisos ligados neste aparelho.' }; }
     case 'push-testar': await casa.avisar({ id: 'teste', tipo: 'teste', titulo: 'Os avisos funcionam', texto: 'É assim que o Night vai te chamar.' }); return ok;
+    case 'celular-ligar': { if (!casa.celular) throw new Recusa(400, 'este Night já roda num servidor'); await casa.celular.ligar(d.sim === true); return casa.celular.estado(); }
+    case 'celular-senha': { if (!casa.celular || !local) throw new Recusa(403, 'só dá para trocar a senha neste computador'); casa.celular.esquecerSenha(); return casa.celular.estado(); }
     case 'avisos-ler': await store.lerAvisos(d.id ? { id: s(d, 'id') } : {}); mudou('avisos'); return ok;
     // Navegador
     case 'navegador-assumir': { if (!casa.navegadores) throw new Recusa(400, 'sem navegador'); await casa.navegadores.assumir(bot(), d.sim === true); return { texto: d.sim === true ? 'O navegador é seu. O bot espera.' : 'Devolvido ao bot.' }; }
@@ -463,7 +466,7 @@ export async function rotaDaCasa(casa: Casa, req: IncomingMessage, res: ServerRe
     if (oque === 'anexo') { json(res, 200, casa.arquivos.guardarAnexo(url.searchParams.get('nome') ?? 'arquivo', await lerCorpoInteiro(req, MAX_ANEXO + 1))); return true; }
     const d: unknown = JSON.parse((await lerCorpoInteiro(req, MAX_JSON)).toString('utf8') || '{}');
     if (!d || typeof d !== 'object' || Array.isArray(d)) throw new Recusa(400, 'pedido inválido');
-    json(res, 200, await fazer(casa, oque, d as D, o.endereco) ?? { texto: 'Pronto.' });
+    json(res, 200, await fazer(casa, oque, d as D, o.endereco, /\/\/(127\.0\.0\.1|localhost)(:|$)/.test(o.endereco)) ?? { texto: 'Pronto.' });
   } catch (err) {
     if (res.headersSent) { res.destroy(); return true; }
     // Erro de regra (Error simples) é recado para o Joel; o resto também aparece, sem pilha.

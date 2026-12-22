@@ -20,6 +20,7 @@ import type { TaskUpdate } from '../agents/scheduler.ts';
 import type { Decisao, HandleOptions, Reply } from './coordinator.ts';
 import { arquivoDaTela, ICONE_NIGHT, paginaDoPainel } from './tela.ts';
 import type { Casa } from '../casa/casa.ts';
+import { Celular } from '../casa/celular.ts';
 import { rotaDaCasa, rotaDeFora } from '../casa/http.ts';
 import { VozAoVivo, type OpcoesDaSessao, type RespostaNight, type RpcCliente } from './voz-ao-vivo.ts';
 import type { TranscricoesLike } from '../transcricao/servico.ts';
@@ -159,6 +160,8 @@ export interface ServerOptions {
   criarClienteVoz?: () => RpcCliente;
   /** Modo servidor: endereço público e a porta com login. Sem isto, atende só em 127.0.0.1, sem login. */
   publico?: { endereco: URL; porta: Porta; host?: string; tokenMcp?: string };
+  /** Endereço deste computador no Tailscale (os testes passam outro). */
+  redes?: () => string[];
 }
 
 export interface NightServer {
@@ -298,7 +301,7 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
   let port = opts.port ?? DEFAULT_PORT;
   const publico = opts.publico;
   // No modo servidor o painel só responde pelo endereço dele: um site apontado para este IP não passa.
-  const origemPropria = () => (publico ? [publico.endereco.origin] : [`http://127.0.0.1:${port}`, `http://localhost:${port}`]);
+  const origemPropria = (p = publico) => (p ? [p.endereco.origin] : [`http://127.0.0.1:${port}`, `http://localhost:${port}`]);
   const painelUrl = () => (publico ? `${publico.endereco.origin}/painel` : `http://127.0.0.1:${port}/painel`);
 
   // ---------- Ferramentas ----------
@@ -767,7 +770,8 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
 
   // ---------- HTTP ----------
 
-  async function atender(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  type Publico = NonNullable<ServerOptions['publico']>;
+  async function atender(req: IncomingMessage, res: ServerResponse, publico?: Publico): Promise<void> {
     const host = req.headers.host ?? '';
     const url = new URL(req.url ?? '/', `http://127.0.0.1:${port}`);
     // Quem é: o app pergunta antes de abrir um endereço. Não diz nada sobre o dono nem sobre o que tem aqui.
@@ -775,11 +779,11 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
     const endereco = publico ? publico.endereco.origin : `http://127.0.0.1:${port}`;
     // A porta dos bots atende só este computador, com o token da rodada (no modo servidor o Host é outro).
     if (deps.casa && url.pathname === '/mcp-bot' && await rotaDeFora(deps.casa, req, res, url, () => endereco)) return;
-    if (!origemPropria().some((o) => new URL(o).host === host)) return enviar(res, 403, 'text/plain', 'host não permitido');
+    if (!origemPropria(publico).some((o) => new URL(o).host === host)) return enviar(res, 403, 'text/plain', 'host não permitido');
     // Gatilho, link de cliente, peça assinada e volta de login têm cada um a própria chave.
     if (deps.casa && await rotaDeFora(deps.casa, req, res, url, () => (host.startsWith('localhost') ? `http://${host}` : endereco))) return;
     const origin = req.headers.origin;
-    if (origin !== undefined && !origemPropria().includes(origin)) return enviar(res, 403, 'text/plain', 'origem não permitida');
+    if (origin !== undefined && !origemPropria(publico).includes(origin)) return enviar(res, 403, 'text/plain', 'origem não permitida');
     if (publico && !(await portaDeixa(req, res, url, publico))) return;
 
     if (url.pathname === '/mcp') {
@@ -806,7 +810,7 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
     }
 
     if (url.pathname === '/' && req.method === 'GET') return enviar(res, 302, 'text/plain', '', { Location: '/painel' });
-    if (url.pathname === '/painel' && req.method === 'GET') return enviar(res, 200, 'text/html; charset=utf-8', paginaDoPainel(token, { sair: Boolean(publico) }), { 'Content-Security-Policy': "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob:; frame-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'" });
+    if (url.pathname === '/painel' && req.method === 'GET') return enviar(res, 200, 'text/html; charset=utf-8', paginaDoPainel(token, { sair: Boolean(publico) }), { 'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; frame-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'" });
     const daTela = req.method === 'GET' ? arquivoDaTela(url.pathname) : null;
     if (daTela) return enviar(res, 200, daTela.tipo, daTela.corpo, daTela.extra);
     if (deps.casa && await rotaDaCasa(deps.casa, req, res, url, { tokenVale: (t) => tokenConfere(t, token), endereco: host.startsWith('localhost') ? `http://${host}` : endereco })) return;
@@ -853,18 +857,28 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
     return enviar(res, 404, 'text/plain', 'não encontrado');
   }
 
-  const server: Server = createServer((req, res) => {
-    atender(req, res).catch((err: Error) => {
+  const servidorPara = (p?: Publico): Server => createServer((req, res) => {
+    atender(req, res, p).catch((err: Error) => {
       if (!res.headersSent) enviar(res, 500, 'text/plain', `erro: ${err.message}`);
       else res.end();
     });
   });
+  const server = servidorPara(publico);
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(port, publico?.host ?? '127.0.0.1', () => { server.off('error', reject); resolve(); });
   });
   port = (server.address() as AddressInfo).port;
   deps.casa?.servidorSubiu(port);
+  // Pelo celular (Tailscale): outra porta de entrada para o mesmo Night, só nesse endereço e sempre com senha.
+  if (deps.casa && !publico) {
+    deps.casa.celular = new Celular(deps.casa.o.data, async (ip, porta) => {
+      const s = servidorPara({ endereco: new URL(`http://${ip}:${port}`), porta });
+      await new Promise<void>((ok, erro) => { s.once('error', erro); s.listen(port, ip, () => { s.off('error', erro); ok(); }); });
+      return () => new Promise<void>((ok) => { s.closeAllConnections(); s.close(() => ok()); });
+    }, () => port, opts.redes);
+    await deps.casa.celular.abrir();
+  }
 
   return {
     port,
@@ -874,6 +888,7 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
       // Espera a voz fechar: no Windows o codex.exe não morre junto com o NIGHT.
       await reuniao?.encerrar();
       await voz.pararTudo();
+      await deps.casa?.celular?.fechar();
       await new Promise<void>((resolve) => {
         server.close(() => resolve());
         server.closeAllConnections();

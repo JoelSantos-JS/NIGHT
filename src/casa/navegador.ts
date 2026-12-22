@@ -10,7 +10,7 @@ import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import path from 'node:path';
 import type { BrowserContext, Page } from 'playwright-core';
-import { findBrowser } from '../lowticket/pdf.ts';
+import { findBrowser, semCaixa } from '../lowticket/pdf.ts';
 
 /** Fora do Windows (servidor, Mac): onde o Chrome e o Chromium costumam ficar. */
 const OUTROS = ['/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/microsoft-edge', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
@@ -112,7 +112,7 @@ export class Navegadores {
     mkdirSync(perfil, { recursive: true });
     const ctx = await chromium.launchPersistentContext(perfil, {
       executablePath: bin, headless: true, viewport: { width: LARGURA, height: ALTURA }, locale: 'pt-BR', acceptDownloads: false,
-      args: process.platform === 'linux' && process.getuid?.() === 0 ? ['--no-sandbox'] : [],
+      args: semCaixa() ? ['--no-sandbox'] : [],
       ...(process.env.HTTPS_PROXY ? { proxy: { server: process.env.HTTPS_PROXY, ...(process.env.NO_PROXY ? { bypass: process.env.NO_PROXY } : {}) } } : {}),
     });
     // Toda navegação passa pela trava, inclusive a que a página faz sozinha.
