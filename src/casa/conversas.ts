@@ -346,10 +346,13 @@ export class Conversas {
       const texto = fecho ? `(Do NIGHT, não do Joel.) ${fecho}${canal.tipo === 'grupo' ? ' O Joel já leu o que cada um respondeu: não repita, junte e decida.' : ' O Joel não leu essas respostas: conte o resultado com as suas palavras, sem repetir o que você já tinha dito.'}${elo < MAX_ELOS ? ' Se o próximo passo é de outro bot, passe agora; se acabou, só feche.' : ' Não passe trabalho novo agora.'}` : m.meta.continuar && antes ? 'Continue de onde você parou, até terminar o que eu pedi.' : todos.map((x) => `${x.autor === VOCE ? '' : `(Quem escreveu isto foi o ${x.autor === NIGHT ? 'NIGHT' : `bot ${x.autor}`}, não o Joel.) `}${this.pedidoComAnexos(x)}`).join('\n\n');
       const anexos = fecho ? [] : todos.flatMap((x) => x.anexos);
       const sessao: SessaoDoBot = { id: antes?.id ?? null, ...(antes ? { motor: antes.motor } : {}), completo: completo ?? '' };
+      // O arquivo mandado antes nesta conversa continua valendo ("e aquele que te mandei?"), para ele e para quem ele chamar.
+      const comArquivo = this.o.caminhoDoAnexo ? [...(convidado ? [] : await this.o.store.mensagens(m.canal, { limite: 200, antes: m.seq, ...(m.fio ? { fio: m.fio } : {}) })), ...todos] : [];
+      const pastas = [...new Set(comArquivo.flatMap((x) => x.anexos).map((a) => path.dirname(this.o.caminhoDoAnexo!(a))))].slice(-40);
       if (curso.parar) throw new Error(PARADO);
       const r = await this.o.time.executar(nome, texto, undefined, undefined, undefined, {
         modo: 'conversa', ...(convidado ? { convidado: true } : { sessao }), contexto: novidades, imagens: fecho ? [] : todos.flatMap((x) => this.imagens(x)),
-        ...(this.o.caminhoDoAnexo && todos.some((x) => x.anexos.length) ? { pastas: [...new Set(todos.flatMap((x) => x.anexos).map((a) => path.dirname(this.o.caminhoDoAnexo!(a))))] } : {}),
+        ...(pastas.length ? { pastas } : {}),
         aoPassar: (p) => this.aoPassar(nome, curso, p),
         ...(convidado ? {} : elo < MAX_ELOS ? { soltar: (s: TrabalhoSolto) => { curso.solto = s; } } : { semPedidos: true }),
       });

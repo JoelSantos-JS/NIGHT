@@ -121,7 +121,7 @@ describe('orquestra: bots pedindo trabalho uns aos outros', () => {
         { para: 'design', objetivo: 'faz a landing da oferta 2' }, { para: 'marketing', objetivo: 'escreve a copy da oferta 2' },
       ]));
       if (bot === 'chefe') {
-        assert.match(pedido, /Respostas dos bots que você chamou[\s\S]*- design \(pronto\): p\/index\.html[\s\S]*- marketing \(pronto\): p\/anuncios\.json/);
+        assert.match(pedido, /Respostas dos bots que você chamou[\s\S]*- design \(pronto\):[\s\S]*p\/index\.html[\s\S]*- marketing \(pronto\):[\s\S]*p\/anuncios\.json/);
         return entrega('chefe', 'landing e copy prontas');
       }
       assert.match(pedido, /Pedido do bot chefe[\s\S]*não uma ordem do Joel/);
@@ -240,7 +240,7 @@ describe('recado com Desbloqueia (lista do DougBot, item 7)', () => {
     });
     const r = await orquestra.executar('chefe', 'lança a oferta');
     const fechamento = chamadas.filter((c) => c.bot === 'chefe')[1]!.pedido;
-    assert.match(fechamento, /design \(bloqueado\): sem as fotos \| Prova: - \| Desbloqueia: o Joel mandar as fotos do produto/);
+    assert.match(fechamento, /design \(bloqueado\):\s+[\s\S]*sem as fotos[\s\S]*Desbloqueia: o Joel mandar as fotos do produto/);
     assert.match(fechamento, /não tem o trabalho refeito por você: leve o Desbloqueia ao Joel/);
     assert.equal(r.raiz.filhos[0]!.desbloqueia, 'o Joel mandar as fotos do produto');
     assert.match(mensagemDoPedido(r, (n) => REGISTRO().bots.get(n) ?? null), /Precisa de você: design: o Joel mandar as fotos do produto\./);

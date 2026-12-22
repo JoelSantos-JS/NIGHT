@@ -231,13 +231,13 @@ describe('o principal no comando', () => {
     const { writeFileSync: grava, mkdirSync: pasta } = await import('node:fs'); pasta(join(c.data, 'bots', 'dr-night'), { recursive: true }); const arq = join(c.data, 'bots', 'dr-night', 'material.md'); grava(arq, 'x');
     roteiro = async ({ pedido, sistema, cmd }) => {
       const eu = quemE(sistema);
-      if (eu !== 'dr-night') { vistos[eu] = `${pedido}\n${cmd.args.slice(cmd.args.indexOf('--add-dir')).join(' ')}`; return fim(`Opinião do ${eu}.\n\nStatus: pronto\nResultado: para o ${eu}, vale.\nProva: li o material`); }
+      if (eu !== 'dr-night') { vistos[eu] = `${pedido}\n${cmd.args.slice(cmd.args.indexOf('--add-dir')).join(' ')}`; return fim(`Opinião do ${eu}.\n\nStatus: pronto\nResultado: para o ${eu}, vale.\n\n**2. Segunda parte do ${eu}**\nProva: li o material`); }
       if (/Respostas dos bots/.test(pedido)) { volta = pedido; return pronto('Ouvi todos.'); }
       ficha = sistema; return pronto('Perguntei a todos.', mandar(['radar', 'marketing', 'produto', 'design', 'video'].map((para) => ({ para, tipo: 'opiniao', objetivo: 'o que você acha deste material?', arquivos: [arq] }))));
     };
     await c.conversar('bot:dr-night', 'joga isso pros bots e vê o que eles pensam'); await c.ate(() => volta);
     assert.match(ficha, /"tipo": "opiniao"/); assert.equal(Object.keys(vistos).length, 5);
-    for (const [b, v] of Object.entries(vistos)) { assert.match(v, /quer a sua opinião/); assert.ok(v.includes(join(c.data, 'bots', 'dr-night')), `${b} pode abrir o arquivo`); assert.match(volta, new RegExp(`para o ${b}, vale`)); }
+    for (const [b, v] of Object.entries(vistos)) { assert.match(v, /quer a sua opinião/); assert.ok(v.includes(join(c.data, 'bots', 'dr-night')), `${b} pode abrir o arquivo`); assert.match(volta, new RegExp(`para o ${b}, vale[\\s\\S]*Segunda parte do ${b}`)); }
   });
 
   test('"para" depois de passar o trabalho: para quem está com ele, não fecha à toa e dá para continuar', async () => {

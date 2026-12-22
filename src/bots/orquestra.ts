@@ -106,6 +106,10 @@ const corta = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 3)}...
 /** Aviso de cada fala da sala (visão, réplica, plano do Chefe), assim que sai. */
 export type AoFalar = (bot: string, texto: string) => void;
 
+/** O que o bot respondeu, inteiro: a linha Resultado pode ser só o começo de uma resposta de vários parágrafos. */
+const RESPOSTA_MAX = 12_000;
+const inteira = (f: Trabalho): string => corta(semBlocos(f.rodada?.transcricao.resultado ?? '') || [f.resultado, f.prova && `Prova: ${f.prova}`, f.desbloqueia && `Desbloqueia: ${f.desbloqueia}`].filter(Boolean).join('\n'), RESPOSTA_MAX);
+
 export class Orquestra implements BotsLike {
   private readonly maxRodadas: number;
   private readonly maxProfundidade: number;
@@ -435,13 +439,13 @@ export class Orquestra implements BotsLike {
     return { feitos, falha: falha ? (falha.reason as Error) : null };
   }
 
-  /** As respostas que voltam a quem pediu, como dado. null = ninguém para responder. */
+  /** As respostas que voltam a quem pediu, inteiras e como dado. null = ninguém para responder. */
   private fecho(pedidos: PedidoEntreBots[], feitos: Map<PedidoEntreBots, Trabalho>, falha: Error | null): string | null {
     const esperando = pedidos.filter((p) => p.esperaResposta);
     if (!esperando.length) return null;
     const respostas = esperando.map((p) => {
       const f = feitos.get(p);
-      return f ? `- ${f.bot} (${f.status ?? 'sem status'}): ${corta(f.resultado, 3000)}${f.prova ? ` | Prova: ${corta(f.prova, 300)}` : ''}${f.desbloqueia ? ` | Desbloqueia: ${corta(f.desbloqueia, 300)}` : ''}`
+      return f ? `- ${f.bot} (${f.status ?? 'sem status'}): \n${inteira(f)}\n`
         : `- ${p.para} (bloqueado): não conseguiu rodar${falha ? `: ${corta(falha.message, 200)}` : ''}`;
     }).join('\n');
     const travados = esperando.some((p) => { const s = feitos.get(p)?.status; return !s || s === 'bloqueado' || s === 'perguntar'; });

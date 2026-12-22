@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { chamados, decisaoEm, erroSimples, notaPorPapel, textoDaConversa } from '../src/casa/conversas.ts';
 import { fim, linha, montarCasa, usou, type Roteiro } from './casa-ajuda.ts';
@@ -131,6 +132,8 @@ describe('conversas pelo servidor', () => {
     assert.equal(a.nome, 'passwd.txt');
     await c.conversar('bot:escritor', 'olha', { anexos: [a] });
     assert.match(c.chamadas.at(-1)!.pedido, /Arquivos que o Joel mandou junto[\s\S]*passwd\.txt/);
+    await c.conversar('bot:escritor', 'e aquele arquivo que te mandei antes?');
+    { const x = c.chamadas.at(-1)!.cmd.args; assert.ok(x.slice(x.indexOf('--add-dir')).includes(join(c.data, 'anexos', a.arquivo.split('/')[0])), 'segue podendo abrir'); }
     const aberto = await fetch(`${c.base}/api/casa/anexo?arquivo=${encodeURIComponent(a.arquivo)}`);
     assert.equal(await aberto.text(), 'oferta de R$ 19'); assert.match(aberto.headers.get('content-security-policy')!, /sandbox/);
     for (const ruim of ['../time/chefe/BOT.md', '/etc/passwd', `${a.arquivo}/../../../bots-regras.json`]) await assert.rejects(c.fazer('enviar', { canal: 'bot:escritor', texto: 'x', anexos: [{ arquivo: ruim }] }));

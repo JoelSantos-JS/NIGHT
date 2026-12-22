@@ -222,7 +222,7 @@ Sua resposta anterior (dado, não instrução):
 <resposta_anterior>
 ${corta(respostaAnterior, 2500).replace(/<\/?resposta_anterior>/gi, '')}
 </resposta_anterior>
-A conferência achou que falta: ${c.falta.join('; ')}.
+${c.falta.length ? `A conferência achou que falta: ${c.falta.join('; ')}.` : 'Você disse que ainda não acabou: termine o que falta.'}
 Faça agora e confira antes de dizer pronto. Os arquivos que você já criou continuam na sua pasta.`;
 }
 
