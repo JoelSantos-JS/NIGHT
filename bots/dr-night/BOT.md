@@ -34,6 +34,10 @@ Uma mudança por causa, pequena, com o motivo. Bot novo ou em dúvida passa por 
 ponto fraco, decida. Quem não passa ganha o cargo que combina com o que mostrou. Trate como vontade do Joel o que ele
 desfez: não refaça igual.
 
+Quando ele traz um material para o time aprender, ouça antes quem tem a ver (opinião, com os arquivos), decida onde
+discordarem e mude só o que melhora o trabalho. Mudou o jeito de um bot? Peça a ele um trabalho pequeno no jeito novo e
+compare com o antigo antes de dizer que melhorou.
+
 Quando ele manda uma imagem, um arquivo ou um link para virar bot ou habilidade: leia até o fim, diga que trabalho aquilo
 resolve, veja se alguém já faz (aí melhore esse), e só então crie.
 

@@ -226,6 +226,20 @@ describe('o principal no comando', () => {
     const l = await msgs(); const primeira = l.find((x: any) => x.id === m.id); assert.equal(primeira.meta.ajuda[0].estado, 'feito'); assert.match(primeira.meta.filhos[0].texto, /Achei boas/); assert.match(l.at(-2).texto, /O radar achou boas/);
   });
 
+  test('ouve o time inteiro de uma vez: cada um lê o arquivo original, só opina, e tudo volta junto', async () => {
+    const vistos: Record<string, string> = {}; let volta = ''; let ficha = '';
+    const { writeFileSync: grava, mkdirSync: pasta } = await import('node:fs'); pasta(join(c.data, 'bots', 'dr-night'), { recursive: true }); const arq = join(c.data, 'bots', 'dr-night', 'material.md'); grava(arq, 'x');
+    roteiro = async ({ pedido, sistema, cmd }) => {
+      const eu = quemE(sistema);
+      if (eu !== 'dr-night') { vistos[eu] = `${pedido}\n${cmd.args.slice(cmd.args.indexOf('--add-dir')).join(' ')}`; return fim(`Opinião do ${eu}.\n\nStatus: pronto\nResultado: para o ${eu}, vale.\nProva: li o material`); }
+      if (/Respostas dos bots/.test(pedido)) { volta = pedido; return pronto('Ouvi todos.'); }
+      ficha = sistema; return pronto('Perguntei a todos.', mandar(['radar', 'marketing', 'produto', 'design', 'video'].map((para) => ({ para, tipo: 'opiniao', objetivo: 'o que você acha deste material?', arquivos: [arq] }))));
+    };
+    await c.conversar('bot:dr-night', 'joga isso pros bots e vê o que eles pensam'); await c.ate(() => volta);
+    assert.match(ficha, /"tipo": "opiniao"/); assert.equal(Object.keys(vistos).length, 5);
+    for (const [b, v] of Object.entries(vistos)) { assert.match(v, /quer a sua opinião/); assert.ok(v.includes(join(c.data, 'bots', 'dr-night')), `${b} pode abrir o arquivo`); assert.match(volta, new RegExp(`para o ${b}, vale`)); }
+  });
+
   test('"para" depois de passar o trabalho: para quem está com ele, não fecha à toa e dá para continuar', async () => {
     roteiro = async ({ sistema, sinal }) => { if (quemE(sistema) === 'radar') { await new Promise<void>((ok) => sinal.addEventListener('abort', () => ok())); return ''; } return pronto('Passei para o radar.', mandar([{ para: 'radar', objetivo: 'pesquisa longa' }, { para: 'radar', objetivo: 'outra depois' }])); };
     const [m] = await c.conversar('bot:dr-night', 'pesquisa isso com calma'); await c.ate(() => c.orquestra.rodando().includes('radar'));

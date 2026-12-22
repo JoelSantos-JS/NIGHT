@@ -392,8 +392,10 @@ export class BotRunner {
       // Sessão de outra IA não serve: começa outra, com a conversa escrita.
       let sessao = guarda?.id && guarda.motor === chave(bot) ? { id: guarda.id, retomar: true } : null;
       if (guarda && !sessao && guarda.completo !== undefined) dados = guarda.completo;
+      let ultima: Awaited<ReturnType<BotRunner['umaRodada']>> | null = null;
       for (let volta = 0; ; volta++) {
         const pedir = () => this.umaRodada(atual, texto, { tarefaId, volta, dados: volta ? dados : comRecado(dados), parte: Boolean(opts.parteDe), sessao: guarda ? sessao ?? { id: randomUUID(), retomar: false } : null, ultima: volta >= maxVoltas || circulos > 0, jaFez, juiz: juizDe(atual.motor), modo: opts.modo ?? 'entrega', imagens: opts.imagens, pastas: opts.pastas, convidado: opts.convidado }, controle.signal);
+        const anterior = ultima;
         let r = await pedir();
         if (sessao?.retomar && r.rodada.estado === 'falhou' && !controle.signal.aborted && !r.transcricao.ferramentas.length && SESSAO_SUMIU.test([r.transcricao.resultado, ...r.transcricao.outros].join('\n'))) {
           sessao = null;
@@ -408,6 +410,9 @@ export class BotRunner {
           if (guarda?.completo !== undefined) dados = guarda.completo;
           r = await pedir();
         }
+        // A volta da conferência caiu no meio: a resposta que já existia vale mais que um aviso de falha.
+        if (r.rodada.estado === 'falhou' && anterior && opts.modo === 'conversa' && !controle.signal.aborted) return { ...anterior, rodadas: volta + 1, ...(guarda && anterior.sessaoId ? { sessao: { id: anterior.sessaoId, motor: chave(atual) } } : {}) };
+        ultima = r;
         if (r.conferencia.veredito !== 'continuar' || controle.signal.aborted) {
           if (r.status === 'pronto' && opts.modo !== 'opiniao' && r.conferencia.por !== 'conversa' && !opts.convidado) this.o.casa?.aoEntregar?.(bot, r.resultado);
           return { ...r, rodadas: volta + 1, ...(guarda && r.sessaoId ? { sessao: { id: r.sessaoId, motor: chave(atual) } } : {}) };

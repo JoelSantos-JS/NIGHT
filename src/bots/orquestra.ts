@@ -387,12 +387,12 @@ export class Orquestra implements BotsLike {
       if (prof >= this.maxProfundidade) {
         recusados.push(...pedidos.map((p) => `pedido a ${p.para} passou da profundidade máxima (${this.maxProfundidade})`));
       } else if (solta) {
-        const fim = this.passar(bot, pedidos, tarefa, trecho, acima, prof, conversa.aoPassar).then(({ feitos, falha }) => ({
+        const fim = this.passar(bot, pedidos, tarefa, trecho, acima, prof, conversa.aoPassar, conversa.pastas).then(({ feitos, falha }) => ({
           parado: !!trecho.parado, fecho: trecho.parado ? null : this.fecho(pedidos, feitos, falha), filhos: pedidos.flatMap((p) => feitos.get(p) ?? []),
         }));
         conversa.soltar!({ fim, parar: () => { trecho.parado = true; for (const b of trecho.ativos) this.cancelar(b); } });
       } else {
-        const { feitos, falha } = await this.passar(bot, pedidos, tarefa, trecho, acima, prof, conversa.aoPassar);
+        const { feitos, falha } = await this.passar(bot, pedidos, tarefa, trecho, acima, prof, conversa.aoPassar, conversa.pastas);
         filhos.push(...pedidos.flatMap((p) => feitos.get(p) ?? []));
         if (falha) throw falha;
         // Fechamento: quem pediu recebe as respostas e fecha o trabalho. Pedido novo nesta volta fica de fora.
@@ -426,10 +426,10 @@ export class Orquestra implements BotsLike {
   }
 
   /** Cada bot no seu trabalho ao mesmo tempo; dois pedidos para o mesmo bot vão um depois do outro. */
-  private async passar(de: Bot, pedidos: PedidoEntreBots[], tarefa: TarefaBot, trecho: Trecho, acima: string[], prof: number, aoPassar?: DaConversa['aoPassar']): Promise<{ feitos: Map<PedidoEntreBots, Trabalho>; falha: Error | null }> {
+  private async passar(de: Bot, pedidos: PedidoEntreBots[], tarefa: TarefaBot, trecho: Trecho, acima: string[], prof: number, aoPassar?: DaConversa['aoPassar'], pastas: string[] = []): Promise<{ feitos: Map<PedidoEntreBots, Trabalho>; falha: Error | null }> {
     const feitos = new Map<PedidoEntreBots, Trabalho>();
     const fins = await Promise.allSettled([...new Set(pedidos.map((p) => p.para))].map(async (para) => {
-      for (const p of pedidos.filter((x) => x.para === para)) feitos.set(p, await this.acordar(de, p, tarefa, trecho, [...acima, de.nome], prof + 1, aoPassar));
+      for (const p of pedidos.filter((x) => x.para === para)) feitos.set(p, await this.acordar(de, p, tarefa, trecho, [...acima, de.nome], prof + 1, aoPassar, pastas));
     }));
     const falha = fins.find((f) => f.status === 'rejected');
     return { feitos, falha: falha ? (falha.reason as Error) : null };
@@ -449,7 +449,7 @@ export class Orquestra implements BotsLike {
   }
 
   /** Grava o pedido no quadro e na caixa (id estável), roda quem recebe e guarda a resposta. */
-  private async acordar(de: Bot, p: PedidoEntreBots, pai: TarefaBot, trecho: Trecho, acima: string[], prof: number, aoPassar?: DaConversa['aoPassar']): Promise<Trabalho> {
+  private async acordar(de: Bot, p: PedidoEntreBots, pai: TarefaBot, trecho: Trecho, acima: string[], prof: number, aoPassar?: DaConversa['aoPassar'], pastas: string[] = []): Promise<Trabalho> {
     const id = idDoPedido(pai.id, de.nome, p);
     const { tarefa, criada } = await this.store.criarTarefa({ id, titulo: corta(p.objetivo, 200), dono: p.para, pai: pai.id });
     await this.store.criarMensagem({
@@ -461,8 +461,10 @@ export class Orquestra implements BotsLike {
       return { tarefa, bot: p.para, status: 'pronto', resultado: msg?.resposta?.resultado ?? 'já feito antes', prova: msg?.resposta?.prova ?? '', filhos: [], recusados: [] };
     }
     const passo = { id, de: de.nome, para: p.para, objetivo: p.objetivo };
+    // Quem recebe só abre o que quem pediu podia abrir, e só as pastas dos arquivos citados.
+    const ler = [...pastas, this.runner.pastaDoBot(de)].filter((d) => p.arquivos.some((a) => { const r = path.relative(d, path.resolve(d, a)); return !!r && !r.startsWith('..') && !path.isAbsolute(r); }));
     aoPassar?.(passo);
-    const t = await this.trabalhar(p.para, textoParaQuemRecebe(de, p), tarefa, trecho, acima, prof, undefined, aoPassar ? { aoPassar } : {}).catch((err: Error) => { aoPassar?.({ ...passo, fim: { status: 'bloqueado', texto: err.message } }); throw err; });
+    const t = await this.trabalhar(p.para, textoParaQuemRecebe(de, p), tarefa, trecho, acima, prof, undefined, { ...(aoPassar ? { aoPassar } : {}), ...(p.opiniao ? { modo: 'opiniao' as const } : {}), ...(ler.length ? { pastas: ler } : {}) }).catch((err: Error) => { aoPassar?.({ ...passo, fim: { status: 'bloqueado', texto: err.message } }); throw err; });
     aoPassar?.({ ...passo, fim: { status: t.status, texto: t.resultado } });
     await this.store.responderMensagem(id, { status: t.status, resultado: t.resultado, prova: t.prova });
     return t;

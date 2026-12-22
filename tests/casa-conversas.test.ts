@@ -52,15 +52,17 @@ describe('conversas pelo servidor', () => {
   test('uma coisa por vez: a segunda espera na fila, dá para tirar da fila e parar a primeira', async () => {
     let solta!: () => void; const preso = new Promise<void>((ok) => { solta = ok; });
     roteiro = async ({ sinal }) => { await Promise.race([preso, new Promise((ok) => sinal.addEventListener('abort', ok, { once: true }))]); return fim('pronto'); };
-    await c.fazer('enviar', { canal: 'bot:leitor', texto: 'um' }); await c.fazer('enviar', { canal: 'bot:leitor', texto: 'dois' });
-    const deles = async () => (await c.ler('mensagens', { canal: 'bot:leitor' })).mensagens.filter((m: any) => m.autor === 'leitor');
+    // Na mesma conversa a segunda entraria no pedido que já corre; de outra conversa (aqui, um fio), espera a vez.
+    const { id: um } = await c.fazer('enviar', { canal: 'bot:leitor', texto: 'um' });
+    const deles = async (): Promise<any[]> => [...(await c.ler('mensagens', { canal: 'bot:leitor' })).mensagens.filter((m: any) => m.autor === 'leitor'), ...(await c.ler('mensagens', { canal: 'bot:leitor', fio: um })).mensagens.filter((m: any) => m.autor === 'leitor' && m.fio)];
+    await c.ate(async () => (await deles())[0]?.estado === 'trabalhando'); await c.fazer('enviar', { canal: 'bot:leitor', texto: 'dois', fio: um });
     const [a, b] = await c.ate(async () => { const l = await deles(); return l[0]?.estado === 'trabalhando' && l[1]?.estado === 'fila' ? l : null; });
     assert.match((await c.fazer('parar-mensagem', { id: b.id })).texto, /fila/);
     await c.fazer('parar-mensagem', { id: a.id });
     await c.ate(async () => (await deles()).every((m: any) => m.estado === 'parada'));
     solta(); roteiro = () => fim('agora foi');
     await c.fazer('de-novo', { id: a.id });
-    await c.ate(async () => (await deles()).at(-1).texto === 'agora foi');
+    await c.ate(async () => (await deles()).some((m) => m.texto === 'agora foi'));
   });
 
   test('mensagem no meio do trabalho entra no que ele está fazendo; "para" para', async () => {

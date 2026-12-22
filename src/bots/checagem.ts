@@ -108,7 +108,7 @@ export function conferirPorRegras(e: EntradaDaConferencia): Conferencia {
     // Código 2 é "sem navegador nesta máquina": o script fez o que dava e disse isso.
     if (ultima?.erro && ultima.codigo !== 2) falta.push(`a última vez que a verificação ${v} rodou, ela falhou: conserte e rode de novo`);
     // Ele faz também coisa que não é a entrega de sempre (um e-mail, uma regra): a verificação vale quando ele abriu a skill dela ou fez uma página ou um anúncio.
-    if (!ultima && ((e.modo !== 'conversa' && !t.arquivosEscritos.length) || t.skillsLidas.includes(v) || t.arquivosEscritos.some((a) => /\.html$|anuncios\.json$/i.test(a)))) falta.push(`rode a verificação ${v} (o script da skill) e ponha o resultado na Prova`);
+    if (!ultima && ((e.modo !== 'conversa' && !t.arquivosEscritos.length) || (t.skillsLidas.includes(v) && (e.modo !== 'conversa' || t.arquivosEscritos.length)) || t.arquivosEscritos.some((a) => /\.html$|anuncios\.json$/i.test(a)))) falta.push(`rode a verificação ${v} (o script da skill) e ponha o resultado na Prova`);
   }
   // Na conversa, dizer com franqueza o que não deu para conferir é resposta, não falha.
   if (e.modo !== 'conversa' && bloco.status === 'pronto' && /n[aã]o conferi/i.test(bloco.prova)) falta.push('confira a entrega antes de dizer pronto');

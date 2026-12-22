@@ -3,7 +3,7 @@
 // consegue se passar por outro) e o destinatário tem que estar no pode_falar_com dele: fora do grafo, o código recusa.
 
 import { createHash } from 'node:crypto';
-import { BLOCO_MANDAR } from './prompt.ts';
+import { BLOCO_MANDAR, MAX_PEDIDOS_DE_QUEM_COMANDA } from './prompt.ts';
 import type { Bot } from './registry.ts';
 
 export interface PedidoEntreBots {
@@ -14,6 +14,8 @@ export interface PedidoEntreBots {
   duvidas: string[];
   proximoPortao: string;
   esperaResposta: boolean;
+  /** Só quer saber o que o outro pensa: ele lê e responde, sem começar trabalho. */
+  opiniao?: boolean;
 }
 
 export interface LeituraDoBloco {
@@ -24,8 +26,9 @@ export interface LeituraDoBloco {
 
 /** Máximo de pedidos que um bot faz numa resposta. */
 export const MAX_PEDIDOS_POR_RESPOSTA = 3;
-/** Quem comanda divide um trabalho grande entre mais gente. */
-export const MAX_PEDIDOS_DE_QUEM_COMANDA = 6;
+export { MAX_PEDIDOS_DE_QUEM_COMANDA };
+/** Opinião é curta e só leitura: quem comanda pode ouvir o time inteiro de uma vez. */
+export const MAX_OPINIOES = 12;
 
 const BLOCO = new RegExp('```' + BLOCO_MANDAR + '\\s*\\n([\\s\\S]*?)```', 'g');
 const textos = (v: unknown, max = 10): string[] =>
@@ -35,7 +38,6 @@ const textos = (v: unknown, max = 10): string[] =>
 export function lerPedidos(resposta: string, de: Bot, existe: (nome: string) => boolean): LeituraDoBloco {
   const pedidos: PedidoEntreBots[] = [];
   const recusados: string[] = [];
-  const teto = de.comanda ? MAX_PEDIDOS_DE_QUEM_COMANDA : MAX_PEDIDOS_POR_RESPOSTA;
   for (const m of resposta.matchAll(BLOCO)) {
     let lista: unknown;
     try {
@@ -52,11 +54,14 @@ export function lerPedidos(resposta: string, de: Bot, existe: (nome: string) => 
       if (para === de.nome) { recusados.push(`${de.nome} não manda pedido para si mesmo`); continue; }
       if (!existe(para)) { recusados.push(`não existe bot "${para}"`); continue; }
       if (!de.podeFalarCom.includes(para)) { recusados.push(`${de.nome} não fala com ${para} (fora do pode_falar_com)`); continue; }
-      if (pedidos.length >= teto) { recusados.push(`mais de ${teto} pedidos numa resposta: ${para} ficou de fora`); continue; }
+      const opiniao = v.tipo === 'opiniao';
+      const teto = !de.comanda ? MAX_PEDIDOS_POR_RESPOSTA : opiniao ? MAX_OPINIOES : MAX_PEDIDOS_DE_QUEM_COMANDA;
+      if (pedidos.filter((p) => !de.comanda || !!p.opiniao === opiniao).length >= teto) { recusados.push(`mais de ${teto} pedidos numa resposta: ${para} ficou de fora`); continue; }
       pedidos.push({
         para, objetivo: objetivo.slice(0, 3000), arquivos: textos(v.arquivos), decisoes: textos(v.decisoes), duvidas: textos(v.duvidas),
         proximoPortao: typeof v.proximo_portao === 'string' ? v.proximo_portao.trim().slice(0, 500) : '',
-        esperaResposta: v.espera_resposta !== false,
+        esperaResposta: opiniao || v.espera_resposta !== false,
+        ...(opiniao ? { opiniao: true } : {}),
       });
     }
   }
@@ -81,5 +86,5 @@ export function textoParaQuemRecebe(de: Bot, p: PedidoEntreBots): string {
 <pedido_de_bot>
 Objetivo: ${limpo(p.objetivo)}
 ${lista('Arquivos para ler', p.arquivos)}${lista('Já decidido', p.decisoes)}${lista('Ainda não se sabe', p.duvidas)}${p.proximoPortao ? `Depois disso: ${limpo(p.proximoPortao)}\n` : ''}</pedido_de_bot>
-Faça o que for do seu papel e responda no formato Status / Resultado / Prova. Não devolva o pedido ao ${de.nome}.`;
+${p.opiniao ? 'Ele quer a sua opinião, pelo que é do seu trabalho: leia os arquivos inteiros e diga o que você pensa de verdade, com o motivo, mesmo que discorde. Não comece trabalho e não crie arquivo. Responda no formato Status / Resultado / Prova, com a opinião inteira no Resultado.' : 'Faça o que for do seu papel e responda no formato Status / Resultado / Prova.'} Não devolva o pedido ao ${de.nome}.`;
 }

@@ -349,7 +349,7 @@ export class Conversas {
       if (curso.parar) throw new Error(PARADO);
       const r = await this.o.time.executar(nome, texto, undefined, undefined, undefined, {
         modo: 'conversa', ...(convidado ? { convidado: true } : { sessao }), contexto: novidades, imagens: fecho ? [] : todos.flatMap((x) => this.imagens(x)),
-        ...(this.o.caminhoDoAnexo && anexos.length ? { pastas: [...new Set(anexos.map((a) => path.dirname(this.o.caminhoDoAnexo!(a))))] } : {}),
+        ...(this.o.caminhoDoAnexo && todos.some((x) => x.anexos.length) ? { pastas: [...new Set(todos.flatMap((x) => x.anexos).map((a) => path.dirname(this.o.caminhoDoAnexo!(a))))] } : {}),
         aoPassar: (p) => this.aoPassar(nome, curso, p),
         ...(convidado ? {} : elo < MAX_ELOS ? { soltar: (s: TrabalhoSolto) => { curso.solto = s; } } : { semPedidos: true }),
       });

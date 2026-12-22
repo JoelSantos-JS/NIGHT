@@ -29,6 +29,8 @@ export interface ContextoDoPrompt {
 
 /** Bloco que o bot põe no fim da resposta para mandar trabalho a outro bot (lido em mensagens.ts). */
 export const BLOCO_MANDAR = 'night_mandar';
+/** Quem comanda divide um trabalho grande entre mais gente. */
+export const MAX_PEDIDOS_DE_QUEM_COMANDA = 6;
 
 /** Formato da resposta final: a conferência da fase 2 lê estas três linhas. */
 export const FORMATO_ABERTURA = `Antes de começar o trabalho, escreva uma mensagem curta com:
@@ -89,7 +91,10 @@ export function promptDoBot(bot: Bot, ctx: ContextoDoPrompt): string {
       '- Quem recebe não vê a sua conversa: escreva um objetivo que se sustente sozinho, com os dados e caminhos.',
       '- Só peça o que é do papel do outro. Nunca devolva o pedido a quem mandou para você.',
       '- Você continua dono do que pediu: com "espera_resposta": true, você recebe a resposta e fecha o trabalho.',
-      '- No máximo 3 pedidos por resposta. Sem pedido, não ponha o bloco.',
+      ...(bot.comanda ? [
+        `- No máximo ${MAX_PEDIDOS_DE_QUEM_COMANDA} trabalhos por resposta. Sem pedido, não ponha o bloco.`,
+        '- Quer saber o que o time pensa de um material, uma ideia ou uma mudança? Mande a mesma pergunta a cada um com "tipo": "opiniao" e os caminhos em "arquivos", todos no mesmo bloco, e termine a resposta. Eles leem o original ao mesmo tempo, e as opiniões voltam inteiras e juntas para você decidir. Não conte como opinião deles o que é sua.',
+      ] : ['- No máximo 3 pedidos por resposta. Sem pedido, não ponha o bloco.']),
     ].join('\n')
     : '';
   const opcionais = [
