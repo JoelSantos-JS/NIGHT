@@ -90,7 +90,7 @@ describe('problemas para resolver (item 10)', () => {
     const s = await startNightServer(deps, { port: 0 });
     try {
       const base = `http://127.0.0.1:${s.port}`;
-      const token = /const TOKEN = "([0-9a-f]+)"/.exec(await (await fetch(`${base}/painel`)).text())![1]!;
+      const token = /name="night-token" content="([0-9a-f]+)"/.exec(await (await fetch(`${base}/painel`)).text())![1]!;
       const estado = await (await fetch(`${base}/api/estado`)).json() as { decisoes: { grupo: string; pedeNota?: string; acoes: { campos: Record<string, string> }[] }[] };
       const d = estado.decisoes.find((x) => x.grupo === 'Bot com pergunta para você')!;
       assert.equal(d.pedeNota, 'Sua resposta');

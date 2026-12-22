@@ -50,7 +50,7 @@ describe('registro dos bots (BOT.md)', () => {
       ['semmotor', 'nome: semmotor\ntitulo: x', /falta o campo "motor"/],
       ['gemini', 'nome: gemini\ntitulo: x\nmotor: gemini', /motor "gemini" inválido/],
       ['lista', 'nome: lista\ntitulo: x\nmotor: codex\nskills: copywriting', /é uma lista/],
-      ['extra', 'nome: extra\ntitulo: x\nmotor: codex\ncor: azul', /campo desconhecido "cor"/],
+      ['extra', 'nome: extra\ntitulo: x\nmotor: codex\nsabor: azul', /campo desconhecido "sabor"/],
       ['auto', 'nome: auto\ntitulo: x\nmotor: codex\nautonomia: total', /autonomia "total" inválida/],
       ['eco', 'nome: eco\ntitulo: x\nmotor: codex\npode_falar_com: [eco]', /consigo mesmo/],
     ];

@@ -191,7 +191,7 @@ describe('rotinas por bot no painel', () => {
     };
     const s = await startNightServer(deps, { port: 0 });
     try {
-      const token = /const TOKEN = "([0-9a-f]+)"/.exec((await http(s.port, 'GET', '/painel')).body)![1]!;
+      const token = /name="night-token" content="([0-9a-f]+)"/.exec((await http(s.port, 'GET', '/painel')).body)![1]!;
       const origin = `http://127.0.0.1:${s.port}`;
       const estado = JSON.parse((await http(s.port, 'GET', '/api/estado')).body);
       const item = estado.decisoes.find((d: { titulo: string }) => d.titulo.startsWith('trafego: manha'));

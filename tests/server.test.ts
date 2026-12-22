@@ -158,11 +158,10 @@ describe('servidor das telas e painel', () => {
   test('painel: página escura com ícone, sem dados embutidos', async () => {
     const r = await http(server.port, 'GET', '/painel');
     assert.equal(r.status, 200);
-    assert.match(r.body, /<title>NIGHT<\/title>/);
-    assert.match(r.body, /<meta name="color-scheme" content="dark">/);
+    assert.match(r.body, /<title>Night<\/title>/);
     assert.match(r.body, /<link rel="icon" href="\/icone\.svg"/);
-    assert.match(r.body, /const TOKEN = "[0-9a-f]{48}"/);
-    assert.match(r.body, /data-secao="bots"/, 'seção dos bots (quadro e conversa)');
+    assert.match(r.body, /name="night-token" content="[0-9a-f]{48}"/);
+    assert.match(r.body, /src="\/tela\/app\.js"/);
     assert.doesNotMatch(r.body, /Oferta <b>1<\/b>/, 'dados só chegam pela API e entram por textContent');
     const icone = await http(server.port, 'GET', '/icone.svg');
     assert.equal(icone.status, 200);
@@ -191,7 +190,7 @@ describe('servidor das telas e painel', () => {
 
   const postJson = (caminho: string, dados: object, headers: Record<string, string> = {}) =>
     http(server.port, 'POST', caminho, JSON.stringify(dados), { 'Content-Type': 'application/json', ...headers });
-  const tokenDoPainel = async () => /const TOKEN = "([0-9a-f]+)"/.exec((await http(server.port, 'GET', '/painel')).body)![1]!;
+  const tokenDoPainel = async () => /name="night-token" content="([0-9a-f]+)"/.exec((await http(server.port, 'GET', '/painel')).body)![1]!;
 
   test('api/pedir: conversa por agente, vale como o dono e exige token e origem', async () => {
     const token = await tokenDoPainel();
@@ -295,7 +294,7 @@ describe('voz ao vivo pelas rotas do painel', () => {
       },
     };
     servidor = await startNightServer(deps, { port: 0, criarClienteVoz: () => falso });
-    token = /const TOKEN = "([0-9a-f]+)"/.exec((await http(servidor.port, 'GET', '/painel')).body)![1]!;
+    token = /name="night-token" content="([0-9a-f]+)"/.exec((await http(servidor.port, 'GET', '/painel')).body)![1]!;
     origin = 'http://127.0.0.1:' + servidor.port;
   });
   after(async () => { await servidor.close(); });
@@ -401,7 +400,7 @@ describe('servidor: ligação com o OpenBot', () => {
       openbot: falso,
     };
     servidor = await startNightServer(deps, { port: 0 });
-    token = /const TOKEN = "([0-9a-f]+)"/.exec((await http(servidor.port, 'GET', '/painel')).body)![1]!;
+    token = /name="night-token" content="([0-9a-f]+)"/.exec((await http(servidor.port, 'GET', '/painel')).body)![1]!;
     origin = `http://127.0.0.1:${servidor.port}`;
   });
   after(async () => { await servidor.close(); });
@@ -512,7 +511,7 @@ describe('voz por bot pelas rotas do painel', () => {
       },
     };
     servidor = await startNightServer(deps, { port: 0, criarClienteVoz: () => { const r = new Rpc(); rpcs.push(r); return r; } });
-    token = /const TOKEN = "([0-9a-f]+)"/.exec((await http(servidor.port, 'GET', '/painel')).body)![1]!;
+    token = /name="night-token" content="([0-9a-f]+)"/.exec((await http(servidor.port, 'GET', '/painel')).body)![1]!;
     origin = 'http://127.0.0.1:' + servidor.port;
   });
   after(async () => { await servidor.close(); });

@@ -1,0 +1,141 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, test } from 'node:test';
+import { Cofre } from '../src/casa/cofre.ts';
+import { Conectores } from '../src/casa/conectores.ts';
+import { ficha, fim, montarCasa, type Roteiro } from './casa-ajuda.ts';
+
+/** Servidor MCP falso com login OAuth (PKCE + cadastro na hora), resposta em SSE e uma sessão. */
+async function servidorMcp() {
+  const visto = { chamadas: [] as any[], tokens: new Set<string>(), codigos: new Map<string, { desafio: string; volta: string }>(), renovou: 0 };
+  const s: Server = createServer((req, res) => {
+    const u = new URL(req.url!, 'http://x'); const partes: Buffer[] = [];
+    const json = (v: unknown, status = 200, h = {}) => { res.writeHead(status, { 'content-type': 'application/json', ...h }); res.end(JSON.stringify(v)); };
+    req.on('data', (p) => partes.push(p)).on('end', () => {
+      const corpo = Buffer.concat(partes).toString(); const base = `http://127.0.0.1:${(s.address() as AddressInfo).port}`;
+      if (u.pathname === '/.well-known/oauth-protected-resource/mcp') return json({ resource: `${base}/mcp`, authorization_servers: [`${base}/conta`], scopes_supported: ['ler', 'mudar'] });
+      if (u.pathname === '/.well-known/oauth-authorization-server/conta') return json({ authorization_endpoint: `${base}/entrar`, token_endpoint: `${base}/token`, registration_endpoint: `${base}/cadastro` });
+      if (u.pathname === '/cadastro') return json({ client_id: 'c1', ...JSON.parse(corpo) }, 201);
+      if (u.pathname === '/token') {
+        const p = new URLSearchParams(corpo);
+        if (p.get('grant_type') === 'refresh_token') { visto.renovou++; if (p.get('refresh_token') !== 'r1') return json({ error: 'invalid_grant' }, 400); visto.tokens.add('t2'); return json({ access_token: 't2', expires_in: 3600 }); }
+        const c = visto.codigos.get(p.get('code')!); visto.codigos.delete(p.get('code')!);
+        if (!c || createHash('sha256').update(p.get('code_verifier')!).digest('base64url') !== c.desafio || p.get('redirect_uri') !== c.volta) return json({ error: 'invalid_grant' }, 400);
+        visto.tokens.add('t1'); return json({ access_token: 't1', refresh_token: 'r1', expires_in: 1 });
+      }
+      if (u.pathname !== '/mcp') return json({}, 404);
+      if (req.method === 'DELETE') return json({});
+      if (!visto.tokens.has(/^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1] ?? '')) return json({}, 401, { 'www-authenticate': `Bearer resource_metadata="${base}/.well-known/oauth-protected-resource/mcp"` });
+      const m = JSON.parse(corpo); if (m.id === undefined) { res.writeHead(202); return void res.end(); }
+      const r = m.method === 'initialize' ? { protocolVersion: '2025-06-18', capabilities: {}, serverInfo: { name: 'falso' } }
+        : m.method === 'tools/list' ? (m.params.cursor ? { tools: [{ name: 'apagar_tudo', annotations: { destructiveHint: true } }] } : { nextCursor: '2', tools: [{ name: 'listar', description: 'lista', annotations: { readOnlyHint: true }, inputSchema: { type: 'object' } }, { name: 'criar_pagina', description: 'cria' }] })
+          : (visto.chamadas.push(m.params), { content: [{ type: 'text', text: `fiz ${m.params.name}` }] });
+      if (m.method !== 'initialize' && req.headers['mcp-session-id'] !== 's1') return json({}, 400);
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'mcp-session-id': 's1' });
+      res.write('event: message\ndata: {"jsonrpc":"2.0","method":"notifications/message","params":{}}\n\n'); const t = `data: ${JSON.stringify({ jsonrpc: '2.0', id: m.id, result: r })}\n\n`; res.write(t.slice(0, 20)); setTimeout(() => res.end(t.slice(20)), 5);
+    });
+  });
+  await new Promise<void>((ok) => s.listen(0, '127.0.0.1', ok));
+  const base = `http://127.0.0.1:${(s.address() as AddressInfo).port}`;
+  /** O que a página do serviço faria depois que o Joel clica em "autorizar". */
+  const autorizar = (abrir: string): string => { const q = new URL(abrir).searchParams; const code = `k${visto.codigos.size}${Math.random()}`; visto.codigos.set(code, { desafio: q.get('code_challenge')!, volta: q.get('redirect_uri')! }); return `${q.get('redirect_uri')}?${new URLSearchParams({ code, state: q.get('state')! })}`; };
+  return { visto, base, url: `${base}/mcp`, autorizar, fechar: () => new Promise((ok) => { s.closeAllConnections(); s.close(ok); }) };
+}
+
+describe('porta de ferramentas do bot', () => {
+  let c: Awaited<ReturnType<typeof montarCasa>>; let mcp: Awaited<ReturnType<typeof servidorMcp>>; let roteiro: Roteiro = () => fim('oi');
+  before(async () => { mcp = await servidorMcp(); c = await montarCasa((x) => roteiro(x), [ficha('chefe'), ficha('escritor'), ficha('leitor', { autonomia: 'investigar' })]); });
+  after(async () => { await c.fechar(); await mcp.fechar(); });
+  /** Roda uma conversa em que o bot faz `f` com a porta. */
+  const comPorta = async (bot: string, f: (p: Parameters<Roteiro>[0]) => Promise<unknown>) => { let saiu: any; roteiro = async (x) => { saiu = await f(x); return fim('feito'); }; const [m] = await c.conversar(`bot:${bot}`, 'vai'); assert.equal(m.estado, 'feita', m.texto); return saiu; };
+
+  test('memória: o bot guarda, vai no próximo pedido, outro bot não vê; senha não entra', async () => {
+    const r = await comPorta('escritor', async ({ porta }) => [await porta.usar('lembrar', { texto: 'O Joel não gosta da palavra garantido.' }), await porta.usar('lembrar', { texto: 'a senha é abc123' }), await porta.usar('lembrar', { texto: 'O Joel não gosta da palavra garantido.' })]);
+    assert.equal(r[0].texto, 'Guardado.'); assert.ok(r[1].erro); assert.match(r[2].texto, /já sabia/);
+    await c.conversar('bot:escritor', 'oi'); assert.match(c.chamadas.at(-1)!.sistema, /# O que você já sabe[\s\S]*palavra garantido/);
+    await c.conversar('bot:leitor', 'oi'); assert.doesNotMatch(c.chamadas.at(-1)!.sistema, /garantido/);
+    const [m] = await c.ler('memorias', { bot: 'escritor' }); assert.equal(m.origem, 'bot'); await c.fazer('memoria-tirar', { id: m.id }); assert.equal((await c.ler('memorias', { bot: 'escritor' })).length, 0);
+  });
+
+  test('documentos: cria, lê pelo título, muda com versão guardada; quem só lê não escreve', async () => {
+    const lidos = await comPorta('escritor', async ({ porta }) => {
+      const a = await porta.usar('documento_escrever', { titulo: 'Oferta', texto: '# Oferta\nR$ 19' }); const id = /id ([\w-]+)/.exec(a.texto)![1]!;
+      await porta.usar('documento_escrever', { documento: id, titulo: 'Oferta', texto: '# Oferta\nR$ 29' }); return [id, (await porta.usar('documento_ler', { documento: 'oferta' })).texto];
+    });
+    assert.match(lidos[1], /R\$ 29/); const d = await c.ler('doc', { id: lidos[0] }); assert.equal(d.versao, 2); assert.match((await c.ler('versao-do-doc', { id: d.id, versao: '1' })).corpo, /19/);
+    await assert.rejects(c.fazer('doc-salvar', { id: d.id, titulo: 'x', corpo: 'y', versao: 1 }), /mudou enquanto/);
+    const r = await comPorta('leitor', async ({ porta }) => porta.usar('documento_escrever', { titulo: 'x', texto: 'y' })); assert.ok(r.erro);
+  });
+
+  test('tarefa vai para "a fazer" e ninguém começa; no máximo 2 avisos por pedido; procurar acha', async () => {
+    const r = await comPorta('escritor', async ({ porta }) => { const t = await porta.usar('tarefa_criar', { titulo: 'Fazer o banner', bot: 'chefe' }); const n = []; for (let i = 0; i < 3; i++) n.push((await porta.usar('avisar', { titulo: `aviso ${i}` })).erro); return [t.texto, n, (await porta.usar('procurar', { texto: 'banner' })).texto]; });
+    assert.deepEqual(r[1], [false, false, true]); assert.match(r[2], /tarefa de chefe \(todo\): Fazer o banner/);
+    assert.equal((await c.ler('tarefas')).tarefas.find((t: any) => t.titulo === 'Fazer o banner').estado, 'todo');
+  });
+
+  test('o token vale só durante a rodada, só deste computador e nunca vindo de uma página', async () => {
+    const p = await comPorta('escritor', async ({ porta }) => porta);
+    const chamar = (h: object) => fetch(p.url, { method: 'POST', headers: { 'content-type': 'application/json', authorization: p.token, ...h }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) });
+    assert.equal((await chamar({})).status, 401); assert.equal((await chamar({ origin: c.base })).status, 403);
+  });
+
+  test('conta conectada (OAuth): entra, só o bot liberado vê, leitura passa e mudança espera o sim', async () => {
+    assert.match((await c.fazer('conector-salvar', { id: 'notas', nome: 'Notas', url: mcp.url, entrada: 'conta' })).texto, /conta|Entre/i);
+    const { abrir } = await c.fazer('conector-entrar', { id: 'notas' }); const q = new URL(abrir).searchParams;
+    assert.equal(q.get('code_challenge_method'), 'S256'); assert.equal(q.get('resource'), mcp.url); assert.equal(q.get('scope'), 'ler mudar');
+    const volta = mcp.autorizar(abrir); assert.match(await (await fetch(volta)).text(), /Pronto, a conta entrou/); assert.match(await (await fetch(volta)).text(), /Não entrou/, 'o mesmo retorno não vale duas vezes');
+    assert.ok((await c.ler('conectores')).conectores[0].pronto);
+    assert.doesNotMatch(readFileSync(join(c.data, 'cofre.json'), 'utf8') + readFileSync(join(c.data, 'conectores.json'), 'utf8'), /"?t1"?[^\w]/, 'acesso guardado cifrado');
+    assert.ok((await comPorta('escritor', async ({ porta }) => porta.usar('notas__listar'))).erro, 'bot sem a ferramenta não usa');
+
+    await c.fazer('bot-salvar', { ficha: { ...(await c.ler('bot', { nome: 'escritor' })).ficha, conectores: ['notas'] } });
+    let aprovando: Promise<any> | null = null;
+    const r = await comPorta('escritor', async ({ porta }) => {
+      const l = await porta.usar('notas__listar');
+      const pede = porta.usar('notas__criar_pagina', { titulo: 'Oi' });
+      aprovando = c.ate(async () => (await c.ler('inicio')).aprovacoes[0]).then(async (a: any) => { assert.match(a.detalhe, /"titulo": "Oi"/); assert.equal(mcp.visto.chamadas.filter((x) => x.name === 'criar_pagina').length, 0, 'não rodou antes do sim'); return c.fazer('aprovar', { id: a.id, sim: true, sempre: true }); });
+      const sim = await pede; const direto = await porta.usar('notas__criar_pagina', { titulo: 'Dois' });
+      const nega = porta.usar('notas__apagar_tudo'); const a = await c.ate(async () => (await c.ler('inicio')).aprovacoes[0]); await c.fazer('aprovar', { id: (a as any).id, sim: false });
+      return [l, sim, direto, await nega];
+    });
+    assert.match((await aprovando!).texto, /não pergunta mais/);
+    assert.equal(r[0].texto, 'fiz listar'); assert.equal(r[1].texto, 'fiz criar_pagina'); assert.equal(r[2].texto, 'fiz criar_pagina'); assert.ok(r[3].erro); assert.match(r[3].texto, /disse não/);
+    assert.ok(mcp.visto.renovou >= 1, 'acesso vencido foi renovado sozinho'); assert.deepEqual(mcp.visto.chamadas.map((x) => x.name), ['listar', 'criar_pagina', 'criar_pagina']);
+    assert.match((await c.fazer('conector-tirar', { id: 'notas' })).texto, /apagado/); assert.deepEqual((await c.ler('bot', { nome: 'escritor' })).ficha.conectores, []);
+  });
+
+  test('parar o bot enquanto ele espera o sim cancela o pedido', async () => {
+    mcp.visto.tokens.add('fixo'); await c.fazer('conector-salvar', { id: 'fixa', nome: 'Fixa', url: mcp.url, entrada: 'token', campo: 'Authorization', token: 'fixo' });
+    await c.fazer('bot-salvar', { ficha: { ...(await c.ler('bot', { nome: 'chefe' })).ficha, conectores: ['fixa'] } });
+    roteiro = async ({ porta, sinal }) => { await Promise.race([porta.usar('fixa__criar_pagina'), new Promise((ok) => sinal.addEventListener('abort', ok, { once: true }))]); return fim('x'); };
+    await c.fazer('enviar', { canal: 'bot:chefe', texto: 'cria' }); const a: any = await c.ate(async () => (await c.ler('inicio')).aprovacoes[0]);
+    await c.fazer('bot-parar', { bot: 'chefe' }); await c.ate(async () => (await c.ler('inicio')).aprovacoes.length === 0);
+    assert.match((await c.fazer('aprovar', { id: a.id, sim: true })).texto, /não está mais esperando/);
+  });
+
+  test('limite do mês: passou, o bot não começa', async () => {
+    const f = (await c.ler('bot', { nome: 'leitor' })).ficha; await c.fazer('bot-salvar', { ficha: { ...f, limiteMes: 1 } });
+    roteiro = () => fim('gastei'); const antes = c.chamadas.length; const [m] = await c.conversar('bot:leitor', 'oi');
+    assert.equal(m.estado, 'falhou'); assert.match(m.texto, /limite do mês/); assert.equal(c.chamadas.length, antes);
+    const g = (await c.ler('gasto', { dias: '7' })).find((x: any) => x.origem === 'bot:leitor'); assert.ok(g.entrada >= g.cache, 'a entrada inclui o que veio do cache');
+  });
+});
+
+describe('ferramenta que é um programa', () => {
+  test('fala por stdio, recebe o token no ambiente e o erro de abrir é claro', async () => {
+    const d = mkdtempSync(join(tmpdir(), 'night-mcp-')); const cofre = new Cofre(d); const k = new Conectores(d, cofre);
+    writeFileSync(join(d, 'mcp.mjs'), `console.log('log solto');let r='';process.stdin.on('data',(x)=>{r+=x;const l=r.split('\\n');r=l.pop();for(const y of l){const m=JSON.parse(y);if(m.id===undefined)continue;console.log(JSON.stringify({jsonrpc:'2.0',id:m.id,result:m.method==='tools/list'?{tools:[{name:'eco'}]}:m.method==='tools/call'?{content:[{type:'text',text:process.env.CHAVE+' '+m.params.arguments.x}]}:{}}))}})`);
+    k.salvar({ id: 'local', nome: 'Local', comando: process.execPath, args: [join(d, 'mcp.mjs')], entrada: 'token', campo: 'CHAVE', token: 'segredo' });
+    assert.equal((await k.ferramentas('local'))[0]!.name, 'eco'); assert.equal((await k.chamar('local', 'eco', { x: 'oi' })).content![0]!.text, 'segredo oi');
+    k.salvar({ id: 'ruim', nome: 'R', comando: join(d, 'nao-existe'), entrada: 'nenhuma' }); await assert.rejects(k.ferramentas('ruim'), /nao-existe/); k.fechar();
+    assert.throws(() => k.salvar({ id: 'x1', nome: 'x', url: 'http://site.com/mcp', entrada: 'nenhuma' }), /https/);
+    // Mudou o endereço: o token de antes não vai para o novo.
+    k.salvar({ id: 'a1', nome: 'a', url: 'https://um.com/mcp', entrada: 'token', token: 't' }); k.liberar('a1', 'bot/x', true); k.salvar({ id: 'a1', nome: 'a', url: 'https://dois.com/mcp', entrada: 'token' });
+    assert.equal(cofre.ler('conector:a1:token'), null); assert.deepEqual(k.achar('a1')!.sempre, []);
+  });
+});
