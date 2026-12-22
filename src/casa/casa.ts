@@ -128,7 +128,12 @@ export class Casa {
       comando: {
         principal: this.principal, get reunioes() { return casa.reunioes; }, dizer: (c, b, t) => this.conversas.dizer(c, b, t), naReuniao: (b) => this.conversas.ondeEsta(b)?.startsWith('grupo:reuniao-') ?? false,
         falando: (b) => this.conversas.ondeEsta(b) !== null,
-        rotina: async (b, r) => { const f = this.equipe.ficha(b); const ja = (f?.secoes.Rotinas ?? '').split('\n').some((l) => l.trim().startsWith(`- ${r.nome}:`)); await this.salvarRotina(b, r, ja ? r.nome : undefined); return `${await o.agenda.decidir(`${b}/${r.nome}`, 'ligar')} Ele pode mudar ou pausar em Rotinas.`; },
+        ligarRotinas: async (b) => {
+          const l = (await o.agenda.listar()).filter((r) => r.bot === b && r.situacao !== 'ligada');
+          for (const r of l) await o.agenda.decidir(r.id, 'ligar');
+          return l.map((r) => `${r.nome}, ${r.quando} às ${r.hora}`);
+        },
+        rotina: async (b, r) => { if (!this.equipe.ficha(b)) throw new Error(`não existe o bot ${b}`); const f = this.equipe.ficha(b); const ja = (f?.secoes.Rotinas ?? '').split('\n').some((l) => l.trim().startsWith(`- ${r.nome}:`)); await this.salvarRotina(b, r, ja ? r.nome : undefined); return `${await o.agenda.decidir(`${b}/${r.nome}`, 'ligar')} Ele pode mudar ou pausar em Rotinas.`; },
         aoMudarTime: (b, m) => { if (!this.conversas.mudou(b, { id: m.id, texto: m.resumo })) void this.avisar({ tipo: 'mudou', titulo: `${b} ${m.resumo}`, texto: 'Se não era isso, dá para desfazer em Equipe.', onde: 'equipe' }); },
       },
       ...(o.parte ? { parte: o.parte } : {}),

@@ -81,7 +81,8 @@ describe('o principal no comando', () => {
     roteiro = async ({ porta }) => {
       r.time = await porta.usar('time_ver'); r.ler = await porta.usar('bot_ler', { bot: 'marketing' });
       r.hab = await porta.usar('habilidade_criar', { nome: 'ugc', descricao: 'Roteiro de vídeo feito por gente comum.', texto: '# Passos\n1. Abra com o problema em 2 segundos.\n2. Mostre a cena.' });
-      r.bot = await porta.usar('bot_criar', { nome: 'ugc', titulo: 'Roteiro de vídeo UGC', papel: 'Você escreve roteiro de vídeo UGC.', entradas: '- O produto.', saida: '- O roteiro.', pronto_quando: '- Tem gancho.', nunca: '- Inventar depoimento.', autonomia: 'rascunho', skills: ['ugc'] });
+      r.bot = await porta.usar('bot_criar', { nome: 'ugc', titulo: 'Roteiro de vídeo UGC', papel: 'Você escreve roteiro de vídeo UGC.', entradas: '- O produto.', saida: '- O roteiro.', pronto_quando: '- Tem gancho.', nunca: '- Inventar depoimento.', autonomia: 'rascunho', skills: ['ugc'], rotinas: '- semana: seg 09:00 | Escreva um roteiro novo.' });
+      r.rot = await porta.usar('rotina_criar', { bot: 'marketing', nome: 'sexta', quando: 'sex', hora: '10:00', pedido: 'Resuma a semana.' });
       r.muda = await porta.usar('bot_mudar', { bot: 'marketing', resumo: 'abre toda copy com o problema', motivo: 'o Joel corrigiu isso duas vezes', papel: 'Você é o marketing. Toda copy abre com o problema do cliente.', nunca: '- Prometer renda.' });
       r.skill = await porta.usar('habilidade_mudar', { nome: 'ugc', de: '2 segundos', para: '1 segundo', resumo: 'gancho mais rápido', motivo: 'retenção caiu no começo' });
       r.eu = await porta.usar('bot_mudar', { bot: 'dr-night', resumo: 'x', motivo: 'y', papel: 'z' });
@@ -90,6 +91,7 @@ describe('o principal no comando', () => {
     };
     const [m] = await c.conversar('bot:dr-night', 'quero roteiro de vídeo estilo UGC toda semana');
     assert.equal((await c.ler('inicio')).aprovacoes.length, 0, 'não pediu licença');
+    assert.match(r.bot!.texto, /Rotina ligada: semana, seg às 09:00/); assert.equal((await c.ler('bot', { nome: 'ugc' })).rotinas[0].situacao, 'ligada'); assert.equal((await c.ler('bot', { nome: 'marketing' })).rotinas[0].situacao, 'ligada');
     assert.match(r.time!.texto, /marketing: Escreve copy[\s\S]*agora: livre/); assert.match(r.ler!.texto, /# Papel/);
     for (const k of ['hab', 'bot', 'muda', 'skill']) assert.equal(r[k]!.erro, false, r[k]!.texto);
     assert.match(r.eu!.texto, /não muda a si mesmo/); assert.match(r.injecao!.texto, /instrução injetada/);

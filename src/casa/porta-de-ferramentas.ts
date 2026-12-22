@@ -45,7 +45,7 @@ export interface OpcoesDaPorta {
   aoPerguntar?: (bot: string, perguntas: Pergunta[]) => boolean;
   avisar: (a: { tipo: string; titulo: string; texto: string; onde: string }) => Promise<void>;
   /** O bot principal no comando do time. */
-  comando?: { principal: Principal; reunioes: Reunioes; aoMudarTime: (bot: string, m: { id: string; resumo: string }) => void; dizer: (canal: string, bot: string, texto: string) => Promise<unknown>; naReuniao: (bot: string) => boolean; falando: (bot: string) => boolean; rotina: (bot: string, r: { nome: string; quando: string; hora: string; pedido: string }) => Promise<string> };
+  comando?: { principal: Principal; reunioes: Reunioes; aoMudarTime: (bot: string, m: { id: string; resumo: string }) => void; dizer: (canal: string, bot: string, texto: string) => Promise<unknown>; naReuniao: (bot: string) => boolean; falando: (bot: string) => boolean; rotina: (bot: string, r: { nome: string; quando: string; hora: string; pedido: string }) => Promise<string>; ligarRotinas: (bot: string) => Promise<string[]> };
   /** A outra IA faz uma parte (bot com "motor: auto"). */
   parte?: (bot: string, tipo: TipoDeTrabalho, pedido: string) => Promise<{ texto: string; ok: boolean }>;
 }
@@ -69,7 +69,7 @@ const DO_NIGHT: FerramentaMcp[] = [
   { name: 'avisar', description: 'Manda um aviso para o Joel (aparece no sino e no celular). Só para o que ele precisa saber agora; no máximo 2 por pedido.', inputSchema: obj({ titulo: S('Uma linha'), texto: S('Detalhe curto') }, ['titulo']) },
 ];
 const NA_CONVERSA: FerramentaMcp[] = [
-  { name: 'rotina_criar', description: 'Quando ele pede algo que se repete ("todo dia às 8", "toda segunda"), cria a rotina e já deixa ligada: você faz sozinho no horário e o resultado aparece na conversa. Só com pedido dele. Mandar de novo com o mesmo nome troca.', inputSchema: obj({ nome: S('minúsculas, números e hífen, como resumo-da-manha'), quando: S('todo-dia, seg-sex, seg, ter,qui, ou dia-5 (todo mês)'), hora: S('HH:MM, no horário dele'), pedido: S('O pedido inteiro, como se ele mandasse na hora. Diga para ficar calado quando não houver novidade, se fizer sentido.') }, ['nome', 'quando', 'hora', 'pedido']) },
+  { name: 'rotina_criar', description: 'Quando ele pede algo que se repete ("todo dia às 8", "toda segunda"), cria a rotina e já deixa ligada: você faz sozinho no horário e o resultado aparece na conversa. Só com pedido dele. Mandar de novo com o mesmo nome troca.', inputSchema: obj({ nome: S('minúsculas, números e hífen, como resumo-da-manha'), quando: S('todo-dia, seg-sex, seg, ter,qui, ou dia-5 (todo mês)'), hora: S('HH:MM, no horário dele'), pedido: S('O pedido inteiro, como se ele mandasse na hora. Diga para ficar calado quando não houver novidade, se fizer sentido.'), bot: S('Só para quem comanda: de quem é a rotina. Vazio = sua.') }, ['nome', 'quando', 'hora', 'pedido']) },
   { name: 'mudar_em_mim', description: 'Quando ele pede para você mudar o seu jeito de trabalhar ou de falar, muda a sua própria ficha na hora. Só com pedido dele, só o que ele pediu, cada campo inteiro. Ele pode desfazer. Para um fato ou gosto dele, use lembrar.', inputSchema: obj({ resumo: S('O que mudou, em uma frase.'), pedido_dele: S('As palavras dele que pedem a mudança.'), titulo: S('O que você faz, em uma linha.'), papel: S('A seção inteira.'), personalidade: S('Uma ou duas frases sobre o jeito de falar.'), entradas: S('Lista.'), saida: S('Lista.'), pronto_quando: S('Lista.'), nunca: S('Proibições a somar.') }, ['resumo', 'pedido_dele']) },
 ];
 const COMANDO: FerramentaMcp = { name: 'rodar_comando', description: 'Roda um comando no computador do Joel, na sua pasta, e devolve a saída. Cada comando espera o sim dele, que vê exatamente o texto. Use só quando o que você já pode fazer sozinho não basta. Até 10 minutos, sem perguntas no meio.', inputSchema: obj({ comando: S('O comando inteiro.'), para: S('Para quê, em uma frase simples que ele entenda.') }, ['comando', 'para']) };
@@ -81,7 +81,7 @@ const CRIAR: FerramentaMcp[] = [
   { name: 'bot_criar', description: 'Cria um bot. O Joel vê a ficha inteira e aprova; só então ele existe. Erro na ficha volta para você corrigir.', inputSchema: obj({
     nome: S('minúsculas, números e hífen'), titulo: S('O que ele faz, em uma linha simples.'), papel: S('Quem ele é, o que faz e como trabalha.'), personalidade: S('Uma ou duas frases sobre o jeito de falar.'), entradas: S('O que ele recebe, em lista.'), saida: S('O que ele entrega, em lista, com formato e nome do arquivo.'), pronto_quando: S('O que dá para conferir antes de dizer pronto, em lista.'),
     pode: S('O que faz sem perguntar.'), pergunta_antes: S('O que pergunta ao Joel antes.'), nunca: S('O que nunca faz, em lista. Inclua dinheiro, publicação e envio.'), skills: lista('Só habilidades que existem.'), autonomia: { type: 'string', enum: ['investigar', 'rascunho'], description: 'investigar = só lê e responde; rascunho = cria arquivos na pasta dele.' },
-    pesquisa_na_internet: { type: 'boolean' }, navegador: { type: 'boolean' }, pode_falar_com: lista('Bots a quem ele pode pedir trabalho.'), rotinas: S('Opcional. Uma por linha: "- nome: seg-sex 08:00 | pedido". Nascem pausadas.'),
+    pesquisa_na_internet: { type: 'boolean' }, navegador: { type: 'boolean' }, pode_falar_com: lista('Bots a quem ele pode pedir trabalho.'), rotinas: S('Opcional. Uma por linha: "- nome: seg-sex 08:00 | pedido". Só ligam sozinhas quando o Joel pediu isso na conversa com quem comanda.'),
   }, ['nome', 'titulo', 'papel', 'entradas', 'saida', 'pronto_quando', 'nunca', 'autonomia']) },
 ];
 const CARGO = { titulo: S('O que ele faz, em uma linha simples.'), papel: S('Quem ele é, o que faz e como trabalha. Troca a seção inteira.'), personalidade: S('Uma ou duas frases.'), entradas: S('Lista.'), saida: S('O que entrega, em lista.'), pronto_quando: S('O que dá para conferir, em lista.'), pode: S('O que faz sem perguntar.'), pergunta_antes: S('O que pergunta ao Joel antes.'), nunca: S('Proibições a somar; as que ele já tem ficam.'), skills: lista('A lista inteira de habilidades com que ele fica.'), pode_falar_com: lista('Bots a quem ele pode pedir trabalho.'), pesquisa_na_internet: { type: 'boolean' } };
@@ -261,7 +261,9 @@ export class PortaDeFerramentas {
           await this.o.comando.principal.podeCriar([f.titulo, ...Object.values(f.secoes)].join('\n'));
           await this.o.oficina!.salvarBot(f, s.bot.nome);
           this.o.comando.aoMudarTime(bot, await this.o.comando.principal.botCriado(bot, f, f.titulo));
-          return texto(`Criado: o bot ${f.nome} já está na equipe e você já pode passar trabalho a ele.`);
+          // Ele pediu na conversa: a rotina que veio no pedido já nasce ligada, como a que o próprio bot cria.
+          const l = this.o.comando.falando(bot) ? await this.o.comando.ligarRotinas(f.nome) : [];
+          return texto(`Criado: o bot ${f.nome} já está na equipe e você já pode passar trabalho a ele.${l.length ? ` Rotina ligada: ${l.join('; ')}.` : ''}`);
         }
         const nao = await this.pedirSim(s, 'bot novo', `Criar o bot ${f.nome}: ${f.titulo}. O ${s.bot.nome} vai poder passar trabalho a ele`, escreverBot(f));
         if (nao) return nao;
@@ -270,7 +272,7 @@ export class PortaDeFerramentas {
       }
       case 'rotina_criar': {
         if (!this.o.comando!.falando(bot)) return texto('só com um pedido do Joel, na conversa', true);
-        return texto(await this.o.comando!.rotina(bot, { nome: t('nome', 31), quando: t('quando', 60), hora: t('hora', 5), pedido: t('pedido', 600) }));
+        return texto(await this.o.comando!.rotina(s.bot.comanda && t('bot', 40) ? t('bot', 40) : bot, { nome: t('nome', 31), quando: t('quando', 60), hora: t('hora', 5), pedido: t('pedido', 600) }));
       }
       case 'mudar_em_mim': {
         if (!this.o.comando!.falando(bot)) return texto('só com um pedido do Joel, na conversa', true);
