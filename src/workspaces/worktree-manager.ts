@@ -64,10 +64,11 @@ export class GitWorktreeManager implements WorktreeManager {
     const result = await gitResult(path, ['rev-parse', '--show-toplevel']);
     // No Windows a pasta pode vir com o nome curto (C:\Users\JOELSA~1): o git responde com o comprido. realpath iguala.
     const real = await realpath(path).catch(() => path);
-    if (result.code !== 0 || !(samePath(result.output.trim(), path) || samePath(result.output.trim(), real))) {
+    if (result.code !== 0 || !samePath(result.output.trim(), real)) {
       throw new Error(`repoPath não é a raiz de um repositório Git: ${path}`);
     }
-    return path;
+    // Daqui em diante só o caminho real: é ele que as checagens de "dentro da pasta do dono" comparam.
+    return real;
   }
 
   private async assertWorktree(project: Project, worktree: Worktree): Promise<string> {
@@ -79,11 +80,12 @@ export class GitWorktreeManager implements WorktreeManager {
     if (!inside(await realpath(this.root), await realpath(path))) {
       throw new Error('Worktree do agente resolve para fora da raiz');
     }
+    const real = await realpath(path);
     const list = await git(repo, ['worktree', 'list', '--porcelain']);
     const registered = list.split(/\r?\n\r?\n/).some((entry) => {
       const lines = entry.split(/\r?\n/);
       const worktreeLine = lines.find((line) => line.startsWith('worktree '));
-      return worktreeLine && samePath(worktreeLine.slice(9), path)
+      return worktreeLine && samePath(worktreeLine.slice(9), real)
         && lines.includes(`branch refs/heads/${worktree.branch}`);
     });
     if (!registered) throw new Error('Caminho e branch não correspondem a uma worktree deste repositório');
