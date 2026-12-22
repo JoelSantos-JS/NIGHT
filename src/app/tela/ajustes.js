@@ -1,0 +1,64 @@
+// Gasto, avisos e ajustes.
+import { h, ler, fazer, estado, acao, avatar, cabeca, campo, texto, escolha, varias, janela, quando, mil, vazio, confirmar, copiar, recado, trocar } from './nucleo.js';
+import { app, resumo } from './app.js';
+import { listaDeMemorias } from './equipe.js';
+
+const NOMES = { chat: 'Conversa com o NIGHT', pesquisa: 'Pesquisa', 'pesquisa-pc': 'Pesquisa no computador', juiz: 'Conferência das entregas', escolha: 'Escolher quem responde', transcricao: 'Vídeos', 'resumo-conversa': 'Resumo das conversas' };
+const novos = (l) => Math.max(0, l.entrada - l.cache) + l.saida;
+
+export async function gasto(v) {
+  let dias = 14;
+  const pinta = async () => {
+    const d = await ler('gasto', { dias }); const lista = Array.from({ length: dias }, (_, i) => { const x = new Date(); x.setDate(x.getDate() - (dias - 1 - i)); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; });
+    const porDia = new Map(lista.map((x) => [x, 0])); const quem = new Map();
+    for (const l of d) { if (porDia.has(l.dia)) porDia.set(l.dia, porDia.get(l.dia) + novos(l)); const q = quem.get(l.origem) || { n: 0, vezes: 0, cache: 0, entrada: 0 }; q.n += novos(l); q.vezes += l.chamadas; q.cache += l.cache; q.entrada += l.entrada; quem.set(l.origem, q); }
+    const total = [...porDia.values()].reduce((a, b) => a + b, 0); const max = Math.max(1, ...porDia.values()); const dm = (x) => `${Number(x.slice(8))}/${Number(x.slice(5, 7))}`; const linhas = [...quem.entries()].sort((a, b) => b[1].n - a[1].n); const maior = Math.max(1, ...linhas.map(([, q]) => q.n));
+    trocar(v, cabeca('Gasto', 'Tokens novos: o que pesa no limite do seu plano. O que veio do cache fica de fora.', escolha(dias, [[7, '7 dias'], [14, '14 dias'], [30, '30 dias']], { 'aria-label': 'Período', onchange: (e) => { dias = Number(e.target.value); pinta(); } })),
+      total ? [h('p.numero', mil(total), h('span.sub', ` tokens em ${dias} dias, ${mil(Math.round(total / dias))} por dia`)),
+        h('div.barras', { role: 'img', 'aria-label': `Gasto por dia. Maior dia: ${mil(max)} tokens.` }, [...porDia.entries()].map(([x, n], i) => h('div', { title: `${dm(x)}: ${mil(n)} tokens` }, h('b', n === max ? mil(n) : ''), h('i', { style: { height: `${n ? Math.max(1.5, (100 * n) / max) : 0}%` } }), h('small', dias <= 14 || i % 5 === 0 ? dm(x) : '')))),
+        h('div.tabela', h('table', h('thead', h('tr', h('th', 'Quem'), h('th.n', 'Tokens'), h('th', ''), h('th.n', 'Vezes'), h('th.n', 'Do cache'))), h('tbody', linhas.map(([o, q]) => h('tr', h('td', o.startsWith('bot:') ? h('a', { href: `#/bot/${o.slice(4)}` }, o.slice(4)) : NOMES[o] || o), h('td.n', mil(q.n)), h('td.barra-t', h('i', { style: { width: `${(100 * q.n) / maior}%` } })), h('td.n', String(q.vezes)), h('td.n', q.entrada ? `${Math.round((100 * q.cache) / q.entrada)}%` : '0%'))))))] : vazio('Nada medido nesse período.', 'Cada chamada ao Claude e ao Codex passa a contar aqui.'));
+  };
+  await pinta();
+}
+
+const vaiPara = (o) => (!o || o === 'inicio' ? '#/inicio' : o.startsWith('arquivo:') ? `#/arquivo/${o.slice(8)}` : `#/conversa/${encodeURIComponent(o)}`);
+export async function avisos(v) {
+  const pinta = async () => { const l = await ler('avisos'); const n = l.filter((a) => !a.lidoEm).length;
+    trocar(v, cabeca('Avisos', n ? `${n} novo${n > 1 ? 's' : ''}` : 'Tudo lido.', n ? acao('b', 'Marcar tudo como lido', async () => { await fazer('avisos-ler'); await pinta(); }) : null, h('a.b', { href: '#/ajustes' }, 'Receber no celular')),
+      l.length ? h('div.lista', l.map((a) => h('a.lin', { href: vaiPara(a.onde), class: a.lidoEm ? 'lida' : '', onclick: () => { if (!a.lidoEm) fazer('avisos-ler', { id: a.id }).catch(() => {}); } }, h('span.estado', { class: a.lidoEm ? '' : 'novo' }), h('span.lin-t', h('strong', a.titulo), a.texto ? h('span.sub.duas-l', a.texto) : null), h('span.sub.dir', quando(a.criadoEm))))) : vazio('Nenhum aviso.', 'Quando um bot terminar, perguntar algo ou precisar do seu sim, aparece aqui.')); };
+  await pinta(); return { ouvir: (e) => { if (e.tipo === 'mudou' && e.o === 'avisos') pinta().catch(() => {}); } };
+}
+
+const chaveB = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+async function ligarAvisos(publica) {
+  if (!('Notification' in window)) throw new Error('Este navegador não mostra avisos. No iPhone, antes adicione o Night à tela de início.');
+  if (await Notification.requestPermission() !== 'granted') throw new Error('O navegador não deu permissão para avisos. Libere nas configurações do site.');
+  // No computador, com o Night aberto, o aviso sai da própria página; o push serve para o celular e para o Night num servidor.
+  if (!window.isSecureContext || !('PushManager' in window) || navigator.userAgent.includes('Electron')) return { texto: 'Avisos ligados enquanto o Night estiver aberto aqui.' };
+  const reg = await navigator.serviceWorker.ready;
+  try { const i = await reg.pushManager.getSubscription() || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: chaveB(publica) }); await fazer('push-ligar', { inscricao: i.toJSON() }); localStorage.setItem('night-push', '1'); await fazer('push-testar'); return { texto: 'Ligado. Mandei um aviso de teste.' }; } catch { return { texto: 'Avisos ligados enquanto o Night estiver aberto aqui.' }; }
+}
+
+export async function ajustes(v) {
+  const pinta = async () => {
+    const [d, e, mem] = await Promise.all([ler('ajustes'), estado(), ler('memorias', { bot: '' })]);
+    const tema = document.documentElement.dataset.tema || 'sistema'; const temIa = new Set(d.ias.map((i) => i.id));
+    const ia = (p) => { const nome = texto(p.nome || '', { maxLength: 80 }); const url = texto(p.url || '', { type: 'url' }); const modelo = texto(p.modelo || '', { placeholder: 'nome do modelo no serviço' }); const chave = texto('', { type: 'password', autocomplete: 'off', placeholder: p.temChave ? 'já guardada' : '' });
+      const j = janela(p.nome || 'Outra IA', [h('p.sub', `${p.dica || ''} O uso é cobrado na sua conta nesse serviço, fora dos seus planos do Claude e do ChatGPT.`), p.id ? null : campo('Nome', nome), p.id && p.id !== 'propria' ? null : campo('Endereço', url, 'Compatível com a API da Anthropic.'), campo('Modelo', modelo), campo('Chave', chave, 'Fica no cofre. Ninguém vê, nem o bot.'), h('div.acoes.fim', p.temChave !== undefined ? acao('b', 'Tirar', async () => { const r = await fazer('ia-tirar', { id: p.id }); j.fechar(); await pinta(); return r; }) : null, acao('b.forte', 'Salvar', async () => { const n = nome.value || p.nome; const r = await fazer('ia-salvar', { id: p.id || n.toLowerCase().normalize('NFD').replace(/[^a-z0-9]+/g, '-').replace(/^[^a-z]+|-+$/g, '').slice(0, 30), nome: n, url: url.value, modelo: modelo.value, chave: chave.value }); j.fechar(); await pinta(); return r; }))]); };
+    const cofre = () => { const nome = texto('', { maxLength: 80, placeholder: 'Login da loja' }); const site = texto('', { placeholder: 'loja.com.br' }); const valor = texto('', { type: 'password', autocomplete: 'off' }); const q = varias([], [['todos', 'todos'], ...d.bots.map((b) => [b, b])]); const j = janela('Guardar no cofre', [campo('Nome', nome, 'É por este nome que o bot pede.'), campo('Site em que pode ser usada', site), campo('Senha ou valor', valor), h('div.campo', h('span', 'Quem pode usar'), q.e), h('div.acoes.fim', acao('b.forte', 'Guardar', async () => { const r = await fazer('cofre-por', { nome: nome.value, site: site.value, valor: valor.value, bots: q.valores() }); j.fechar(); await pinta(); return r; }))]); };
+    trocar(v, cabeca('Ajustes'), h('div.estreita',
+      h('section.quadro', h('h2', 'Aparência'), h('div.varias', [['sistema', 'Igual ao aparelho'], ['claro', 'Claro'], ['escuro', 'Escuro']].map(([id, n]) => h('label.ficha-op', h('input', { type: 'radio', name: 'tema', checked: tema === id, onchange: () => { if (id === 'sistema') { delete document.documentElement.dataset.tema; localStorage.removeItem('night-tema'); } else { document.documentElement.dataset.tema = id; localStorage.setItem('night-tema', id); } } }), h('span', n))))),
+      h('section.quadro', h('h2', 'Avisos neste aparelho'), h('p.sub', 'Quando um bot termina, pergunta algo ou precisa do seu sim.'), h('div.acoes', acao('b.forte', 'Ligar avisos aqui', () => ligarAvisos(d.push)), d.aparelhos ? h('span.sub', `${d.aparelhos} aparelho${d.aparelhos > 1 ? 's' : ''} recebendo`) : null)),
+      h('section.quadro', h('h2', 'No celular'), location.protocol === 'https:' ? [h('p', 'Abra este endereço no navegador do celular, entre com a sua senha e escolha "Adicionar à tela de início".'), h('div.em-linha', h('pre', location.origin), h('button.b', { type: 'button', onclick: (x) => copiar(location.origin, x.currentTarget) }, 'Copiar'))] : h('p.sub', 'O Night daqui só abre neste computador. Para usar no celular, ele precisa rodar num servidor com endereço próprio (pasta deploy/).')),
+      h('section.quadro', h('h2', 'Quem pensa'), e.conexoes.filter((c) => /Claude|Codex/.test(c.nome)).map((c) => h('div.lin', h('span.estado', { class: c.ok ? 'ok' : 'falta' }), h('span.lin-t', h('strong', c.nome), h('span.sub', c.detalhe)))), d.ias.map((i) => h('button.lin', { type: 'button', onclick: () => ia({ ...i, dica: d.iasProntas.find((x) => x.id === i.id)?.dica }) }, h('span.estado', { class: i.temChave ? 'ok' : 'falta' }), h('span.lin-t', h('strong', i.nome), h('span.sub', i.temChave ? i.modelo : 'falta a chave')))),
+        h('div.chips', d.iasProntas.filter((i) => !temIa.has(i.id)).map((i) => h('button.chip', { type: 'button', onclick: () => ia(i) }, i.nome.split(' (')[0])), h('button.chip', { type: 'button', onclick: () => ia({}) }, 'Outro endereço'))),
+      h('section.quadro', h('div.quadro-t', h('h2', 'Cofre'), acao('b', 'Guardar senha', cofre)), h('p.sub', 'O navegador do bot preenche sem ele ver o valor, e só no site que você disser.'), d.cofre.map((c) => h('div.lin', h('span.lin-t', h('strong', c.nome), h('span.sub', `${c.site}, ${c.bots.join(', ') || 'ninguém usa'}`)), acao('b.p', 'Apagar', async () => { if (!(await confirmar(`Apagar ${c.nome} do cofre?`, 'Não dá para desfazer.', 'Apagar', true))) return; const r = await fazer('cofre-tirar', { nome: c.nome }); await pinta(); return r; })))),
+      h('section.quadro', h('h2', 'O que todos os bots sabem'), listaDeMemorias(mem.filter((m) => !m.bot), '', pinta)),
+      h('section.quadro', h('h2', 'Seus dados'), h('p.sub', 'Um zip com bots, conversas, documentos, tarefas, memória e arquivos. Senhas e logins ficam de fora.'), h('div.acoes', h('a.b', { href: '/api/casa/copia', download: true }, 'Baixar cópia'))),
+      h('details.quadro', h('summary', 'Conexões'), e.conexoes.map((c) => h('div.lin', h('span.estado', { class: c.ok ? 'ok' : 'falta' }), h('span.lin-t', h('strong', c.nome), h('span.sub', c.detalhe))))),
+      e.openbot?.tarefas?.length || e.openbot?.relatos?.length ? h('details.quadro', h('summary', 'OpenBot'), e.openbot.tarefas.map((t) => h('div.lin', h('span.lin-t', h('strong', t.agente), h('span.sub', t.texto), t.resposta ? h('span', t.resposta) : null))), e.openbot.relatos.map((r) => h('div.lin', h('span.lin-t', h('strong', r.tela), h('span.sub', r.texto)), h('span.sub', quando(r.em))))) : null,
+      document.querySelector('meta[name=night-sair]').content ? h('section.quadro', h('form', { method: 'post', action: '/sair' }, h('button.b', 'Sair deste aparelho'))) : null));
+  };
+  await pinta();
+}
+export { app, resumo, avatar, recado };

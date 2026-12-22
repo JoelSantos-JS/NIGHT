@@ -60,6 +60,9 @@ import { baixarHttps, lerTeto, PgRevisaoStore, PortaoDeRevisao } from '../ads/re
 import { DrNight, tiposDoAmbiente } from '../bots/dr/dr.ts';
 import { PgDrStore } from '../bots/dr/store.ts';
 import { PgBotStore } from '../bots/store.ts';
+import type { CasaDoBot } from '../bots/runner.ts';
+import { Casa } from '../casa/casa.ts';
+import { CasaStore } from '../casa/store.ts';
 import { testadorDeProposta } from '../bots/avaliar.ts';
 import { JuizClaude, juizPara } from '../bots/checagem.ts';
 
@@ -250,7 +253,10 @@ export async function createNight(opts: CreateNightOptions = {}) {
   const equipe = process.env.NIGHT_EQUIPE ?? raizNight;
   const botStore = await PgBotStore.open();
   // Skills do NIGHT (skills/) antes das de terceiros (openbot/skills, cada uma com a licença dela).
-  const pastasSkills = [join(equipe, 'skills'), join(equipe, 'openbot', 'skills')];
+  const habilidadesProntas = [join(equipe, 'skills'), join(equipe, 'openbot', 'skills')];
+  // Por último as que o Joel instala no painel: nunca tomam o lugar das que vêm com o NIGHT.
+  const pastasSkills = [...habilidadesProntas, join(nightPaths().data, 'habilidades')];
+  const casaDosBots: CasaDoBot = {};
   const regrasDosBots = new RegrasDoDono(join(nightPaths().data, 'bots-regras.json'));
   const bots = new BotRunner({
     registro: carregarBots(join(equipe, 'bots'), pastasSkills),
@@ -260,6 +266,7 @@ export async function createNight(opts: CreateNightOptions = {}) {
     raizNight,
     pastaTrabalho: join(nightPaths().data, 'bots'),
     regrasDoDono: (bot) => regrasDosBots.doBot(bot),
+    casa: casaDosBots,
     claudeModelo: process.env.NIGHT_BOTS_CLAUDE_MODEL ?? '',
     codexModelo: process.env.NIGHT_BOTS_CODEX_MODEL ?? '',
   });
@@ -315,11 +322,15 @@ export async function createNight(opts: CreateNightOptions = {}) {
   const rotinaStore = await PgRotinaStore.open();
   const revisaoStore = await PgRevisaoStore.open();
   const ouvintesDasRotinas = new Set<(texto: string) => void>();
+  let casa: Casa | null = null;
   const agendaDosBots = new AgendaDosBots(
     { bots: () => orquestra.botsCompletos(), rodando: () => orquestra.rodando(), rodarRotina: (b, p, r) => orquestra.rodarRotina(b, p, r) },
     rotinaStore,
     {
-      aoTerminar: (_r, texto) => { for (const fn of ouvintesDasRotinas) fn(texto); },
+      aoTerminar: (r, texto) => {
+        for (const fn of ouvintesDasRotinas) fn(texto);
+        void casa?.contarFim(r.bot, texto, { rotina: r.id }).catch(() => undefined);
+      },
       // Lista do DougBot, item 9: o teto só para o que roda sem o Joel (as rotinas).
       teto: () => motivoDoTeto(usoStore, Number(process.env.NIGHT_TETO_TOKENS_DIA ?? 0)),
     },
@@ -505,6 +516,26 @@ export async function createNight(opts: CreateNightOptions = {}) {
   // Uma conversa por coordenador: cada tela do OpenBot (e o painel) ganha o seu, com os mesmos executores
   // e lojas, começando vazio em vez de herdar a conversa da voz ou de outra tela.
   const makeCoordinator = () => new NightCoordinator(memory, router, { ...coordinatorOptions, restoreRecent: false });
+  // A casa: conversas com cada bot e em grupo, equipe, arquivos, documentos, ferramentas, navegador e avisos.
+  const coordenadorDaCasa = new NightCoordinator(memory, router, coordinatorOptions);
+  const textoInteiro = (r: { text: string; detail?: string }) => (r.detail ? `${r.text}\n\n${r.detail}` : r.text);
+  const quemEscolhe = new JuizClaude(process.env.NIGHT_ESCOLHA_MODEL ?? 'haiku', undefined, 40_000, 'escolha');
+  casa = new Casa({
+    store: await CasaStore.open(), botStore, orquestra, agenda: agendaDosBots, uso: usoStore, regras: regrasDosBots,
+    data: nightPaths().data, pastaBots: join(equipe, 'bots'), habilidadesProntas,
+    recarregar: () => bots.recarregar(), erros: () => bots.erros(), pastaDoBot: (b) => bots.pastaDoBot(b),
+    night: async (texto) => {
+      const r = await coordenadorDaCasa.handle(texto, undefined, { origem: 'dono' });
+      return { texto: textoInteiro(r), ...(r.followUp ? { depois: r.followUp.then(textoInteiro) } : {}) };
+    },
+    criarBot: (d) => drNight.criarBot(d),
+    ...(process.env.NIGHT_ESCOLHA === 'off' ? {} : { perguntar: (p: string) => quemEscolhe.perguntar(p) }),
+    teto: () => motivoDoTeto(usoStore, Number(process.env.NIGHT_TETO_TOKENS_DIA ?? 0)),
+    ...(process.env.NIGHT_ENDERECO?.startsWith('https:') ? { contato: process.env.NIGHT_ENDERECO } : {}),
+  });
+  casa.ligar(casaDosBots);
+  // Só a janela com a trava mexe na fila; a outra só lê.
+  if (unlock) await casa.abrir();
   // Fecha os pools abertos aqui; o da memória continua sendo fechado por quem chamou.
   // O close da memória também fecha estes: night, night:voz, night:teste e o e2e já fecham
   // a memória no fim, e sem isso o processo ficaria preso num pool esquecido.
@@ -515,6 +546,7 @@ export async function createNight(opts: CreateNightOptions = {}) {
     openbot.parar();
     agenda.parar();
     agendaDosBots.parar();
+    await casa?.fechar();
     await Promise.allSettled([
       rotinaStore.close(),
       revisaoStore.close(),
@@ -545,5 +577,5 @@ export async function createNight(opts: CreateNightOptions = {}) {
     { nome: 'Executa trabalhos nesta janela', ok: Boolean(unlock), detalhe: unlock ? 'sim' : 'outra janela do NIGHT tem a trava' },
   ];
   const aviso = avisoDasConexoes(await clisAoAbrir);
-  return { memory, aviso, tasks, stuck, runsTasks: Boolean(unlock), night, makeCoordinator, radar: radarStore, connections, openbot, bots: orquestra, dr: drNight, transcricoes, rotinas, close };
+  return { memory, aviso, tasks, stuck, runsTasks: Boolean(unlock), night, makeCoordinator, radar: radarStore, connections, openbot, bots: orquestra, dr: drNight, transcricoes, rotinas, casa, close };
 }

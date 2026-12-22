@@ -18,7 +18,9 @@ import { FINAL_JOB_STATUSES, FINAL_TASK_STATUSES } from '../core/types.ts';
 import type { RadarOffer } from '../radar/store.ts';
 import type { TaskUpdate } from '../agents/scheduler.ts';
 import type { Decisao, HandleOptions, Reply } from './coordinator.ts';
-import { ICONE_NIGHT, paginaPainel } from './painel-ui.ts';
+import { arquivoDaTela, ICONE_NIGHT, paginaDoPainel } from './tela.ts';
+import type { Casa } from '../casa/casa.ts';
+import { rotaDaCasa, rotaDeFora } from '../casa/http.ts';
 import { VozAoVivo, type OpcoesDaSessao, type RespostaNight, type RpcCliente } from './voz-ao-vivo.ts';
 import type { TranscricoesLike } from '../transcricao/servico.ts';
 import { REGRA_DA_REUNIAO, ReuniaoDeVoz, regraDoBot, type BotComVoz } from './voz-bots.ts';
@@ -127,6 +129,8 @@ export interface ServerDeps {
     pausadaTudo?(): Promise<boolean>;
     pausarTudo?(pausar: boolean): Promise<string>;
   };
+  /** Conversas com os bots, equipe, arquivos, documentos, ferramentas e avisos (src/casa). */
+  casa?: Casa;
   /** Espelho do OpenBot: agentes, tarefas mandadas, pendências e o diário das telas. */
   openbot?: {
     estado(): EstadoOpenBot;
@@ -456,6 +460,12 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
     const lista = conversas.get(t) ?? [];
     lista.push(m);
     conversas.set(t, lista.slice(-MAX_CONVERSA));
+    // O que foi falado por voz e o que chega depois também fica na conversa do NIGHT, que não some ao fechar.
+    if (t === 'night' && deps.casa) {
+      const casa = deps.casa;
+      void casa.store.criarMensagem({ canal: 'night', autor: m.quem === 'voce' ? 'voce' : 'night', texto: m.texto })
+        .then((x) => casa.eventos.emitir({ tipo: 'mensagem', canal: 'night', id: x.id }), () => undefined);
+    }
   };
   const textoDe = (r: Reply) => (r.detail ? `${r.text}\n\n${r.detail}` : r.text);
 
@@ -762,7 +772,12 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
     const url = new URL(req.url ?? '/', `http://127.0.0.1:${port}`);
     // Quem é: o app pergunta antes de abrir um endereço. Não diz nada sobre o dono nem sobre o que tem aqui.
     if (url.pathname === '/api/ola' && req.method === 'GET') return enviarJson(res, 200, { app: 'night', entrar: Boolean(publico) });
+    const endereco = publico ? publico.endereco.origin : `http://127.0.0.1:${port}`;
+    // A porta dos bots atende só este computador, com o token da rodada (no modo servidor o Host é outro).
+    if (deps.casa && url.pathname === '/mcp-bot' && await rotaDeFora(deps.casa, req, res, url, () => endereco)) return;
     if (!origemPropria().some((o) => new URL(o).host === host)) return enviar(res, 403, 'text/plain', 'host não permitido');
+    // Gatilho, link de cliente, peça assinada e volta de login têm cada um a própria chave.
+    if (deps.casa && await rotaDeFora(deps.casa, req, res, url, () => (host.startsWith('localhost') ? `http://${host}` : endereco))) return;
     const origin = req.headers.origin;
     if (origin !== undefined && !origemPropria().includes(origin)) return enviar(res, 403, 'text/plain', 'origem não permitida');
     if (publico && !(await portaDeixa(req, res, url, publico))) return;
@@ -791,7 +806,10 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
     }
 
     if (url.pathname === '/' && req.method === 'GET') return enviar(res, 302, 'text/plain', '', { Location: '/painel' });
-    if (url.pathname === '/painel' && req.method === 'GET') return enviar(res, 200, 'text/html; charset=utf-8', paginaPainel(token));
+    if (url.pathname === '/painel' && req.method === 'GET') return enviar(res, 200, 'text/html; charset=utf-8', paginaDoPainel(token, { sair: Boolean(publico) }), { 'Content-Security-Policy': "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob:; frame-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'" });
+    const daTela = req.method === 'GET' ? arquivoDaTela(url.pathname) : null;
+    if (daTela) return enviar(res, 200, daTela.tipo, daTela.corpo, daTela.extra);
+    if (deps.casa && await rotaDaCasa(deps.casa, req, res, url, { tokenVale: (t) => tokenConfere(t, token), endereco: host.startsWith('localhost') ? `http://${host}` : endereco })) return;
     if (url.pathname === '/icone.svg' && req.method === 'GET') return enviar(res, 200, 'image/svg+xml', ICONE_NIGHT);
     if (url.pathname === '/api/estado' && req.method === 'GET') return enviar(res, 200, 'application/json', JSON.stringify(await estadoPainel()));
     const rotasComToken = ['/api/pedir', '/api/decidir', '/api/voz/iniciar', '/api/voz/parar', '/api/voz/eventos', '/api/voz/falante', '/api/openbot/responder'];
@@ -846,6 +864,7 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
     server.listen(port, publico?.host ?? '127.0.0.1', () => { server.off('error', reject); resolve(); });
   });
   port = (server.address() as AddressInfo).port;
+  deps.casa?.servidorSubiu(port);
 
   return {
     port,
@@ -992,7 +1011,7 @@ function enviarJson(res: ServerResponse, status: number, corpo: object): void {
   enviar(res, status, 'application/json', JSON.stringify(corpo));
 }
 
-function enviar(res: ServerResponse, status: number, tipo: string, corpo: string, extra: Record<string, string> = {}): void {
+function enviar(res: ServerResponse, status: number, tipo: string, corpo: string | Buffer, extra: Record<string, string> = {}): void {
   res.writeHead(status, { 'Content-Type': tipo, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...extra });
   res.end(corpo);
 }

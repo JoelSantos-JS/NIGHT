@@ -299,7 +299,9 @@ export type PdfRunner = (bin: string, args: string[]) => Promise<{ code: number;
 /** Executa o navegador sem shell; os argumentos vão em array, um a um. */
 function runBrowser(bin: string, args: string[]): Promise<{ code: number; stderr: string }> {
   return new Promise((resolve, reject) => {
-    const filho = spawn(bin, args, { shell: false });
+    // Dentro do contêiner do servidor o NIGHT roda como root, e o Chrome não abre como root sem isto.
+    const comoRoot = process.platform === 'linux' && process.getuid?.() === 0 ? ['--no-sandbox'] : [];
+    const filho = spawn(bin, [...comoRoot, ...args], { shell: false });
     let stderr = '';
     filho.stderr.setEncoding('utf8');
     filho.stderr.on('data', (trecho: string) => {

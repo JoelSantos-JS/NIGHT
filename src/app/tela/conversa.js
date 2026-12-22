@@ -1,0 +1,183 @@
+// A conversa: mensagens, bot trabalhando ao vivo, arquivos, fila, fio, reações e voz.
+import { $, h, ler, fazer, subir, icone, iconeBtn, acao, avatar, markdown, hora, dia, duracao, tamanho, copiar, recado, menu, janela, mil, trocar, juntar } from './nucleo.js';
+import { app, mudarGrupo } from './app.js';
+import { botaoDeVoz } from './voz.js';
+
+const EMOJIS = ['👍', '❤️', '🎉', '👀', '✅', '👎'];
+const rascunhos = new Map();
+const STATUS = { perguntar: 'Tem uma pergunta', bloqueado: 'Parou', continuar: 'Não terminou' };
+const anexoUrl = (a, baixar) => `/api/casa/anexo?arquivo=${encodeURIComponent(a.arquivo)}${baixar ? '&baixar=1' : ''}`;
+
+function anexos(l) {
+  return l.length ? h('div.anexos', l.map((a) => (a.tipo.startsWith('image/') && a.tipo !== 'image/svg+xml'
+    ? h('button.anexo-img', { type: 'button', 'aria-label': `Abrir ${a.nome}`, onclick: () => janela(a.nome, h('img.inteira', { src: anexoUrl(a), alt: a.nome }), { larga: true }) }, h('img', { src: anexoUrl(a), alt: a.nome, loading: 'lazy' }))
+    : a.tipo.startsWith('audio/') ? h('audio', { src: anexoUrl(a), controls: true }) : a.tipo.startsWith('video/') ? h('video', { src: anexoUrl(a), controls: true, preload: 'metadata' })
+      : h('a.anexo', { href: anexoUrl(a, true) }, icone('arquivos'), h('span', a.nome), h('small', tamanho(a.bytes)))))) : null;
+}
+const passoCurto = (f) => { const [n, ...r] = String(f || '').split(': '); const alvo = r.join(': ').split(/[\\/]/).slice(-2).join('/').slice(0, 90); const nomes = { Read: 'lendo', Write: 'escrevendo', Edit: 'mudando', Bash: 'rodando', comando: 'rodando', arquivo: 'escrevendo', Skill: 'abrindo a habilidade', WebSearch: 'pesquisando', WebFetch: 'lendo na internet', Glob: 'procurando arquivos', Grep: 'procurando', TodoWrite: 'organizando os passos' }; const m = /^mcp(?:__|:)night(?:__|\/)(.+)$/.exec(n); return m ? `usando ${m[1].replace(/__/g, ', ').replace(/_/g, ' ')}` : `${nomes[n] || n} ${alvo}`.trim(); };
+
+function detalhe(m) {
+  const x = m.meta; const partes = [];
+  if (x.arquivos?.length) partes.push(h('div.chips', x.arquivos.map((a) => { const p = a.replace(/\\/g, '/'); const nome = p.split('/').at(-1); const rel = p.startsWith('/') || /^[a-z]:/i.test(p) ? p.split(new RegExp(`/bots/${m.autor}/`)).at(-1) : p.replace(/^\.\//, ''); return h('a.chip', { href: `#/arquivo/${m.autor}/${rel.split('/').map(encodeURIComponent).join('/')}`, title: rel }, icone('docs'), nome); })));
+  const linhas = [
+    x.prova ? ['Como conferiu', x.prova] : null, x.falta ? ['O que faltou', x.falta.join('; ')] : null, x.gravado?.length ? ['Na gravação', x.gravado.join('; ')] : null,
+    x.recusados?.length ? ['Recusado', x.recusados.join('; ')] : null].filter(Boolean);
+  if (x.passos?.length || linhas.length || x.filhos?.length) {
+    partes.push(h('details.passos', h('summary', [x.passos ? `${x.passos.length} passo${x.passos.length > 1 ? 's' : ''}` : 'Detalhes', x.tokens ? `${mil(x.tokens)} tokens` : null, x.motor ? (x.motor === 'claude' ? 'Claude' : 'Codex') : null].filter(Boolean).join(', ')),
+      linhas.map(([a, b]) => h('p', h('strong', `${a}: `), b)), x.filhos?.map((f) => h('p', h('strong', `${f.bot}: `), f.texto)),
+      x.passos ? h('ol', x.passos.map((p) => h('li', { class: p.erro ? 'erro' : '' }, passoCurto(`${p.nome}: ${p.alvo}`)))) : null));
+  }
+  return partes;
+}
+
+function vivo(m, v) {
+  const passo = h('span', v?.ferramenta ? passoCurto(v.ferramenta) : 'pensando'); const tempo = h('span.tempo', { dados: { desde: v?.desde || m.mudouEm } }, duracao(v?.desde || m.mudouEm));
+  return h('div.vivo', { 'aria-live': 'off' }, h('span.onda', { 'aria-hidden': 'true' }, h('i'), h('i'), h('i')), passo, tempo, v?.texto ? h('div.vivo-t', markdown(v.texto.split('\n').filter((l) => !/^\s*(Status|Prova|Checagem \d)/.test(l)).join('\n').slice(-1200))) : null);
+}
+
+/** Uma mensagem. `ctx`: vivos (id -> estado), fios (id -> n), noFio. */
+function linhaDeMensagem(m, ctx, junto) {
+  const meu = m.autor === 'voce'; const b = meu ? null : app.bot(m.autor);
+  const corpo = m.estado === 'fila' ? h('p.sub', 'Na fila. Responde quando terminar o que está fazendo.')
+    : m.estado === 'trabalhando' ? vivo(m, ctx.vivos.get(m.id)) : [m.texto ? markdown(m.texto) : null, anexos(m.anexos), meu ? null : detalhe(m)];
+  const st = !meu && STATUS[m.meta.status] ? h('span.selo', { class: m.meta.status }, STATUS[m.meta.status]) : m.estado === 'falhou' ? h('span.selo.bloqueado', 'Falhou') : m.estado === 'parada' ? h('span.selo', 'Parada') : null;
+  const acoes = [];
+  if (m.estado === 'trabalhando' && m.autor !== 'night') acoes.push(acao('b.p', 'Mudar o pedido', () => mudar(m)), acao('b.p', 'Parar', () => fazer('parar-mensagem', { id: m.id })));
+  if (m.estado === 'fila') acoes.push(acao('b.p', 'Tirar da fila', () => fazer('parar-mensagem', { id: m.id })));
+  if (m.estado === 'falhou' || m.estado === 'parada') acoes.push(acao('b.p', 'Tentar de novo', () => fazer('de-novo', { id: m.id })));
+  if (m.meta.desbloqueia && m.meta.status !== 'pronto') acoes.unshift(h('p.desbloqueia', h('strong', 'Para continuar: '), m.meta.desbloqueia));
+  const pronto = m.estado === 'feita' || m.estado === 'falhou';
+  return h('article.msg', { id: `m-${m.id}`, class: `${meu ? 'minha' : ''} ${junto ? 'junto' : ''} ${m.meta.mudanca ? 'mudanca' : ''}` },
+    junto ? h('span.av-esp', h('time', hora(m.criadoEm))) : meu ? h('span.av.eu', { 'aria-hidden': 'true' }, 'J') : avatar(b),
+    h('div.msg-c', junto ? null : h('div.msg-q', h('strong', meu ? 'Você' : m.autor === 'night' ? 'NIGHT' : m.autor), h('time', { title: new Date(m.criadoEm).toLocaleString('pt-BR') }, hora(m.criadoEm)), m.meta.rotina ? h('span.selo', 'rotina') : null), st,
+      corpo, acoes.length ? h('div.acoes', acoes) : null,
+      m.reacoes.length ? h('div.reacoes', m.reacoes.map((r) => acao('reacao', r.emoji, () => fazer('reagir', { id: m.id, emoji: r.emoji }).then(() => null), { 'aria-label': `Tirar ${r.emoji}` }))) : null,
+      !ctx.noFio && ctx.fios[m.id] ? h('button.lk.abre-fio', { type: 'button', onclick: () => abrirFio({ canal: m.canal, id: m.id }) }, icone('fio'), `${ctx.fios[m.id]} no fio`) : null),
+    pronto ? h('div.msg-a', iconeBtn('rir', 'Reagir', (b2) => { menu(b2, EMOJIS.map((e) => ({ texto: e, fn: () => fazer('reagir', { id: m.id, emoji: e }).then(() => null) }))); }), iconeBtn('copiar', 'Copiar', (b2) => { copiar(m.texto, b2); }), ctx.noFio ? null : iconeBtn('fio', 'Responder num fio', () => { abrirFio({ canal: m.canal, id: m.fio || m.id }); }),
+      iconeBtn('pontos', 'Mais', (b2) => { menu(b2, [{ texto: 'Virar tarefa', fn: () => fazer('tarefa-nova', { titulo: m.texto.split('\n')[0].slice(0, 200), detalhe: m.texto, dono: meu ? (ctx.canal.bots[0] || app.resumo.bots[0]?.nome) : m.autor === 'night' ? app.resumo.bots[0]?.nome : m.autor }).then(() => ({ texto: 'Tarefa criada em A fazer.' })) }, { texto: 'Guardar como documento', fn: async () => { const d = await fazer('doc-novo', { titulo: m.texto.split('\n')[0].replace(/[#*]/g, '').trim().slice(0, 80), corpo: m.texto }); app.ir(`#/doc/${d.id}`); } }, { texto: 'Guardar na memória', fn: () => fazer('memoria-por', { texto: m.texto.slice(0, 500), bot: meu || m.autor === 'night' ? '' : m.autor }) }]); })) : null);
+}
+function mudar(m) {
+  const t = h('textarea', { rows: 3, placeholder: 'O que muda? O que ele já fez continua.' });
+  janela(`Mudar o pedido de ${m.autor}`, (fechar) => [t, h('div.acoes.fim', acao('b.forte', 'Mandar mudança', async () => { const r = await fazer('mudar-no-meio', { id: m.id, texto: t.value }); fechar(); return r; }))]); t.focus();
+}
+
+/** Lista de mensagens + caixa de escrever; serve para a conversa e para o fio. */
+function painel(raiz, canal, fio) {
+  const ctx = { vivos: new Map(), fios: {}, noFio: !!fio, canal };
+  let msgs = []; let maisAntigas = true; let carregando = null;
+  const lista = h('div.msgs', { role: 'log', 'aria-label': 'Mensagens' }); const rola = h('div.rola', lista);
+  const noFim = () => rola.scrollHeight - rola.scrollTop - rola.clientHeight < 120;
+  const pinta = (forcar) => {
+    const fim = forcar || noFim(); const abertos = new Set([...lista.querySelectorAll('details[open]')].map((d) => d.closest('.msg').id)); const topo = rola.scrollTop; const alt = rola.scrollHeight;
+    const out = []; let ant = null;
+    for (const m of msgs) {
+      if (!ant || new Date(ant.criadoEm).toDateString() !== new Date(m.criadoEm).toDateString()) { out.push(h('div.dia', h('span', dia(m.criadoEm)))); ant = null; }
+      out.push(linhaDeMensagem(m, ctx, ant && ant.autor === m.autor && new Date(m.criadoEm) - new Date(ant.criadoEm) < 300_000 && !m.meta.rotina)); ant = m;
+    }
+    trocar(lista, ...(msgs.length ? out : [boasVindas(canal)]));
+    for (const id of abertos) { const d = document.getElementById(id)?.querySelector('details'); if (d) d.open = true; }
+    rola.scrollTop = fim ? rola.scrollHeight : topo + (carregando === 'antes' ? rola.scrollHeight - alt : 0);
+  };
+  const li = () => { if (document.visibilityState === 'visible') fazer('li', { canal: canal.id }).catch(() => {}); };
+  const carregar = async (forcar) => {
+    const r = await ler('mensagens', { canal: canal.id, fio });
+    const novas = new Map(r.mensagens.map((m) => [m.id, m]));
+    msgs = [...msgs.filter((m) => r.mensagens[0] && m.seq < r.mensagens[0].seq), ...novas.values()]; if (msgs.length < 60) maisAntigas = false;
+    ctx.fios = r.fios;
+    for (const v of r.vivos) { const m = msgs.findLast((x) => x.autor === v.bot && x.estado === 'trabalhando'); if (m && !ctx.vivos.has(m.id)) ctx.vivos.set(m.id, v); }
+    pinta(forcar); li();
+  };
+  rola.addEventListener('scroll', async () => {
+    if (rola.scrollTop > 80 || !maisAntigas || carregando || !msgs.length) return;
+    carregando = 'antes';
+    try { const r = await ler('mensagens', { canal: canal.id, fio, antes: msgs[0].seq }); if (r.mensagens.length < 60) maisAntigas = false; msgs = [...r.mensagens, ...msgs]; pinta(); } finally { carregando = null; }
+  });
+  const relogio = setInterval(() => { for (const t of lista.querySelectorAll('.tempo')) t.textContent = duracao(t.dataset.desde); }, 1000);
+  document.addEventListener('visibilitychange', li);
+  const caixa = compositor(canal, fio, async (d) => { await fazer('enviar', { canal: canal.id, fio, ...d }); await carregar(true); }, () => msgs);
+  juntar(raiz, rola, caixa.e);
+  return {
+    carregar, foco: caixa.foco,
+    ouvir: (e) => {
+      if (e.tipo === 'mensagem' && e.canal === canal.id) carregar().catch(() => {});
+      if (e.tipo === 'vivo' && e.canal === canal.id) {
+        ctx.vivos.set(e.id, e); const m = msgs.find((x) => x.id === e.id); const el = document.getElementById(`m-${e.id}`)?.querySelector('.vivo');
+        if (m && el) { const fim = noFim(); el.replaceWith(vivo(m, e)); if (fim) rola.scrollTop = rola.scrollHeight; } else carregar().catch(() => {});
+      }
+    },
+    sair: () => { clearInterval(relogio); document.removeEventListener('visibilitychange', li); caixa.sair(); },
+  };
+}
+function boasVindas(c) {
+  const b = c.tipo === 'direto' ? app.bot(c.nome) : null;
+  const ex = c.id === 'night' ? ['O que está rodando agora?', 'Pesquisa a cotação do dólar hoje', 'Quais bots eu tenho?'] : [];
+  return h('div.vazio.ini', b ? avatar(b, 'grande') : h('span.av.grupo.grande', '#'), h('p.vazio-t', c.nome), h('p.sub', c.id === 'night' ? 'Pesquisa, resume o que está acontecendo e passa trabalho para os bots.' : b?.titulo || c.topico || `Com ${c.bots.join(', ')}.`),
+    ex.length ? h('div.chips', ex.map((t) => h('button.chip', { type: 'button', onclick: () => { const ta = $('.escreve textarea'); ta.value = t; ta.focus(); ta.dispatchEvent(new Event('input')); } }, t))) : null);
+}
+
+function compositor(canal, fio, enviar, mensagens) {
+  const chave = `${canal.id}/${fio || ''}`; let arqs = [];
+  const ta = h('textarea', { rows: 1, placeholder: canal.tipo === 'grupo' ? `Mensagem para ${canal.nome}. Use @ para chamar um bot` : `Mensagem para ${canal.nome}`, 'aria-label': 'Mensagem', value: rascunhos.get(chave) || '' });
+  const chips = h('div.arqs'); const sug = h('div.sug', { hidden: true, role: 'listbox' });
+  const input = h('input', { type: 'file', multiple: true, hidden: true, onchange: () => { por([...input.files]); input.value = ''; } });
+  const mandar = h('button.ib.mandar', { type: 'submit', 'aria-label': 'Enviar', title: 'Enviar' }, icone('enviar'));
+  const altura = () => { ta.style.height = 'auto'; ta.style.height = `${Math.min(ta.scrollHeight, 220)}px`; rascunhos.set(chave, ta.value); mandar.disabled = !ta.value.trim() && !arqs.length; };
+  const pintaArqs = () => { trocar(chips, ...arqs.map((a) => h('span.chip', { class: a.erro ? 'erro' : '' }, a.anexo ? a.nome : a.erro ? `${a.nome}: ${a.erro}` : `${a.nome}…`, h('button', { type: 'button', 'aria-label': `Tirar ${a.nome}`, onclick: () => { arqs = arqs.filter((x) => x !== a); pintaArqs(); } }, icone('x'))))); altura(); };
+  const por = (fs) => { for (const f of fs.slice(0, 10 - arqs.length)) { const a = { nome: f.name || 'imagem.png', anexo: null }; arqs.push(a); a.espera = subir(f).then((x) => { a.anexo = x; }, (e) => { a.erro = e.message; }).finally(pintaArqs); } pintaArqs(); };
+  let ops = []; let sel = 0;
+  const fechaSug = () => { sug.hidden = true; ops = []; };
+  const usa = (n) => { const p = ta.selectionStart; const antes = ta.value.slice(0, p).replace(/@[\w-]*$/, `@${n} `); ta.value = antes + ta.value.slice(p); ta.selectionStart = ta.selectionEnd = antes.length; fechaSug(); altura(); ta.focus(); };
+  const pintaSug = () => { sug.hidden = !ops.length; trocar(sug, ...ops.map((o, i) => h('button', { type: 'button', role: 'option', class: i === sel ? 'sel' : '', onmousedown: (e) => { e.preventDefault(); usa(o.nome); } }, o.nome === 'todos' ? h('span.av.grupo', '#') : avatar(app.bot(o.nome)), h('strong', o.nome), h('small', o.titulo)))); };
+  ta.addEventListener('input', () => {
+    altura();
+    const m = canal.tipo === 'grupo' ? /(?:^|\s)@([\w-]*)$/.exec(ta.value.slice(0, ta.selectionStart)) : null;
+    ops = m ? [...canal.bots.map((b) => ({ nome: b, titulo: app.bot(b).titulo || '' })), { nome: 'todos', titulo: 'o grupo inteiro' }].filter((o) => o.nome.startsWith(m[1].toLowerCase())).slice(0, 7) : []; sel = 0; pintaSug();
+  });
+  ta.addEventListener('blur', fechaSug);
+  ta.addEventListener('keydown', (e) => {
+    if (ops.length && ['ArrowDown', 'ArrowUp', 'Enter', 'Tab', 'Escape'].includes(e.key)) { e.preventDefault(); if (e.key === 'Escape') return fechaSug(); if (e.key === 'Enter' || e.key === 'Tab') return usa(ops[sel].nome); sel = (sel + (e.key === 'ArrowDown' ? 1 : -1) + ops.length) % ops.length; return pintaSug(); }
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !matchMedia('(pointer:coarse)').matches) { e.preventDefault(); f.requestSubmit(); }
+  });
+  ta.addEventListener('paste', (e) => { const fs = [...(e.clipboardData?.files || [])]; if (fs.length) { e.preventDefault(); por(fs); } });
+  const f = h('form.escreve', { onsubmit: async (e) => {
+    e.preventDefault();
+    if (f.dataset.indo) return; const t = ta.value.trim(); if (!t && !arqs.length) return;
+    f.dataset.indo = '1';
+    try { await Promise.all(arqs.map((a) => a.espera)); if (arqs.some((a) => a.erro)) throw new Error('Tire o arquivo que não subiu e envie de novo.'); const a = arqs.map((x) => x.anexo); ta.value = ''; const antes = arqs; arqs = []; pintaArqs(); try { await enviar({ texto: t, anexos: a }); } catch (er) { ta.value = t; arqs = antes; pintaArqs(); throw er; } } catch (er) { recado(er.message, true); } finally { delete f.dataset.indo; altura(); ta.focus(); }
+  } }, sug, chips, h('div.escreve-l', h('button.ib', { type: 'button', title: 'Mandar arquivo', 'aria-label': 'Mandar arquivo', onclick: () => input.click() }, icone('clipe')), input, ta, ditado(ta, altura), mandar));
+  const solta = (e) => { if (!e.dataTransfer?.types.includes('Files')) return; e.preventDefault(); if (e.type === 'drop') por([...e.dataTransfer.files]); };
+  const v = $('#vista'); if (!fio) { v.addEventListener('dragover', solta); v.addEventListener('drop', solta); }
+  requestAnimationFrame(altura);
+  return { e: f, foco: () => { if (!matchMedia('(pointer:coarse)').matches) ta.focus(); }, sair: () => { v.removeEventListener('dragover', solta); v.removeEventListener('drop', solta); }, mensagens };
+}
+/** Ditar com o reconhecimento de fala do próprio navegador, quando ele tem. */
+function ditado(ta, altura) {
+  const R = window.SpeechRecognition || window.webkitSpeechRecognition; if (!R || navigator.userAgent.includes('Electron')) return null;
+  let r = null; const b = h('button.ib', { type: 'button', title: 'Ditar', 'aria-label': 'Ditar', 'aria-pressed': 'false' }, icone('mic'));
+  const parar = () => { r?.stop(); r = null; b.classList.remove('gravando'); b.setAttribute('aria-pressed', 'false'); };
+  b.onclick = () => { if (r) return parar(); const antes = ta.value ? `${ta.value.trimEnd()} ` : ''; r = new R(); r.lang = 'pt-BR'; r.continuous = true; r.interimResults = true; r.onresult = (e) => { ta.value = antes + [...e.results].map((x) => x[0].transcript).join(''); altura(); }; r.onerror = (e) => { if (e.error !== 'no-speech' && e.error !== 'aborted') recado('O navegador não deixou usar o microfone.', true); parar(); }; r.onend = parar; r.start(); b.classList.add('gravando'); b.setAttribute('aria-pressed', 'true'); };
+  return b;
+}
+
+export async function conversa(v, id, fio) {
+  const { canal } = await ler('mensagens', { canal: id || 'night' });
+  const b = canal.tipo === 'direto' ? app.bot(canal.nome) : null;
+  const topo = h('header.topo.fina', h('button.ib.so-cel', { type: 'button', 'aria-label': 'Conversas', onclick: () => app.ir('#/conversas') }, icone('volta')), b ? avatar(b) : h('span.av.grupo', '#'),
+    h('div.topo-t', h('h1', canal.nome), h('p.sub.uma', canal.id === 'night' ? 'Conversa, pesquisa e o que está acontecendo' : b?.titulo || canal.topico || canal.bots.join(', '))),
+    h('div.acoes', botaoDeVoz(canal), canal.tipo === 'grupo' ? iconeBtn('ajustes', 'Mudar o grupo', () => { mudarGrupo(canal); }) : canal.id !== 'night' ? h('a.ib', { href: `#/bot/${canal.nome}`, title: 'Página do bot', 'aria-label': 'Página do bot' }, icone('ajustes')) : null));
+  juntar(v, topo);
+  const p = painel(v, canal);
+  await p.carregar(true); p.foco();
+  if (fio) abrirFio({ canal: canal.id, id: fio });
+  return { ouvir: (e) => { p.ouvir(e); fioAberto?.ouvir(e); }, sair: () => { p.sair(); fioAberto?.sair(); fioAberto = null; } };
+}
+
+let fioAberto = null;
+export async function abrirFio({ canal: id, id: raiz }) {
+  const lado = $('#fio'); fioAberto?.sair(); lado.replaceChildren();
+  const { canal } = await ler('mensagens', { canal: id });
+  lado.hidden = false; $('#app').classList.add('com-fio');
+  juntar(lado, h('header.topo.fina', h('div.topo-t', h('h1', 'Fio')), h('div.acoes', iconeBtn('x', 'Fechar o fio', () => { fioAberto?.sair(); fioAberto = null; lado.hidden = true; $('#app').classList.remove('com-fio'); }))));
+  fioAberto = painel(lado, canal, raiz);
+  await fioAberto.carregar(true); fioAberto.foco();
+}

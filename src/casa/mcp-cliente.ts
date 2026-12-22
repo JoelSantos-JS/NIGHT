@@ -1,0 +1,155 @@
+// Cliente MCP pequeno: fala com um servidor de ferramentas por HTTP (Streamable HTTP) ou por um programa local
+// (stdio). Só o que o NIGHT usa: iniciar, listar ferramentas e chamar uma.
+
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { agentEnv } from '../agents/env.ts';
+
+export interface FerramentaMcp {
+  name: string;
+  description?: string;
+  inputSchema?: Record<string, unknown>;
+  annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean; title?: string };
+}
+export interface RespostaMcp { content?: { type: string; text?: string; data?: string; mimeType?: string }[]; isError?: boolean; structuredContent?: unknown }
+export interface ClienteMcp {
+  listar(): Promise<FerramentaMcp[]>;
+  chamar(nome: string, args: Record<string, unknown>, tempoMs?: number): Promise<RespostaMcp>;
+  fechar(): void;
+}
+/** O servidor pediu login (401): o endereço que diz como entrar vem junto. */
+export class PrecisaEntrar extends Error { constructor(readonly www: string) { super('precisa entrar na conta'); } }
+
+const VERSAO = '2025-06-18';
+const QUEM = { name: 'night', version: '1.0.0' };
+type Resp = { id?: number | string | null; result?: any; error?: { message?: string } };
+
+const conferir = (r: Resp | undefined, metodo: string) => {
+  if (!r) throw new Error(`o servidor não respondeu a ${metodo}`);
+  if (r.error) throw new Error(String(r.error.message ?? 'erro do servidor').slice(0, 500));
+  return r.result;
+};
+
+abstract class Base implements ClienteMcp {
+  private iniciado: Promise<void> | null = null;
+  private n = 0;
+  protected abstract mandar(msg: Record<string, unknown>, tempoMs: number): Promise<Resp | undefined>;
+  abstract fechar(): void;
+  protected async pedir(method: string, params: Record<string, unknown>, tempoMs = 30_000): Promise<any> {
+    return conferir(await this.mandar({ jsonrpc: '2.0', id: ++this.n, method, params }, tempoMs), method);
+  }
+  private iniciar(): Promise<void> {
+    this.iniciado ??= (async () => {
+      await this.pedir('initialize', { protocolVersion: VERSAO, capabilities: {}, clientInfo: QUEM });
+      await this.mandar({ jsonrpc: '2.0', method: 'notifications/initialized' }, 30_000);
+    })().catch((err) => { this.iniciado = null; throw err; });
+    return this.iniciado;
+  }
+  async listar(): Promise<FerramentaMcp[]> {
+    await this.iniciar();
+    const out: FerramentaMcp[] = [];
+    let cursor: string | undefined;
+    for (let i = 0; i < 20; i++) {
+      const r = await this.pedir('tools/list', cursor ? { cursor } : {});
+      if (Array.isArray(r?.tools)) out.push(...r.tools.filter((t: any) => typeof t?.name === 'string'));
+      cursor = typeof r?.nextCursor === 'string' ? r.nextCursor : undefined;
+      if (!cursor) break;
+    }
+    return out;
+  }
+  async chamar(nome: string, args: Record<string, unknown>, tempoMs = 180_000): Promise<RespostaMcp> {
+    await this.iniciar();
+    return await this.pedir('tools/call', { name: nome, arguments: args }, tempoMs) as RespostaMcp;
+  }
+}
+
+export class ClienteHttp extends Base {
+  private sessao: string | null = null;
+  constructor(private readonly url: string, private readonly cabecalhos: () => Promise<Record<string, string>> | Record<string, string>) { super(); }
+
+  protected async mandar(msg: Record<string, unknown>, tempoMs: number): Promise<Resp | undefined> {
+    const r = await fetch(this.url, {
+      method: 'POST', signal: AbortSignal.timeout(tempoMs), redirect: 'error', body: JSON.stringify(msg),
+      headers: { ...(await this.cabecalhos()), 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', 'MCP-Protocol-Version': VERSAO, ...(this.sessao ? { 'Mcp-Session-Id': this.sessao } : {}) },
+    });
+    this.sessao = r.headers.get('mcp-session-id') ?? this.sessao;
+    if (r.status === 401) { await r.body?.cancel(); throw new PrecisaEntrar(r.headers.get('www-authenticate') ?? ''); }
+    if (msg.id === undefined) { await r.body?.cancel(); return undefined; }
+    if (!r.ok) throw new Error(`o servidor respondeu ${r.status}: ${(await r.text()).slice(0, 200)}`);
+    if (!(r.headers.get('content-type') ?? '').includes('text/event-stream')) return await r.json() as Resp;
+    // SSE: a resposta é o evento com o nosso id; o resto (avisos do servidor) não interessa.
+    let resto = '';
+    const dec = new TextDecoder();
+    for await (const pedaco of r.body as unknown as AsyncIterable<Uint8Array>) {
+      resto += dec.decode(pedaco, { stream: true });
+      const blocos = resto.split(/\r?\n\r?\n/);
+      resto = blocos.pop() ?? '';
+      for (const b of blocos) {
+        const dados = b.split(/\r?\n/).filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trim()).join('\n');
+        if (!dados) continue;
+        const m = JSON.parse(dados) as Resp;
+        if (m.id === msg.id) return m;
+      }
+    }
+    return undefined;
+  }
+  fechar(): void {
+    if (!this.sessao) return;
+    const s = this.sessao;
+    this.sessao = null;
+    void (async () => fetch(this.url, { method: 'DELETE', headers: { ...(await this.cabecalhos()), 'Mcp-Session-Id': s }, signal: AbortSignal.timeout(5000) }))().catch(() => undefined);
+  }
+}
+
+export class ClienteComando extends Base {
+  private filho: ChildProcessWithoutNullStreams | null = null;
+  private resto = '';
+  private erros = '';
+  private readonly esperando = new Map<number, (r: Resp | Error) => void>();
+  constructor(private readonly comando: string, private readonly args: string[], private readonly env: Record<string, string>, private readonly pasta?: string) { super(); }
+
+  private abrir(): ChildProcessWithoutNullStreams {
+    if (this.filho) return this.filho;
+    // No Windows, npx e uvx são .cmd: só abrem pelo shell. Os argumentos vêm do cadastro feito pelo Joel no painel.
+    const win = process.platform === 'win32';
+    const f = spawn(this.comando, win ? this.args.map((a) => (/[\s"&|<>^]/.test(a) ? `"${a.replace(/"/g, '\\"')}"` : a)) : this.args, { env: { ...agentEnv(), ...this.env }, cwd: this.pasta, stdio: 'pipe', windowsHide: true, shell: win }) as ChildProcessWithoutNullStreams;
+    this.filho = f;
+    const cair = (motivo: string) => {
+      this.filho = null;
+      for (const ok of this.esperando.values()) ok(new Error(motivo));
+      this.esperando.clear();
+    };
+    f.stdout.setEncoding('utf8').on('data', (d: string) => {
+      const linhas = (this.resto + d).split('\n');
+      this.resto = linhas.pop() ?? '';
+      for (const l of linhas) {
+        try {
+          const m = JSON.parse(l) as Resp;
+          const ok = typeof m.id === 'number' ? this.esperando.get(m.id) : undefined;
+          if (ok) { this.esperando.delete(m.id as number); ok(m); }
+        } catch { /* linha de log do programa */ }
+      }
+    });
+    f.stderr.setEncoding('utf8').on('data', (d: string) => { this.erros = (this.erros + d).slice(-600); });
+    f.stdin.on('error', () => undefined);
+    f.on('error', (e) => cair(`não consegui abrir ${this.comando}: ${e.message}`));
+    f.on('close', (c) => cair(`o programa ${this.comando} fechou (código ${c})${this.erros ? `: ${this.erros.trim().split('\n').at(-1)}` : ''}`));
+    return f;
+  }
+  protected mandar(msg: Record<string, unknown>, tempoMs: number): Promise<Resp | undefined> {
+    const f = this.abrir();
+    f.stdin.write(`${JSON.stringify(msg)}\n`);
+    if (msg.id === undefined) return Promise.resolve(undefined);
+    return new Promise((ok, erro) => {
+      const id = msg.id as number;
+      const t = setTimeout(() => { this.esperando.delete(id); erro(new Error('o programa demorou demais para responder')); }, tempoMs);
+      this.esperando.set(id, (r) => { clearTimeout(t); if (r instanceof Error) erro(r); else ok(r); });
+    });
+  }
+  fechar(): void {
+    const f = this.filho;
+    this.filho = null;
+    if (!f?.pid) return;
+    if (process.platform === 'win32') spawn('taskkill', ['/PID', String(f.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }).on('error', () => undefined);
+    else f.kill();
+  }
+}

@@ -1,0 +1,473 @@
+// As rotas da casa: leitura (GET), ações do Joel na tela (POST com o token do painel) e o que chega de fora com a
+// própria chave (gatilho, link de cliente, peça assinada, volta de login de ferramenta e a porta dos bots).
+
+import { createReadStream, readFileSync, statSync } from 'node:fs';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import path from 'node:path';
+import { randomBytes } from 'node:crypto';
+import { ehConversa } from '../bots/orquestra.ts';
+import { ESTADOS_TAREFA, type EstadoTarefa } from '../bots/store.ts';
+import { AUTONOMIAS, MOTORES, vozesAceitas } from '../bots/registry.ts';
+import { TODOS } from '../bots/regras-do-dono.ts';
+import { MAX_ANEXO, tipoDe } from './arquivos.ts';
+import type { Casa } from './casa.ts';
+import { CATALOGO } from './conectores.ts';
+import { docEmPdf, docEmWord } from './exportar.ts';
+import type { FichaDoBot } from './equipe.ts';
+import { fichaDe } from './equipe.ts';
+import { IAS } from './provedores.ts';
+import { chaveDoServidor, inscricaoValida } from './push.ts';
+import { paginaDoCliente } from './pagina-cliente.ts';
+import type { Anexo, Peca } from './store.ts';
+
+const MAX_JSON = 2 * 1024 * 1024;
+
+export class Recusa extends Error { constructor(readonly status: number, msg: string) { super(msg); } }
+
+export function lerCorpoInteiro(req: IncomingMessage, max: number): Promise<Buffer> {
+  return new Promise((ok, erro) => {
+    const partes: Buffer[] = [];
+    let n = 0;
+    req.on('data', (p: Buffer) => { n += p.length; if (n > max) { erro(new Recusa(413, 'grande demais')); req.destroy(); return; } partes.push(p); });
+    req.on('end', () => ok(Buffer.concat(partes)));
+    req.on('error', erro);
+  });
+}
+const json = (res: ServerResponse, status: number, corpo: unknown) => { res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }); res.end(JSON.stringify(corpo)); };
+const nomeSeguro = (n: string) => `attachment; filename*=UTF-8''${encodeURIComponent(n)}`;
+
+type D = Record<string, any>;
+const s = (d: D, k: string, max = 200): string => (typeof d[k] === 'string' ? (d[k] as string).trim().slice(0, max) : '');
+const precisa = (v: string, oque: string): string => { if (!v) throw new Recusa(400, `falta ${oque}`); return v; };
+
+/** Manda um arquivo do disco, com pedaços (vídeo precisa) e o tipo certo. */
+function mandarArquivo(req: IncomingMessage, res: ServerResponse, caminho: string, nome: string, extra: Record<string, string> = {}): void {
+  const { size } = statSync(caminho);
+  const cab: Record<string, string> = { 'Content-Type': tipoDe(nome), 'Cache-Control': 'private, no-cache', 'X-Content-Type-Options': 'nosniff', 'Accept-Ranges': 'bytes', ...extra };
+  const r = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? '');
+  if (r && (r[1] || r[2])) {
+    const de = r[1] ? Number(r[1]) : Math.max(0, size - Number(r[2]));
+    const ate = r[1] && r[2] ? Math.min(Number(r[2]), size - 1) : size - 1;
+    if (de > ate || de >= size) { res.writeHead(416, { 'Content-Range': `bytes */${size}` }); res.end(); return; }
+    res.writeHead(206, { ...cab, 'Content-Range': `bytes ${de}-${ate}/${size}`, 'Content-Length': String(ate - de + 1) });
+    createReadStream(caminho, { start: de, end: ate }).on('error', () => res.destroy()).pipe(res);
+    return;
+  }
+  res.writeHead(200, { ...cab, 'Content-Length': String(size) });
+  if (req.method === 'HEAD') { res.end(); return; }
+  createReadStream(caminho).on('error', () => res.destroy()).pipe(res);
+}
+
+/** Página, SVG ou script que um bot fez nunca roda com o acesso do painel: abre isolado. */
+const ISOLADO = { 'Content-Security-Policy': "sandbox allow-scripts allow-forms allow-popups allow-modals; frame-ancestors 'self'", 'Access-Control-Allow-Origin': '*', 'Referrer-Policy': 'no-referrer' };
+
+/** O que não passa pelo login do painel: cada um tem a própria chave. true = já respondeu. */
+export async function rotaDeFora(casa: Casa, req: IncomingMessage, res: ServerResponse, url: URL, endereco: () => string): Promise<boolean> {
+  const p = url.pathname;
+  if (p === '/mcp-bot') {
+    const local = /^(::ffff:)?127\.0\.0\.1$|^::1$/.test(req.socket.remoteAddress ?? '');
+    if (!local || req.headers.origin !== undefined) { json(res, 403, { texto: 'só daqui' }); return true; }
+    if (req.method !== 'POST') { res.writeHead(405, { Allow: 'POST' }); res.end(); return true; }
+    const token = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1] ?? '';
+    const m = JSON.parse((await lerCorpoInteiro(req, MAX_JSON)).toString('utf8')) as D;
+    const r = await casa.porta.atender(token, m);
+    if (r === null) json(res, 401, { texto: 'token inválido' });
+    else if (r === undefined) { res.writeHead(202); res.end(); } else json(res, 200, r);
+    return true;
+  }
+  const gancho = /^\/gancho\/([\w-]{1,60})\/([\w-]{10,80})$/.exec(p);
+  if (gancho) {
+    if (req.method !== 'POST') { json(res, 405, { texto: 'use POST' }); return true; }
+    const r = await casa.gatilhos.chegou(gancho[1]!, gancho[2]!, (await lerCorpoInteiro(req, 256 * 1024)).toString('utf8'));
+    json(res, r.status, { texto: r.texto });
+    return true;
+  }
+  const peca = /^\/peca\/([\w.-]+)\/([a-z][a-z0-9-]{1,30})\/(.+)$/.exec(p);
+  if (peca && (req.method === 'GET' || req.method === 'HEAD')) {
+    if (!casa.pecaVale(peca[1]!, peca[2]!)) { json(res, 403, { texto: 'este endereço venceu; abra o arquivo de novo' }); return true; }
+    try {
+      const caminho = decodeURIComponent(peca[3]!);
+      const versao = url.searchParams.get('versao');
+      mandarArquivo(req, res, versao ? casa.arquivos.caminhoDaVersao(peca[2]!, caminho, versao) : casa.arquivos.doBot(peca[2]!, caminho), caminho, { ...ISOLADO, ...(url.searchParams.has('baixar') ? { 'Content-Disposition': nomeSeguro(path.basename(caminho)) } : {}) });
+    } catch (err) { json(res, 404, { texto: (err as Error).message }); }
+    return true;
+  }
+  if (p === '/conector/volta' && req.method === 'GET') {
+    let recado = 'Pronto, a conta entrou. Pode fechar esta aba e voltar ao Night.';
+    try {
+      const estado = url.searchParams.get('state') ?? '';
+      const codigo = url.searchParams.get('code') ?? '';
+      if (!estado || !codigo) throw new Error(url.searchParams.get('error') === 'access_denied' ? 'você não autorizou' : 'o serviço não mandou o código');
+      const id = await casa.conectores.voltou(estado, codigo);
+      casa.eventos.emitir({ tipo: 'mudou', o: 'conectores' });
+      await casa.conectores.ferramentas(id).catch(() => undefined);
+      casa.eventos.emitir({ tipo: 'mudou', o: 'conectores' });
+    } catch (err) { recado = `Não entrou: ${(err as Error).message}. Volte ao Night e tente de novo.`; }
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'", 'Referrer-Policy': 'no-referrer' });
+    res.end(`<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Night</title><body style="font:17px/1.5 system-ui;max-width:32em;margin:20vh auto;padding:0 20px;background:#101114;color:#eee"><p>${recado.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)}</p></body></html>`);
+    return true;
+  }
+  const cliente = /^\/cliente\/([\w-]{20,80})(\/responder)?$/.exec(p);
+  if (cliente) {
+    const link = await casa.store.linkPorSegredo(cliente[1]!);
+    if (!link) { res.writeHead(404, { 'Content-Type': 'text/html; charset=utf-8' }); res.end('<!doctype html><meta charset="utf-8"><p>Este link não vale mais. Peça outro a quem mandou.</p>'); return true; }
+    if (cliente[2] && req.method === 'POST') {
+      if (req.headers.origin !== endereco()) { json(res, 403, { texto: 'origem não permitida' }); return true; }
+      const d = JSON.parse((await lerCorpoInteiro(req, 64 * 1024)).toString('utf8')) as D;
+      const i = Number(d.peca);
+      const alvo = link.pecas[i];
+      const resposta = d.resposta === 'aprovado' ? 'aprovado' : d.resposta === 'ajuste' ? 'ajuste' : null;
+      const texto = s(d, 'texto', 2000);
+      if (!alvo || !resposta || (resposta === 'ajuste' && !texto)) { json(res, 400, { texto: 'escreva o que mudar' }); return true; }
+      await casa.store.responderLink(link.id, String(i), { resposta, texto });
+      if (texto) await casa.store.anotar({ bot: alvo.bot, arquivo: alvo.arquivo, autor: 'cliente', texto });
+      await casa.avisar({ id: `cliente:${link.id}:${i}`, tipo: 'cliente', titulo: resposta === 'aprovado' ? `Cliente aprovou ${path.basename(alvo.arquivo)}` : `Cliente pediu ajuste em ${path.basename(alvo.arquivo)}`, texto, onde: `arquivo:${alvo.bot}/${alvo.arquivo}` });
+      json(res, 200, { texto: 'Enviado. Obrigado!' });
+      return true;
+    }
+    if (req.method === 'GET') {
+      const nonce = randomBytes(12).toString('base64');
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Robots-Tag': 'noindex', 'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; img-src 'self'; media-src 'self'; frame-src 'self'; connect-src 'self'` });
+      res.end(paginaDoCliente(link, link.pecas.map((x) => casa.assinarPeca(x.bot) + x.arquivo.split('/').map(encodeURIComponent).join('/')), nonce));
+      return true;
+    }
+  }
+  return false;
+}
+
+/** As abertas com a tela: chega um evento, a tela relê só o que mudou. */
+function abrirEventos(casa: Casa, req: IncomingMessage, res: ServerResponse): void {
+  res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
+  res.write(': oi\n\n');
+  const parar = casa.eventos.ouvir((e) => { res.write(`data: ${JSON.stringify(e)}\n\n`); });
+  const bate = setInterval(() => res.write(': .\n\n'), 25_000);
+  req.on('close', () => { clearInterval(bate); parar(); });
+}
+
+const vivosDe = (casa: Casa) => casa.o.orquestra.aoVivo().map((v) => ({ bot: v.bot, pedido: v.pedido, desde: v.desde, ferramenta: v.ferramenta, chamadas: v.chamadas }));
+
+async function ler(casa: Casa, oque: string, q: URLSearchParams): Promise<unknown> {
+  const { store, o } = casa;
+  const g = (k: string) => q.get(k) ?? '';
+  const bots = o.orquestra.botsCompletos();
+  switch (oque) {
+    case 'resumo': {
+      const canais = (await store.canais()).filter((c) => !c.arquivado && (c.tipo === 'grupo' || c.id === 'night' || bots.some((b) => `bot:${b.nome}` === c.id)));
+      return {
+        canais: canais.map((c) => ({ id: c.id, tipo: c.tipo, nome: c.nome, topico: c.topico, bots: c.bots, novas: c.novas, ultima: c.ultima ? { texto: c.ultima.texto.slice(0, 120), autor: c.ultima.autor, em: c.ultima.criadoEm, estado: c.ultima.estado } : null })),
+        bots: bots.map((b) => ({ nome: b.nome, titulo: b.titulo, cor: b.cor, icone: b.icone, voz: b.voz, motor: b.motor })), quebrados: o.erros().map((e) => e.replace(/^.*[\\/]([\w-]+)[\\/]BOT\.md/, '$1')),
+        vivos: vivosDe(casa), avisosNovos: await store.avisosNovos(), aprovacoes: (await store.aprovacoes('esperando')).length,
+      };
+    }
+    case 'inicio': {
+      const tarefas = (await o.botStore.tarefas({ estados: ['todo', 'working', 'blocked', 'review'], limite: 200 })).filter((t) => !ehConversa(t.id) && !t.pai);
+      return { vivos: vivosDe(casa), aprovacoes: await store.aprovacoes('esperando'), problemas: await o.orquestra.problemas(), avisos: (await store.avisos(12)).filter((a) => !a.lidoEm),
+        tarefas: { aFazer: tarefas.filter((t) => t.estado === 'todo').length, paradas: tarefas.filter((t) => t.estado === 'blocked').length },
+        rotinas: (await o.agenda.listar()).filter((r) => r.situacao === 'ligada').map((r) => ({ id: r.id, bot: r.bot, nome: r.nome, quando: r.quando, hora: r.hora, dias: r.dias, diaDoMes: r.diaDoMes })), pausada: await o.agenda.pausadaTudo() };
+    }
+    case 'mensagens': {
+      const canal = await store.canal(g('canal'));
+      if (!canal) throw new Recusa(404, 'essa conversa não existe');
+      const antes = Number(g('antes'));
+      const m = await store.mensagens(canal.id, { ...(g('fio') ? { fio: g('fio') } : {}), ...(antes > 0 ? { antes } : {}), limite: 60 });
+      return { canal, mensagens: m, fios: await store.respostasPorFio(canal.id), vivos: vivosDe(casa) };
+    }
+    case 'mensagem': { const m = await store.mensagem(g('id')); if (!m) throw new Recusa(404, 'não existe'); return m; }
+    case 'bot': {
+      const b = casa.bot(g('nome'));
+      if (!b) throw new Recusa(404, 'esse bot não existe');
+      return {
+        ficha: fichaDe(b), versoes: casa.equipe.versoes(b.nome).map((v) => v.id), memorias: await store.memorias(b.nome), usadoNoMes: await o.uso.doMes(`bot:${b.nome}`),
+        regras: o.regras.lista(b.nome), regrasDeTodos: o.regras.lista(TODOS), trabalhando: o.orquestra.rodando().includes(b.nome),
+        rotinas: (await o.agenda.listar()).filter((r) => r.bot === b.nome), arquivos: casa.arquivos.listar([b.nome], 8),
+      };
+    }
+    case 'opcoes': return {
+      motores: MOTORES, autonomias: AUTONOMIAS, vozes: vozesAceitas(), habilidades: casa.habilidades.listar(), bots: bots.map((b) => ({ nome: b.nome, titulo: b.titulo })),
+      conectores: casa.conectores.listar().map((c) => ({ id: c.id, nome: c.nome, pronto: c.pronto })), ias: casa.provedores.listar(), navegador: casa.navegadores?.disponivel() ?? false,
+    };
+    case 'versao-do-bot': return casa.equipe.versoes(g('nome')).find((v) => v.id === g('id')) ?? null;
+    case 'tarefas': return { tarefas: (await o.botStore.tarefas({ limite: 400 })).filter((t) => !ehConversa(t.id)), mensagens: await o.botStore.mensagens({ limite: 60 }), rodando: o.orquestra.rodando() };
+    case 'rotinas': return { rotinas: await o.agenda.listar(), pausada: await o.agenda.pausadaTudo(), gatilhos: (await store.gatilhos()).map(({ chave, ...x }) => ({ ...x, depoisDe: x.tipo === 'bot' ? chave : null })), rodando: o.orquestra.rodando() };
+    case 'arquivos': return { arquivos: casa.arquivos.listar(bots.map((b) => b.nome)), notas: await store.notasAbertas(), links: await store.links() };
+    case 'arquivo': {
+      const bot = g('bot'); const caminho = g('caminho');
+      casa.arquivos.doBot(bot, caminho);
+      const tipo = tipoDe(caminho).split(';')[0]!;
+      const real = casa.arquivos.doBot(bot, caminho);
+      const texto = /^text\/|json|javascript|xml$/.test(tipo) && statSync(real).size < 400_000 ? readFileSync(real, 'utf8') : null;
+      return { bot, caminho, tipo, bytes: statSync(real).size, mudouEm: statSync(real).mtime.toISOString(), texto, url: casa.assinarPeca(bot) + caminho.split('/').map(encodeURIComponent).join('/'), versoes: casa.arquivos.versoes(bot, caminho), notas: await store.notas(bot, caminho) };
+    }
+    case 'avisos': return store.avisos();
+    case 'memorias': return store.memorias(q.has('bot') ? g('bot') : undefined);
+    case 'docs': return (await store.docs(g('arquivados') === '1')).map(({ corpo, ...d }) => ({ ...d, trecho: corpo.replace(/[#*_`>|-]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160) }));
+    case 'doc': { const d = await store.doc(g('id')); if (!d) throw new Recusa(404, 'esse documento não existe'); return { ...d, versoes: (await store.versoesDoDoc(d.id)).map(({ corpo: _c, ...v }) => v) }; }
+    case 'versao-do-doc': return (await store.versoesDoDoc(g('id'))).find((v) => v.versao === Number(g('versao'))) ?? null;
+    case 'habilidades': return { habilidades: casa.habilidades.listar(), usos: Object.fromEntries(bots.flatMap((b) => b.skills.map((x) => [x, b.nome] as const)).reduce((m, [k, v]) => m.set(k, [...(m.get(k) ?? []), v]), new Map<string, string[]>())) };
+    case 'habilidade': return casa.habilidades.ler(g('nome'));
+    case 'conectores': return { conectores: casa.conectores.listar(), catalogo: CATALOGO, usos: Object.fromEntries(casa.conectores.ids().map((id) => [id, bots.filter((b) => b.conectores.includes(id)).map((b) => b.nome)])), aprovacoes: await store.aprovacoes(undefined, 30) };
+    case 'ferramentas': return (await casa.conectores.ferramentas(g('id'), true)).map((f) => ({ nome: f.name, para: f.description?.slice(0, 200) ?? '', leitura: f.annotations?.readOnlyHint === true }));
+    case 'ajustes': return { ias: casa.provedores.listar(), iasProntas: IAS, cofre: casa.cofre.listar(), aparelhos: (await store.aparelhos()).length, push: chaveDoServidor(casa.cofre).publica, bots: bots.map((b) => b.nome), navegador: casa.navegadores?.disponivel() ?? false };
+    case 'gasto': return o.uso.porDia(Math.min(90, Math.max(1, Number(g('dias')) || 30)));
+    case 'procurar': { const t = g('q').trim(); return t.length < 2 ? null : { ...(await store.procurar(t)), arquivos: casa.arquivos.listar(bots.map((b) => b.nome), 5000).filter((a) => a.caminho.toLowerCase().includes(t.toLowerCase())).slice(0, 12), bots: bots.filter((b) => `${b.nome} ${b.titulo}`.toLowerCase().includes(t.toLowerCase())).map((b) => ({ nome: b.nome, titulo: b.titulo })) }; }
+    case 'navegadores': return casa.navegadores?.estados() ?? [];
+    default: throw new Recusa(404, 'não encontrado');
+  }
+}
+
+/** O que o Joel faz na tela. Cada ação devolve { texto } ou dados. */
+async function fazer(casa: Casa, acao: string, d: D, endereco: string): Promise<unknown> {
+  const { store, o, conversas, eventos } = casa;
+  const mudou = (x: 'canais' | 'avisos' | 'tarefas' | 'bots' | 'docs' | 'arquivos' | 'conectores' | 'rotinas' | 'memorias') => eventos.emitir({ tipo: 'mudou', o: x });
+  const bot = (k = 'bot') => { const n = s(d, k, 40); if (!casa.bot(n)) throw new Recusa(400, 'esse bot não existe'); return n; };
+  const ok = { texto: 'Pronto.' };
+  switch (acao) {
+    // Conversas
+    case 'enviar': {
+      const anexos = (Array.isArray(d.anexos) ? d.anexos : []).slice(0, 10).map((a: D): Anexo => {
+        const arquivo = precisa(s(a, 'arquivo', 300), 'o arquivo');
+        const caminho = casa.arquivos.caminhoDoAnexo(arquivo);
+        return { arquivo, nome: path.basename(arquivo), tipo: tipoDe(arquivo).split(';')[0]!, bytes: statSync(caminho).size };
+      });
+      const r = await conversas.enviar(precisa(s(d, 'canal'), 'a conversa'), { texto: String(d.texto ?? ''), fio: s(d, 'fio') || null, anexos });
+      return { id: r.mensagem.id, quem: r.quem };
+    }
+    case 'parar-mensagem': return { texto: await conversas.pararMensagem(s(d, 'id')) };
+    case 'mudar-no-meio': return { texto: await conversas.mudarNoMeio(s(d, 'id'), s(d, 'texto', 2000)) };
+    case 'de-novo': return { texto: await conversas.deNovo(s(d, 'id')) };
+    case 'reagir': return conversas.reagir(s(d, 'id'), s(d, 'emoji', 8));
+    case 'li': await store.lerCanal(s(d, 'canal')); await store.lerAvisos({ onde: s(d, 'canal') }); mudou('avisos'); return ok;
+    case 'grupo-novo': return conversas.criarGrupo(s(d, 'nome', 60), Array.isArray(d.bots) ? d.bots.map(String) : [], s(d, 'topico', 500));
+    case 'grupo-mudar': {
+      const c = await store.canal(s(d, 'id'));
+      if (c?.tipo !== 'grupo') throw new Recusa(400, 'só dá para mudar grupo');
+      const bots = Array.isArray(d.bots) ? d.bots.map(String).filter((b: string) => casa.bot(b)) : undefined;
+      if (bots && !bots.length) throw new Recusa(400, 'deixe pelo menos um bot');
+      await store.mudarCanal(c.id, { ...(s(d, 'nome', 60) ? { nome: s(d, 'nome', 60) } : {}), ...(typeof d.topico === 'string' ? { topico: s(d, 'topico', 500) } : {}), ...(bots ? { bots } : {}), ...(typeof d.arquivado === 'boolean' ? { arquivado: d.arquivado } : {}) });
+      mudou('canais');
+      return ok;
+    }
+    // Aprovações
+    case 'aprovar': {
+      const a = await casa.aprovacoes.decidir(s(d, 'id'), d.sim === true);
+      if (!a) return { texto: 'Esse pedido não está mais esperando.' };
+      await store.lerAvisos({ id: `aprovar:${a.id}` });
+      mudou('avisos');
+      if (d.sim === true && d.sempre === true && a.ferramenta.includes('/')) {
+        const [con, ...f] = a.ferramenta.split('/');
+        const ferramenta = f.join('/');
+        const dados = (await casa.conectores.ferramentas(con!)).find((x) => x.name === ferramenta);
+        if (dados?.annotations?.destructiveHint === true) return { texto: 'Aprovado desta vez. Esta ferramenta apaga ou troca coisas, então continua perguntando.' };
+        casa.conectores.liberar(con!, `${a.bot}/${ferramenta}`, true);
+        return { texto: `Aprovado, e o bot ${a.bot} não pergunta mais para esta ferramenta. Dá para desfazer em Ferramentas.` };
+      }
+      return { texto: d.sim === true ? 'Aprovado.' : 'Recusado.' };
+    }
+    // Bots
+    case 'bot-salvar': { const b = await casa.salvarBot(d.ficha as FichaDoBot); return { nome: b.nome, texto: `Salvo. Vale no próximo pedido do bot ${b.nome}.` }; }
+    case 'bot-criar': { if (!o.criarBot) throw new Recusa(400, 'criar por descrição não está ligado'); return { texto: await o.criarBot(precisa(s(d, 'descricao', 3000), 'dizer o que o bot faz')) }; }
+    case 'bot-guardar': { const l = await casa.guardarBot(bot()); return { texto: `Tirei da equipe e guardei a pasta dele.${l.length ? ` Também tirei o contato dele em: ${l.join(', ')}.` : ''}` }; }
+    case 'bot-voltar-versao': { const b = casa.equipe.voltar(bot(), s(d, 'id', 60)); await o.botStore.registrar(b); mudou('bots'); return { texto: 'Voltei a versão.' }; }
+    case 'regra-por': return { texto: o.regras.adicionar(d.todos === true ? TODOS : bot(), s(d, 'texto', 600)) };
+    case 'regra-tirar': return { texto: o.regras.tirar(d.todos === true ? TODOS : bot(), Number(d.numero)) };
+    // Memória
+    case 'memoria-por': { const texto = precisa(s(d, 'texto', 500), 'o texto'); await store.lembrar({ bot: d.bot ? bot() : '', texto, origem: 'joel' }); mudou('memorias'); return { texto: 'Guardado.' }; }
+    case 'memoria-mudar': await store.mudarMemoria(s(d, 'id'), precisa(s(d, 'texto', 500), 'o texto')); mudou('memorias'); return ok;
+    case 'memoria-tirar': await store.esquecer(s(d, 'id')); mudou('memorias'); return { texto: 'Esqueci.' };
+    // Tarefas
+    case 'tarefa-nova': { const t = await o.botStore.criarTarefa({ titulo: precisa(s(d, 'titulo', 300), 'o título'), detalhe: s(d, 'detalhe', 8000), dono: bot('dono') }); mudou('tarefas'); return { id: t.tarefa.id }; }
+    case 'tarefa-mudar': {
+      const t = await o.botStore.tarefa(s(d, 'id'));
+      if (!t) throw new Recusa(404, 'essa tarefa não existe mais');
+      if (t.estado === 'working' && d.dono) throw new Recusa(400, 'o bot está nela agora; pare antes de passar para outro');
+      await o.botStore.mudarTarefa(t.id, { ...(s(d, 'titulo', 300) ? { titulo: s(d, 'titulo', 300) } : {}), ...(typeof d.detalhe === 'string' ? { detalhe: s(d, 'detalhe', 8000) } : {}), ...(d.dono ? { dono: bot('dono') } : {}) });
+      const para = s(d, 'estado', 20) as EstadoTarefa;
+      if (para && para !== t.estado) {
+        if (!ESTADOS_TAREFA.includes(para)) throw new Recusa(400, 'coluna inválida');
+        await o.botStore.moverTarefa(t.id, para, 'joel', para === 'blocked' ? s(d, 'motivo', 300) || 'parada por você' : null);
+      }
+      mudou('tarefas');
+      return ok;
+    }
+    case 'tarefa-comecar': {
+      const r = await o.orquestra.comecar(s(d, 'id'));
+      if (r.depois && r.bot) { const b = r.bot; void r.depois.then((t) => casa.contarFim(b, t, { tarefa: s(d, 'id') })).catch(() => undefined); setTimeout(() => mudou('tarefas'), 300).unref(); }
+      return { texto: r.texto };
+    }
+    case 'bot-parar': return { texto: o.orquestra.cancelar(bot()) };
+    case 'tarefa-de-novo': {
+      const id = s(d, 'id');
+      const dono = (await o.botStore.tarefa(id))?.dono;
+      const r = await o.orquestra.tentarDeNovo(id, s(d, 'nota', 2000));
+      if (r.depois && dono) void r.depois.then((t) => casa.contarFim(dono, t, { tarefa: id })).catch(() => undefined);
+      mudou('tarefas');
+      return { texto: r.texto };
+    }
+    case 'tarefa-dispensar': { const texto = await o.orquestra.dispensar(s(d, 'id')); mudou('tarefas'); return { texto }; }
+    // Rotinas e gatilhos
+    case 'rotina-salvar': await casa.salvarRotina(bot(), { nome: s(d, 'nome', 31), quando: s(d, 'quando', 60), hora: s(d, 'hora', 5), pedido: s(d, 'pedido', 600) }, s(d, 'antiga', 31) || undefined);
+      if (d.ligar === true) await o.agenda.decidir(`${s(d, 'bot')}/${s(d, 'nome', 31)}`, 'ligar');
+      mudou('rotinas');
+      return { texto: d.ligar === true ? 'Rotina salva e ligada.' : 'Rotina salva. Ela fica pausada até você ligar.' };
+    case 'rotina-tirar': await casa.salvarRotina(bot(), null, precisa(s(d, 'nome', 31), 'a rotina')); return { texto: 'Rotina tirada.' };
+    case 'rotina-decidir': { const texto = await o.agenda.decidir(s(d, 'id'), d.ligar === true ? 'ligar' : 'pausar'); mudou('rotinas'); return { texto }; }
+    case 'rotina-ja': { const r = await o.agenda.rodarJa(s(d, 'id')); return { texto: r.texto }; }
+    case 'rotinas-pausar': { const texto = await o.agenda.pausarTudo(d.pausar === true); mudou('rotinas'); return { texto }; }
+    case 'gatilho-novo': {
+      const r = await casa.gatilhos.criar({ tipo: d.tipo === 'bot' ? 'bot' : 'endereco', bot: bot(), nome: s(d, 'nome', 80), pedido: s(d, 'pedido', 2000), ...(d.depoisDe ? { depoisDe: bot('depoisDe') } : {}) });
+      mudou('rotinas');
+      return { endereco: r.segredo ? `${endereco}/gancho/${r.gatilho.id}/${r.segredo}` : null, texto: 'Gatilho criado, desligado. Ligue quando quiser.' };
+    }
+    case 'gatilho-ligar': await store.ligarGatilho(s(d, 'id'), d.ligar === true); mudou('rotinas'); return { texto: d.ligar === true ? 'Ligado.' : 'Desligado.' };
+    case 'gatilho-tirar': await store.apagarGatilho(s(d, 'id')); mudou('rotinas'); return { texto: 'Gatilho tirado.' };
+    // Arquivos
+    case 'nota-por': {
+      const b = bot(); const arquivo = precisa(s(d, 'arquivo', 500), 'o arquivo');
+      casa.arquivos.doBot(b, arquivo);
+      const num = (k: string, max: number) => (typeof d[k] === 'number' && d[k] >= 0 && d[k] <= max ? d[k] as number : null);
+      const n = await store.anotar({ bot: b, arquivo, autor: 'joel', texto: precisa(s(d, 'texto', 2000), 'a nota'), x: num('x', 1), y: num('y', 1), segundo: num('segundo', 86_400) });
+      mudou('arquivos');
+      return n;
+    }
+    case 'nota-resolver': await store.resolverNota(s(d, 'id'), d.sim !== false); mudou('arquivos'); return ok;
+    case 'pedir-ajustes': {
+      const b = bot(); const arquivo = precisa(s(d, 'arquivo', 500), 'o arquivo');
+      const notas = (await store.notas(b, arquivo)).filter((n) => !n.resolvida);
+      if (!notas.length) throw new Recusa(400, 'escreva pelo menos uma nota');
+      const onde = (n: (typeof notas)[number]) => (n.segundo !== null ? `aos ${Math.floor(n.segundo / 60)}:${String(Math.floor(n.segundo % 60)).padStart(2, '0')}` : n.x !== null ? `no ponto ${Math.round(n.x * 100)}% da esquerda e ${Math.round(n.y! * 100)}% do topo` : 'no geral');
+      const texto = `Ajuste ${arquivo} com estas notas:\n${notas.map((n, i) => `${i + 1}. ${onde(n)}: ${n.texto}${n.autor === 'cliente' ? ' (do cliente)' : ''}`).join('\n')}\nMude o mesmo arquivo, sem mexer no que não foi pedido.`;
+      await conversas.enviar(`bot:${b}`, { texto });
+      for (const n of notas) await store.resolverNota(n.id, true);
+      mudou('arquivos');
+      return { texto: `Mandei ${notas.length} nota${notas.length > 1 ? 's' : ''} para o bot ${b}.`, canal: `bot:${b}` };
+    }
+    case 'arquivo-voltar': casa.arquivos.voltarVersao(bot(), s(d, 'arquivo', 500), s(d, 'id', 60)); mudou('arquivos'); return { texto: 'Voltei para essa versão. A de antes ficou guardada.' };
+    case 'link-novo': {
+      const pecas = (Array.isArray(d.pecas) ? d.pecas : []).slice(0, 30).map((p: D): Peca => { const x = { bot: s(p, 'bot', 40), arquivo: s(p, 'arquivo', 500) }; casa.arquivos.doBot(x.bot, x.arquivo); return x; });
+      if (!pecas.length) throw new Recusa(400, 'escolha pelo menos um arquivo');
+      const segredo = randomBytes(24).toString('base64url');
+      await store.criarLink({ titulo: s(d, 'titulo', 120) || 'Para sua aprovação', pecas, segredo, dias: 14 });
+      mudou('arquivos');
+      return { endereco: `${endereco}/cliente/${segredo}`, soAqui: /\/\/(127\.0\.0\.1|localhost)/.test(endereco) };
+    }
+    case 'link-fechar': await store.fecharLink(s(d, 'id')); mudou('arquivos'); return { texto: 'Link fechado.' };
+    // Documentos
+    case 'doc-novo': { const r = await store.criarDoc({ titulo: s(d, 'titulo', 200) || 'Sem título', corpo: String(d.corpo ?? '').slice(0, 400_000), autor: 'joel' }); mudou('docs'); return { id: r.id }; }
+    case 'doc-salvar': {
+      const r = await store.salvarDoc(s(d, 'id'), { titulo: s(d, 'titulo', 200) || 'Sem título', corpo: String(d.corpo ?? '').slice(0, 400_000), autor: 'joel', versao: Number(d.versao) });
+      if (!r) throw new Recusa(409, 'esse documento mudou enquanto você escrevia; copie o seu texto e abra de novo');
+      mudou('docs');
+      return { versao: r.versao };
+    }
+    case 'doc-arquivar': await store.arquivarDoc(s(d, 'id'), d.sim !== false); mudou('docs'); return ok;
+    // Habilidades
+    case 'habilidade-escrever': casa.habilidades.escrever(s(d, 'nome', 31), String(d.texto ?? '')); return { texto: 'Habilidade salva. Ligue num bot, na página dele.' };
+    case 'habilidade-link': { const r = await casa.habilidades.abrirLink(s(d, 'link', 500)); if (!r.achadas.length) throw new Recusa(400, 'não achei nenhum SKILL.md nesse link'); return { achadas: r.achadas }; }
+    case 'habilidade-instalar': {
+      const nomes = Array.isArray(d.nomes) ? d.nomes.map(String) : [];
+      if (d.link) { const { zip } = await casa.habilidades.abrirLink(s(d, 'link', 500)); return { feitas: casa.habilidades.instalar(zip, pastaDoLink(s(d, 'link', 500)), nomes) }; }
+      return { feitas: casa.habilidades.instalar(readFileSync(casa.arquivos.caminhoDoAnexo(s(d, 'arquivo', 300))), '', nomes) };
+    }
+    case 'habilidade-zip': { const achadas = casa.habilidades.abrirZip(readFileSync(casa.arquivos.caminhoDoAnexo(s(d, 'arquivo', 300)))); if (!achadas.length) throw new Recusa(400, 'não achei nenhum SKILL.md nesse zip'); return { achadas }; }
+    case 'habilidade-guardar': {
+      const nome = s(d, 'nome', 31);
+      const usa = o.orquestra.botsCompletos().filter((b) => b.skills.includes(nome)).map((b) => b.nome);
+      if (usa.length) throw new Recusa(400, `ainda está ligada em: ${usa.join(', ')}`);
+      casa.habilidades.guardar(nome);
+      return ok;
+    }
+    case 'pacote-ler': return casa.lerPacote(s(d, 'nome', 200), readFileSync(casa.arquivos.caminhoDoAnexo(s(d, 'arquivo', 300))));
+    // Ferramentas conectadas
+    case 'conector-salvar': {
+      const c = casa.conectores.salvar({ id: s(d, 'id', 31), nome: s(d, 'nome', 80), url: s(d, 'url', 500), comando: s(d, 'comando', 300), args: Array.isArray(d.args) ? d.args.map(String) : [], entrada: s(d, 'entrada', 10), campo: s(d, 'campo', 60), token: s(d, 'token', 5000) });
+      let recado = 'Falta entrar com a conta.';
+      if (c.entrada !== 'conta') recado = await casa.conectores.ferramentas(c.id, true).then((f) => `Conectou: ${f.length} ferramenta${f.length === 1 ? '' : 's'}.`, (e: Error) => `Cadastrada, mas não respondeu: ${e.message.slice(0, 200)}`);
+      mudou('conectores');
+      return { texto: recado, id: c.id };
+    }
+    case 'conector-entrar': return { abrir: await casa.conectores.entrar(s(d, 'id', 31), `${endereco}/conector/volta`) };
+    case 'conector-tirar': {
+      const id = s(d, 'id', 31);
+      for (const b of o.orquestra.botsCompletos().filter((x) => x.conectores.includes(id))) await casa.salvarBot({ ...fichaDe(b), conectores: b.conectores.filter((x) => x !== id) });
+      casa.conectores.tirar(id);
+      mudou('conectores');
+      return { texto: 'Desconectada. O acesso guardado foi apagado.' };
+    }
+    case 'conector-perguntar': casa.conectores.liberar(s(d, 'id', 31), s(d, 'chave', 200), false); mudou('conectores'); return { texto: 'Volta a perguntar.' };
+    // Ajustes
+    case 'ia-salvar': casa.provedores.salvar({ id: s(d, 'id', 31), nome: s(d, 'nome', 80), url: s(d, 'url', 300), modelo: s(d, 'modelo', 80), chave: s(d, 'chave', 500) }); return { texto: 'IA salva. Escolha ela na página do bot.' };
+    case 'ia-tirar': {
+      const usa = o.orquestra.botsCompletos().filter((b) => b.provedor === s(d, 'id', 31)).map((b) => b.nome);
+      if (usa.length) throw new Recusa(400, `ainda é usada por: ${usa.join(', ')}`);
+      casa.provedores.tirar(s(d, 'id', 31));
+      return ok;
+    }
+    case 'cofre-por': {
+      const nome = precisa(s(d, 'nome', 80), 'o nome');
+      if (nome.includes(':')) throw new Recusa(400, 'o nome não pode ter dois-pontos');
+      const site = s(d, 'site', 200).replace(/^https?:\/\//, '').replace(/\/.*$/, '').toLowerCase();
+      if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(site)) throw new Recusa(400, 'diga o site em que isso pode ser usado, como exemplo.com');
+      casa.cofre.guardar(nome, precisa(String(d.valor ?? ''), 'o valor'), { site, bots: Array.isArray(d.bots) ? d.bots.map(String).filter((b: string) => b === 'todos' || casa.bot(b)) : [] });
+      return { texto: 'Guardado. Ninguém vê o valor, nem o bot.' };
+    }
+    case 'cofre-tirar': { const nome = s(d, 'nome', 80); if (nome.includes(':')) throw new Recusa(400, 'esse item é do Night'); casa.cofre.tirar(nome); return ok; }
+    case 'push-ligar': { if (!inscricaoValida(d.inscricao)) throw new Recusa(400, 'este navegador não mandou uma inscrição válida'); await store.guardarAparelho(d.inscricao); return { texto: 'Avisos ligados neste aparelho.' }; }
+    case 'push-testar': await casa.avisar({ id: 'teste', tipo: 'teste', titulo: 'Os avisos funcionam', texto: 'É assim que o Night vai te chamar.' }); return ok;
+    case 'avisos-ler': await store.lerAvisos(d.id ? { id: s(d, 'id') } : {}); mudou('avisos'); return ok;
+    // Navegador
+    case 'navegador-assumir': { if (!casa.navegadores) throw new Recusa(400, 'sem navegador'); await casa.navegadores.assumir(bot(), d.sim === true); return { texto: d.sim === true ? 'O navegador é seu. O bot espera.' : 'Devolvido ao bot.' }; }
+    case 'navegador-agir': { if (!casa.navegadores) throw new Recusa(400, 'sem navegador'); await casa.navegadores.agir(bot(), d as { tipo: string }); return ok; }
+    case 'navegador-fechar': await casa.navegadores?.fechar(bot()); return { texto: 'Navegador fechado.' };
+    default: throw new Recusa(404, 'ação desconhecida');
+  }
+}
+
+function pastaDoLink(link: string): string { const [, , , , ...r] = new URL(link).pathname.split('/').filter(Boolean).map(decodeURIComponent); return new URL(link).pathname.includes('/blob/') ? r.slice(0, -1).join('/') : r.join('/'); }
+
+/** Rotas com login (modo servidor) ou só deste computador. true = já respondeu. */
+export async function rotaDaCasa(casa: Casa, req: IncomingMessage, res: ServerResponse, url: URL, o: { tokenVale: (t: string | null) => boolean; endereco: string }): Promise<boolean> {
+  if (!url.pathname.startsWith('/api/casa/')) return false;
+  const oque = url.pathname.slice('/api/casa/'.length);
+  try {
+    if (req.method === 'GET') {
+      const q = url.searchParams;
+      if (oque === 'eventos') { abrirEventos(casa, req, res); return true; }
+      if (oque === 'anexo') { const a = q.get('arquivo') ?? ''; mandarArquivo(req, res, casa.arquivos.caminhoDoAnexo(a), a, { ...ISOLADO, ...(q.has('baixar') ? { 'Content-Disposition': nomeSeguro(path.basename(a)) } : {}) }); return true; }
+      if (oque === 'navegador-tela') {
+        const b = await casa.navegadores?.tela(q.get('bot') ?? '');
+        if (!b) { json(res, 404, { texto: 'fechado' }); return true; }
+        res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store' }); res.end(b);
+        return true;
+      }
+      if (oque === 'doc-pdf' || oque === 'doc-word') {
+        const d = await casa.store.doc(q.get('id') ?? '');
+        if (!d) throw new Recusa(404, 'esse documento não existe');
+        const pdf = oque === 'doc-pdf';
+        const b = pdf ? await docEmPdf(d.titulo, d.corpo) : docEmWord(d.titulo, d.corpo);
+        res.writeHead(200, { 'Content-Type': pdf ? 'application/pdf' : tipoDe('a.docx'), 'Content-Disposition': nomeSeguro(`${d.titulo}.${pdf ? 'pdf' : 'docx'}`), 'Cache-Control': 'no-store' });
+        res.end(b);
+        return true;
+      }
+      if (oque === 'copia') {
+        const b = await casa.copia();
+        res.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Disposition': nomeSeguro(`night-${new Date().toISOString().slice(0, 10)}.zip`), 'Cache-Control': 'no-store' });
+        res.end(b);
+        return true;
+      }
+      json(res, 200, await ler(casa, oque, q));
+      return true;
+    }
+    if (req.method !== 'POST') throw new Recusa(405, 'use GET ou POST');
+    // Só a tela do painel: origem conferida pelo servidor, e o token deste início num cabeçalho que outro site não manda.
+    if (req.headers.origin === undefined || !o.tokenVale(String(req.headers['x-night'] ?? ''))) throw new Recusa(403, 'token inválido; recarregue o painel');
+    if (oque === 'anexo') { json(res, 200, casa.arquivos.guardarAnexo(url.searchParams.get('nome') ?? 'arquivo', await lerCorpoInteiro(req, MAX_ANEXO + 1))); return true; }
+    const d: unknown = JSON.parse((await lerCorpoInteiro(req, MAX_JSON)).toString('utf8') || '{}');
+    if (!d || typeof d !== 'object' || Array.isArray(d)) throw new Recusa(400, 'pedido inválido');
+    json(res, 200, await fazer(casa, oque, d as D, o.endereco) ?? { texto: 'Pronto.' });
+  } catch (err) {
+    if (res.headersSent) { res.destroy(); return true; }
+    // Erro de regra (Error simples) é recado para o Joel; o resto também aparece, sem pilha.
+    json(res, err instanceof Recusa ? err.status : 400, { texto: (err as Error).message });
+  }
+  return true;
+}

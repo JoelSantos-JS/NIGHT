@@ -1,0 +1,43 @@
+// Rotinas (por horário) e gatilhos (por acontecimento).
+import { h, ler, fazer, acao, avatar, cabeca, campo, texto, area, escolha, janela, copiar, quando, confirmar, iconeBtn, menu, trocar } from './nucleo.js';
+import { app } from './app.js';
+import { proxima, quandoVem } from './inicio.js';
+
+const DIAS = [['seg', 'Seg'], ['ter', 'Ter'], ['qua', 'Qua'], ['qui', 'Qui'], ['sex', 'Sex'], ['sab', 'Sáb'], ['dom', 'Dom']]; const N = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sab'];
+export const dizQuando = (r) => (r.diaDoMes !== null ? `todo dia ${r.diaDoMes}` : r.dias.length === 7 ? 'todo dia' : r.dias.join() === '1,2,3,4,5' ? 'de segunda a sexta' : r.dias.map((d) => N[d]).join(', ').replace('sab', 'sáb'));
+const paraNome = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^[^a-z]+|-+$/g, '').slice(0, 30);
+
+export function editorDeRotina(r, refaz) {
+  const nova = !r.nome; const nome = texto(r.nome || '', { maxLength: 30, placeholder: 'resumo-da-manha' }); const pedido = area(r.pedido || '', { rows: 4, maxLength: 600, placeholder: 'Leia as vendas de ontem e me diga o que mudou.' }); const hora = h('input', { type: 'time', value: r.hora || '08:00' });
+  const bot = escolha(r.bot, app.resumo.bots.map((b) => [b.nome, b.nome]), { disabled: !!r.bot }); const dias = new Set(r.dias ? r.dias.map((d) => N[d]) : ['seg', 'ter', 'qua', 'qui', 'sex']); const mes = texto(r.diaDoMes || '', { type: 'number', min: 1, max: 28 });
+  const modo = escolha(r.diaDoMes ? 'mes' : 'semana', [['semana', 'Dias da semana'], ['mes', 'Dia do mês']], { onchange: () => troca() }); const caixas = h('div.varias', DIAS.map(([id, n]) => h('label.ficha-op', h('input', { type: 'checkbox', checked: dias.has(id), onchange: (e) => { if (e.target.checked) dias.add(id); else dias.delete(id); } }), h('span', n)))); const dm = campo('Dia (1 a 28)', mes);
+  const troca = () => { caixas.hidden = modo.value !== 'semana'; dm.hidden = modo.value === 'semana'; }; troca();
+  const salvar = (ligar) => async (_b) => { const q = modo.value === 'mes' ? `dia-${mes.value}` : dias.size === 7 ? 'todo-dia' : [...dias].join(','); const n = paraNome(nome.value); const x = await fazer('rotina-salvar', { bot: bot.value, nome: n, quando: q, hora: hora.value, pedido: pedido.value, antiga: r.nome, ligar }); j.fechar(); await refaz(); return x; };
+  const j = janela(nova ? 'Nova rotina' : 'Mudar rotina', [h('div.par', campo('Bot', bot), campo('Nome', nome)), campo('O que ele faz', pedido), h('div.par', campo('Quando', modo), campo('Hora', hora)), caixas, dm, h('div.acoes.fim', acao('b', 'Salvar pausada', salvar(false)), acao('b.forte', 'Salvar e ligar', salvar(true)))]);
+}
+export function linhaDeRotina(r, refaz) {
+  const p = r.situacao === 'ligada' ? proxima(r) : null;
+  return h('div.lin.rot', avatar(app.bot(r.bot)), h('div.lin-t', h('strong', r.nome), h('span', r.pedido), h('span.sub', `${dizQuando(r)}, às ${r.hora}${p ? `. Próxima: ${quandoVem(p)}` : ''}${r.ultimaExecucao ? `. Última: ${quando(r.ultimaExecucao)}` : ''}`), r.situacao === 'mudou' ? h('span.selo.perguntar', 'Mudou: ligue de novo') : r.situacao === 'nova' ? h('span.selo', 'Nunca ligada') : null, r.problema ? h('span.selo.bloqueado', r.problema.slice(0, 160)) : null,
+    r.ultimoResultado ? h('details', h('summary', 'O que deu da última vez'), h('p', r.ultimoResultado)) : null),
+  h('div.acoes', acao(r.situacao === 'ligada' ? 'b.p' : 'b.p.forte', r.situacao === 'ligada' ? 'Pausar' : 'Ligar', async () => { const x = await fazer('rotina-decidir', { id: r.id, ligar: r.situacao !== 'ligada' }); await refaz(); return x; }), iconeBtn('pontos', 'Mais', (b) => { menu(b, [{ texto: 'Rodar agora', fn: () => fazer('rotina-ja', { id: r.id }) }, { texto: 'Mudar', fn: () => editorDeRotina(r, refaz) }, { texto: 'Tirar', perigo: true, fn: async () => { if (!(await confirmar(`Tirar a rotina ${r.nome}?`, 'Ela sai do bot. O que ela já fez continua guardado.', 'Tirar', true))) return; const x = await fazer('rotina-tirar', { bot: r.bot, nome: r.nome }); await refaz(); return x; } }]); })));
+}
+
+function novoGatilho(refaz) {
+  const nome = texto('', { maxLength: 80, placeholder: 'Venda nova' }); const bots = app.resumo.bots.map((b) => [b.nome, b.nome]); const bot = escolha('', bots); const antes = escolha('', bots); const pedido = area('', { rows: 4, maxLength: 2000, placeholder: 'Leia a venda que chegou e diga se o cliente precisa de algo.' }); const ca = campo('Depois de', antes);
+  const tipo = escolha('endereco', [['endereco', 'Outro programa chama um endereço'], ['bot', 'Outro bot termina um trabalho']], { onchange: () => { ca.hidden = tipo.value !== 'bot'; } }); ca.hidden = true;
+  const j = janela('Novo gatilho', [campo('Começa quando', tipo), ca, h('div.par', campo('Nome', nome), campo('Quem trabalha', bot)), campo('O que ele faz', pedido), h('div.acoes.fim', acao('b.forte', 'Criar', async () => {
+    const r = await fazer('gatilho-novo', { tipo: tipo.value, bot: bot.value, nome: nome.value, pedido: pedido.value, depoisDe: tipo.value === 'bot' ? antes.value : undefined }); j.fechar(); await refaz();
+    if (r.endereco) janela('Endereço do gatilho', [h('p', 'Copie agora: por segurança ele não aparece de novo. O outro programa manda um POST para cá, e o que vier no corpo vai para o bot.'), h('pre', r.endereco), h('div.acoes.fim', h('button.b.forte', { type: 'button', onclick: (e) => copiar(r.endereco, e.currentTarget) }, 'Copiar endereço'))], { larga: true });
+    return r; }))]);
+}
+
+export async function rotinas(v) {
+  const pinta = async () => {
+    const d = await ler('rotinas');
+    trocar(v, cabeca('Rotinas', d.pausada ? 'Tudo que roda sozinho está pausado.' : null, acao('b', d.pausada ? 'Voltar a rodar' : 'Pausar todas', async () => { const r = await fazer('rotinas-pausar', { pausar: !d.pausada }); await pinta(); return r; }), acao('b.forte', 'Nova rotina', () => { editorDeRotina({}, pinta); })),
+      h('div.estreita', h('section.quadro', h('h2', 'Por horário'), d.rotinas.length ? [...d.rotinas].sort((a, b) => (a.situacao === 'ligada' ? 0 : 1) - (b.situacao === 'ligada' ? 0 : 1)).map((r) => linhaDeRotina(r, pinta)) : h('p.sub', 'Nenhuma rotina ainda.')),
+        h('section.quadro', h('div.quadro-t', h('h2', 'Quando algo acontece'), acao('b', 'Novo gatilho', () => { novoGatilho(pinta); })), d.gatilhos.length ? d.gatilhos.map((g) => h('div.lin.rot', avatar(app.bot(g.bot)), h('div.lin-t', h('strong', g.nome), h('span', g.pedido), h('span.sub', `${g.tipo === 'bot' ? `Depois que ${g.depoisDe} termina` : 'Quando chamam o endereço'}${g.ultimaVez ? `. Última: ${quando(g.ultimaVez)}, ${g.ultimo}` : ''}`)), h('div.acoes', acao(g.ligado ? 'b.p' : 'b.p.forte', g.ligado ? 'Desligar' : 'Ligar', async () => { const r = await fazer('gatilho-ligar', { id: g.id, ligar: !g.ligado }); await pinta(); return r; }), iconeBtn('x', 'Tirar', async () => { if (!(await confirmar(`Tirar o gatilho ${g.nome}?`, 'O endereço dele para de funcionar.', 'Tirar', true))) return; const r = await fazer('gatilho-tirar', { id: g.id }); await pinta(); return r; })))) : h('p.sub', 'Um bot pode começar quando outro programa chama um endereço, ou quando outro bot termina.'))));
+  };
+  await pinta();
+  return { ouvir: (e) => { if (e.tipo === 'mudou' && e.o === 'rotinas') pinta().catch(() => {}); } };
+}

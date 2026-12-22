@@ -1,0 +1,122 @@
+// Arquivos da casa: o que o Joel manda na conversa (NIGHT_DATA/anexos) e o que os bots fazem (NIGHT_DATA/bots/<bot>),
+// com as versões anteriores guardadas. Nenhum caminho sai da pasta certa, e o que o navegador abre vai com o tipo certo.
+
+import { createHash, randomUUID } from 'node:crypto';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import type { Anexo } from './store.ts';
+
+export const MAX_ANEXO = 25 * 1024 * 1024;
+const MAX_VERSAO = 10 * 1024 * 1024;
+const VERSOES = 20;
+
+const TIPOS: Record<string, string> = {
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.svg': 'image/svg+xml',
+  '.mp4': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.m4a': 'audio/mp4',
+  '.pdf': 'application/pdf', '.html': 'text/html; charset=utf-8', '.htm': 'text/html; charset=utf-8', '.md': 'text/markdown; charset=utf-8', '.txt': 'text/plain; charset=utf-8',
+  '.csv': 'text/csv; charset=utf-8', '.json': 'application/json', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.ts': 'text/plain; charset=utf-8', '.py': 'text/plain; charset=utf-8',
+  '.yml': 'text/plain; charset=utf-8', '.yaml': 'text/plain; charset=utf-8', '.xml': 'text/xml', '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf',
+  '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', '.zip': 'application/zip',
+};
+export const tipoDe = (nome: string): string => TIPOS[path.extname(nome).toLowerCase()] ?? 'application/octet-stream';
+
+export interface ArquivoDoBot { bot: string; caminho: string; bytes: number; mudouEm: string; tipo: string }
+
+export class Arquivos {
+  constructor(private readonly pasta: string, private readonly pastaDoBot: (bot: string) => string | null) {}
+
+  // ---------- O que o Joel manda ----------
+
+  guardarAnexo(nome: string, dados: Buffer): Anexo {
+    if (!dados.length) throw new Error('o arquivo veio vazio');
+    if (dados.length > MAX_ANEXO) throw new Error('arquivo grande demais (máximo 25 MB)');
+    const limpo = path.basename(nome.replace(/\\/g, '/')).replace(/[\u0000-\u001f<>:"|?*]/g, '').replace(/^\.+/, '').slice(-120) || 'arquivo';
+    const arquivo = `${randomUUID()}/${limpo}`;
+    mkdirSync(path.join(this.pasta, 'anexos', path.dirname(arquivo)), { recursive: true });
+    writeFileSync(path.join(this.pasta, 'anexos', arquivo), dados);
+    return { nome: limpo, arquivo, tipo: tipoDe(limpo).split(';')[0]!, bytes: dados.length };
+  }
+  caminhoDoAnexo(arquivo: string): string { return this.dentro(path.join(this.pasta, 'anexos'), arquivo); }
+
+  // ---------- O que os bots fazem ----------
+
+  /** Caminho real dentro da raiz, ou erro: sem "..", sem pasta escondida, sem atalho para fora. */
+  private dentro(raiz: string, rel: string): string {
+    const r = rel.replace(/\\/g, '/');
+    if (!r || r.startsWith('/') || /^[a-z]:/i.test(r) || r.includes('\0') || r.split('/').some((p) => p === '' || p === '..' || p.startsWith('.'))) throw new Error('caminho inválido');
+    const alvo = path.join(raiz, r);
+    if (!existsSync(alvo) || !statSync(alvo).isFile()) throw new Error('esse arquivo não existe mais');
+    const real = realpathSync(alvo);
+    if (!real.startsWith(realpathSync(raiz) + path.sep)) throw new Error('caminho fora da pasta');
+    return real;
+  }
+  private raiz(bot: string): string {
+    const p = this.pastaDoBot(bot);
+    if (!p) throw new Error('esse bot não existe');
+    return p;
+  }
+  doBot(bot: string, caminho: string): string { return this.dentro(this.raiz(bot), caminho); }
+
+  listar(bots: string[], limite = 400): ArquivoDoBot[] {
+    const out: ArquivoDoBot[] = [];
+    const vistas = new Set<string>();
+    for (const bot of bots) {
+      const raiz = this.pastaDoBot(bot);
+      if (!raiz || !existsSync(raiz) || vistas.has(raiz)) continue;
+      vistas.add(raiz);
+      const andar = (dir: string, rel: string, fundo: number) => {
+        if (fundo > 6 || out.length > 5000) return;
+        for (const e of readdirSync(dir, { withFileTypes: true })) {
+          if (e.name.startsWith('.') || e.name === 'node_modules' || e.name === '__pycache__') continue;
+          const r = rel ? `${rel}/${e.name}` : e.name;
+          if (e.isDirectory()) andar(path.join(dir, e.name), r, fundo + 1);
+          else if (e.isFile()) { const s = statSync(path.join(dir, e.name)); out.push({ bot, caminho: r, bytes: s.size, mudouEm: s.mtime.toISOString(), tipo: tipoDe(r).split(';')[0]! }); }
+        }
+      };
+      andar(raiz, '', 0);
+    }
+    return out.sort((a, b) => b.mudouEm.localeCompare(a.mudouEm)).slice(0, limite);
+  }
+
+  // ---------- Versões ----------
+
+  private pastaDasVersoes(bot: string, caminho: string): string { return path.join(this.pasta, 'versoes', bot, createHash('sha256').update(caminho).digest('hex').slice(0, 24)); }
+
+  /** Guarda como está agora o que o bot acabou de escrever. O igual à última versão não repete. */
+  guardarVersoes(bot: string, escritos: string[]): void {
+    const raiz = this.pastaDoBot(bot);
+    if (!raiz || !existsSync(raiz)) return;
+    for (const e of new Set(escritos)) {
+      const rel = (path.isAbsolute(e) ? path.relative(raiz, e) : e).replace(/\\/g, '/').replace(/^\.\//, '');
+      let real: string;
+      try { real = this.dentro(raiz, rel); } catch { continue; }
+      if (statSync(real).size > MAX_VERSAO) continue;
+      const pasta = this.pastaDasVersoes(bot, rel);
+      const hash = createHash('sha256').update(readFileSync(real)).digest('hex').slice(0, 16);
+      const antes = this.versoes(bot, rel);
+      if (antes[0]?.id.endsWith(hash)) continue;
+      mkdirSync(pasta, { recursive: true });
+      copyFileSync(real, path.join(pasta, `${Date.now()}-${hash}`));
+      for (const v of antes.slice(VERSOES - 1)) rmSync(path.join(pasta, v.id), { force: true });
+    }
+  }
+  versoes(bot: string, caminho: string): { id: string; em: string; bytes: number }[] {
+    const pasta = this.pastaDasVersoes(bot, caminho);
+    if (!existsSync(pasta)) return [];
+    return readdirSync(pasta).filter((n) => /^\d+-[0-9a-f]{16}$/.test(n)).sort((a, b) => Number(b.split('-')[0]) - Number(a.split('-')[0]))
+      .map((id) => ({ id, em: new Date(Number(id.split('-')[0])).toISOString(), bytes: statSync(path.join(pasta, id)).size }));
+  }
+  caminhoDaVersao(bot: string, caminho: string, id: string): string {
+    if (!/^\d+-[0-9a-f]{16}$/.test(id)) throw new Error('versão inválida');
+    const p = path.join(this.pastaDasVersoes(bot, caminho), id);
+    if (!existsSync(p)) throw new Error('essa versão não existe mais');
+    return p;
+  }
+  /** Volta o arquivo para uma versão; a de agora fica guardada antes. */
+  voltarVersao(bot: string, caminho: string, id: string): void {
+    const alvo = this.doBot(bot, caminho);
+    const de = this.caminhoDaVersao(bot, caminho, id);
+    this.guardarVersoes(bot, [caminho]);
+    if (existsSync(de)) copyFileSync(de, alvo);
+  }
+}

@@ -47,7 +47,7 @@ export interface EntradaDaConferencia {
   /** A rodada terminou com erro de processo (código != 0, tempo esgotado). */
   falhou: boolean;
   /** 'opiniao' (sala de ideia): só se confere o bloco final; não há entrega para provar. */
-  modo?: 'entrega' | 'opiniao';
+  modo?: 'entrega' | 'opiniao' | 'conversa';
   /** Regras que o Joel deu ao bot na conversa: o juiz confere se a entrega as seguiu. */
   regrasDoDono?: string[];
 }
@@ -75,6 +75,8 @@ export function conferirPorRegras(e: EntradaDaConferencia): Conferencia {
   if (bloco.status === 'bloqueado' && !bloco.desbloqueia && e.modo !== 'opiniao') {
     return { ...base, veredito: 'continuar', falta: ['você disse bloqueado sem dizer o que destrava: escreva a linha "Desbloqueia:" com o que falta e de quem'] };
   }
+  // Conversa: papo e pergunta não têm entrega. Se ele criou ou rodou algo, ou usou o bloco, vale a regra de sempre.
+  if (e.modo === 'conversa' && !bloco.status && !t.ferramentas.some((f) => FAZ.has(f.nome))) return { ...base, veredito: 'pronto', falta: [], por: 'conversa' };
   if (bloco.status === 'perguntar' || bloco.status === 'bloqueado') return { ...base, veredito: bloco.status, falta: [] };
   if (!bloco.status) falta.push('termine a resposta com o bloco Status / Resultado / Prova');
   if (e.modo === 'opiniao') {
@@ -192,7 +194,7 @@ export function lerVeredito(texto: string, skillsDoBot: readonly string[], id: s
 /** As duas camadas juntas. O juiz só entra quando as regras deixaram passar um "pronto". */
 export async function conferir(e: EntradaDaConferencia, juiz?: Juiz | null): Promise<Conferencia> {
   const regras = conferirPorRegras(e);
-  if (regras.veredito !== 'pronto' || !juiz || juiz.motor === e.bot.motor || e.modo === 'opiniao') return regras;
+  if (regras.veredito !== 'pronto' || !juiz || juiz.motor === e.bot.motor || e.modo === 'opiniao' || regras.por === 'conversa') return regras;
   try {
     const v = lerVeredito(await juiz.perguntar(promptDoJuiz(e)), e.bot.skills, juiz.id);
     return v ?? regras;

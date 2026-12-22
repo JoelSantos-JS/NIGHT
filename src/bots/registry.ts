@@ -54,6 +54,21 @@ export interface Bot {
   pastaSaida: string;
   /** Voz no chat de voz e na reunião (uma de VOZES); null = a voz padrão do NIGHT. */
   voz: string | null;
+  /** Modelo do motor (vazio = o padrão da conta) e o endereço de outra IA cadastrada em Ajustes (src/casa/provedores.ts). */
+  modelo: string | null;
+  provedor: string | null;
+  /** Motor que assume quando o primeiro chega no limite. */
+  reserva: Motor | null;
+  /** Pode pesquisar na internet; tem navegador próprio. Os dois nascem desligados. */
+  web: boolean;
+  navegador: boolean;
+  /** Ferramentas conectadas (src/casa/conectores.ts) que este bot pode usar. */
+  conectores: string[];
+  /** Tokens novos por mês; null = sem limite. */
+  limiteMes: number | null;
+  /** Cor do avatar (#rrggbb) e a letra ou emoji; null = calculados do nome. */
+  cor: string | null;
+  icone: string | null;
   /** Texto de cada seção, sem o título. */
   secoes: Record<Secao, string> & Partial<Record<SecaoOpcional, string>>;
   /** Corpo inteiro (depois do cabeçalho), como está no arquivo. */
@@ -151,7 +166,15 @@ function lista(campos: Record<string, Valor>, chave: string, arquivo: string): s
   return v;
 }
 
-const CAMPOS = new Set(['nome', 'titulo', 'motor', 'skills', 'autonomia', 'pode_falar_com', 'pasta_saida', 'voz']);
+const CAMPOS = new Set(['nome', 'titulo', 'motor', 'skills', 'autonomia', 'pode_falar_com', 'pasta_saida', 'voz',
+  'modelo', 'provedor', 'reserva', 'web', 'navegador', 'conectores', 'limite_mes', 'cor', 'icone']);
+
+function simOuNao(campos: Record<string, Valor>, chave: string, arquivo: string): boolean {
+  const v = texto(campos, chave, arquivo, false)?.toLowerCase() ?? 'nao';
+  if (v === 'sim') return true;
+  if (v === 'nao' || v === 'não') return false;
+  throw new BotInvalido(arquivo, `o campo "${chave}" é sim ou nao`);
+}
 
 /** Lê e valida um BOT.md. A pasta do arquivo tem que ter o mesmo nome do bot. */
 export function lerBot(arquivo: string, conteudo = readFileSync(arquivo, 'utf8')): Bot {
@@ -181,6 +204,22 @@ export function lerBot(arquivo: string, conteudo = readFileSync(arquivo, 'utf8')
   const escrita = texto(campos, 'voz', arquivo, false)?.toLowerCase() ?? null;
   const voz = escrita && Object.hasOwn(VOZES_ANTIGAS, escrita) ? VOZES_ANTIGAS[escrita]! : escrita;
   if (voz && !vozesAceitas().includes(voz)) throw new BotInvalido(arquivo, `voz "${voz}" não existe; use ${vozesAceitas().join(', ')}`);
+  const modelo = texto(campos, 'modelo', arquivo, false);
+  if (modelo && !/^[\w.:/@[\]-]{1,80}$/.test(modelo)) throw new BotInvalido(arquivo, `modelo "${modelo}" inválido`);
+  const provedor = texto(campos, 'provedor', arquivo, false);
+  if (provedor && !NOME_RE.test(provedor)) throw new BotInvalido(arquivo, `provedor "${provedor}" inválido`);
+  if (provedor && motor !== 'claude') throw new BotInvalido(arquivo, 'provedor só funciona com motor: claude (é ele que fala com o endereço da outra IA)');
+  const reserva = texto(campos, 'reserva', arquivo, false);
+  if (reserva && !(MOTORES as readonly string[]).includes(reserva)) throw new BotInvalido(arquivo, `reserva "${reserva}" inválida; use ${MOTORES.join(' ou ')}`);
+  const conectores = lista(campos, 'conectores', arquivo);
+  for (const c of conectores) if (!NOME_RE.test(c)) throw new BotInvalido(arquivo, `conector "${c}" com nome inválido`);
+  const limite = texto(campos, 'limite_mes', arquivo, false);
+  if (limite && !/^[1-9]\d{0,11}$/.test(limite)) throw new BotInvalido(arquivo, `limite_mes "${limite}" inválido: número de tokens por mês`);
+  // Um # depois de espaço é comentário no cabeçalho: a cor vai sem ele (cor: 2a7fb4).
+  const cor = texto(campos, 'cor', arquivo, false)?.replace(/^#/, '') ?? null;
+  if (cor && !/^[0-9a-f]{6}$/i.test(cor)) throw new BotInvalido(arquivo, `cor "${cor}" inválida: seis letras ou números, como 2a7fb4`);
+  const icone = texto(campos, 'icone', arquivo, false);
+  if (icone && [...icone].length > 4) throw new BotInvalido(arquivo, 'icone é uma letra ou um emoji');
   const secoes = lerSecoes(corpo, arquivo);
   if ((secoes.Personalidade?.length ?? 0) > 800) throw new BotInvalido(arquivo, 'a seção "# Personalidade" passa de 800 caracteres: ela vai em toda fala do bot');
   const rotinas = lerRotinas(nome, secoes.Rotinas);
@@ -194,6 +233,15 @@ export function lerBot(arquivo: string, conteudo = readFileSync(arquivo, 'utf8')
     podeFalarCom,
     pastaSaida,
     voz,
+    modelo,
+    provedor,
+    reserva: reserva as Motor | null,
+    web: simOuNao(campos, 'web', arquivo),
+    navegador: simOuNao(campos, 'navegador', arquivo),
+    conectores,
+    limiteMes: limite ? Number(limite) : null,
+    cor: cor ? `#${cor.toLowerCase()}` : null,
+    icone,
     secoes,
     corpo,
     arquivo,

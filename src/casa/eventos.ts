@@ -1,0 +1,11 @@
+// O que mudou na casa, para a tela aberta se atualizar na hora (vai por /api/casa/eventos, SSE).
+export type Evento =
+  | { tipo: 'mensagem'; canal: string; id: string }
+  | { tipo: 'vivo'; canal: string; id: string; bot: string; ferramenta: string | null; texto: string | null; desde: string; chamadas: number }
+  | { tipo: 'mudou'; o: 'canais' | 'avisos' | 'tarefas' | 'aprovacoes' | 'bots' | 'docs' | 'arquivos' | 'conectores' | 'rotinas' | 'memorias' | 'navegador'; bot?: string };
+
+export class Eventos {
+  private readonly ouvintes = new Set<(e: Evento) => void>();
+  ouvir(fn: (e: Evento) => void): () => void { this.ouvintes.add(fn); return () => { this.ouvintes.delete(fn); }; }
+  emitir(e: Evento): void { for (const fn of this.ouvintes) { try { fn(e); } catch { /* quem ouve não derruba quem fala */ } } }
+}

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<title>Night</title>
+<meta name="night-token" content="{{TOKEN}}">
+<meta name="night-sair" content="{{SAIR}}">
+<meta name="night-versao" content="{{VERSAO}}">
+<meta name="theme-color" content="#131417">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="icon" href="/icone.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/tela/icone-192.png">
+<link rel="manifest" href="/night.webmanifest" crossorigin="use-credentials">
+<script src="/tela/tema.js"></script>
+<link rel="stylesheet" href="/tela/estilo.css">
+<script type="module" src="/tela/app.js"></script>
+</head>
+<body>
+<a class="pular" href="#vista">Ir para o conteúdo</a>
+<div class="app" id="app">
+  <nav class="lado" id="lado" aria-label="Night"></nav>
+  <main class="vista" id="vista" tabindex="-1"></main>
+  <aside class="fio" id="fio" aria-label="Fio" hidden></aside>
+  <nav class="barra" id="barra" aria-label="Seções"></nav>
+</div>
+<div class="recados" id="recados" role="status" aria-live="polite"></div>
+</body>
+</html>

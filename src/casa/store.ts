@@ -1,0 +1,213 @@
+// O banco da casa do Night (migração 024): conversas, avisos, memória, documentos, notas, aprovações, gatilhos e links.
+// Só guarda e lê; as regras de quem pode o quê ficam em cada serviço de src/casa/.
+
+import { createHash, randomUUID } from 'node:crypto';
+import type pg from 'pg';
+import { abrirPool } from '../memory/banco.ts';
+import { DEFAULT_DATABASE_URL, migrate } from '../memory/pg-memory.ts';
+
+export interface Canal { id: string; tipo: 'direto' | 'grupo'; nome: string; topico: string; bots: string[]; lidoSeq: number; arquivado: boolean; criadoEm: string }
+export type EstadoMensagem = 'feita' | 'fila' | 'trabalhando' | 'falhou' | 'parada';
+export interface Anexo { nome: string; arquivo: string; tipo: string; bytes: number }
+export interface MensagemCasa {
+  seq: number; id: string; canal: string; fio: string | null; autor: string; texto: string; anexos: Anexo[];
+  estado: EstadoMensagem; meta: Record<string, unknown>; reacoes: { emoji: string; quem: string }[]; criadoEm: string; mudouEm: string;
+}
+export interface Aviso { id: string; tipo: string; titulo: string; texto: string; onde: string; lidoEm: string | null; criadoEm: string }
+export interface Memoria { id: string; bot: string; texto: string; origem: string; criadoEm: string; mudouEm: string }
+export interface Doc { id: string; titulo: string; corpo: string; versao: number; autor: string; arquivado: boolean; criadoEm: string; mudouEm: string }
+export interface Nota { id: string; bot: string; arquivo: string; autor: string; texto: string; x: number | null; y: number | null; segundo: number | null; resolvida: boolean; criadoEm: string }
+export type EstadoAprovacao = 'esperando' | 'sim' | 'nao' | 'venceu';
+export interface Aprovacao { id: string; bot: string; ferramenta: string; resumo: string; detalhe: string; estado: EstadoAprovacao; criadoEm: string; decididoEm: string | null }
+export interface Gatilho { id: string; tipo: 'endereco' | 'bot'; bot: string; nome: string; pedido: string; chave: string; ligado: boolean; ultimaVez: string | null; ultimo: string | null; criadoEm: string }
+export interface Peca { bot: string; arquivo: string }
+export interface LinkCliente { id: string; titulo: string; pecas: Peca[]; respostas: Record<string, { resposta: 'aprovado' | 'ajuste'; texto: string; em: string }>; venceEm: string; criadoEm: string }
+
+type Row = Record<string, any>;
+const iso = (d: Date | null): string | null => (d ? new Date(d).toISOString() : null);
+const canal = (r: Row): Canal => ({ id: r.id, tipo: r.tipo, nome: r.nome, topico: r.topico, bots: r.bots, lidoSeq: Number(r.lido_seq), arquivado: r.arquivado, criadoEm: iso(r.criado_em)! });
+const mensagem = (r: Row): MensagemCasa => ({
+  seq: Number(r.seq), id: r.id, canal: r.canal, fio: r.fio, autor: r.autor, texto: r.texto, anexos: r.anexos, estado: r.estado,
+  meta: r.meta, reacoes: r.reacoes, criadoEm: iso(r.criado_em)!, mudouEm: iso(r.mudou_em)!,
+});
+const aviso = (r: Row): Aviso => ({ id: r.id, tipo: r.tipo, titulo: r.titulo, texto: r.texto, onde: r.onde, lidoEm: iso(r.lido_em), criadoEm: iso(r.criado_em)! });
+const memoria = (r: Row): Memoria => ({ id: r.id, bot: r.bot, texto: r.texto, origem: r.origem, criadoEm: iso(r.criado_em)!, mudouEm: iso(r.mudou_em)! });
+const doc = (r: Row): Doc => ({ id: r.id, titulo: r.titulo, corpo: r.corpo, versao: r.versao, autor: r.autor, arquivado: r.arquivado, criadoEm: iso(r.criado_em)!, mudouEm: iso(r.mudou_em)! });
+const nota = (r: Row): Nota => ({ id: r.id, bot: r.bot, arquivo: r.arquivo, autor: r.autor, texto: r.texto, x: r.x, y: r.y, segundo: r.segundo, resolvida: r.resolvida, criadoEm: iso(r.criado_em)! });
+const aprovacao = (r: Row): Aprovacao => ({ id: r.id, bot: r.bot, ferramenta: r.ferramenta, resumo: r.resumo, detalhe: r.detalhe, estado: r.estado, criadoEm: iso(r.criado_em)!, decididoEm: iso(r.decidido_em) });
+const gatilho = (r: Row): Gatilho => ({ id: r.id, tipo: r.tipo, bot: r.bot, nome: r.nome, pedido: r.pedido, chave: r.chave, ligado: r.ligado, ultimaVez: iso(r.ultima_vez), ultimo: r.ultimo, criadoEm: iso(r.criado_em)! });
+const link = (r: Row): LinkCliente => ({ id: r.id, titulo: r.titulo, pecas: r.pecas, respostas: r.respostas, venceEm: iso(r.vence_em)!, criadoEm: iso(r.criado_em)! });
+
+export const sha = (s: string): string => createHash('sha256').update(s).digest('hex');
+
+export class CasaStore {
+  private constructor(private readonly pool: pg.Pool) {}
+
+  static async open(connectionString = process.env.NIGHT_DATABASE_URL ?? DEFAULT_DATABASE_URL): Promise<CasaStore> {
+    const pool = abrirPool(connectionString, 3);
+    await migrate(pool);
+    return new CasaStore(pool);
+  }
+  async close(): Promise<void> { await this.pool.end(); }
+  private async q(sql: string, v: unknown[] = []): Promise<Row[]> { return (await this.pool.query(sql, v)).rows as Row[]; }
+
+  // ---------- Canais ----------
+
+  /** Cria se não existe; o nome e os bots de quem já existe não mudam. */
+  async garantirCanal(c: { id: string; tipo: 'direto' | 'grupo'; nome: string; bots: string[]; topico?: string }): Promise<Canal> {
+    await this.q('INSERT INTO casa_canais (id, tipo, nome, bots, topico) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (id) DO NOTHING', [c.id, c.tipo, c.nome, JSON.stringify(c.bots), c.topico ?? '']);
+    return (await this.canal(c.id))!;
+  }
+  async canal(id: string): Promise<Canal | null> { const r = await this.q('SELECT * FROM casa_canais WHERE id=$1', [id]); return r[0] ? canal(r[0]) : null; }
+  async canais(): Promise<(Canal & { ultima: MensagemCasa | null; novas: number })[]> {
+    const cs = (await this.q('SELECT * FROM casa_canais ORDER BY criado_em')).map(canal);
+    const ultimas = new Map((await this.q('SELECT DISTINCT ON (canal) * FROM casa_mensagens WHERE fio IS NULL ORDER BY canal, seq DESC')).map((r) => [r.canal as string, mensagem(r)]));
+    const novas = new Map((await this.q(`SELECT m.canal, count(*)::int AS n FROM casa_mensagens m JOIN casa_canais c ON c.id=m.canal WHERE m.seq > c.lido_seq AND m.autor <> 'voce' AND m.estado IN ('feita','falhou') GROUP BY m.canal`)).map((r) => [r.canal as string, r.n as number]));
+    return cs.map((c) => ({ ...c, ultima: ultimas.get(c.id) ?? null, novas: novas.get(c.id) ?? 0 }));
+  }
+  async mudarCanal(id: string, m: { nome?: string; topico?: string; bots?: string[]; arquivado?: boolean }): Promise<void> {
+    await this.q('UPDATE casa_canais SET nome=COALESCE($2,nome), topico=COALESCE($3,topico), bots=COALESCE($4,bots), arquivado=COALESCE($5,arquivado) WHERE id=$1',
+      [id, m.nome ?? null, m.topico ?? null, m.bots ? JSON.stringify(m.bots) : null, m.arquivado ?? null]);
+  }
+  async lerCanal(id: string): Promise<void> {
+    await this.q('UPDATE casa_canais SET lido_seq=GREATEST(lido_seq, COALESCE((SELECT max(seq) FROM casa_mensagens WHERE canal=$1),0)) WHERE id=$1', [id]);
+  }
+
+  // ---------- Mensagens ----------
+
+  async criarMensagem(m: { canal: string; autor: string; texto: string; fio?: string | null; anexos?: Anexo[]; estado?: EstadoMensagem; meta?: Record<string, unknown> }): Promise<MensagemCasa> {
+    const r = await this.q('INSERT INTO casa_mensagens (id, canal, fio, autor, texto, anexos, estado, meta) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *',
+      [randomUUID(), m.canal, m.fio ?? null, m.autor, m.texto, JSON.stringify(m.anexos ?? []), m.estado ?? 'feita', JSON.stringify(m.meta ?? {})]);
+    return mensagem(r[0]!);
+  }
+  async mensagem(id: string): Promise<MensagemCasa | null> { const r = await this.q('SELECT * FROM casa_mensagens WHERE id=$1', [id]); return r[0] ? mensagem(r[0]) : null; }
+  /** Da mais velha para a mais nova. fio undefined = só a conversa principal; fio = aquele fio, com a mensagem de cima. */
+  async mensagens(c: string, o: { fio?: string; antes?: number; limite?: number } = {}): Promise<MensagemCasa[]> {
+    const r = await this.q(`SELECT * FROM casa_mensagens WHERE canal=$1 AND (CASE WHEN $2::text IS NULL THEN fio IS NULL ELSE (fio=$2 OR id=$2) END) AND ($3::bigint IS NULL OR seq < $3) ORDER BY seq DESC LIMIT $4`,
+      [c, o.fio ?? null, o.antes ?? null, o.limite ?? 60]);
+    return r.map(mensagem).reverse();
+  }
+  async respostasPorFio(c: string): Promise<Record<string, number>> {
+    return Object.fromEntries((await this.q('SELECT fio, count(*)::int AS n FROM casa_mensagens WHERE canal=$1 AND fio IS NOT NULL GROUP BY fio', [c])).map((r) => [r.fio, r.n]));
+  }
+  async mudarMensagem(id: string, m: { texto?: string; estado?: EstadoMensagem; meta?: Record<string, unknown>; reacoes?: MensagemCasa['reacoes']; anexos?: Anexo[] }): Promise<MensagemCasa | null> {
+    const r = await this.q(`UPDATE casa_mensagens SET texto=COALESCE($2,texto), estado=COALESCE($3,estado), meta=meta || COALESCE($4,'{}'::jsonb), reacoes=COALESCE($5,reacoes), anexos=COALESCE($6,anexos), mudou_em=now() WHERE id=$1 RETURNING *`,
+      [id, m.texto ?? null, m.estado ?? null, m.meta ? JSON.stringify(m.meta) : null, m.reacoes ? JSON.stringify(m.reacoes) : null, m.anexos ? JSON.stringify(m.anexos) : null]);
+    return r[0] ? mensagem(r[0]) : null;
+  }
+  /** Passa de um estado para outro só se ainda estiver nele: duas voltas da fila não pegam a mesma mensagem. */
+  async pegarDaFila(id: string): Promise<boolean> { return (await this.q(`UPDATE casa_mensagens SET estado='trabalhando', mudou_em=now() WHERE id=$1 AND estado='fila' RETURNING id`, [id])).length === 1; }
+  async emEstado(estado: EstadoMensagem, autor?: string): Promise<MensagemCasa[]> { return (await this.q('SELECT * FROM casa_mensagens WHERE estado=$1 AND ($2::text IS NULL OR autor=$2) ORDER BY seq', [estado, autor ?? null])).map(mensagem); }
+
+  // ---------- Avisos ----------
+
+  /** Mesmo id = o mesmo assunto: atualiza e volta a ficar como não lido, sem repetir na lista. */
+  async avisar(a: { id?: string; tipo: string; titulo: string; texto?: string; onde?: string }): Promise<Aviso> {
+    const r = await this.q(`INSERT INTO casa_avisos (id, tipo, titulo, texto, onde) VALUES ($1,$2,$3,$4,$5)
+      ON CONFLICT (id) DO UPDATE SET titulo=EXCLUDED.titulo, texto=EXCLUDED.texto, onde=EXCLUDED.onde, lido_em=NULL, criado_em=now() RETURNING *`,
+    [a.id ?? randomUUID(), a.tipo, a.titulo.slice(0, 300), (a.texto ?? '').slice(0, 2000), a.onde ?? '']);
+    return aviso(r[0]!);
+  }
+  async avisos(limite = 60): Promise<Aviso[]> { return (await this.q('SELECT * FROM casa_avisos ORDER BY (lido_em IS NOT NULL), criado_em DESC LIMIT $1', [limite])).map(aviso); }
+  async avisosNovos(): Promise<number> { return (await this.q('SELECT count(*)::int AS n FROM casa_avisos WHERE lido_em IS NULL'))[0]!.n as number; }
+  /** Sem id e sem lugar = todos. */
+  async lerAvisos(f: { id?: string; onde?: string } = {}): Promise<void> { await this.q('UPDATE casa_avisos SET lido_em=now() WHERE lido_em IS NULL AND ($1::text IS NULL OR id=$1) AND ($2::text IS NULL OR onde=$2)', [f.id ?? null, f.onde ?? null]); }
+
+  // ---------- Memória ----------
+
+  async lembrar(m: { bot: string; texto: string; origem: string }): Promise<{ memoria: Memoria; nova: boolean }> {
+    const igual = await this.q('SELECT * FROM casa_memorias WHERE bot=$1 AND lower(texto)=lower($2)', [m.bot, m.texto]);
+    if (igual[0]) return { memoria: memoria(igual[0]), nova: false };
+    const r = await this.q('INSERT INTO casa_memorias (id, bot, texto, origem) VALUES ($1,$2,$3,$4) RETURNING *', [randomUUID(), m.bot, m.texto, m.origem]);
+    return { memoria: memoria(r[0]!), nova: true };
+  }
+  /** As do bot e as de todos; sem bot = todas. */
+  async memorias(bot?: string, limite = 200): Promise<Memoria[]> { return (await this.q(`SELECT * FROM casa_memorias WHERE $1::text IS NULL OR bot=$1 OR bot='' ORDER BY mudou_em DESC LIMIT $2`, [bot ?? null, limite])).map(memoria); }
+  async memoria(id: string): Promise<Memoria | null> { const r = await this.q('SELECT * FROM casa_memorias WHERE id=$1', [id]); return r[0] ? memoria(r[0]) : null; }
+  async mudarMemoria(id: string, texto: string): Promise<boolean> { return (await this.q('UPDATE casa_memorias SET texto=$2, mudou_em=now() WHERE id=$1 RETURNING id', [id, texto])).length === 1; }
+  async esquecer(id: string): Promise<boolean> { return (await this.q('DELETE FROM casa_memorias WHERE id=$1 RETURNING id', [id])).length === 1; }
+
+  // ---------- Documentos ----------
+
+  async criarDoc(d: { titulo: string; corpo: string; autor: string }): Promise<Doc> {
+    const r = await this.q('INSERT INTO casa_docs (id, titulo, corpo, autor) VALUES ($1,$2,$3,$4) RETURNING *', [randomUUID(), d.titulo, d.corpo, d.autor]);
+    return doc(r[0]!);
+  }
+  async doc(id: string): Promise<Doc | null> { const r = await this.q('SELECT * FROM casa_docs WHERE id=$1', [id]); return r[0] ? doc(r[0]) : null; }
+  async docPorTitulo(t: string): Promise<Doc | null> { const r = await this.q('SELECT * FROM casa_docs WHERE lower(titulo)=lower($1) AND NOT arquivado ORDER BY mudou_em DESC LIMIT 1', [t]); return r[0] ? doc(r[0]) : null; }
+  async docs(arquivados = false): Promise<Doc[]> { return (await this.q('SELECT * FROM casa_docs WHERE arquivado=$1 ORDER BY mudou_em DESC', [arquivados])).map(doc); }
+  /** Guarda a versão de antes. null = alguém mudou depois da versão que quem chamou leu. */
+  async salvarDoc(id: string, m: { titulo: string; corpo: string; autor: string; versao: number }): Promise<Doc | null> {
+    const r = await this.q(`WITH antes AS (SELECT * FROM casa_docs WHERE id=$1 AND versao=$5 FOR UPDATE),
+        guarda AS (INSERT INTO casa_docs_versoes (doc, versao, titulo, corpo, autor, criado_em) SELECT id, versao, titulo, corpo, autor, mudou_em FROM antes RETURNING doc)
+      UPDATE casa_docs SET titulo=$2, corpo=$3, autor=$4, versao=versao+1, mudou_em=now() WHERE id IN (SELECT doc FROM guarda) RETURNING *`, [id, m.titulo, m.corpo, m.autor, m.versao]);
+    return r[0] ? doc(r[0]) : null;
+  }
+  async versoesDoDoc(id: string): Promise<{ versao: number; titulo: string; corpo: string; autor: string; criadoEm: string }[]> {
+    return (await this.q('SELECT * FROM casa_docs_versoes WHERE doc=$1 ORDER BY versao DESC', [id])).map((r) => ({ versao: r.versao, titulo: r.titulo, corpo: r.corpo, autor: r.autor, criadoEm: iso(r.criado_em)! }));
+  }
+  async arquivarDoc(id: string, arquivado: boolean): Promise<void> { await this.q('UPDATE casa_docs SET arquivado=$2 WHERE id=$1', [id, arquivado]); }
+
+  // ---------- Notas nas peças ----------
+
+  async anotar(n: { bot: string; arquivo: string; autor: string; texto: string; x?: number | null; y?: number | null; segundo?: number | null }): Promise<Nota> {
+    const r = await this.q('INSERT INTO casa_notas (id, bot, arquivo, autor, texto, x, y, segundo) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *', [randomUUID(), n.bot, n.arquivo, n.autor, n.texto, n.x ?? null, n.y ?? null, n.segundo ?? null]);
+    return nota(r[0]!);
+  }
+  async notas(bot: string, arquivo: string): Promise<Nota[]> { return (await this.q('SELECT * FROM casa_notas WHERE bot=$1 AND arquivo=$2 ORDER BY criado_em', [bot, arquivo])).map(nota); }
+  async notasAbertas(): Promise<Record<string, number>> { return Object.fromEntries((await this.q('SELECT bot, arquivo, count(*)::int AS n FROM casa_notas WHERE NOT resolvida GROUP BY bot, arquivo')).map((r) => [`${r.bot}/${r.arquivo}`, r.n])); }
+  async resolverNota(id: string, sim: boolean): Promise<void> { await this.q('UPDATE casa_notas SET resolvida=$2 WHERE id=$1', [id, sim]); }
+
+  // ---------- Aprovações de ferramenta ----------
+
+  async pedirAprovacao(a: { bot: string; ferramenta: string; resumo: string; detalhe: string }): Promise<Aprovacao> {
+    const r = await this.q('INSERT INTO casa_aprovacoes (id, bot, ferramenta, resumo, detalhe) VALUES ($1,$2,$3,$4,$5) RETURNING *', [randomUUID(), a.bot, a.ferramenta, a.resumo, a.detalhe]);
+    return aprovacao(r[0]!);
+  }
+  async aprovacoes(estado?: EstadoAprovacao, limite = 50): Promise<Aprovacao[]> { return (await this.q('SELECT * FROM casa_aprovacoes WHERE $1::text IS NULL OR estado=$1 ORDER BY criado_em DESC LIMIT $2', [estado ?? null, limite])).map(aprovacao); }
+  /** Só decide o que ainda espera. */
+  async decidirAprovacao(id: string, estado: 'sim' | 'nao' | 'venceu'): Promise<Aprovacao | null> {
+    const r = await this.q(`UPDATE casa_aprovacoes SET estado=$2, decidido_em=now() WHERE id=$1 AND estado='esperando' RETURNING *`, [id, estado]);
+    return r[0] ? aprovacao(r[0]) : null;
+  }
+
+  // ---------- Gatilhos ----------
+
+  async criarGatilho(g: { tipo: 'endereco' | 'bot'; bot: string; nome: string; pedido: string; chave: string }): Promise<Gatilho> {
+    const r = await this.q('INSERT INTO casa_gatilhos (id, tipo, bot, nome, pedido, chave) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *', [randomUUID(), g.tipo, g.bot, g.nome, g.pedido, g.chave]);
+    return gatilho(r[0]!);
+  }
+  async gatilhos(): Promise<Gatilho[]> { return (await this.q('SELECT * FROM casa_gatilhos ORDER BY criado_em')).map(gatilho); }
+  async ligarGatilho(id: string, ligado: boolean): Promise<void> { await this.q('UPDATE casa_gatilhos SET ligado=$2 WHERE id=$1', [id, ligado]); }
+  async apagarGatilho(id: string): Promise<void> { await this.q('DELETE FROM casa_gatilhos WHERE id=$1', [id]); }
+  async marcarGatilho(id: string, ultimo: string | null): Promise<void> { await this.q('UPDATE casa_gatilhos SET ultima_vez=now(), ultimo=$2 WHERE id=$1', [id, ultimo]); }
+
+  // ---------- Link do cliente e aparelhos ----------
+
+  async criarLink(l: { titulo: string; pecas: Peca[]; segredo: string; dias: number }): Promise<LinkCliente> {
+    const r = await this.q(`INSERT INTO casa_links (id, hash, titulo, pecas, vence_em) VALUES ($1,$2,$3,$4, now() + make_interval(days => $5)) RETURNING *`, [randomUUID(), sha(l.segredo), l.titulo, JSON.stringify(l.pecas), l.dias]);
+    return link(r[0]!);
+  }
+  async linkPorSegredo(segredo: string): Promise<LinkCliente | null> { const r = await this.q('SELECT * FROM casa_links WHERE hash=$1 AND vence_em > now()', [sha(segredo)]); return r[0] ? link(r[0]) : null; }
+  async links(): Promise<LinkCliente[]> { return (await this.q('SELECT * FROM casa_links WHERE vence_em > now() ORDER BY criado_em DESC')).map(link); }
+  async responderLink(id: string, peca: string, r: { resposta: 'aprovado' | 'ajuste'; texto: string }): Promise<void> {
+    await this.q('UPDATE casa_links SET respostas = respostas || $2::jsonb WHERE id=$1', [id, JSON.stringify({ [peca]: { ...r, em: new Date().toISOString() } })]);
+  }
+  async fecharLink(id: string): Promise<void> { await this.q('DELETE FROM casa_links WHERE id=$1', [id]); }
+  async guardarAparelho(inscricao: { endpoint: string }): Promise<void> { await this.q('INSERT INTO casa_aparelhos (id, inscricao) VALUES ($1,$2) ON CONFLICT (id) DO UPDATE SET inscricao=EXCLUDED.inscricao', [sha(inscricao.endpoint), JSON.stringify(inscricao)]); }
+  async aparelhos(): Promise<{ id: string; inscricao: any }[]> { return (await this.q('SELECT id, inscricao FROM casa_aparelhos')).map((r) => ({ id: r.id, inscricao: r.inscricao })); }
+  async tirarAparelho(id: string): Promise<void> { await this.q('DELETE FROM casa_aparelhos WHERE id=$1', [id]); }
+
+  // ---------- Procurar ----------
+
+  async procurar(texto: string, limite = 12): Promise<{ mensagens: (MensagemCasa & { canalNome: string })[]; docs: Doc[]; memorias: Memoria[]; tarefas: { id: string; titulo: string; dono: string; estado: string }[] }> {
+    const p = `%${texto.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+    const [m, d, me, t] = await Promise.all([
+      this.q('SELECT m.*, c.nome AS canal_nome FROM casa_mensagens m JOIN casa_canais c ON c.id=m.canal WHERE m.texto ILIKE $1 ORDER BY m.seq DESC LIMIT $2', [p, limite]),
+      this.q('SELECT * FROM casa_docs WHERE NOT arquivado AND (titulo ILIKE $1 OR corpo ILIKE $1) ORDER BY mudou_em DESC LIMIT $2', [p, limite]),
+      this.q('SELECT * FROM casa_memorias WHERE texto ILIKE $1 ORDER BY mudou_em DESC LIMIT $2', [p, limite]),
+      this.q(`SELECT id, titulo, dono, estado FROM bots_tarefas WHERE titulo ILIKE $1 AND id NOT LIKE 'conversa-%' ORDER BY atualizado_em DESC LIMIT $2`, [p, limite]),
+    ]);
+    return { mensagens: m.map((r) => ({ ...mensagem(r), canalNome: r.canal_nome as string })), docs: d.map(doc), memorias: me.map(memoria), tarefas: t as { id: string; titulo: string; dono: string; estado: string }[] };
+  }
+}

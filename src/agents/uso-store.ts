@@ -18,6 +18,8 @@ export interface UsoStore {
   resumo(dias: number): Promise<LinhaDeUso[]>;
 }
 
+export interface UsoNoDia extends LinhaDeUso { dia: string; modelo: string }
+
 /**
  * Tokens "novos" (entrada fora do cache + saída) nas últimas 24 horas, somando todas as origens: é o que pesa na cota.
  * O teto das rotinas (NIGHT_TETO_TOKENS_DIA) compara com isto.
@@ -74,6 +76,18 @@ export class PgUsoStore implements UsoStore {
   async gravar(u: UsoDeTokens) {
     await this.pool.query('INSERT INTO uso_tokens (origem, modelo, entrada, saida, cache) VALUES ($1, $2, $3, $4, $5)',
       [u.origem.slice(0, 80), u.modelo.slice(0, 80), Math.round(u.entrada), Math.round(u.saida), Math.round(u.cache)]);
+  }
+  /** Para a tela de gasto: por dia (na hora de quem usa), origem e modelo. */
+  async porDia(dias: number, fuso = Intl.DateTimeFormat().resolvedOptions().timeZone): Promise<UsoNoDia[]> {
+    const { rows } = await this.pool.query(
+      `SELECT to_char(criado_em AT TIME ZONE $2, 'YYYY-MM-DD') AS dia, origem, modelo, count(*)::int AS chamadas, sum(entrada)::bigint AS entrada, sum(saida)::bigint AS saida, sum(cache)::bigint AS cache
+       FROM uso_tokens WHERE criado_em > now() - make_interval(days => $1) GROUP BY 1, 2, 3 ORDER BY 1`, [dias, fuso]);
+    return rows.map((r) => ({ dia: r.dia, origem: r.origem, modelo: r.modelo, chamadas: r.chamadas, entrada: Number(r.entrada), saida: Number(r.saida), cache: Number(r.cache) }));
+  }
+  /** Tokens novos de uma origem desde o dia 1 deste mês. */
+  async doMes(origem: string): Promise<number> {
+    const { rows } = await this.pool.query(`SELECT COALESCE(sum(GREATEST(entrada - cache, 0) + saida), 0)::bigint AS n FROM uso_tokens WHERE origem = $1 AND criado_em >= date_trunc('month', now())`, [origem]);
+    return Number(rows[0]!.n);
   }
   async resumo(dias: number) {
     const { rows } = await this.pool.query(

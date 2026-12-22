@@ -275,6 +275,16 @@ export class AgendaDosBots {
     return out;
   }
 
+  /** O Joel mandou rodar agora, pelo painel: vale mesmo pausada, e não conta como o horário dela. */
+  async rodarJa(id: string): Promise<{ texto: string; depois?: Promise<void> }> {
+    const r = this.rotinas().find((x) => x.id === id);
+    if (!r) return { texto: `Não achei a rotina ${id}.` };
+    if (this.quem.rodando().includes(r.bot)) return { texto: `O bot ${r.bot} está em outro pedido. Tente quando ele terminar.` };
+    const depois = this.quem.rodarRotina(r.bot, pedidoDaRotina(r), r.nome).catch((err: Error) => `A rotina ${r.nome} do bot ${r.bot} falhou: ${err.message}`)
+      .then((texto) => this.terminar(r, corta(texto, 2000), `Rotina ${r.nome} (${r.bot}): ${texto}`, true));
+    return { texto: `O bot ${r.bot} começou a rotina ${r.nome}.`, depois };
+  }
+
   /** Uma volta: roda as devidas, uma de cada vez. Marca antes de rodar: erro espera o próximo horário, não repete. */
   async tick(): Promise<string[]> {
     if (this.rodandoAgora) return [];
@@ -309,11 +319,11 @@ export class AgendaDosBots {
   }
 
   /** Guarda o resultado e avisa. O mesmo problema de novo não avisa outra vez: fica no painel até passar. */
-  private async terminar(r: Rotina, resultado: string, aviso: string): Promise<void> {
+  private async terminar(r: Rotina, resultado: string, aviso: string, sempre = false): Promise<void> {
     const antes = problemaDaRotina((await this.store.todos().catch(() => [])).find((g) => g.id === r.id)?.ultimoResultado ?? null);
     const agora = problemaDaRotina(resultado);
     await this.store.guardarResultado(r.id, resultado).catch(() => undefined);
-    if (agora && chaveDoProblema(agora) === chaveDoProblema(antes)) return;
+    if (!sempre && agora && chaveDoProblema(agora) === chaveDoProblema(antes)) return;
     try { this.o.aoTerminar?.(r, antes && !agora ? `${aviso} (o problema da vez anterior passou)` : aviso); } catch { /* quem ouve não derruba a agenda */ }
   }
 

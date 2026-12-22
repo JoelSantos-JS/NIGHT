@@ -37,6 +37,9 @@ export class RegrasDoDono {
     return [...(v[TODOS] ?? []), ...(v[bot] ?? [])].map((r) => r.texto);
   }
 
+  /** Só as deste bot (ou de TODOS), para a tela. */
+  lista(bot: string): RegraDoDono[] { return this.ler()[bot] ?? []; }
+
   adicionar(bot: string, texto: string): string {
     const limpo = texto.replace(/\s+/g, ' ').trim();
     if (!limpo) return 'A regra veio vazia.';

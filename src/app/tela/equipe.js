@@ -1,0 +1,100 @@
+// Equipe: todos os bots, a página de cada um (o que ele é, sabe, pode e gastou) e criar um novo.
+import { h, ler, fazer, subir, acao, avatar, cabeca, campo, texto, area, escolha, liga, varias, janela, confirmar, vazio, quando, mil, recado, iconeBtn, tamanho, trocar } from './nucleo.js';
+import { app, desenhar, resumo } from './app.js';
+import { editorDeRotina, linhaDeRotina } from './rotinas.js';
+
+const AUT = [['investigar', 'Só lê e responde'], ['rascunho', 'Cria e muda arquivos na pasta dele'], ['piloto', 'Trabalha solto dentro das regras']];
+
+export async function equipe(v) {
+  const pinta = () => trocar(v, cabeca('Equipe', `${app.resumo.bots.length} bots`, acao('b', 'Trazer de outro programa', trazer), h('a.b.forte', { href: '#/novo-bot' }, 'Criar bot')),
+    app.resumo.quebrados?.length ? h('section.quadro', h('h2', 'Fora da equipe por erro no arquivo'), app.resumo.quebrados.map((e) => h('p.sub', e))) : null,
+    h('div.grade', app.resumo.bots.map((b) => { const vivo = app.resumo.vivos.find((x) => x.bot === b.nome); return h('a.cartao', { href: `#/bot/${b.nome}` }, avatar(b, 'medio'), h('strong', b.nome), h('span.sub', b.titulo), vivo ? h('span.selo.vivo-s', 'trabalhando') : null); })));
+  pinta();
+  return { ouvir: (e) => { if (e.tipo === 'resumo') pinta(); } };
+}
+
+function trazer() {
+  const input = h('input', { type: 'file', accept: '.md,.markdown,.txt,.zip' }); const saida = h('div');
+  const j = janela('Trazer bots', [h('p.sub', 'Mande um BOT.md, um agente em Markdown (Claude Code, OpenBot e outros) ou um zip com vários. Você vê cada um antes de salvar.'), input, saida], { larga: true });
+  input.onchange = async () => {
+    try {
+      const a = await subir(input.files[0]); const r = await fazer('pacote-ler', { arquivo: a.arquivo, nome: a.nome }); const temos = new Set((await ler('opcoes')).habilidades.map((x) => x.nome));
+      trocar(saida, ...r.bots.map((f) => { const nome = texto(f.nome, { maxLength: 31 }); const existe = app.resumo.bots.some((b) => b.nome === f.nome); if (existe) nome.value = `${f.nome}-2`.slice(0, 31);
+        const l = h('div.lin', h('span.lin-t', h('strong', f.titulo), h('span.sub', f.secoes.Papel.slice(0, 160))), nome, acao('b.forte', 'Trazer', async (b) => { const x = await fazer('bot-salvar', { ficha: { ...f, nome: nome.value.trim(), skills: f.skills.filter((s) => temos.has(s)) } }); b.replaceWith(h('a.b', { href: `#/bot/${x.nome}`, onclick: j.fechar }, 'Abrir')); await resumo(); return { texto: `${x.nome} entrou na equipe.` }; })); return l; }),
+      ...(r.ignorados.length ? [h('p.sub', `Não entendi: ${r.ignorados.join('; ')}`)] : []));
+      if (!r.bots.length) saida.append(h('p.sub', 'Nenhum bot nesse arquivo.'));
+    } catch (e) { recado(e.message, true); }
+  };
+}
+
+/** O arquivo quebra a linha no meio da frase; na tela o parágrafo corre inteiro. */
+const corrido = (t) => t.replace(/([^\n])\n(?!\s*(?:\n|[-*#]|\d+[.)]))/g, '$1 ');
+
+const VAZIA = { nome: '', titulo: '', motor: 'claude', modelo: '', provedor: '', reserva: 'codex', autonomia: 'rascunho', voz: '', skills: [], podeFalarCom: [], conectores: [], web: false, navegador: false, limiteMes: null, cor: '', icone: '', secoes: { Papel: '', Personalidade: '', Entradas: '- O pedido do Joel, como ele escreveu.', 'Saída': '- O que foi pedido, com o caminho de cada arquivo.', 'Pronto quando': '- O pedido foi atendido inteiro e conferido.', Pode: '', 'Pergunta antes': '', Nunca: '- Gastar dinheiro, publicar ou mandar mensagem sem o sim do Joel.\n- Inventar número ou resultado.', Rotinas: '' } };
+
+export async function novoBot(v) {
+  const t = area('', { rows: 4, maxLength: 3000, placeholder: 'Um bot que lê os comentários dos meus anúncios toda manhã e me diz as 3 dúvidas que mais aparecem.' });
+  trocar(v, cabeca('Criar um bot'), h('div.estreita', h('section.quadro', h('h2', 'Descreva o que ele faz'), t, h('p.sub', 'O Dr. Night escreve o bot e diz o que assumiu. A proposta espera o seu sim no Início.'), h('div.acoes', acao('b.forte', 'Escrever para mim', async () => { const r = await fazer('bot-criar', { descricao: t.value }); app.ir('#/inicio'); return r; }))),
+    h('details.quadro', h('summary', 'Ou preencha você'), await formulario(VAZIA, async (f) => { const r = await fazer('bot-salvar', { ficha: f }); await resumo(); app.ir(`#/bot/${r.nome}`); return r; }, true))));
+}
+
+async function formulario(f, salvar, novo) {
+  const o = await ler('opcoes');
+  const nome = texto(f.nome, { maxLength: 31, disabled: !novo, placeholder: 'atendimento' }); const titulo = texto(f.titulo, { maxLength: 200, placeholder: 'Responde dúvidas dos clientes' });
+  const quem = f.provedor ? `ia:${f.provedor}` : f.motor; const motor = escolha(quem, [['claude', 'Claude (seu plano)'], ['codex', 'Codex (seu plano)'], ...o.ias.filter((i) => i.temChave || i.id === f.provedor).map((i) => [`ia:${i.id}`, `${i.nome} (paga por uso)`])]);
+  const modelo = texto(f.modelo, { maxLength: 80, placeholder: 'padrão da conta' }); const reserva = escolha(f.reserva, [['', 'Nenhuma: para e avisa'], ['claude', 'Claude'], ['codex', 'Codex']]);
+  const aut = escolha(f.autonomia, AUT); const voz = escolha(f.voz, [['', 'padrão'], ...o.vozes.map((x) => [x, x])]);
+  const cor = h('input', { type: 'color', value: f.cor || '#5b7cfa' }); let corMexida = !!f.cor; cor.oninput = () => { corMexida = true; }; const ico = texto(f.icone, { maxLength: 8, placeholder: 'A ou 🦊' });
+  const lim = texto(f.limiteMes ? Math.round(f.limiteMes / 1000) : '', { type: 'number', min: 1, inputMode: 'numeric', placeholder: 'sem limite' });
+  const web = liga('Pesquisar na internet', f.web); const nav = liga('Navegador próprio', f.navegador);
+  const hab = varias(f.skills, o.habilidades.map((s) => [s.nome, s.nome, s.descricao])); const fala = varias(f.podeFalarCom, o.bots.filter((b) => b.nome !== f.nome).map((b) => [b.nome, b.nome, b.titulo])); const con = varias(f.conectores, o.conectores.map((c) => [c.id, c.nome + (c.pronto ? '' : ' (falta entrar)')]));
+  const s = {}; const sec = (k, rotulo, dica, linhas = 4) => campo(rotulo, (s[k] = area(f.secoes[k], { rows: linhas })), dica);
+  return h('div.form', h('div.par', campo('Nome', nome, novo ? 'Minúsculas, números e hífen.' : null), campo('O que faz, em uma linha', titulo)),
+    sec('Papel', 'Papel', 'Quem ele é e como trabalha. É a instrução principal.', 7), sec('Personalidade', 'Jeito de falar', 'Vale no texto e na voz.', 2),
+    h('div.par', campo('Quem pensa', motor), campo('Modelo', modelo, 'Vazio usa o padrão.')), h('div.par', campo('Se chegar no limite, assume', reserva), campo('O quanto pode fazer', aut)),
+    h('div.par', campo('Limite por mês, em mil tokens', lim), campo('Voz', voz)), h('div.ligas', web.e, nav.e, o.navegador ? null : h('small', 'Este computador não tem Edge nem Chrome: o navegador não vai abrir.')),
+    h('div.campo', h('span', 'Habilidades'), hab.e), h('div.campo', h('span', 'Ferramentas conectadas'), con.e, o.conectores.length ? null : h('small', h('a', { href: '#/ferramentas' }, 'Conectar uma ferramenta'))), h('div.campo', h('span', 'Pode pedir trabalho a'), fala.e),
+    h('details', h('summary', 'Regras de entrega'), sec('Entradas', 'O que recebe'), sec('Saída', 'O que entrega'), sec('Pronto quando', 'Só está pronto quando', 'A conferência cobra isto.'), sec('Pode', 'Pode sem perguntar'), sec('Pergunta antes', 'Pergunta antes'), sec('Nunca', 'Nunca')),
+    h('div.par', campo('Cor', cor), campo('Letra ou emoji', ico)),
+    h('div.acoes', acao('b.forte', novo ? 'Criar bot' : 'Salvar', () => salvar({ ...f, nome: nome.value.trim(), titulo: titulo.value, motor: motor.value.startsWith('ia:') ? 'claude' : motor.value, provedor: motor.value.startsWith('ia:') ? motor.value.slice(3) : '', modelo: modelo.value.trim(), reserva: reserva.value, autonomia: aut.value, voz: voz.value, cor: corMexida ? cor.value : '', icone: ico.value.trim(), limiteMes: lim.value ? Number(lim.value) * 1000 : null, web: web.i.checked, navegador: nav.i.checked, skills: hab.valores(), podeFalarCom: fala.valores(), conectores: con.valores(), secoes: { ...f.secoes, ...Object.fromEntries(Object.entries(s).map(([k, e]) => [k, e.value])) } }))));
+}
+
+export function listaDeMemorias(ms, bot, refaz) {
+  const t = texto('', { maxLength: 500, placeholder: bot ? 'Algo que ele deve saber sempre' : 'Algo que todos devem saber' });
+  return [h('form.em-linha', { onsubmit: async (e) => { e.preventDefault(); if (!t.value.trim()) return; try { await fazer('memoria-por', { texto: t.value, bot }); await refaz(); } catch (er) { recado(er.message, true); } } }, t, h('button.b', 'Guardar')),
+    ms.length ? h('ul.memorias', ms.map((m) => h('li', h('div', h('p', m.texto), h('small', `${m.bot ? '' : 'todos, '}${m.origem === 'bot' ? 'aprendeu sozinho' : 'você ensinou'}, ${quando(m.criadoEm)}`)),
+      iconeBtn('docs', 'Mudar', () => { const e = area(m.texto, { rows: 3, maxLength: 500 }); janela('Mudar memória', (f) => [e, h('div.acoes.fim', acao('b.forte', 'Salvar', async () => { await fazer('memoria-mudar', { id: m.id, texto: e.value }); f(); await refaz(); }))]); }), iconeBtn('x', 'Esquecer', async () => { const r = await fazer('memoria-tirar', { id: m.id }); await refaz(); return r; })))) : h('p.sub', 'Nada guardado ainda. Ele guarda sozinho o que serve para depois, e você pode ensinar aqui.')];
+}
+
+export async function paginaDoBot(v, nome, aba = 'geral') {
+  const pinta = async () => {
+    const d = await ler('bot', { nome }); const f = d.ficha; const b = app.bot(nome);
+    const abas = [['geral', 'Geral'], ['mudar', 'Mudar'], ['memoria', 'Memória'], ['rotinas', 'Rotinas']];
+    const topo = h('header.topo', h('button.ib.so-cel', { type: 'button', 'aria-label': 'Equipe', onclick: () => app.ir('#/equipe') }, '‹'), avatar(b, 'medio'), h('div.topo-t', h('h1', nome), h('p.sub', f.titulo)), h('div.acoes', h('a.b.forte', { href: `#/conversa/${encodeURIComponent(`bot:${nome}`)}` }, 'Conversar'), d.trabalhando ? acao('b', 'Parar', () => fazer('bot-parar', { bot: nome })) : null));
+    const nav = h('nav.abas', abas.map(([id, n]) => h('a', { href: `#/bot/${nome}/${id}`, class: id === aba ? 'ativa' : '' }, n)));
+    let c;
+    if (aba === 'mudar') {
+      c = h('div.estreita', h('section.quadro', await formulario(f, async (x) => { const r = await fazer('bot-salvar', { ficha: x }); await resumo(); await pinta(); return r; }, false)),
+        d.versoes.length ? h('details.quadro', h('summary', `Versões anteriores (${d.versoes.length})`), d.versoes.map((id) => h('div.lin', h('span.lin-t', new Date(id.replace(/T(\d\d)-(\d\d)-(\d\d)-(\d+)Z/, 'T$1:$2:$3.$4Z')).toLocaleString('pt-BR')), acao('b.p', 'Ver', async () => { const x = await ler('versao-do-bot', { nome, id }); janela('Versão', h('pre', x.texto), { larga: true }); }), acao('b.p', 'Voltar para esta', async () => { const r = await fazer('bot-voltar-versao', { bot: nome, id }); await pinta(); return r; })))) : null,
+        h('section.quadro', h('h2', 'Tirar da equipe'), h('p.sub', 'A pasta dele fica guardada e a conversa continua no histórico.'), acao('b.perigo', 'Tirar da equipe', async () => { if (!(await confirmar(`Tirar ${nome} da equipe?`, 'As rotinas dele param e quem pedia trabalho a ele deixa de pedir. A pasta fica guardada.', 'Tirar', true))) return; const r = await fazer('bot-guardar', { bot: nome }); await resumo(); app.ir('#/equipe'); return r; })));
+    } else if (aba === 'memoria') {
+      const regra = texto('', { maxLength: 500, placeholder: 'Nunca use a palavra garantido' });
+      c = h('div.estreita', h('section.quadro', h('h2', 'O que ele sabe'), listaDeMemorias(d.memorias, nome, pinta)),
+        h('section.quadro', h('h2', 'Suas regras'), h('p.sub', 'Regra ele cumpre sempre, e a conferência cobra.'), h('form.em-linha', { onsubmit: async (e) => { e.preventDefault(); try { recado((await fazer('regra-por', { bot: nome, texto: regra.value })).texto); await pinta(); } catch (er) { recado(er.message, true); } } }, regra, h('button.b', 'Pôr regra')),
+          h('ul.memorias', d.regras.map((r, i) => h('li', h('div', h('p', r.texto)), iconeBtn('x', 'Tirar regra', async () => { const x = await fazer('regra-tirar', { bot: nome, numero: i + 1 }); await pinta(); return x; }))), d.regrasDeTodos.map((r) => h('li', h('div', h('p', r.texto), h('small', 'vale para todos')))))));
+    } else if (aba === 'rotinas') {
+      c = h('div.estreita', h('section.quadro', h('div.quadro-t', h('h2', 'Rotinas'), acao('b', 'Nova rotina', () => { editorDeRotina({ bot: nome }, pinta); })), d.rotinas.length ? d.rotinas.map((r) => linhaDeRotina(r, pinta)) : h('p.sub', 'Nenhuma. Uma rotina faz ele trabalhar sozinho no horário que você escolher.')));
+    } else {
+      const lim = f.limiteMes; const tag = (t) => h('span.chip', t);
+      c = h('div.duas', h('div', h('section.quadro', h('h2', 'Papel'), h('p.pre', corrido(f.secoes.Papel)), f.secoes.Personalidade ? [h('h3', 'Jeito de falar'), h('p.pre', corrido(f.secoes.Personalidade))] : null),
+        h('section.quadro', h('h2', 'O que ele pode'), h('div.chips', tag(AUT.find((a) => a[0] === f.autonomia)?.[1] || f.autonomia), f.web ? tag('Pesquisa na internet') : null, f.navegador ? h('a.chip', { href: `#/navegador/${nome}` }, 'Navegador próprio') : null, f.conectores.map(tag), f.skills.map((s) => h('a.chip', { href: `#/habilidades` }, s))), f.podeFalarCom.length ? h('p.sub', `Pede trabalho a ${f.podeFalarCom.join(', ')}.`) : null)),
+      h('div.coluna', h('section.quadro', h('h2', 'Este mês'), h('p.numero', mil(d.usadoNoMes), h('span.sub', lim ? ` de ${mil(lim)} tokens` : ' tokens')), lim ? h('div.medida', { role: 'meter', 'aria-valuenow': d.usadoNoMes, 'aria-valuemax': lim, 'aria-label': 'Uso do limite' }, h('i', { style: { width: `${Math.min(100, (100 * d.usadoNoMes) / lim)}%` } })) : null, h('p.sub', `Pensa com ${f.provedor || (f.motor === 'claude' ? 'Claude' : 'Codex')}${f.modelo ? `, ${f.modelo}` : ''}${f.reserva ? `. Reserva: ${f.reserva === 'claude' ? 'Claude' : 'Codex'}` : ''}.`)),
+        h('section.quadro', h('h2', 'Últimos arquivos'), d.arquivos.length ? d.arquivos.map((a) => h('a.lin', { href: `#/arquivo/${nome}/${a.caminho.split('/').map(encodeURIComponent).join('/')}` }, h('span.lin-t.uma', a.caminho), h('span.sub', tamanho(a.bytes)))) : h('p.sub', 'Nenhum ainda.'))));
+    }
+    trocar(v, topo, nav, c);
+  };
+  if (!nome) return vazio('Bot não encontrado');
+  await pinta();
+  return { ouvir: (e) => { if (e.tipo === 'mudou' && ((aba === 'memoria' && e.o === 'memorias') || (aba === 'rotinas' && e.o === 'rotinas')) && !v.contains(document.activeElement)) pinta().catch(() => {}); } };
+}
+export { desenhar };
