@@ -102,3 +102,9 @@ describe('conectar e usar qualquer app', () => {
     assert.ok((await comPorta('video', ({ porta }) => porta.usar('app_conectar', { numero: 1, porque: 'quero' }))).erro, 'só quem comanda pede app novo');
   });
 });
+
+test('programa que caiu: mostra o motivo, não a linha do registro do npm', async () => {
+  const { motivoDaQueda } = await import('../src/casa/mcp-cliente.ts');
+  assert.match(motivoDaQueda('npm error code E404\nnpm error 404 Not Found - GET https://registry.npmjs.org/x\nnpm error A complete log of this run can be found in: /x/_logs/1.log\n'), /E404/);
+  assert.equal(motivoDaQueda('algo deu ruim\n'), 'algo deu ruim');
+});

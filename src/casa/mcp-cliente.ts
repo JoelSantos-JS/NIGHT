@@ -32,6 +32,8 @@ const conferir = (r: Resp | undefined, metodo: string) => {
 abstract class Base implements ClienteMcp {
   private iniciado: Promise<void> | null = null;
   private n = 0;
+  /** Quanto esperar o servidor se apresentar. Programa novo ainda vai ser baixado pelo npx ou uvx. */
+  protected readonly inicioMs: number = 30_000;
   protected abstract mandar(msg: Record<string, unknown>, tempoMs: number): Promise<Resp | undefined>;
   abstract fechar(): void;
   protected async pedir(method: string, params: Record<string, unknown>, tempoMs = 30_000): Promise<any> {
@@ -39,7 +41,7 @@ abstract class Base implements ClienteMcp {
   }
   private iniciar(): Promise<void> {
     this.iniciado ??= (async () => {
-      await this.pedir('initialize', { protocolVersion: VERSAO, capabilities: {}, clientInfo: QUEM });
+      await this.pedir('initialize', { protocolVersion: VERSAO, capabilities: {}, clientInfo: QUEM }, this.inicioMs);
       await this.mandar({ jsonrpc: '2.0', method: 'notifications/initialized' }, 30_000);
     })().catch((err) => { this.iniciado = null; throw err; });
     return this.iniciado;
@@ -100,7 +102,14 @@ export class ClienteHttp extends Base {
   }
 }
 
+/** Rede da empresa ou de casa com proxy: sem isto o npx não baixa nada. Proxy com senha no endereço não passa. */
+const REDE = /^(?:https?_proxy|no_proxy|all_proxy|node_extra_ca_certs|ssl_cert_file|npm_config_(?:https_|http_|no)?proxy|npm_config_registry|npm_config_cafile)$/i;
+const rede = (): Record<string, string> => Object.fromEntries(Object.entries(process.env).filter(([k, v]) => v && REDE.test(k) && !/\/\/[^/]*@/.test(v)) as [string, string][]);
+/** A linha do erro que explica: o npm fecha com "veja o registro completo", que não ajuda ninguém. */
+export const motivoDaQueda = (erros: string): string => { const l = erros.trim().split('\n').map((x) => x.trim()).filter((x) => x && !/complete log of this run|_logs[\\/]|^npm (?:warn|notice)|^at |^Node\.js v/i.test(x)); return (l.find((x) => /\b(?:E404|ENOTFOUND|ECONNREFUSED|EACCES|not found|missing|required|invalid|unauthorized|error:)/i.test(x)) ?? l.at(-1) ?? '').slice(0, 220); };
+
 export class ClienteComando extends Base {
+  protected override readonly inicioMs = 240_000;
   private filho: ChildProcessWithoutNullStreams | null = null;
   private resto = '';
   private erros = '';
@@ -111,7 +120,7 @@ export class ClienteComando extends Base {
     if (this.filho) return this.filho;
     // No Windows, npx e uvx são .cmd: só abrem pelo shell. Os argumentos vêm do cadastro feito pelo Joel no painel.
     const win = process.platform === 'win32';
-    const f = spawn(this.comando, win ? this.args.map((a) => (/[\s"&|<>^]/.test(a) ? `"${a.replace(/"/g, '\\"')}"` : a)) : this.args, { env: { ...agentEnv(), ...this.env }, cwd: this.pasta, stdio: 'pipe', windowsHide: true, shell: win }) as ChildProcessWithoutNullStreams;
+    const f = spawn(this.comando, win ? this.args.map((a) => (/[\s"&|<>^]/.test(a) ? `"${a.replace(/"/g, '\\"')}"` : a)) : this.args, { env: { ...agentEnv(), ...rede(), ...this.env }, cwd: this.pasta, stdio: 'pipe', windowsHide: true, shell: win }) as ChildProcessWithoutNullStreams;
     this.filho = f;
     const cair = (motivo: string) => {
       this.filho = null;
@@ -129,10 +138,10 @@ export class ClienteComando extends Base {
         } catch { /* linha de log do programa */ }
       }
     });
-    f.stderr.setEncoding('utf8').on('data', (d: string) => { this.erros = (this.erros + d).slice(-600); });
+    f.stderr.setEncoding('utf8').on('data', (d: string) => { this.erros = (this.erros + d).slice(-3000); });
     f.stdin.on('error', () => undefined);
     f.on('error', (e) => cair(`não consegui abrir ${this.comando}: ${e.message}`));
-    f.on('close', (c) => cair(`o programa ${this.comando} fechou (código ${c})${this.erros ? `: ${this.erros.trim().split('\n').at(-1)}` : ''}`));
+    f.on('close', (c) => cair(`o programa ${this.comando} fechou (código ${c})${this.erros ? `: ${motivoDaQueda(this.erros)}` : ''}`));
     return f;
   }
   protected mandar(msg: Record<string, unknown>, tempoMs: number): Promise<Resp | undefined> {

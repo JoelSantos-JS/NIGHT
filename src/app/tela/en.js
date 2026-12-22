@@ -434,7 +434,7 @@ export const FRASES = {
   "Vai no campo": "Goes in the field",
   "Onde fica": "Where it is",
   "Como entra": "How it signs in",
-  "Um programa roda com o seu usuário neste computador. Conecte só o que você conhece.": "A program runs as your user on this computer. Only connect what you know.",
+  "Um programa roda com o seu usuário neste computador. Conecte só o que você conhece. Na primeira vez ele é baixado, e pode levar um minuto.": "A program runs as your user on this computer. Only connect what you know.",
   "Conectar": "Connect",
   "Entrar na conta": "Sign in to the account",
   "Abrir a página do serviço": "Open the service page",

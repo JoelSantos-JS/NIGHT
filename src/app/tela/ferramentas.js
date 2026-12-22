@@ -16,7 +16,7 @@ function editor(c, refaz, catalogo) {
   const ve = () => { const e = tipo.value === 'endereco'; cu.hidden = !e; cc.hidden = e; if (!e && entrada.value === 'conta') entrada.value = 'nenhuma'; ct.hidden = entrada.value !== 'token' || pedidos.length > 0; }; ve();
   const j = janela(c.id ? c.nome : 'Conectar app', [c.quem ? h('p.sub', `Publicado por ${c.quem}. ${c.para || ''}`) : null, c.dica ? h('p.sub', c.dica) : null, catalogo ? null : campo('Nome', nome), catalogo && c.url && !c.quem ? null : [catalogo ? null : campo('Onde fica', tipo), cu, cc], catalogo ? null : campo('Como entra', entrada), ct,
     pedidos.length ? h('div', pedidos.map((x) => campo(x.nome, x.e, x.para || (x.segredo ? 'Fica no cofre. O bot nunca vê.' : undefined)))) : null,
-    tipo.value === 'programa' ? h('p.sub', 'Um programa roda com o seu usuário neste computador. Conecte só o que você conhece.') : null,
+    tipo.value === 'programa' ? h('p.sub', 'Um programa roda com o seu usuário neste computador. Conecte só o que você conhece. Na primeira vez ele é baixado, e pode levar um minuto.') : null,
     h('div.campo', h('span', 'Quem mais usa'), bots.e, h('small', `${comandante()} já pode usar todos os apps.`)),
     h('div.acoes.fim', acao('b.forte', entrada.value === 'conta' ? 'Continuar' : 'Conectar', async () => {
       const falta = pedidos.find((x) => x.obrigatorio && !x.guardado && !x.e.value.trim()); if (falta) throw new Error(`Preencha ${falta.nome}.`);
@@ -31,7 +31,7 @@ function colar(refaz) {
 }
 /** Procura na lista oficial de servidores MCP. */
 function busca(refaz) {
-  const q = texto('', { type: 'search', placeholder: 'ElevenLabs, Canva, Shopify, planilhas...', 'aria-label': 'Procurar um app' }); const saida = h('div.lista', { 'aria-live': 'polite' });
+  const q = texto('', { type: 'search', placeholder: 'ElevenLabs, Canva, Shopify, planilhas...', 'aria-label': 'Procurar um app' }); const saida = h('div.lista.achados', { 'aria-live': 'polite' });
   const f = h('form.em-linha', q, h('button.b.forte', 'Procurar'));
   f.onsubmit = async (e) => {
     e.preventDefault(); if (q.value.trim().length < 2) return; trocar(saida, h('p.sub', 'Procurando...'));
