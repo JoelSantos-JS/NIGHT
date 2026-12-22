@@ -276,7 +276,7 @@ export class PgMemory implements Memory {
   }
 
   async listTaskEvents(taskId: Id): Promise<TaskEvent[]> {
-    const { rows } = await this.pool.query('SELECT * FROM task_events WHERE task_id = $1 ORDER BY at', [taskId]);
+    const { rows } = await this.pool.query('SELECT * FROM task_events WHERE task_id = $1 ORDER BY at, seq', [taskId]);
     return rows.map(toEvent);
   }
 
@@ -389,7 +389,7 @@ export class PgMemory implements Memory {
 
   async listJobEvents(id: Id): Promise<JobEvent[]> {
     const { rows } = await this.pool.query(
-      'SELECT * FROM job_events WHERE job_id = $1 ORDER BY at, id', [id],
+      'SELECT * FROM job_events WHERE job_id = $1 ORDER BY at, seq', [id],
     );
     return rows.map(toJobEvent);
   }
