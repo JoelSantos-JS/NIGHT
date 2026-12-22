@@ -9,11 +9,11 @@ import { startNightServerFor } from './server-start.ts';
 const DIM = '\u001b[2m';
 const RESET = '\u001b[0m';
 
-const { memory, llm, llmOk, night, tasks, stuck, runsTasks, close, makeCoordinator, radar, connections, openbot, bots, dr, transcricoes, rotinas } = await createNight();
+const { memory, aviso, night, tasks, stuck, runsTasks, close, makeCoordinator, radar, connections, openbot, bots, dr, transcricoes, rotinas } = await createNight();
 if (!runsTasks) console.log('Outra janela do Night já cuida das tarefas de código; esta conversa, pesquisa e salva ideias.');
 tasks.on('update', (u) => console.log(u.important ? `\nnight › ${u.message}` : `${DIM}[tarefa ${u.task.id}] ${u.message}${RESET}`));
 if (stuck.length) console.log(`${stuck.length} tarefa(s) estavam rodando quando o Night fechou; marquei como falha.`);
-if (!llmOk) console.error(`Aviso: o Ollama não respondeu ou não tem o modelo ${llm.model}. A conversa vai falhar até ele subir.`);
+if (aviso) console.error(aviso);
 // Telas do OpenBot e painel: só na janela que roda os trabalhos.
 const server = runsTasks ? await startNightServerFor({ makeCoordinator, memory, ofertas: radar, tasks, conexoes: connections, openbot, bots, dr, transcricoes, rotinas }) : null;
 

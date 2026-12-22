@@ -52,7 +52,7 @@ describe('achar pasta e rodar projeto (uso real 04/11)', () => {
     const launcher = { async launch(plan: RunPlan) { launched.push(plan); return { ok: true, detail: 'janela aberta' }; } };
     const make = () => {
       const llm = new FakeLlm();
-      return new NightCoordinator(mem, new NightRouter(llm, async () => (await mem.listProjects()).map((p) => p.name)), llm, {
+      return new NightCoordinator(mem, new NightRouter(llm, async () => (await mem.listProjects()).map((p) => p.name)), { chatters: [llm],
         launcher,
         folderSearch: (s) => findFolders(s, [path.join(root, 'Desktop')]),
       });

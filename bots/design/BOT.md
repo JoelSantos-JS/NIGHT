@@ -6,7 +6,7 @@ skills: [frontend-design, ui-ux-pro-max, verificar-design]
 autonomia: rascunho
 pode_falar_com: [chefe, marketing]
 pasta_saida: design
-voz: coral
+voz: juniper
 ---
 
 # Papel

@@ -18,6 +18,7 @@ import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
+import { agentEnv } from '../agents/env.ts';
 import { findCodexBin, redactKeyLike } from '../agents/research.ts';
 import { forSpeech } from './coordinator.ts';
 
@@ -28,7 +29,7 @@ export interface VozAoVivoDeps {
   pedir(texto: string): Promise<RespostaNight>;
   /** Cria o processo do Codex (o de verdade ou um falso nos testes). */
   criarCliente?: () => RpcCliente;
-  /** Voz da OpenAI (alloy, marin, cedar...). Vazio = a OpenAI escolhe. */
+  /** Voz da OpenAI (cove, marin, ember...). Vazio = a OpenAI escolhe. */
   voz?: string;
   /** Quanto a ponte espera o NIGHT antes de dizer "ainda estou trabalhando". */
   esperaMs?: number;
@@ -57,6 +58,7 @@ export interface OpcoesDaSessao {
 export type EventoVoz =
   | { n: number; tipo: 'transcricao'; papel: 'voce' | 'night'; texto: string; quem?: string }
   | { n: number; tipo: 'chamar'; bots: string[] }
+  | { n: number; tipo: 'aviso'; texto: string }
   | { n: number; tipo: 'pedido'; texto: string }
   | { n: number; tipo: 'resposta'; texto: string }
   | { n: number; tipo: 'fim'; erro: string | null };
@@ -87,7 +89,7 @@ export class CodexRpc extends EventEmitter implements RpcCliente {
   constructor(private readonly bin: string, private readonly cwd: string) { super(); }
 
   iniciar(): void {
-    const proc = spawn(this.bin, ['app-server'], { cwd: this.cwd, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    const proc = spawn(this.bin, ['app-server'], { cwd: this.cwd, env: agentEnv(), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     this.proc = proc;
     proc.stderr?.resume(); // o log do Codex pode ter dados da conta: não vai para a tela
     readline.createInterface({ input: proc.stdout! }).on('line', (linha) => this.receber(linha));
@@ -145,6 +147,9 @@ export class CodexRpc extends EventEmitter implements RpcCliente {
   }
 }
 
+/** Primeira versão do Codex que ignora a voz pedida por sessão (testado versão a versão em 22/12/2026). */
+export const SEM_VOZ_POR_SESSAO = '0.174.0';
+
 /**
  * Codex para a voz ao vivo: NIGHT_CODEX_LIVE_BIN; senão o mais novo que o OpenBot baixou (oficial da OpenAI,
  * >= 0.156, que entrega o resultado da ferramenta direto à ponte); senão o da extensão do VS Code.
@@ -155,7 +160,9 @@ export function findCodexLiveBin(): string | null {
   if (existsSync(base)) {
     const versoes = readdirSync(base).filter((v) => /^\d+\.\d+\.\d+$/.test(v) && compararVersao(v, '0.156.0') >= 0)
       .sort(compararVersao).reverse();
-    for (const v of versoes) {
+    // Primeiro as que ainda deixam cada bot com a sua voz.
+    const comVoz = versoes.filter((v) => compararVersao(v, SEM_VOZ_POR_SESSAO) < 0);
+    for (const v of [...comVoz, ...versoes.filter((x) => !comVoz.includes(x))]) {
       const bin = path.join(base, v, 'bin', 'codex.exe');
       if (existsSync(bin)) return bin;
     }
@@ -316,7 +323,7 @@ export class VozAoVivo {
 
     try {
       rpc.iniciar();
-      await rpc.pedir('initialize', { clientInfo: { name: 'night-voz', title: 'NIGHT voz ao vivo', version: '0.1.0' }, capabilities: { experimentalApi: true } });
+      const inicio = await rpc.pedir('initialize', { clientInfo: { name: 'night-voz', title: 'NIGHT voz ao vivo', version: '0.1.0' }, capabilities: { experimentalApi: true } });
       rpc.avisar('initialized');
       // MCP do config do Joel (codegraph etc.) fica desligado na ponte. Sem ler o config, não abre: sem a lista,
       // não dá para desligar os servidores, e eles ficariam ao alcance de quem fala com a OpenAI.
@@ -350,13 +357,14 @@ export class VozAoVivo {
       const threadId = (thread.thread as { id?: string } | undefined)?.id;
       if (!threadId) throw new Error('o Codex não abriu a conversa da voz');
       s.threadId = threadId;
+      const voz = await this.vozQueVale(rpc, opcoes.voz ?? this.deps.voz, String(inicio.userAgent ?? ''));
       await rpc.pedir('thread/realtime/start', {
         threadId,
         outputModality: 'audio',
         transport: { type: 'webrtc', sdp: sdpOferta },
         version: 'v3',
         includeStartupContext: false,
-        ...((opcoes.voz ?? this.deps.voz) ? { voice: opcoes.voz ?? this.deps.voz } : {}),
+        ...(voz ? { voice: voz } : {}),
       });
       const resposta = await comPrazo(sdp, this.deps.esperaSdpMs ?? 20_000, 'a OpenAI não respondeu a tempo para abrir a voz');
       await rpc.pedir('thread/realtime/appendText', { threadId, text: opcoes.regra ?? REGRA_VOZ, role: 'user' });
@@ -368,6 +376,24 @@ export class VozAoVivo {
       this.encerrar(s, msg);
       throw new Error(msg);
     }
+  }
+
+  /**
+   * A voz que este Codex aceita. Voz que ele não conhece derruba a sessão inteira, então sai do pedido e a OpenAI
+   * escolhe. Do 0.174 em diante o Codex não manda mais a voz por sessão (usa a da conta): a voz abre, mas todos os bots
+   * falam igual, e o painel avisa.
+   */
+  private async vozQueVale(rpc: RpcCliente, pedida: string | undefined | null, userAgent: string): Promise<string | null> {
+    if (!pedida) return null;
+    const versao = userAgent.match(/\/(\d+\.\d+\.\d+)/)?.[1];
+    if (versao && compararVersao(versao, SEM_VOZ_POR_SESSAO) >= 0) {
+      this.registrar({ tipo: 'aviso', texto: `O Codex ${versao} usa uma voz só para todos os bots. Com o Codex 0.173 cada bot fala com a sua (NIGHT_CODEX_LIVE_BIN).` });
+      return null;
+    }
+    const r = await rpc.pedir('thread/realtime/listVoices', {}).catch(() => ({}));
+    const v3 = (r as { voices?: { v3?: unknown; v1?: unknown } }).voices;
+    const lista = Array.isArray(v3?.v3) ? v3.v3 : Array.isArray(v3?.v1) ? v3.v1 : null;
+    return !lista || lista.includes(pedida) ? pedida : null;
   }
 
   async parar(sessionId: string): Promise<void> {

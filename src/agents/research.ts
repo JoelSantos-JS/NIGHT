@@ -5,12 +5,12 @@
 // O texto das páginas é dado não confiável; o prompt manda só responder.
 
 import { contarUso, usoDoClaude, usoDoCodex } from './uso.ts';
-import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Language } from '../core/types.ts';
 import { agentEnv } from './env.ts';
+import { abrirCli } from './processo.ts';
 
 export interface ResearchResult {
   answer: string;
@@ -51,7 +51,7 @@ export function runCli(
   cmd: string, args: string[], cwd: string, timeoutMs: number, extraEnv: Record<string, string> = {},
 ): Promise<{ code: number | null; stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
-    const child = spawn(cmd, args, { cwd, env: { ...agentEnv(), ...extraEnv }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    const child = abrirCli(cmd, args, { cwd, env: { ...agentEnv(), ...extraEnv } });
     let stdout = '';
     let stderr = '';
     child.stdout.on('data', (d: Buffer) => { stdout += d.toString(); });
@@ -74,10 +74,32 @@ export function findClaudeBin(): string {
   return process.platform === 'win32' ? 'claude.exe' : 'claude';
 }
 
-/** Codex da extensão do VS Code mais nova, ou CODEX_BIN. */
+/**
+ * Codex: CODEX_BIN, senão o da extensão do VS Code mais nova, senão o instalado pelo npm, senão "codex" do PATH.
+ * No Windows vale só o .exe: o codex.cmd do npm não abre sem shell.
+ */
 export function findCodexBin(): string | null {
   if (process.env.CODEX_BIN) return process.env.CODEX_BIN;
-  const ext = path.join(homedir(), '.vscode', 'extensions');
+  const daExtensao = codexDoVsCode(path.join(homedir(), '.vscode', 'extensions'));
+  if (daExtensao) return daExtensao;
+  if (process.platform === 'win32') {
+    const npm = path.join(process.env.APPDATA ?? '', 'npm', 'node_modules', '@openai', 'codex');
+    for (const raiz of [path.join(npm, 'node_modules', '@openai', 'codex-win32-x64'), path.join(npm, '..', 'codex-win32-x64'), npm]) {
+      const bin = path.join(raiz, 'vendor', 'x86_64-pc-windows-msvc', 'bin', 'codex.exe');
+      if (existsSync(bin)) return bin;
+    }
+  }
+  return noPath(process.platform === 'win32' ? 'codex.exe' : 'codex');
+}
+
+function noPath(nome: string): string | null {
+  for (const pasta of (process.env.PATH ?? '').split(path.delimiter)) {
+    if (pasta && existsSync(path.join(pasta, nome))) return path.join(pasta, nome);
+  }
+  return null;
+}
+
+function codexDoVsCode(ext: string): string | null {
   if (!existsSync(ext)) return null;
   const dirs = readdirSync(ext).filter((d) => d.startsWith('openai.chatgpt-')).sort().reverse();
   for (const d of dirs) {

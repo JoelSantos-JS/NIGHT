@@ -434,13 +434,32 @@ describe('voz ao vivo: correções da revisão', () => {
 // ---------- Voz por bot ----------
 
 describe('voz ao vivo: voz e personalidade por sessão', () => {
+  test('voz que este Codex não conhece sai do pedido em vez de derrubar a sessão', async () => {
+    const falso = new FakeRpc({ respostas: { initialize: { userAgent: 'night-voz/0.156.0 (Windows)' }, 'thread/realtime/listVoices': { voices: { v1: ['cove'], v2: ['coral'], v3: ['cove', 'ember'] } } } });
+    const voz = new VozAoVivo({ pedir: async (t) => ({ texto: t }), criarCliente: () => falso });
+    await voz.iniciar('v=0 oferta', { voz: 'viola' });
+    assert.equal('voice' in paramsDe(falso, 'thread/realtime/start'), false);
+    await voz.iniciar('v=0 oferta', { voz: 'ember' });
+    assert.equal((falso.pedidos.filter((p) => p.method === 'thread/realtime/start').at(-1)!.params as { voice?: string }).voice, 'ember');
+    await voz.pararTudo();
+  });
+
+  test('Codex 0.174+ não aceita voz por sessão: abre mesmo assim e avisa no painel', async () => {
+    const falso = new FakeRpc({ respostas: { initialize: { userAgent: 'night-voz/0.179.0 (Windows)' } } });
+    const voz = new VozAoVivo({ pedir: async (t) => ({ texto: t }), criarCliente: () => falso });
+    await voz.iniciar('v=0 oferta', { voz: 'ember' });
+    assert.equal('voice' in paramsDe(falso, 'thread/realtime/start'), false);
+    assert.match(String((voz.eventosDesde(0).find((e) => e.tipo === 'aviso') as { texto?: string })?.texto), /0\.179\.0 usa uma voz só/);
+    await voz.pararTudo();
+  });
+
   test('a sessão usa a voz, a regra e o destino dos pedidos que recebe; a legenda mostra o bot', async () => {
     const falso = new FakeRpc();
     const pedidosAoBot: string[] = [];
     const voz = new VozAoVivo({ pedir: async () => ({ texto: 'não devia vir aqui' }), criarCliente: () => falso, voz: 'marin', esperaMs: 2_000 });
     try {
-      await voz.iniciar('v=0 oferta', { voz: 'coral', regra: 'Você é a voz do bot design.', quem: 'design', pedir: async (t) => { pedidosAoBot.push(t); return { texto: 'ok do design' }; } });
-      assert.equal(paramsDe(falso, 'thread/realtime/start').voice, 'coral');
+      await voz.iniciar('v=0 oferta', { voz: 'juniper', regra: 'Você é a voz do bot design.', quem: 'design', pedir: async (t) => { pedidosAoBot.push(t); return { texto: 'ok do design' }; } });
+      assert.equal(paramsDe(falso, 'thread/realtime/start').voice, 'juniper');
       assert.equal(paramsDe(falso, 'thread/realtime/appendText').text, 'Você é a voz do bot design.');
       falso.pedido(pedidoRpc(1, 'faz a landing'));
       await esperarAte(() => falso.respondeu.length === 1);

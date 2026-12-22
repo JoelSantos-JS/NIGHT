@@ -5,12 +5,13 @@
 // O jeito de abrir processo segue o de src/agents/coding.ts (ambiente limpo pelo agentEnv, mata a árvore inteira no
 // tempo máximo). A diferença é que aqui o bot trabalha na pasta dele, fora de qualquer repositório.
 
-import { spawn, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { agentEnv } from '../agents/env.ts';
+import { abrirCli } from '../agents/processo.ts';
 import { contarUso } from '../agents/uso.ts';
 import { findClaudeBin, findCodexBin } from '../agents/research.ts';
 import { conferir, juizPara, pedidoDeVolta, type Conferencia, type Juiz } from './checagem.ts';
@@ -115,10 +116,7 @@ function matarArvore(pid: number): void {
 
 export function executarDeVerdade(tempoMaximoMs: number): Executar {
   return (cmd, sinal) => new Promise((resolve) => {
-    const child = spawn(cmd.bin, cmd.args, {
-      cwd: cmd.cwd, env: cmd.env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
-      detached: process.platform !== 'win32',
-    });
+    const child = abrirCli(cmd.bin, cmd.args, { cwd: cmd.cwd, env: cmd.env, detached: process.platform !== 'win32' });
     let stdout = '';
     let stderr = '';
     let morto = false;

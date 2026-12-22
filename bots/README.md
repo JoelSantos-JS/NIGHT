@@ -16,7 +16,7 @@ regras próprias da CLI e com as skills do bot nas pastas que cada CLI lê.
 | `autonomia` | não | `investigar` (só lê), `rascunho` (escreve na pasta dele) ou `piloto`; padrão `rascunho` |
 | `pode_falar_com` | não | outros bots que ele pode chamar (usado a partir da fase 3) |
 | `pasta_saida` | não | subpasta em `NIGHT_DATA/bots/` onde ele escreve; padrão o próprio nome |
-| `voz` | não | voz no chat de voz e na reunião: alloy, ash, ballad, coral, echo, sage, shimmer, verse, marin ou cedar (`NIGHT_VOZES_EXTRA` aceita outras); sem ela, a voz padrão do NIGHT |
+| `voz` | não | voz no chat de voz e na reunião: juniper, maple, spruce, ember, vale, breeze, arbor, sol, cove, marin e as outras de `VOZES` em `src/bots/registry.ts` (`NIGHT_VOZES_EXTRA` aceita novas; nome antigo, como coral, vira a voz nova); sem ela, a voz padrão do NIGHT |
 
 ## Corpo
 

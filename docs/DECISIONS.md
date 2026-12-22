@@ -428,3 +428,18 @@ Pedido do Joel: cadastrar o NIGHT no OpenBot, ver no NIGHT o que o OpenBot faz e
   publica). Aprovar, gastar e cancelar trabalho de Radar, vídeo ou campanha continuam só no painel.
 - Bloqueado precisa dizer o que destrava (Desbloqueia); quem recebe não refaz, leva ao Joel.
 - Teto de tokens em 24 h só para o que roda sem o Joel; reunião de voz começa com os bots calados.
+
+## D-034 — Sem modelo local: só Claude e Codex (22/12/2026)
+
+Pedido do Joel: o Ollama pesa no PC e o NIGHT já tem o Claude e o Codex. Muda D-007, D-008 e D-013 no que falam do Qwen.
+
+- Conversa: Codex e Claude alternando, como já era. Se os dois falharem, a reserva DeepSeek (só com chave) ou um aviso
+  que diz o que conferir. Ideias, tarefas e o painel não dependem de modelo e continuam funcionando.
+- Frase com cara de comando que nenhuma regra pegou: Claude haiku pela assinatura, com o Codex de reserva e prazo de 20 s.
+  Gasta um pouco de cota, só nesses casos. Aprovar, cancelar e parar continuam só nas regras.
+- O NIGHT pergunta às próprias CLIs se estão logadas, ao abrir e no painel (`src/agents/conexoes.ts`). Nunca lê o login.
+
+## D-035 — Voz por bot no protocolo v3 (22/12/2026)
+
+- Só vozes do v3, porque é o protocolo que a ponte usa. O Codex 0.156 a 0.173 aceita voz por sessão; do 0.174 em diante a
+  voz é a da conta. Por isso o NIGHT prefere a mais nova abaixo da 0.174 quando há mais de uma baixada.

@@ -1,5 +1,5 @@
 // Conversa normal com os modelos da assinatura: Claude Sonnet e Codex gpt-6-luna, alternando (pedido do Joel,
-// 04/11: o Qwen 1.7B "ignora ou não entende" a conversa). Sem ferramenta nenhuma: só conversam.
+// 04/11). Sem ferramenta nenhuma: só conversam.
 // Mesmo cuidado da pesquisa: CLIs oficiais, ambiente mínimo (env.ts), nunca API paga.
 
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';

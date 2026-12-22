@@ -7,11 +7,11 @@
 // 2. Juiz (opcional): um modelo de OUTRO fornecedor que o do bot lê o pedido, o "Pronto quando" e a transcrição e
 //    devolve JSON. Só é chamado quando as regras deixaram passar um "pronto". Falhou ou respondeu torto: fica a regra.
 
-import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { agentEnv } from '../agents/env.ts';
+import { abrirCli } from '../agents/processo.ts';
 import { findClaudeBin, findCodexBin } from '../agents/research.ts';
 import { contarUso, usoDoClaude, usoDoCodex } from '../agents/uso.ts';
 import type { SkillResumo } from './prompt.ts';
@@ -185,7 +185,7 @@ Faça agora e confira antes de dizer pronto. Os arquivos que você já criou con
 
 function rodar(bin: string, args: string[], cwd: string, tempoMs: number): Promise<{ code: number | null; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
-    const child = spawn(bin, args, { cwd, env: agentEnv(), stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    const child = abrirCli(bin, args, { cwd, env: agentEnv() });
     let stdout = '';
     let stderr = '';
     const timer = setTimeout(() => child.kill(), tempoMs);
@@ -224,7 +224,7 @@ export class JuizClaude implements Juiz {
 export class JuizCodex implements Juiz {
   readonly motor = 'codex' as const;
   readonly id: string;
-  constructor(private readonly modelo = process.env.NIGHT_BOTS_JUIZ_CODEX_MODEL ?? 'gpt-6-luna', private readonly bin = findCodexBin(), private readonly tempoMs = 120_000) {
+  constructor(private readonly modelo = process.env.NIGHT_BOTS_JUIZ_CODEX_MODEL ?? 'gpt-6-luna', private readonly bin = findCodexBin(), private readonly tempoMs = 120_000, private readonly origem = 'juiz') {
     this.id = `juiz:codex:${modelo}`;
   }
   async perguntar(prompt: string): Promise<string> {
@@ -235,7 +235,7 @@ export class JuizCodex implements Juiz {
       const r = await rodar(this.bin, ['exec', '--json', '--model', this.modelo, '-c', 'model_reasoning_effort="low"', '--sandbox', 'read-only',
         '--skip-git-repo-check', '--ephemeral', '-C', pasta, '-o', saida, prompt], pasta, this.tempoMs);
       const uso = usoDoCodex(r.stdout);
-      if (uso) contarUso({ origem: 'juiz', modelo: `codex:${this.modelo}`, ...uso });
+      if (uso) contarUso({ origem: this.origem, modelo: `codex:${this.modelo}`, ...uso });
       const texto = existsSync(saida) ? readFileSync(saida, 'utf8').trim() : '';
       if (!texto) throw new Error('juiz Codex não respondeu');
       return texto;

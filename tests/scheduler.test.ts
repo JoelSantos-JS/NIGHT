@@ -309,7 +309,7 @@ describe('execução de tarefas de código', () => {
   test('por voz: pede, mostra as mudanças e aprova', async () => {
     const llm = new FakeLlm();
     const s = new TaskScheduler(mem, wts, { claude: new FakeAgent('claude'), codex: new FakeAgent('codex') }, { claude: new FakeReviewer('claude') });
-    const n = new NightCoordinator(mem, new NightRouter(llm, async () => ['Night']), llm, { tasks: s });
+    const n = new NightCoordinator(mem, new NightRouter(llm, async () => ['Night']), { chatters: [llm], tasks: s });
 
     const r = await n.handle('Pede pro Codex criar o parser de sinais no Night');
     assert.match(r.text, /^Mandei a tarefa \w+ para o codex no Night, e o claude revisa\./);
@@ -358,7 +358,7 @@ describe('execução de tarefas de código', () => {
     await newTask('t12');
     await mem.updateTaskStatus('t12', 'running', 'scheduler', 'rodando na outra janela');
     const llm = new FakeLlm();
-    const n = new NightCoordinator(mem, new NightRouter(llm, async () => ['Night']), llm);
+    const n = new NightCoordinator(mem, new NightRouter(llm, async () => ['Night']), { chatters: [llm] });
     assert.match((await n.handle('cancela a tarefa do Night')).text, /está com a outra janela do Night/);
     assert.equal(await status('t12'), 'running');
   });
@@ -452,7 +452,7 @@ describe('execução de tarefas de código', () => {
   test('esperando o texto da ideia, "cancela a tarefa" é comando, não ideia (revisão do Codex)', async () => {
     const llm = new FakeLlm();
     const s = new TaskScheduler(mem, wts, { claude: new FakeAgent('claude', null), codex: new FakeAgent('codex') });
-    const n = new NightCoordinator(mem, new NightRouter(llm, async () => ['Night']), llm, { tasks: s });
+    const n = new NightCoordinator(mem, new NightRouter(llm, async () => ['Night']), { chatters: [llm], tasks: s });
     await n.handle('pede pro claude criar o parser de sinais no Night');
     const [task] = await mem.listTasks();
     await until(async () => s.running().includes(task!.id));
@@ -466,7 +466,7 @@ describe('execução de tarefas de código', () => {
   test('"sem revisão" desliga o segundo agente', async () => {
     const llm = new FakeLlm();
     const s = new TaskScheduler(mem, wts, { claude: new FakeAgent('claude'), codex: new FakeAgent('codex') });
-    const n = new NightCoordinator(mem, new NightRouter(llm, async () => ['Night']), llm, { tasks: s });
+    const n = new NightCoordinator(mem, new NightRouter(llm, async () => ['Night']), { chatters: [llm], tasks: s });
     const r = await n.handle('pede pro claude corrigir o bug do roteador no Night, sem revisão');
     assert.doesNotMatch(r.text, /revisa/);
     const [task] = await mem.listTasks();

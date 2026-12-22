@@ -13,10 +13,10 @@ const REPLY_CHARS = 220;
 
 const AGENTS_PT = `Agentes do Night: conversa normal com o Codex gpt-6-luna e o Claude sonnet, alternando a cada mensagem
 (um por vez); pesquisa com o Codex gpt-6-luna (reserva: Claude haiku); código com o Codex gpt-6-astra ou o Claude, um faz
-e o outro revisa; o qwen3:1.7b local é só reserva sem internet. O dono é o Joel.`;
+e o outro revisa. O dono é o Joel.`;
 const AGENTS_EN = `Night's agents: everyday chat with Codex gpt-6-luna and Claude sonnet, alternating each message (one at a
 time); research with Codex gpt-6-luna (fallback: Claude haiku); code with Codex gpt-6-astra or Claude, one writes and the
-other reviews; local qwen3:1.7b is only an offline fallback. The owner is Joel.`;
+other reviews. The owner is Joel.`;
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
 const hhmm = (iso: string) => new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Bahia' });

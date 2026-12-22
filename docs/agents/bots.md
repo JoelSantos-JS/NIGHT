@@ -55,7 +55,7 @@ Para trocar o motor de um bot, mude `motor:` no BOT.md dele.
 ## Voz por bot
 
 25. No painel, ao lado de "Voz ao vivo", escolha com quem falar: NIGHT, Reunião (Dr. Night) ou um bot. Com um bot, a
-    voz é a dele (por exemplo design = coral) e tudo o que você fala vai para ele, como "bot design, ...".
+    voz é a dele (por exemplo design = juniper; precisa do Codex entre 0.156 e 0.173, os mais novos usam uma voz só) e tudo o que você fala vai para ele, como "bot design, ...".
 26. Reunião: escolha "Reunião (Dr. Night)", ligue e fale o assunto, por exemplo "reunião sobre um curso de inglês
     para mães". O Dr. Night diz quem vai chamar; o painel abre a voz de cada bot e cada um fala quando terminar de
     pensar (alguns minutos). Diga "encerra a reunião" para fechar antes.

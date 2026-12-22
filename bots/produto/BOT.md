@@ -6,7 +6,7 @@ skills: []
 autonomia: rascunho
 pode_falar_com: [chefe, design, marketing]
 pasta_saida: produto
-voz: sage
+voz: vale
 ---
 
 # Papel

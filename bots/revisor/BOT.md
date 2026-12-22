@@ -6,7 +6,7 @@ skills: []
 autonomia: investigar
 pode_falar_com: []
 pasta_saida: revisor
-voz: alloy
+voz: spruce
 ---
 
 # Papel

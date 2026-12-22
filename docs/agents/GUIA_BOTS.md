@@ -678,7 +678,7 @@ O Fio roda um agente de código a partir de um chat privado no Telegram ou Whats
 
 ### Rodar na VPS
 
-- **Tamanho:** PostgreSQL, Node, o Qwen 1.7B e as CLIs cabem em 4 GB de RAM; com folga em 8 GB. Na Hetzner, por exemplo, 4 GB custavam €5,49 e 8 GB €8,49 por mês na tabela de junho de 2026, mas esses planos baratos andavam sem estoque; os planos com estoque eram bem mais caros ([fonte](https://www.bitdoze.com/hetzner-cloud-cost-optimized-plans/), confira no site da Hetzner).
+- **Tamanho:** PostgreSQL, Node e as CLIs cabem (sem modelo local desde a D-034) em 4 GB de RAM; com folga em 8 GB. Na Hetzner, por exemplo, 4 GB custavam €5,49 e 8 GB €8,49 por mês na tabela de junho de 2026, mas esses planos baratos andavam sem estoque; os planos com estoque eram bem mais caros ([fonte](https://www.bitdoze.com/hetzner-cloud-cost-optimized-plans/), confira no site da Hetzner).
 - **O que não vai para a VPS:** voz ao vivo (Kokoro e Whisper local), render de vídeo e o navegador do Radar ficam no PC. Na VPS a transcrição usa legendas e Groq.
 - **O Night hoje é Windows:** caminhos como `D:/NIGHT-data` (já trocável por `NIGHT_DATA`), scripts `.cmd` e `setup-db.ps1`. Precisa de um caminho Linux para instalar e de um serviço que reinicia sozinho.
 - **Login do Claude Code e do Codex no servidor:** cada um com a sua conta; leia os termos de uso de cada assinatura antes de deixar rodando 24 h num servidor.

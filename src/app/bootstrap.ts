@@ -19,7 +19,8 @@ import type { CodingAgent, Memory } from '../core/interfaces.ts';
 import type { AgentName, Job } from '../core/types.ts';
 import { CredentialStore } from '../jobs/credentials.ts';
 import { JobRunner } from '../jobs/runner.ts';
-import { OllamaLlm } from '../local-llm/ollama.ts';
+import { avisoDasConexoes, conexoesComCache } from '../agents/conexoes.ts';
+import { classificadorDaAssinatura } from '../router/classificador.ts';
 import { PgMemory } from '../memory/pg-memory.ts';
 import { PgRadarStore } from '../radar/store.ts';
 import { PlanejadorComPesquisa } from '../radar/nichos.ts';
@@ -238,8 +239,9 @@ export interface CreateNightOptions {
 
 export async function createNight(opts: CreateNightOptions = {}) {
   const memory = await PgMemory.open();
-  const llm = new OllamaLlm();
-  const llmOk = await llm.available();
+  // Claude e Codex: instalados e logados? Roda junto com o resto da abertura (as CLIs levam até alguns segundos).
+  const verClis = conexoesComCache();
+  const clisAoAbrir = verClis();
   // Bots do NIGHT (fase 1): bots/<nome>/BOT.md, skills de openbot/skills, cada bot trabalhando em NIGHT_DATA/bots.
   const raizNight = join(import.meta.dirname, '..', '..');
   const botStore = await PgBotStore.open();
@@ -322,7 +324,7 @@ export async function createNight(opts: CreateNightOptions = {}) {
     pausarTudo: (p: boolean) => agendaDosBots.pausarTudo(p),
     ouvir: (fn: (texto: string) => void) => { ouvintesDasRotinas.add(fn); },
   };
-  const router = new NightRouter(llm, async () => (await memory.listProjects()).map((p) => p.name), () => bots.bots().map((b) => b.nome));
+  const router = new NightRouter(classificadorDaAssinatura(), async () => (await memory.listProjects()).map((p) => p.name), () => bots.bots().map((b) => b.nome));
   // Pesquisa: modelos menores, Codex primeiro (escolha do Joel), Claude se o Codex falhar ou estiver no limite.
   const researchers = [new CodexResearch(), new ClaudeResearch()];
   // Pesquisa no PC (D-017): lê arquivos sem internet. Claude primeiro (o Codex está com a cota semanal no fim).
@@ -445,11 +447,10 @@ export async function createNight(opts: CreateNightOptions = {}) {
       }
     }
   }
-  // Conversa normal: Codex gpt-6-luna e Claude Sonnet alternando (pedido do Joel, 04/11); Qwen só se os dois
-  // falharem. NIGHT_CHAT=local volta para só o Qwen (sem gastar cota).
-  const chatters = process.env.NIGHT_CHAT === 'local' ? [] : [new CodexChat(), new ClaudeChat()];
-  // NIGHT_CHAT=local continua só o Qwen: a reserva de conversa só entra quando há conversa externa.
-  const reserves = chatters.length > 0 && hasDeepSeek ? [new DeepSeekChat()] : [];
+  // Conversa normal: Codex gpt-6-luna e Claude Sonnet alternando (pedido do Joel, 04/11). Sem modelo local
+  // desde a D-034: se os dois falharem, entra a reserva DeepSeek (quando há chave) ou um aviso claro.
+  const chatters = [new CodexChat(), new ClaudeChat()];
+  const reserves = hasDeepSeek ? [new DeepSeekChat()] : [];
   const researchReserves = hasDeepSeek ? [new DeepSeekResearch()] : [];
   // Ligação com o OpenBot pela API local de automação: tarefas para os agentes dele, pendências e diário das telas.
   const openbot = new OpenBotEspelho();
@@ -493,10 +494,10 @@ export async function createNight(opts: CreateNightOptions = {}) {
     // Relatório é só leitura: uma sessão por pergunta, com a ferramenta de insights liberada.
     campaignReader: new ClaudeMcpMetaReader({ workDir: join(paths.data, 'meta-mcp'), tool: metaInsightsTool }),
   };
-  const night = new NightCoordinator(memory, router, llm, coordinatorOptions);
+  const night = new NightCoordinator(memory, router, coordinatorOptions);
   // Uma conversa por coordenador: cada tela do OpenBot (e o painel) ganha o seu, com os mesmos executores
   // e lojas, começando vazio em vez de herdar a conversa da voz ou de outra tela.
-  const makeCoordinator = () => new NightCoordinator(memory, router, llm, { ...coordinatorOptions, restoreRecent: false });
+  const makeCoordinator = () => new NightCoordinator(memory, router, { ...coordinatorOptions, restoreRecent: false });
   // Fecha os pools abertos aqui; o da memória continua sendo fechado por quem chamou.
   // O close da memória também fecha estes: night, night:voz, night:teste e o e2e já fecham
   // a memória no fim, e sem isso o processo ficaria preso num pool esquecido.
@@ -527,7 +528,7 @@ export async function createNight(opts: CreateNightOptions = {}) {
   // Situação de cada conexão para o painel: só "ligado / falta o quê", nunca o segredo.
   const connections = async (): Promise<Connection[]> => [
     { nome: 'Banco (PostgreSQL)', ok: true, detalhe: 'conectado' },
-    { nome: 'Modelo local (Ollama)', ok: await llm.available(), detalhe: llm.model },
+    ...(await verClis()).map((c) => ({ nome: c.agente === 'claude' ? 'Claude Code' : 'Codex', ok: c.estado === 'pronto', detalhe: c.detalhe })),
     { nome: 'DeepSeek (parecer e reserva)', ok: hasDeepSeek, detalhe: hasDeepSeek ? 'chave encontrada' : 'sem chave: defina DEEPSEEK_API_KEY ou ~/.deepseek/api_key' },
     { nome: 'Meta: leitura da Biblioteca (Radar)', ok: fonteRadar.source !== null, detalhe: fonteRadar.descricao },
     { nome: 'Meta: conta de anúncios (campanha)', ok: metaAdAccount !== null, detalhe: metaAdAccount ?? 'falta NIGHT_META_AD_ACCOUNT' },
@@ -536,5 +537,6 @@ export async function createNight(opts: CreateNightOptions = {}) {
     { nome: 'Bots do NIGHT (bots/)', ok: bots.erros().length === 0 && bots.bots().length > 0, detalhe: bots.erros().length ? `recusados: ${bots.erros().join(' | ')}` : bots.bots().map((b) => b.nome).join(', ') },
     { nome: 'Executa trabalhos nesta janela', ok: Boolean(unlock), detalhe: unlock ? 'sim' : 'outra janela do NIGHT tem a trava' },
   ];
-  return { memory, llm, llmOk, tasks, stuck, runsTasks: Boolean(unlock), night, makeCoordinator, radar: radarStore, connections, openbot, bots: orquestra, dr: drNight, transcricoes, rotinas, close };
+  const aviso = avisoDasConexoes(await clisAoAbrir);
+  return { memory, aviso, tasks, stuck, runsTasks: Boolean(unlock), night, makeCoordinator, radar: radarStore, connections, openbot, bots: orquestra, dr: drNight, transcricoes, rotinas, close };
 }

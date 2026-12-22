@@ -1,5 +1,7 @@
 import pg from 'pg';
-import type { LocalLlm } from '../src/core/interfaces.ts';
+import type { ChatAgent, ChatTurn } from '../src/agents/chat.ts';
+import type { Classificador } from '../src/core/interfaces.ts';
+import type { Language } from '../src/core/types.ts';
 
 export const TEST_URL = process.env.NIGHT_TEST_DATABASE_URL ?? 'postgres://night@localhost:5433/night_test';
 
@@ -26,14 +28,27 @@ export async function truncateAll(url: string = TEST_URL): Promise<void> {
   }
 }
 
-/** Modelo falso: devolve o que a função mandar e guarda cada chamada. */
-export class FakeLlm implements LocalLlm {
-  readonly model = 'fake-local';
+/**
+ * Modelo falso: serve de classificador do roteador (json: true) e de agente de conversa. Devolve o que a função mandar
+ * e guarda cada chamada; na conversa, as mensagens são o contexto (system), o histórico e a fala.
+ */
+export class FakeLlm implements Classificador, ChatAgent {
+  readonly id = 'fake:chat';
   calls: { messages: { role: string; content: string }[]; json: boolean }[] = [];
   constructor(private readonly answer: (messages: { role: string; content: string }[], json: boolean) => string = () => 'ok') {}
-  async chat(messages: { role: 'system' | 'user' | 'assistant'; content: string }[], opts: { json?: boolean } = {}): Promise<string> {
-    this.calls.push({ messages, json: !!opts.json });
-    return this.answer(messages, !!opts.json);
+  async perguntar(prompt: string): Promise<string> {
+    return this.chamar([{ role: 'user', content: prompt }], true);
+  }
+  async reply(history: ChatTurn[], text: string, language: Language, context: string): Promise<string> {
+    return this.chamar([
+      { role: 'system', content: `[${language}] ${context}` },
+      ...history.map((t) => ({ role: t.role === 'owner' ? 'user' : 'assistant', content: t.text })),
+      { role: 'user', content: text },
+    ], false);
+  }
+  private chamar(messages: { role: string; content: string }[], json: boolean): string {
+    this.calls.push({ messages, json });
+    return this.answer(messages, json);
   }
 }
 

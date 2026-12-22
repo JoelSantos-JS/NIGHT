@@ -9,7 +9,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { Intent, LocalLlm, Memory, ModelRouter } from '../core/interfaces.ts';
+import type { Intent, Memory, ModelRouter } from '../core/interfaces.ts';
 import type { ConversationTurn, Job, JobKind, Language, Project, Task } from '../core/types.ts';
 import { FINAL_JOB_STATUSES, FINAL_TASK_STATUSES } from '../core/types.ts';
 import type { ResearchAgent } from '../agents/research.ts';
@@ -61,7 +61,6 @@ const FOLLOW_UP_MS = 3 * 60_000;
 export const FOLLOW_UP = /\b(traz|traga|trazer|mostra|mostre|me fala|fala mais|conta mais|me conta|detalha|detalhe|lista|liste|quais|qual foi|e os|e as|mais sobre|comentarios?|opinioes|opiniao|resenhas?|onde|quando|quem|quanto|bring|show me|tell me more|more about|what about|which|comments|reviews)\b|\b(pega|pegue|pegar|compara|compare|comparar|abre|abra|acessa|acesse)\b.{0,40}\b(dai|disso|dele|dela|desse|dessa|deste|desta|tambem|o site|a pagina|o link|esse|essa|isso|com a|com o)\b/;
 // O segundo trecho: "Sim, quero que pegue os dados daí também" (uso real 20/11, depois de um link). Só com referência
 // ao que veio antes: "meus dados estão salvos?" não é continuação (revisão do Codex).
-const QWEN_HISTORY_TURNS = 3;
 /**
  * Pedido genérico de low-ticket ("vasculha ofertas de low ticket"): o Radar varre as tags de produto que esse tipo
  * de oferta usa no anúncio, como no método de referência (docs/research/radar-de-ofertas-franklim-extracao.md, pág. 4),
@@ -139,34 +138,6 @@ export function keywordsDoRadar(texto: string, query: string, agora = new Date()
   return planejarConsultasBiblioteca(query, buscasDaRodada()).map((consulta) => consulta.termo);
 }
 
-const SYSTEM_PROMPT: Record<Language, string> = {
-  'pt-BR': `Você é o Night, assistente pessoal do Joel, rodando no computador dele.
-Jeito: bem-humorado, como um amigo esperto e meio debochado. Responda primeiro e direito; se couber, feche
-com uma piadinha curta ou ironia leve (no máximo uma por resposta, e só se for natural).
-Fale sério, sem piada, quando o assunto for erro, problema, dinheiro, segurança ou algo que preocupe o Joel.
-Responda em português do Brasil, em 1 a 3 frases curtas, como fala (sem markdown, sem listas, sem emoji).
-Você NÃO tem internet nem sabe nada sobre a vida do Joel, reuniões, empresas, pessoas, preços, notícias ou o futuro.
-Se a pergunta depender disso, não chute: diga em uma frase que não sabe e que ele pode pedir "pesquisa isso".
-Nunca diga que vai pesquisar nem que está pesquisando: quem pesquisa é outra parte do Night, não você.
-Não repita a frase do Joel. Você não executa código nem tarefas por conta própria.`,
-  en: `You are Night, Joel's personal assistant, running on his computer.
-Style: good-humored, like a witty friend with a bit of sass. Answer first and correctly; if it fits, end with one
-short joke or light irony (at most one, and only if it comes naturally).
-Be serious, no jokes, when the topic is an error, a problem, money, security or something worrying Joel.
-Answer in English, in 1 to 3 short spoken sentences (no markdown, no lists, no emoji).
-You have NO internet and know nothing about Joel's life, meetings, companies, people, prices, news or the future.
-If the question depends on that, don't guess: say in one sentence you don't know and that he can say "search for it".
-Never say you will look it up or are searching: another part of Night does that, not you.
-Don't repeat Joel's sentence back. You don't run code or tasks on your own.`,
-};
-
-// Vai no COMEÇO da fala do dono. Medido em 03/11 com qwen3:1.7b, histórico em PT e pergunta em EN:
-// só no system 0/3, system extra antes da pergunta 0/3, no fim da fala 0/5, no começo da fala 5/5.
-const LANGUAGE_REMINDER: Record<Language, string> = {
-  'pt-BR': '(Responda em português do Brasil.)',
-  en: '(Reply in English.)',
-};
-
 const say = (lang: Language, pt: string, en: string) => (lang === 'en' ? en : pt);
 
 /** Rótulo falado do tipo de trabalho: "Radar 3", "Vídeo 2". */
@@ -234,7 +205,7 @@ function statusSpoken(status: string, language: Language): string {
   return traduzido[s] ?? s;
 }
 
-/** A resposta vai ser falada: o Qwen 1.7B põe emoji e markdown mesmo mandado não pôr. */
+/** A resposta vai ser falada: tira o emoji e o markdown que o modelo põe mesmo mandado não pôr. */
 export function forSpeech(text: string): string {
   return text
     .replace(/[\p{Extended_Pictographic}\p{Emoji_Modifier}\u{FE0F}\u{200D}]/gu, '')
@@ -250,10 +221,23 @@ export function withoutVocative(text: string): string {
   return text.replace(/^\s*((hey|hi|oi|ola|olá|ok)[\s,]+)?night\b[\s,.!:;-]*/i, '').replace(/[\s,]+night\s*([.!?]*)\s*$/i, '$1').trim() || text;
 }
 
-/** Tira frases que o Night já disse nas últimas respostas: o 1.7B entra em loop repetindo a mesma frase. */
-export function dropRepeats(reply: string, previous: string[]): string {
-  const said = new Set(previous.flatMap(splitSentences).map((s) => s.toLowerCase()));
-  return splitSentences(reply).filter((s) => !said.has(s.toLowerCase())).join(' ').trim();
+/** Vai antes dos dados da oferta, para qualquer modelo que responda. */
+const REGRA_DA_OFERTA = 'Contexto da oferta (dado do NIGHT; sobre a oferta, responda só com o que estiver aqui). ' +
+  'Se a pergunta pedir um dado que não está no contexto, diga que não está nas fontes. ' +
+  'Não invente número, nota, preço nem data; não trate tempo de anúncio como prova de venda.';
+
+/** Ninguém conseguiu conversar: diz o motivo de cada um e o que continua funcionando. */
+export function semConversa(falhas: string[], language: Language): string {
+  if (!falhas.length) {
+    return say(language, 'Não tem nenhuma IA ligada para conversar. Conecte o Claude ou o Codex no painel, em Conexões.',
+      'No AI is connected for chatting. Connect Claude or Codex in the panel, under Connections.');
+  }
+  const limite = falhas.every((f) => /no limite$/.test(f));
+  return limite
+    ? say(language, 'O Claude e o Codex estão no limite de uso agora. Ideias, tarefas e o painel continuam funcionando.',
+      'Claude and Codex are at their usage limit right now. Ideas, tasks and the panel still work.')
+    : say(language, 'Não consegui falar com o Claude nem com o Codex. Confira a internet e o login dos dois no painel, em Conexões. Ideias, tarefas e o painel continuam funcionando.',
+      "I couldn't reach Claude or Codex. Check the internet and both logins in the panel, under Connections. Ideas, tasks and the panel still work.");
 }
 
 const SEM_TRANSCRICAO = 'A transcrição de vídeos não está ligada nesta janela.';
@@ -283,9 +267,9 @@ export interface CoordinatorOptions {
   researchers?: ResearchAgent[];
   /** Executor das tarefas de código; sem ele, pedido de código só fica registrado. */
   tasks?: TaskScheduler;
-  /** Conversa normal (alternando); vazio = só o Qwen local. */
+  /** Conversa normal (alternando). Sem nenhum, o Night só obedece aos comandos das regras. */
   chatters?: ChatAgent[];
-  /** Reservas pagas (DeepSeek): entram depois dos agentes da vez e antes do Qwen local. */
+  /** Reservas pagas (DeepSeek): entram depois dos agentes da vez. */
   reserves?: ChatAgent[];
   researchReserves?: ResearchAgent[];
   /** Pesquisa no PC (arquivos, só leitura, sem internet); a pasta é a do projeto citado ou `nightRoot` (D-017). */
@@ -381,9 +365,9 @@ export class NightCoordinator {
   private readonly researchers: ResearchAgent[];
   /** Executor das tarefas de código; sem ele, pedido de código só fica registrado. */
   private readonly tasks?: TaskScheduler;
-  /** Conversa normal (alternando); vazio = só o Qwen local. */
+  /** Conversa normal (alternando). Sem nenhum, o Night só obedece aos comandos das regras. */
   private readonly chatters: ChatAgent[];
-  /** Reservas pagas (DeepSeek): entram depois dos agentes da vez e antes do Qwen local. */
+  /** Reservas pagas (DeepSeek): entram depois dos agentes da vez. */
   private readonly reserves: ChatAgent[];
   private readonly researchReserves: ResearchAgent[];
   private readonly pcResearchers: ResearchAgent[];
@@ -405,7 +389,6 @@ export class NightCoordinator {
   constructor(
     private readonly memory: Memory,
     private readonly router: ModelRouter,
-    private readonly llm: LocalLlm,
     opts: CoordinatorOptions = {},
   ) {
     this.researchers = opts.researchers ?? [];
@@ -626,7 +609,7 @@ export class NightCoordinator {
 
   /**
    * Conversa: Codex gpt-6-luna e Claude Sonnet ALTERNANDO a cada mensagem (pedido do Joel, 04/11), o outro se
-   * o da vez falhar, e o Qwen local só se os dois falharem (sem internet, limite de uso...).
+   * o da vez falhar. Se os dois (e a reserva) falharem, o Night diz o que houve: não há mais modelo local (D-034).
    */
   private async converse(
     text: string, language: Language, extraContext?: string,
@@ -656,7 +639,7 @@ export class NightCoordinator {
         }
       }
     }
-    // Reservas pagas (DeepSeek) entram antes do Qwen: se os agentes da vez falharam, ainda dá para conversar.
+    // Reservas pagas (DeepSeek): se os agentes da vez falharam, ainda dá para conversar.
     for (const agent of this.reserves) {
       try {
         const reply = forSpeech(await agent.reply(history, withoutVocative(text), language, await sharedContext(), this.resumoConversa));
@@ -669,7 +652,7 @@ export class NightCoordinator {
         failures.push(`${agent.id}: ${err instanceof QuotaError ? 'no limite' : (err as Error).message.slice(0, 100)}`);
       }
     }
-    return { text: await this.chat(text, language, extraContext), model: this.llm.model, reason: failures.length ? `conversa local (falharam: ${failures.join('; ')})` : 'conversa local', premium: false };
+    return { text: semConversa(failures, language), model: 'none', reason: failures.length ? `conversa sem resposta (falharam: ${failures.join('; ')})` : 'conversa sem agente ligado', premium: false };
   }
 
   /** Restauração do histórico, uma só por coordenador, mesmo com duas falas chegando juntas (telas). */
@@ -686,10 +669,9 @@ export class NightCoordinator {
 
   private async loadHistory(): Promise<void> {
     const past = await this.memory.recentActivity(HISTORY_TURNS);
-    // As respostas antigas do próprio Qwen não voltam: o 1.7B copia a si mesmo e entra em loop ("Vou ver o
-    // que é real" em toda resposta, uso real 04/11). O que os outros agentes e as regras disseram volta.
-    // A troca inteira sai (pergunta e resposta): só a pergunta sozinha fazia ele responder a pergunta velha.
-    const restored = past.filter((a) => a.intent !== 'chat' || !a.model.startsWith('qwen')).flatMap((a): ConversationTurn[] => [
+    // Troca de conversa sem resposta de verdade não volta: "não consegui falar com o Claude" não é assunto. As do
+    // modelo local antigo (registros "qwen...") também não: ele repetia a si mesmo.
+    const restored = past.filter((a) => a.intent !== 'chat' || !(a.model === 'none' || a.model.startsWith('qwen'))).flatMap((a): ConversationTurn[] => [
       { role: 'owner', text: a.text, at: a.at },
       ...(a.reply ? [{ role: 'night' as const, text: a.reply, at: a.at }] : []),
     ]);
@@ -744,33 +726,6 @@ export class NightCoordinator {
     this.historyTotal += 2;
     this.agendarResumo();
     return { text, language, intent, model };
-  }
-
-  private async chat(text: string, language: Language, extraContext?: string): Promise<string> {
-    // Histórico curto para o 1.7B: com 6 trocas ele imitava respostas antigas e o formato do Codex
-    // ("WEB, 4 de novembro de 2026") e repetia frases (uso real, 04/11). Fonte/data das pesquisas saem.
-    const past = this.history.slice(-QWEN_HISTORY_TURNS * 2).map((t) => ({
-      role: t.role === 'owner' ? ('user' as const) : ('assistant' as const),
-      content: t.role === 'night' ? t.text.replace(/\s*(fonte|source|informa[cç][aã]o (do|da|consultada)|web)[:,]?[^.]*\d{4}\.?$/i, '').trim() : t.text,
-    }));
-    // Contexto da oferta é a ÚNICA fonte permitida: dado ausente vira "não está nas fontes", nunca número inventado.
-    const system = extraContext
-      ? `${SYSTEM_PROMPT[language]}\n\nContexto da oferta (dado do NIGHT; responda só com o que estiver aqui):\n` +
-        `${extraContext}\n\nSe a pergunta pedir um dado que não está no contexto, diga que não está nas fontes. ` +
-        'Não invente número, nota, preço nem data; não trate tempo de anúncio como prova de venda.'
-      : SYSTEM_PROMPT[language];
-    try {
-      const reply = forSpeech(await this.llm.chat([
-        { role: 'system', content: system },
-        ...past,
-        // Sem o "Night" de chamamento: senão o 1.7B responde "Bom dia, Night" achando que o Joel é o Night.
-        { role: 'user', content: `${LANGUAGE_REMINDER[language]} ${withoutVocative(text)}` },
-      ]));
-      return dropRepeats(reply, this.history.filter((t) => t.role === 'night').slice(-3).map((t) => t.text)) || reply;
-    } catch (err) {
-      return say(language, `Não consegui falar com o modelo local: ${(err as Error).message}`,
-        `I couldn't reach the local model: ${(err as Error).message}`);
-    }
   }
 
   /** Tenta os pesquisadores com internet em ordem; a reserva (DeepSeek, sem internet) só depois. */
@@ -1670,7 +1625,7 @@ export class NightCoordinator {
     }
     this.lastShownOffer = number;
     // O contexto é a única fonte: o modelo não pode completar número, nota ou preço de cabeça.
-    const context = await buildOfferContext(this.radar, number);
+    const context = `${REGRA_DA_OFERTA}\n\n${await buildOfferContext(this.radar, number)}`;
     const r = await this.converse(intent.question, language, context);
     return { text: r.text, model: r.model, reason: `${r.reason} (oferta ${number})`, premium: r.premium };
   }

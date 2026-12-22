@@ -29,11 +29,11 @@ const HALLUCINATIONS = [
 
 // A voz já existe antes do Night porque os vídeos usam o mesmo Kokoro para narrar.
 const speech = new SpeechService();
-const { memory, llm, llmOk, night, tasks, stuck, runsTasks, close, makeCoordinator, radar, connections, openbot, bots, dr, transcricoes, rotinas } = await createNight({
+const { memory, aviso, night, tasks, stuck, runsTasks, close, makeCoordinator, radar, connections, openbot, bots, dr, transcricoes, rotinas } = await createNight({
   synth: (text, language, file) => speech.synthesizeToFile(text, language, file),
 });
 if (!runsTasks) console.log('Outra janela do Night já cuida das tarefas de código; esta conversa, pesquisa e salva ideias.');
-if (!llmOk) console.error(`${RED}Aviso: o Ollama não respondeu ou não tem o ${llm.model}. A conversa vai falhar até ele subir.${RESET}`);
+if (aviso) console.error(`${RED}${aviso}${RESET}`);
 // Telas do OpenBot e painel: só na janela que roda os trabalhos.
 const server = runsTasks ? await startNightServerFor({ makeCoordinator, memory, ofertas: radar, tasks, conexoes: connections, openbot, bots, dr, transcricoes, rotinas }) : null;
 

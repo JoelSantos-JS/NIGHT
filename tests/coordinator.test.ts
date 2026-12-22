@@ -50,8 +50,8 @@ describe('NightCoordinator', () => {
     await truncateAll();
     await mem.upsertProject(project('abstrike', 'Abstrike'));
     await mem.upsertProject(project('soaken', 'Soaken'));
-    llm = new FakeLlm(() => 'resposta do modelo local');
-    night = new NightCoordinator(mem, new NightRouter(llm, async () => (await mem.listProjects()).map((p) => p.name)), llm);
+    llm = new FakeLlm(() => 'resposta do agente');
+    night = new NightCoordinator(mem, new NightRouter(llm, async () => (await mem.listProjects()).map((p) => p.name)), { chatters: [llm] });
   });
 
   test('teste 1 do blueprint: salva ideia do Abstrike e depois recupera', async () => {
@@ -79,23 +79,24 @@ describe('NightCoordinator', () => {
   test('não diz "salvei" se o banco falhar', async () => {
     const broken = Object.create(mem) as PgMemory;
     broken.saveIdea = async () => { throw new Error('conexão caiu'); };
-    const n = new NightCoordinator(broken, new NightRouter(llm, async () => ['Abstrike']), llm);
+    const n = new NightCoordinator(broken, new NightRouter(llm, async () => ['Abstrike']), { chatters: [llm] });
     const r = await n.handle('salva essa ideia: qualquer coisa');
     assert.match(r.text, /^Não salvei/);
   });
 
-  test('conversa vai para o modelo local com instrução no idioma certo', async () => {
+  test('conversa vai para o agente no idioma certo', async () => {
     const r = await night.handle('Me explica o que é uma closure');
-    assert.equal(r.text, 'resposta do modelo local');
+    assert.equal(r.text, 'resposta do agente');
     assert.equal(r.intent, 'chat');
-    assert.match(llm.calls[0]!.messages[0]!.content, /português do Brasil/);
+    assert.match(llm.calls[0]!.messages[0]!.content, /^\[pt-BR\]/);
   });
 
-  test('lembrete do idioma vai no começo da fala, e o histórico guarda a fala original', async () => {
+  test('troca de idioma no meio: o agente recebe o idioma da fala e o histórico original', async () => {
     await night.handle('Bom dia, Night');
     await night.handle('What is a git worktree?');
     const msgs = llm.calls[1]!.messages;
-    assert.deepEqual(msgs.at(-1), { role: 'user', content: '(Reply in English.) What is a git worktree?' });
+    assert.match(msgs[0]!.content, /^\[en\]/);
+    assert.deepEqual(msgs.at(-1), { role: 'user', content: 'What is a git worktree?' });
     assert.equal(msgs[1]!.content, 'Bom dia, Night');
   });
 
@@ -104,7 +105,7 @@ describe('NightCoordinator', () => {
     await night.handle('Qual é o meu nome?');
     const sent = llm.calls[1]!.messages.map((m) => m.content);
     assert.ok(sent.includes('Meu nome é Joel'));
-    assert.ok(sent.includes('resposta do modelo local'));
+    assert.ok(sent.includes('resposta do agente'));
   });
 
   test('teste 4 do blueprint: pedido de código vira tarefa, o modelo local não escreve código', async () => {
@@ -140,7 +141,7 @@ describe('NightCoordinator', () => {
     assert.equal((await night.handle('aprovo o merge')).text, 'Não tem nada esperando aprovação.');
   });
 
-  test('toda decisão do roteador fica registrada, sem cota premium', async () => {
+  test('toda decisão do roteador fica registrada, com quem respondeu', async () => {
     await night.handle('Bom dia');
     await night.handle('salva essa ideia: x');
     const c = new pg.Client({ connectionString: TEST_URL });
@@ -148,7 +149,7 @@ describe('NightCoordinator', () => {
     const { rows } = await c.query('SELECT intent, model, used_premium FROM route_log ORDER BY at');
     await c.end();
     assert.deepEqual(rows, [
-      { intent: 'chat', model: 'fake-local', used_premium: false },
+      { intent: 'chat', model: 'fake:chat', used_premium: true },
       { intent: 'save-idea', model: 'rules', used_premium: false },
     ]);
   });
@@ -274,7 +275,7 @@ describe('NightCoordinator', () => {
     let liberar!: () => void;
     const portao = new Promise<void>((resolve) => { liberar = resolve; });
     const { runner, runs } = runnerFalso(portao);
-    const comRunner = new NightCoordinator(mem, new NightRouter(llm, async () => []), llm, {
+    const comRunner = new NightCoordinator(mem, new NightRouter(llm, async () => []), { chatters: [llm],
       jobRunners: { video: runner },
     });
 
@@ -295,7 +296,7 @@ describe('NightCoordinator', () => {
     let liberar!: () => void;
     const portao = new Promise<void>((resolve) => { liberar = resolve; });
     const { runner, runs } = runnerFalso(portao);
-    const comRunner = new NightCoordinator(mem, new NightRouter(llm, async () => []), llm, {
+    const comRunner = new NightCoordinator(mem, new NightRouter(llm, async () => []), { chatters: [llm],
       jobRunners: { video: runner },
     });
 
@@ -321,7 +322,7 @@ describe('NightCoordinator', () => {
 
   test('createWork com runner começa o trabalho e responde "Comecei"', async () => {
     const { runner, runs } = runnerFalso();
-    const comRunner = new NightCoordinator(mem, new NightRouter(llm, async () => []), llm, {
+    const comRunner = new NightCoordinator(mem, new NightRouter(llm, async () => []), { chatters: [llm],
       jobRunners: { video: runner },
     });
 
@@ -335,7 +336,7 @@ describe('NightCoordinator', () => {
 
   test('job-resume de waiting chama o runner; succeeded não é retomado', async () => {
     const { runner, runs } = runnerFalso();
-    const comRunner = new NightCoordinator(mem, new NightRouter(llm, async () => []), llm, {
+    const comRunner = new NightCoordinator(mem, new NightRouter(llm, async () => []), { chatters: [llm],
       jobRunners: { video: runner },
     });
 
@@ -484,14 +485,14 @@ describe('NightCoordinator', () => {
 
   test('duas falas juntas no começo não perdem o histórico; tela começa sem a conversa dos outros', async () => {
     await night.handle('Meu nome é Joel');
-    const n = new NightCoordinator(mem, new NightRouter(llm, async () => (await mem.listProjects()).map((p) => p.name)), llm);
+    const n = new NightCoordinator(mem, new NightRouter(llm, async () => (await mem.listProjects()).map((p) => p.name)), { chatters: [llm] });
     await Promise.all([n.handle('primeira pergunta'), n.handle('segunda pergunta')]);
     await n.handle('terceira pergunta');
     const sent = llm.calls.at(-1)!.messages.map((m) => m.content);
     assert.ok(sent.includes('Meu nome é Joel'), 'histórico do banco entrou');
     assert.ok(sent.includes('primeira pergunta') && sent.includes('segunda pergunta'), 'falas simultâneas não sumiram');
 
-    const tela = new NightCoordinator(mem, new NightRouter(llm, async () => []), llm, { restoreRecent: false });
+    const tela = new NightCoordinator(mem, new NightRouter(llm, async () => []), { chatters: [llm], restoreRecent: false });
     await tela.handle('oi, tela', undefined, { origem: 'tela' });
     const daTela = llm.calls.at(-1)!.messages.map((m) => m.content);
     assert.ok(!daTela.includes('Meu nome é Joel'), 'tela não herda a conversa da voz');
@@ -578,17 +579,12 @@ describe('NightCoordinator', () => {
   });
 });
 
-describe('Qwen sem loop (uso real 04/11)', () => {
+describe('chamamento (uso real 04/11)', () => {
   test('tira o "Night" de chamamento', async () => {
     const { withoutVocative } = await import('../src/app/coordinator.ts');
     assert.equal(withoutVocative('Bom dia, Night!'), 'Bom dia!');
     assert.equal(withoutVocative('Night, tudo bem?'), 'tudo bem?');
     assert.equal(withoutVocative('o projeto Night tá parado'), 'o projeto Night tá parado');
-  });
-  test('corta frase que ele já disse', async () => {
-    const { dropRepeats } = await import('../src/app/coordinator.ts');
-    assert.equal(dropRepeats('Bom dia! Vou ver o que é real.', ['Estou aqui. Vou ver o que é real.']), 'Bom dia!');
-    assert.equal(dropRepeats('Tudo certo.', []), 'Tudo certo.');
   });
 });
 
@@ -604,35 +600,50 @@ describe('conversa com Sonnet e Luna alternando (pedido do Joel, 04/11)', () => 
   });
 
   test('alterna a cada mensagem e grava quem respondeu', async () => {
-    const llm = new FakeLlm(() => 'qwen');
-    const n = new NightCoordinator(mem, new NightRouter(llm, async () => []), llm, {
+    const llm = new FakeLlm(() => '{"intent":"chat"}');
+    const n = new NightCoordinator(mem, new NightRouter(llm, async () => []), {
       chatters: [chatter('codex:gpt-6-luna', 'resposta do luna'), chatter('claude:sonnet', 'resposta do sonnet')],
     });
     assert.equal((await n.handle('oi, tudo bem?')).model, 'codex:gpt-6-luna');
     assert.equal((await n.handle('e aí, como vai?')).model, 'claude:sonnet');
     assert.equal((await n.handle('me conta uma coisa legal')).model, 'codex:gpt-6-luna');
-    assert.equal(llm.calls.length, 0, 'o Qwen não foi usado');
+    assert.equal(llm.calls.length, 0, 'conversa comum não passa pelo classificador');
   });
 
-  test('se o da vez falha, vai o outro; se os dois falham, o Qwen', async () => {
+  test('se o da vez falha, vai o outro; se os dois falham, diz o que fazer (sem modelo local, D-034)', async () => {
     const llm = new FakeLlm(() => 'resposta local');
-    const n = new NightCoordinator(mem, new NightRouter(llm, async () => []), llm, {
+    const n = new NightCoordinator(mem, new NightRouter(llm, async () => []), {
       chatters: [chatter('codex:gpt-6-luna', new Error('caiu')), chatter('claude:sonnet', 'resposta do sonnet')],
     });
     const r = await n.handle('oi, tudo bem?');
     assert.equal(r.model, 'claude:sonnet');
-    const both = new NightCoordinator(mem, new NightRouter(llm, async () => []), llm, {
+    const both = new NightCoordinator(mem, new NightRouter(llm, async () => []), {
       chatters: [chatter('codex:gpt-6-luna', new Error('caiu')), chatter('claude:sonnet', new Error('sem internet'))],
     });
     const r2 = await both.handle('oi, tudo bem?');
-    assert.equal(r2.model, 'fake-local');
-    assert.equal(r2.text, 'resposta local');
+    assert.equal(r2.model, 'none');
+    assert.match(r2.text, /^Não consegui falar com o Claude nem com o Codex\. Confira a internet e o login/);
+    assert.equal(llm.calls.length, 0);
+    const semCota = new NightCoordinator(mem, new NightRouter(llm, async () => []), {
+      chatters: [chatter('codex:gpt-6-luna', new QuotaError('limite')), chatter('claude:sonnet', new QuotaError('limite'))],
+    });
+    assert.match((await semCota.handle('oi, tudo bem?')).text, /no limite de uso agora/);
+    const semNinguem = new NightCoordinator(mem, new NightRouter(null, async () => []), {});
+    assert.match((await semNinguem.handle('hi, how are you?')).text, /^No AI is connected/);
+  });
+
+  test('conversa sem resposta não volta para o histórico depois de reiniciar', async () => {
+    const caiu = new NightCoordinator(mem, new NightRouter(null, async () => []), { chatters: [chatter('claude:sonnet', new Error('caiu'))] });
+    await caiu.handle('oi, tudo bem?');
+    const llm = new FakeLlm(() => 'agora foi');
+    await new NightCoordinator(mem, new NightRouter(null, async () => []), { chatters: [llm] }).handle('e agora?');
+    assert.deepEqual(llm.calls[0]!.messages.slice(1).map((m) => m.content), ['e agora?']);
   });
 
   test('o chamamento "Night" não vai junto para o modelo', async () => {
     const seen: string[] = [];
     const llm = new FakeLlm();
-    const n = new NightCoordinator(mem, new NightRouter(llm, async () => []), llm, {
+    const n = new NightCoordinator(mem, new NightRouter(llm, async () => []), {
       chatters: [chatter('claude:sonnet', 'oi', seen)],
     });
     await n.handle('Bom dia, Night!');
@@ -662,7 +673,7 @@ describe('reservas DeepSeek (D11)', () => {
   };
 
   test('conversa: Codex e Claude falham, a reserva responde e o motivo fica registrado', async () => {
-    const n = new NightCoordinator(mem, router(), llm, {
+    const n = new NightCoordinator(mem, router(), {
       chatters: [chatter('codex:gpt-6-luna', new QuotaError('sem cota')), chatter('claude:sonnet', new Error('sem internet'))],
       reserves: [chatter('deepseek:deepseek-flash', '  resposta da reserva 😊')],
     });
@@ -670,27 +681,26 @@ describe('reservas DeepSeek (D11)', () => {
     assert.equal(r.intent, 'chat');
     assert.equal(r.model, 'deepseek:deepseek-flash');
     assert.equal(r.text, 'resposta da reserva');
-    assert.equal(llm.calls.length, 0, 'a reserva entrou antes do Qwen');
+    assert.equal(llm.calls.length, 0, 'conversa comum não passa pelo classificador');
     const [log] = await routeLog();
     assert.equal(log!.model, 'deepseek:deepseek-flash');
     assert.match(log!.reason, /^conversa \(reserva deepseek: codex:gpt-6-luna: no limite; claude:sonnet: sem internet\)$/);
   });
 
-  test('conversa sem reserva mantém o Qwen local quando os dois falham', async () => {
-    const n = new NightCoordinator(mem, router(), llm, {
+  test('conversa sem reserva: os dois falham e o motivo fica registrado', async () => {
+    const n = new NightCoordinator(mem, router(), {
       chatters: [chatter('codex:gpt-6-luna', new Error('caiu')), chatter('claude:sonnet', new Error('sem internet'))],
     });
     const r = await n.handle('oi, tudo bem?');
-    assert.equal(r.model, 'fake-local');
-    assert.equal(r.text, 'resposta local');
-    assert.match((await routeLog())[0]!.reason, /^conversa local \(falharam:/);
+    assert.equal(r.model, 'none');
+    assert.match((await routeLog())[0]!.reason, /^conversa sem resposta \(falharam: codex:gpt-6-luna: caiu; claude:sonnet: sem internet\)$/);
   });
 
   test('pesquisa: Codex e Claude falham, a reserva responde com aviso de sem internet', async () => {
     const codex = new FakeResearcher('codex:gpt-6-luna', new QuotaError('limite'));
     const claude = new FakeResearcher('claude:haiku', new Error('sem internet'));
     const reserve = new FakeResearcher('deepseek:deepseek-flash', 'Acho que é 5 reais.');
-    const n = new NightCoordinator(mem, router(), llm, { researchers: [codex, claude], researchReserves: [reserve] });
+    const n = new NightCoordinator(mem, router(), { chatters: [llm], researchers: [codex, claude], researchReserves: [reserve] });
     const later = await (await n.handle('pesquisa sobre o Qwen 3')).followUp!;
     assert.equal(later.model, 'deepseek:deepseek-flash');
     assert.equal(later.text, 'Sem internet, respondi de cabeça e pode estar desatualizado: Acho que é 5 reais.');
@@ -701,7 +711,7 @@ describe('reservas DeepSeek (D11)', () => {
   });
 
   test('pesquisa sem reserva continua dizendo que não conseguiu', async () => {
-    const n = new NightCoordinator(mem, router(), llm, {
+    const n = new NightCoordinator(mem, router(), { chatters: [llm],
       researchers: [
         new FakeResearcher('codex:gpt-6-luna', new QuotaError('limite')),
         new FakeResearcher('claude:haiku', new Error('sem internet')),
@@ -715,7 +725,7 @@ describe('reservas DeepSeek (D11)', () => {
   test('pesquisa no PC (D-017): só o pesquisador de arquivos, na pasta do NIGHT, sem a internet', async () => {
     const web = new FakeResearcher('codex:gpt-6-luna', 'da internet');
     const pc = new FakeResearcher('claude:sonnet:pc', 'Os agentes estão em src/agents. Chave gsk_abcdefghijklmnopqrstu achada.');
-    const n = new NightCoordinator(mem, router(), llm, { researchers: [web], pcResearchers: [pc], nightRoot: 'D:/NIGHT' });
+    const n = new NightCoordinator(mem, router(), { chatters: [llm], researchers: [web], pcResearchers: [pc], nightRoot: 'D:/NIGHT' });
     const later = await (await n.handle('dá uma vasculhada no seu próprio código e veja quais agentes estão disponíveis')).followUp!;
     assert.equal(later.model, 'claude:sonnet:pc');
     assert.equal(later.text, 'Os agentes estão em src/agents. Chave [chave apagada] achada.');
@@ -726,7 +736,7 @@ describe('reservas DeepSeek (D11)', () => {
   test('pesquisa no PC usa a pasta do projeto citado', async () => {
     await mem.upsertProject({ id: 'soaken', name: 'Soaken', description: '', repoPath: 'C:/repos/soaken', defaultBranch: 'main', allowedPaths: [], status: 'active' });
     const pc = new FakeResearcher('claude:sonnet:pc', 'O login fica em src/auth.ts.');
-    const n = new NightCoordinator(mem, router(), llm, { pcResearchers: [pc], nightRoot: 'D:/NIGHT' });
+    const n = new NightCoordinator(mem, router(), { chatters: [llm], pcResearchers: [pc], nightRoot: 'D:/NIGHT' });
     await (await n.handle('verifica nos arquivos do Soaken onde fica o login')).followUp!;
     assert.deepEqual(pc.roots, ['C:/repos/soaken']);
   });
@@ -735,7 +745,7 @@ describe('reservas DeepSeek (D11)', () => {
     const web = new FakeResearcher('codex:gpt-6-luna', 'O OpenBot liga o WhatsApp por QR code.');
     const pc = new FakeResearcher('claude:sonnet:pc', 'O NIGHT não tem WhatsApp ainda.');
     const seen: string[] = [];
-    const n = new NightCoordinator(mem, router(), llm, {
+    const n = new NightCoordinator(mem, router(), {
       researchers: [web], pcResearchers: [pc], nightRoot: 'D:/NIGHT', chatters: [{ id: 'claude:sonnet', async reply(_h: unknown, text: string) { seen.push(text); return 'Resposta juntada.'; } }],
     });
     const later = await (await n.handle('procura no nosso código e na internet como configurar o WhatsApp')).followUp!;
@@ -747,7 +757,7 @@ describe('reservas DeepSeek (D11)', () => {
   });
 
   test('"os dois" com uma falha ainda responde com a outra, sem modelo junta como veio', async () => {
-    const n = new NightCoordinator(mem, router(), llm, {
+    const n = new NightCoordinator(mem, router(), {
       researchers: [new FakeResearcher('codex:gpt-6-luna', new QuotaError('limite'))],
       pcResearchers: [new FakeResearcher('claude:sonnet:pc', 'Está em src/app/server.ts.')],
     });
@@ -806,7 +816,7 @@ describe('conversa com a oferta do Radar (R06)', () => {
   beforeEach(async () => {
     await truncateAll();
     llm = new FakeLlm(() => 'resposta sobre a oferta');
-    night = new NightCoordinator(mem, new NightRouter(llm, async () => []), llm, { radar });
+    night = new NightCoordinator(mem, new NightRouter(llm, async () => []), { chatters: [llm], radar });
   });
 
   async function criarOferta(jobId: string | null = null): Promise<{ candidateId: string; offerNumber: number }> {
@@ -824,7 +834,7 @@ describe('conversa com a oferta do Radar (R06)', () => {
   }
 
   test('sem banco do Radar, comandos de oferta só avisam que falta ligação', async () => {
-    const semRadar = new NightCoordinator(mem, new NightRouter(llm, async () => []), llm);
+    const semRadar = new NightCoordinator(mem, new NightRouter(llm, async () => []), { chatters: [llm] });
     for (const text of ['mostra a oferta 1', 'por que a oferta 1 é boa?',
       'ajusta o público da oferta 1 para mães de primeira viagem']) {
       assert.equal((await semRadar.handle(text)).text, 'O Radar ainda não tem banco ligado.', text);
@@ -939,8 +949,7 @@ describe('resultado do Radar no status sem banco', () => {
 
   function coordinator(artifacts?: ArtifactStore, radar?: RadarConversationStore): NightCoordinator {
     const llm = new FakeLlm(() => 'não usado');
-    return new NightCoordinator(memory, new NightRouter(llm, async () => []), llm,
-      { artifacts, radar, restoreRecent: false });
+    return new NightCoordinator(memory, new NightRouter(llm, async () => []), { chatters: [llm], artifacts, radar, restoreRecent: false });
   }
 
   async function withReport(
@@ -1068,8 +1077,8 @@ describe('ligação com o OpenBot pelo coordenador', () => {
   }
 
   const montar = (openbot?: OpenBotLike) => {
-    const llm = new FakeLlm(() => 'resposta do modelo local');
-    return new NightCoordinator(memoriaFalsa(), new NightRouter(llm, async () => []), llm, openbot ? { openbot } : {});
+    const llm = new FakeLlm(() => 'resposta do agente');
+    return new NightCoordinator(memoriaFalsa(), new NightRouter(llm, async () => []), { chatters: [llm], ...(openbot ? { openbot } : {}) });
   };
 
   const frase = 'manda pro Radar do OpenBot pesquisar café';
@@ -1117,8 +1126,8 @@ describe('ligação com o OpenBot pelo coordenador', () => {
 
   test('g) pedido de trabalho do dono e da voz vai também para o executor; de tela, conversa e decisão não', async () => {
     const comExecutor = (openbot: OpenBotLike) => {
-      const llm = new FakeLlm(() => 'resposta do modelo local');
-      return new NightCoordinator(memoriaFalsa(), new NightRouter(llm, async () => []), llm, { openbot, openbotExecutor: 'NIGHT Executor' });
+      const llm = new FakeLlm(() => 'resposta do agente');
+      return new NightCoordinator(memoriaFalsa(), new NightRouter(llm, async () => []), { chatters: [llm], openbot, openbotExecutor: 'NIGHT Executor' });
     };
     const pesquisa = 'pesquisa pra mim a cotação do dólar hoje';
     for (const origem of ['dono', 'voz'] as const) {
@@ -1149,7 +1158,7 @@ describe('ligação com o OpenBot pelo coordenador', () => {
     // "off" desliga.
     const desligado = new OpenBotFalso();
     const llm = new FakeLlm(() => 'ok');
-    await (await new NightCoordinator(memoriaFalsa(), new NightRouter(llm, async () => []), llm, { openbot: desligado, openbotExecutor: 'off' })
+    await (await new NightCoordinator(memoriaFalsa(), new NightRouter(llm, async () => []), { chatters: [llm], openbot: desligado, openbotExecutor: 'off' })
       .handle(pesquisa)).followUp;
     assert.equal(desligado.enviados.length, 0);
   });
@@ -1179,9 +1188,9 @@ describe('bots do NIGHT pelo coordenador (fase 1)', () => {
   }
 
   const montar = (bots?: BotsLike) => {
-    const llm = new FakeLlm(() => 'resposta do modelo local');
+    const llm = new FakeLlm(() => 'resposta do agente');
     const nomes = () => bots?.bots().map((b) => b.nome) ?? [];
-    return new NightCoordinator(memoriaFalsa(), new NightRouter(llm, async () => [], nomes), llm, bots ? { bots } : {});
+    return new NightCoordinator(memoriaFalsa(), new NightRouter(llm, async () => [], nomes), { chatters: [llm], ...(bots ? { bots } : {}) });
   };
 
   test('landing vai ao bot Design e o fim chega no followUp', async () => {
@@ -1234,7 +1243,7 @@ describe('Dr. Night pelo coordenador (fase 4)', () => {
   };
   const montar = () => {
     const llm = new FakeLlm(() => 'x');
-    return new NightCoordinator(memoriaFalsa(), new NightRouter(llm, async () => [], () => ['dr-night']), llm, { bots: BOTS, dr });
+    return new NightCoordinator(memoriaFalsa(), new NightRouter(llm, async () => [], () => ['dr-night']), { chatters: [llm], bots: BOTS, dr });
   };
   test('status, leitura sob pedido e criar bot', async () => {
     assert.equal((await montar().handle('o que o Dr. Night achou?')).text, 'Dr. Night: nada para você agora.');
@@ -1263,7 +1272,7 @@ describe('transcrição de vídeos pelo coordenador (fase 7)', () => {
   };
   const montar = (t: typeof transcricoes | null = transcricoes) => {
     const llm = new FakeLlm(() => 'x');
-    return new NightCoordinator(memoriaFalsa(), new NightRouter(llm, async () => []), llm, { transcricoes: t ?? undefined });
+    return new NightCoordinator(memoriaFalsa(), new NightRouter(llm, async () => []), { chatters: [llm], transcricoes: t ?? undefined });
   };
   test('link de vídeo vira transcrição com o resumo depois; status, cancelar e busca na base', async () => {
     const r = await montar().handle('resume esse vídeo https://youtu.be/dQw4w9WgXcQ');

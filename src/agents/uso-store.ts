@@ -49,11 +49,11 @@ const mil = (n: number) => (n >= 1_000_000 ? `${umaCasa(n / 1_000_000)} ${n >= 2
 
 /** Texto curto para a voz e o painel. */
 export function textoDoUso(linhas: LinhaDeUso[], dias: number): string {
-  if (!linhas.length) return `Nenhuma chamada medida nos últimos ${dias} dias.`;
+  if (!linhas.length) return `Nenhuma chamada medida ${dias === 1 ? 'no último dia' : `nos últimos ${dias} dias`}.`;
   const total = linhas.reduce((a, l) => ({ e: a.e + l.entrada, s: a.s + l.saida, c: a.c + l.cache, n: a.n + l.chamadas }), { e: 0, s: 0, c: 0, n: 0 });
   const pct = (c: number, e: number) => (e ? Math.round((100 * c) / e) : 0);
   const partes = linhas.slice(0, 5).map((l) => `${l.origem} ${mil(l.entrada + l.saida)} em ${l.chamadas} chamada${l.chamadas > 1 ? 's' : ''} (${pct(l.cache, l.entrada)}% do cache)`);
-  return `Nos últimos ${dias} dias: ${mil(total.e)} tokens de entrada e ${mil(total.s)} de saída em ${total.n} chamada${total.n > 1 ? 's' : ''}; ${pct(total.c, total.e)}% da entrada veio do cache. Maiores: ${partes.join('; ')}.`;
+  return `${dias === 1 ? 'No último dia' : `Nos últimos ${dias} dias`}: ${mil(total.e)} tokens de entrada e ${mil(total.s)} de saída em ${total.n} chamada${total.n > 1 ? 's' : ''}; ${pct(total.c, total.e)}% da entrada veio do cache. Maiores: ${partes.join('; ')}.`;
 }
 
 export class MemoriaUsoStore implements UsoStore {

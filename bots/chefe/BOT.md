@@ -6,7 +6,7 @@ skills: [verificar-night]
 autonomia: investigar
 pode_falar_com: [radar, produto, design, marketing, video, campanha]
 pasta_saida: chefe
-voz: ash
+voz: arbor
 ---
 
 # Papel

@@ -6,7 +6,7 @@ skills: []
 autonomia: investigar
 pode_falar_com: [chefe, marketing]
 pasta_saida: campanha
-voz: verse
+voz: sol
 ---
 
 # Papel

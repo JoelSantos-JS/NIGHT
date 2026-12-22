@@ -6,7 +6,7 @@ skills: [verificar-night]
 autonomia: investigar
 pode_falar_com: [chefe, produto]
 pasta_saida: radar
-voz: echo
+voz: ember
 ---
 
 # Papel

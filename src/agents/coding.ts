@@ -5,7 +5,7 @@
 // Limites (blueprint §7 e §9): sem push, sem internet, sem tocar fora da worktree. Worktree não é sandbox
 // de segurança: o Codex roda com o sandbox dele (workspace-write) e o Claude só com ferramentas listadas.
 
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { spawnSync, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
@@ -13,6 +13,7 @@ import type { AgentRun, CodingAgent, Worktree } from '../core/interfaces.ts';
 import type { AgentName, Task } from '../core/types.ts';
 import { CredentialStore } from '../jobs/credentials.ts';
 import { agentEnv } from './env.ts';
+import { abrirCli } from './processo.ts';
 import { findClaudeBin, findCodexBin } from './research.ts';
 
 const DEFAULT_TIMEOUT_MS = 30 * 60_000;
@@ -83,7 +84,7 @@ abstract class CliCodingAgent implements CodingAgent {
     const outFile = path.join(scratch, 'last-message.txt');
     const { bin, args } = this.command(prompt, worktree, outFile);
     if (!bin) throw new Error(`${this.name}: executável não encontrado`);
-    const child = spawn(bin, args, { cwd: worktree.path, env: this.env(), stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    const child = abrirCli(bin, args, { cwd: worktree.path, env: this.env() });
     this.children.set(task.id, child);
     let stdout = '';
     let stderr = '';
@@ -151,7 +152,7 @@ ${context}
 
 function runCollect(bin: string, args: string[], cwd: string, timeoutMs: number, signal?: AbortSignal): Promise<{ code: number | null; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
-    const child = spawn(bin, args, { cwd, env: agentEnv(), stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    const child = abrirCli(bin, args, { cwd, env: agentEnv() });
     const onAbort = () => { if (child.pid) killTree(child.pid); };
     if (signal?.aborted) onAbort(); else signal?.addEventListener('abort', onAbort, { once: true });
     let stdout = '';

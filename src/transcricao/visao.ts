@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Executar } from '../bots/runner.ts';
+import { agentEnv } from '../agents/env.ts';
 import { findClaudeBin } from '../agents/research.ts';
 import { contarUso, usoDoClaude } from '../agents/uso.ts';
 import { mmss } from './legendas.ts';
@@ -77,7 +78,7 @@ export class OlhoClaude implements Olho {
         args: ['-p', promptDaVisao(quadros, contexto), '--model', this.modelo, '--tools', 'Read', '--allowedTools', 'Read',
           '--disallowedTools', 'Bash', 'Edit', 'Write', 'WebFetch', 'WebSearch',
           '--strict-mcp-config', '--setting-sources', 'project', '--output-format', 'json', '--no-session-persistence'],
-        cwd: pasta, env: { ...process.env, TMPDIR: temp },
+        cwd: pasta, env: { ...agentEnv(), TMPDIR: temp },
       }, sinal);
       let j: { result?: string; is_error?: boolean } = {};
       try { j = JSON.parse(s.stdout); } catch { /* erro abaixo */ }

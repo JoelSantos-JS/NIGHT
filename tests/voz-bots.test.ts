@@ -25,11 +25,11 @@ class VozFalsa {
 }
 
 const BOTS: BotComVoz[] = [
-  { nome: 'dr-night', titulo: 'Cuida dos bots', voz: 'cedar', personalidade: 'Calmo.' },
-  { nome: 'chefe', titulo: 'Coordena', voz: 'ash', personalidade: null },
-  { nome: 'radar', titulo: 'Mercado', voz: 'echo', personalidade: 'Cético.' },
-  { nome: 'design', titulo: 'Página', voz: 'coral', personalidade: null },
-  { nome: 'marketing', titulo: 'Copy', voz: 'shimmer', personalidade: null },
+  { nome: 'dr-night', titulo: 'Cuida dos bots', voz: 'cove', personalidade: 'Calmo.' },
+  { nome: 'chefe', titulo: 'Coordena', voz: 'arbor', personalidade: null },
+  { nome: 'radar', titulo: 'Mercado', voz: 'ember', personalidade: 'Cético.' },
+  { nome: 'design', titulo: 'Página', voz: 'juniper', personalidade: null },
+  { nome: 'marketing', titulo: 'Copy', voz: 'breeze', personalidade: null },
 ];
 
 function montar(sala?: (ideia: string, convidados: string[] | undefined, aoFalar: (b: string, t: string) => void) => Promise<RespostaNight>, calados = false) {
@@ -69,7 +69,7 @@ describe('voz por bot: BOT.md', () => {
     assert.equal(new Set(vozes).size, vozes.length, 'cada bot com uma voz diferente');
     assert.ok([...r.bots.values()].every((b) => b.secoes.Personalidade));
     const md = (cab: string, extra = '') => `---\nnome: x1\ntitulo: X\nmotor: claude\n${cab}---\n# Papel\np\n${extra}# Entradas\ne\n# Saída\ns\n# Pronto quando\nq\n# Nunca\nn\n`;
-    assert.equal(lerBot('/b/x1/BOT.md', md('voz: Coral\n')).voz, 'coral');
+    assert.equal(lerBot('/b/x1/BOT.md', md('voz: Coral\n')).voz, 'juniper', 'nome antigo (v2) vira a voz nova');
     assert.equal(lerBot('/b/x1/BOT.md', md('')).voz, null);
     assert.throws(() => lerBot('/b/x1/BOT.md', md('voz: robo\n')), /voz "robo" não existe/);
     assert.throws(() => lerBot('/b/x1/BOT.md', md('', `# Personalidade\n${'a'.repeat(801)}\n`)), /passa de 800/);
@@ -100,7 +100,7 @@ describe('voz por bot: reunião com o Dr. Night', () => {
     await assert.rejects(m.reuniao.abrirFalante('marketing', 'v=0'), /não foi chamado/);
     await m.reuniao.abrirFalante('radar', 'v=0');
     await m.reuniao.abrirFalante('chefe', 'v=0');
-    assert.deepEqual([m.criadas[0]!.opcoes!.voz, m.criadas[0]!.opcoes!.quem, m.criadas[0]!.opcoes!.ouvir], ['echo', 'radar', false]);
+    assert.deepEqual([m.criadas[0]!.opcoes!.voz, m.criadas[0]!.opcoes!.quem, m.criadas[0]!.opcoes!.ouvir], ['ember', 'radar', false]);
     assert.match(m.criadas[0]!.opcoes!.regra!, /bot radar do NIGHT numa reunião/);
     m.falar('design', 'a página primeiro');
     m.falar('radar', 'o mercado é grande');

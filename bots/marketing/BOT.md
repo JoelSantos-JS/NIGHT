@@ -6,7 +6,7 @@ skills: [copywriting, cro, ad-creative, verificar-marketing]
 autonomia: rascunho
 pode_falar_com: [chefe, design, video, campanha]
 pasta_saida: marketing
-voz: shimmer
+voz: breeze
 ---
 
 # Papel

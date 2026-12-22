@@ -94,10 +94,7 @@ describe('Base de trabalhos de ponta a ponta (F08)', () => {
   const coordinator = (memory: PgMemory = mem, model: FakeLlm = llm, opts: CoordinatorOptions = {}): NightCoordinator =>
     new NightCoordinator(
       memory,
-      new NightRouter(model, async () => (await memory.listProjects()).map((p) => p.name)),
-      model,
-      opts,
-    );
+      new NightRouter(model, async () => (await memory.listProjects()).map((p) => p.name)), { chatters: [model], ...(opts) });
 
   const makeJob = async (kind: JobKind, key: string, params: Record<string, unknown> = {}): Promise<Job> => {
     const { job } = await mem.createJob({ kind, origin: 'texto', idempotencyKey: key, params });

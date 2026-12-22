@@ -474,6 +474,10 @@ async function consultarEventos() {
         carregar(); // a conversa do NIGHT no painel recebe o pedido e a resposta pelo servidor
       } else if (ev.tipo === 'chamar') {
         vozChamar(Array.isArray(ev.bots) ? ev.bots.map(String) : []);
+      } else if (ev.tipo === 'aviso') {
+        vozLegendas.push({ papel: 'night', texto: String(ev.texto || ''), quem: 'aviso' });
+        if (vozLegendas.length > 2) vozLegendas.shift();
+        vozDesenharLegenda();
       } else if (ev.tipo === 'fim') {
         desligar(ev.erro || null);
         return;

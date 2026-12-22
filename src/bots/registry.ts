@@ -27,10 +27,19 @@ export const SECOES_OPCIONAIS = ['Pode', 'Pergunta antes', 'Personalidade', 'Rot
 export type SecaoOpcional = (typeof SECOES_OPCIONAIS)[number];
 
 /**
- * Vozes da voz ao vivo da OpenAI (pelo login do ChatGPT no Codex). NIGHT_VOZES_EXTRA=a,b aceita vozes novas sem mudar
- * o código, quando a OpenAI lançar outras.
+ * Vozes da voz ao vivo da OpenAI (protocolo v3, pelo login do ChatGPT no Codex; conferidas em 22/12/2026 com o
+ * thread/realtime/listVoices). As 9 primeiras existem desde o Codex 0.156. NIGHT_VOZES_EXTRA=a,b aceita vozes novas sem
+ * mudar o código.
  */
-export const VOZES = ['alloy', 'ash', 'ballad', 'coral', 'echo', 'sage', 'shimmer', 'verse', 'marin', 'cedar'] as const;
+export const VOZES = [
+  'juniper', 'maple', 'spruce', 'ember', 'vale', 'breeze', 'arbor', 'sol', 'cove',
+  'marin', 'aube', 'bubbie', 'haetsal', 'hanul', 'himari', 'leher', 'miko', 'neer', 'porto', 'rindo', 'rio', 'rivage',
+  'selva', 'sonna', 'tinta', 'viola',
+] as const;
+/** Nomes do protocolo v2: o v3 recusa ("realtime voice `coral` is not supported for v3"). BOT.md antigo vira a voz nova. */
+export const VOZES_ANTIGAS: Record<string, (typeof VOZES)[number]> = {
+  alloy: 'spruce', ash: 'arbor', ballad: 'maple', coral: 'juniper', echo: 'ember', sage: 'vale', shimmer: 'breeze', verse: 'sol', cedar: 'cove',
+};
 export function vozesAceitas(extra = process.env.NIGHT_VOZES_EXTRA ?? ''): string[] {
   return [...VOZES, ...extra.split(',').map((v) => v.trim().toLowerCase()).filter((v) => /^[a-z][a-z0-9_-]{1,30}$/.test(v))];
 }
@@ -169,7 +178,8 @@ export function lerBot(arquivo: string, conteudo = readFileSync(arquivo, 'utf8')
   }
   const pastaSaida = texto(campos, 'pasta_saida', arquivo, false) ?? nome;
   if (!/^[a-z0-9][a-z0-9-]*$/.test(pastaSaida)) throw new BotInvalido(arquivo, `pasta_saida "${pastaSaida}" inválida: só minúsculas, números e hífen`);
-  const voz = texto(campos, 'voz', arquivo, false)?.toLowerCase() ?? null;
+  const escrita = texto(campos, 'voz', arquivo, false)?.toLowerCase() ?? null;
+  const voz = escrita && Object.hasOwn(VOZES_ANTIGAS, escrita) ? VOZES_ANTIGAS[escrita]! : escrita;
   if (voz && !vozesAceitas().includes(voz)) throw new BotInvalido(arquivo, `voz "${voz}" não existe; use ${vozesAceitas().join(', ')}`);
   const secoes = lerSecoes(corpo, arquivo);
   if ((secoes.Personalidade?.length ?? 0) > 800) throw new BotInvalido(arquivo, 'a seção "# Personalidade" passa de 800 caracteres: ela vai em toda fala do bot');

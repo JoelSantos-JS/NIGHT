@@ -6,7 +6,7 @@ skills: [dr-leitura, criar-bot]
 autonomia: investigar
 pode_falar_com: [chefe]
 pasta_saida: dr-night
-voz: cedar
+voz: cove
 ---
 
 # Papel

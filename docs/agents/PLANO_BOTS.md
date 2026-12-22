@@ -5,7 +5,7 @@ Branch: `feat/runtime-bots`. A `main` não foi tocada. O desenho completo está 
 as decisões ficam em `docs/DECISIONS.md` (D-023 em diante); o passo a passo para testar no PC do Joel em
 `docs/agents/bots.md`.
 
-Atualizado: 20/12/2026, rodada do DougBot (itens 1 a 4, 7, 9, 12 e 16 da lista).
+Atualizado: 22/12/2026, rodada de testes.
 
 ## Por que isso existe
 
@@ -27,6 +27,28 @@ do Joel (pacote: ideia → pesquisa → landing → vídeos → campanha → Met
 - Testes: `pnpm test` (PostgreSQL de teste na porta 5433, banco `night_test`, usuário `night`) e `pnpm typecheck`.
   Toda fase termina com os dois passando e testes novos.
 - Commits no nome do Joel, sem linha de coautor.
+
+## Rodada de testes (22/12/2026)
+
+O Joel liberou testar tudo, tirar o modelo local e seguir com a lista. Testado aqui com as CLIs de verdade, sem login
+(Claude Code 2.1.355, Codex 0.156 a 0.179), e com o NIGHT inteiro rodando com CLIs falsas.
+
+| Achado | Conserto |
+|---|---|
+| 9 das 10 vozes dos bots (coral, ash...) são do protocolo v2, e o NIGHT abre a voz no v3: o Codex recusava e a conversa com o bot e a reunião não abriam | vozes do v3 no BOT.md; nome antigo é convertido; voz que o Codex não conhece sai do pedido (`voz-ao-vivo.ts`, `registry.ts`) |
+| Do Codex 0.174 em diante a voz por sessão deixou de existir (usa a da conta): todos os bots falam igual | a sessão abre e o painel avisa; entre as versões baixadas, o NIGHT prefere a mais nova abaixo da 0.174 |
+| Pedido grande ia no argumento da CLI; no Windows o limite é 32.767 caracteres, e o resumo de vídeo longo passa de 60 mil | `src/agents/processo.ts`: acima de 8 mil caracteres vai pela entrada padrão |
+| Acento cortado entre dois pedaços da saída virava "�" | a saída é lida como UTF-8 inteiro |
+| Ver vídeo abria o Claude com o ambiente inteiro: uma `ANTHROPIC_API_KEY` no PC cobraria por API | `agentEnv()`, como nas outras chamadas; o mesmo na ponte da voz |
+| A regra "não invente dado da oferta" só ia para o modelo local; o Claude e o Codex não recebiam | vai junto com os dados da oferta para quem responder |
+| Codex instalado pelo npm não era achado (só o da extensão do VS Code) | `findCodexBin` procura no npm e no PATH |
+
+Conferido: todas as flags usadas (bots, conversa, juiz) são aceitas pelas duas CLIs. **Ainda precisa do login do Joel:** se
+o modelo abre as skills e as imagens, várias sessões de voz ao mesmo tempo, e o nome da ferramenta de leitura da Meta.
+
+**Modelo local fora (D-034).** Saiu `src/local-llm/`. A frase ambígua é classificada pelo Claude haiku (reserva: Codex);
+`NIGHT_CLASSIFICADOR=off` deixa só as regras. Se o Claude e o Codex falharem na conversa, entra o DeepSeek (se houver
+chave) ou um aviso claro. `NIGHT_CHAT=local`, `NIGHT_LOCAL_MODEL`, `OLLAMA_HOST_URL` e `NIGHT_LLM_*` não valem mais.
 
 ## Rodada do DougBot (20/12/2026)
 
@@ -312,8 +334,9 @@ deste arquivo, e um teste no PC com os logins reais (CLIs, voz em várias sessõ
 
 - **BOT.md:** campo `voz` (alloy, ash, ballad, coral, echo, sage, shimmer, verse, marin, cedar; `NIGHT_VOZES_EXTRA`
   aceita vozes novas) e seção opcional `# Personalidade` (até 800 caracteres). A personalidade entra no prompt do bot
-  depois do Papel (muda o jeito de escrever, não o formato) e na regra da voz. Vozes atuais: chefe ash, design coral,
-  marketing shimmer, radar echo, produto sage, campanha verse, video ballad, dr-night cedar. A voz geral do NIGHT
+  depois do Papel (muda o jeito de escrever, não o formato) e na regra da voz. Vozes desde 22/12 (nomes do
+  protocolo v3): chefe arbor, design juniper, marketing breeze, radar ember, produto vale, campanha sol, video maple,
+  dr-night cove, revisor spruce, trafego marin. A voz geral do NIGHT
   continua `NIGHT_VOZ_LIVE_VOICE`.
 - **Chat de voz com um bot** (`src/app/voz-ao-vivo.ts`, `OpcoesDaSessao`): a sessão abre com a voz do bot e uma regra
   própria (`regraDoBot` em `src/app/voz-bots.ts`). Tudo o que é falado vai ao coordenador como `bot <nome>, ...` com

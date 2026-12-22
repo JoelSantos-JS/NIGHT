@@ -3,14 +3,14 @@
 import { createNight } from './bootstrap.ts';
 import { startNightServerFor } from './server-start.ts';
 
-const { memory, llm, llmOk, tasks, stuck, runsTasks, close, makeCoordinator, radar, connections, openbot, bots, dr, transcricoes, rotinas } = await createNight();
+const { memory, aviso, tasks, stuck, runsTasks, close, makeCoordinator, radar, connections, openbot, bots, dr, transcricoes, rotinas } = await createNight();
 if (!runsTasks) {
   console.log('Outra janela do Night já roda os trabalhos; o servidor das telas sobe nela. Fechando esta.');
   await close();
   await memory.close();
   process.exit(0);
 }
-if (!llmOk) console.error(`Aviso: o Ollama não respondeu ou não tem o modelo ${llm.model}.`);
+if (aviso) console.error(aviso);
 if (stuck.length) console.log(`${stuck.length} tarefa(s) estavam rodando quando o Night fechou; marquei como falha.`);
 tasks.on('update', (u) => { if (u.important) console.log(`night › ${u.message}`); });
 

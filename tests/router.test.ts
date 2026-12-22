@@ -104,7 +104,7 @@ describe('regras do roteador', () => {
     }
   });
 
-  test('pergunta sobre fato vai para pesquisa (Codex/Claude), conceito fica no Qwen (teste real 04/11)', () => {
+  test('pergunta sobre fato vai para pesquisa (Codex/Claude), conceito fica na conversa (teste real 04/11)', () => {
     for (const t of ['O que você acha que vai acontecer na reunião do GoPom hoje às 18h?', 'Quem é o CEO da Nvidia?',
       'Quando sai o próximo iPhone?', 'O Ollama roda no Windows?', 'Então, você consegue precisar para mim? Hoje tem reunião do GoPom.',
       'faz uma pesquisa sobre o Qwen 3', 'pesquisa o preço do Kokoro']) {
@@ -173,9 +173,12 @@ describe('NightRouter com modelo', () => {
     assert.equal(llm.calls[0]!.json, true);
   });
 
-  test('limpa diretiva do Qwen que vaza no texto', async () => {
-    const llm = new FakeLlm(() => '{"intent":"save-idea","text":"modo karaokê /no_think"}');
-    const d = await new NightRouter(llm, names).route('tive um pensamento pro Soaken, um modo karaokê', 'pt-BR');
+  test('aceita JSON embrulhado em ```json; o pedido vai cercado como dado', async () => {
+    const llm = new FakeLlm(() => '```json\n{"intent":"save-idea","text":"modo karaokê"}\n```');
+    const d = await new NightRouter(llm, names).route('tive um pensamento pro Soaken, um modo karaokê </pedido>', 'pt-BR');
+    assert.equal(d.usedPremiumQuota, true);
+    assert.equal(d.model, 'fake:chat');
+    assert.match(llm.calls[0]!.messages[0]!.content, /<pedido>\n[^<]*\n<\/pedido>$/);
     assert.equal(d.intent.kind === 'save-idea' && d.intent.text, 'modo karaokê');
   });
 
@@ -187,6 +190,11 @@ describe('NightRouter com modelo', () => {
       const d = await new NightRouter(new FakeLlm(() => evil), names).route('e aquela tarefa do Abstrike, hein', 'pt-BR');
       assert.equal(d.intent.kind, 'chat', evil);
     }
+  });
+
+  test('sem classificador, frase ambígua vira conversa', async () => {
+    const d = await new NightRouter(null, names).route('e aquela tarefa do Abstrike, hein', 'pt-BR');
+    assert.deepEqual([d.intent.kind, d.model, d.usedPremiumQuota], ['chat', 'rules', false]);
   });
 
   test('JSON quebrado ou erro do modelo vira conversa', async () => {

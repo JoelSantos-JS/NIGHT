@@ -6,7 +6,7 @@ skills: [viral-video-studio]
 autonomia: rascunho
 pode_falar_com: [chefe, marketing]
 pasta_saida: video
-voz: ballad
+voz: maple
 ---
 
 # Papel

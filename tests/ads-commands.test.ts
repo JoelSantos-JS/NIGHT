@@ -113,7 +113,7 @@ describe('coordenador: produto e campanha', () => {
 
   const make = (opts: { conta?: string | null; reader?: MetaInsightsReader } = {}) => {
     const llm = new FakeLlm();
-    return new NightCoordinator(mem, new NightRouter(llm, async () => []), llm, {
+    return new NightCoordinator(mem, new NightRouter(llm, async () => []), { chatters: [llm],
       radar, links, campaign: { writer, adAccountId: opts.conta === undefined ? 'act_1' : opts.conta },
       campaignReader: opts.reader,
     });

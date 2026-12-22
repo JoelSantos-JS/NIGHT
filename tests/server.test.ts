@@ -498,12 +498,12 @@ describe('voz por bot pelas rotas do painel', () => {
       bots: {
         painel: async () => ({ rodando: [], tarefas: [], mensagens: [] }),
         comVoz: () => [
-          { nome: 'dr-night', titulo: 'Cuida dos bots', voz: 'cedar', personalidade: 'Calmo.' },
-          { nome: 'chefe', titulo: 'Coordena', voz: 'ash', personalidade: null },
-          { nome: 'radar', titulo: 'Mercado', voz: 'echo', personalidade: null },
-          { nome: 'design', titulo: 'Página', voz: 'coral', personalidade: 'Objetivo.' },
+          { nome: 'dr-night', titulo: 'Cuida dos bots', voz: 'cove', personalidade: 'Calmo.' },
+          { nome: 'chefe', titulo: 'Coordena', voz: 'arbor', personalidade: null },
+          { nome: 'radar', titulo: 'Mercado', voz: 'ember', personalidade: null },
+          { nome: 'design', titulo: 'Página', voz: 'juniper', personalidade: 'Objetivo.' },
           { nome: 'produto', titulo: 'Produto', voz: 'sage', personalidade: null },
-          { nome: 'marketing', titulo: 'Copy', voz: 'shimmer', personalidade: null },
+          { nome: 'marketing', titulo: 'Copy', voz: 'breeze', personalidade: null },
         ],
         sala: async (_ideia, _convidados, falar) => {
           aoFalar = falar;
@@ -522,7 +522,7 @@ describe('voz por bot pelas rotas do painel', () => {
     const r = await post('/api/voz/iniciar', { sdp: 'v=0 o', bot: 'design' });
     assert.equal(r.status, 200);
     const rpc = rpcs.at(-1)!;
-    assert.equal(rpc.param('thread/realtime/start').voice, 'coral');
+    assert.equal(rpc.param('thread/realtime/start').voice, 'juniper');
     assert.match(rpc.param('thread/realtime/appendText').text, /bot design do NIGHT[\s\S]*Objetivo\./);
     rpc.emitir('pedido', { id: 5, method: 'item/tool/call', params: { threadId: 't1', namespace: 'night', tool: 'pedir_ao_night', arguments: { pedido: 'faz a landing do planner' } } });
     for (let i = 0; i < 50 && !rpc.respostas.length; i++) await new Promise((ok) => setTimeout(ok, 10));
@@ -537,7 +537,7 @@ describe('voz por bot pelas rotas do painel', () => {
     const r = await post('/api/voz/iniciar', { sdp: 'v=0 o', modo: 'reuniao' });
     assert.equal(r.status, 200);
     const dr = rpcs.at(-1)!;
-    assert.equal(dr.param('thread/realtime/start').voice, 'cedar');
+    assert.equal(dr.param('thread/realtime/start').voice, 'cove');
     assert.match(dr.param('thread/realtime/appendText').text, /conduzindo a reunião/);
     dr.emitir('pedido', { id: 1, method: 'item/tool/call', params: { threadId: 't1', namespace: 'night', tool: 'pedir_ao_night', arguments: { pedido: 'reunião sobre o planner' } } });
     for (let i = 0; i < 50 && !dr.respostas.length; i++) await new Promise((ok) => setTimeout(ok, 10));
@@ -546,7 +546,7 @@ describe('voz por bot pelas rotas do painel', () => {
     const f = await post('/api/voz/falante', { sdp: 'v=0 o', bot: 'radar' });
     assert.equal(f.status, 200);
     const radar = rpcs.at(-1)!;
-    assert.equal(radar.param('thread/realtime/start').voice, 'echo');
+    assert.equal(radar.param('thread/realtime/start').voice, 'ember');
     assert.equal((await post('/api/voz/falante', { sdp: 'v=0 o', bot: 'video' })).status, 502, 'bot não chamado');
     aoFalar!('radar', 'Mercado bom.');
     for (let i = 0; i < 100 && !radar.param('thread/realtime/appendSpeech'); i++) await new Promise((ok) => setTimeout(ok, 10));

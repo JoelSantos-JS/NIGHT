@@ -157,9 +157,11 @@ export interface RouteDecision {
   usedPremiumQuota: boolean;
 }
 
-export interface LocalLlm {
-  readonly model: string;
-  chat(messages: { role: 'system' | 'user' | 'assistant'; content: string }[], opts?: { json?: boolean }): Promise<string>;
+/** Modelo pequeno da assinatura que classifica a frase que nenhuma regra pegou (D-034). */
+export interface Classificador {
+  /** "claude:haiku", "codex:gpt-6-luna": quem respondeu por último; vai para o route_log. */
+  readonly id: string;
+  perguntar(prompt: string): Promise<string>;
 }
 
 export interface ModelRouter {
@@ -180,7 +182,7 @@ export interface ActivityEntry {
   at: string;
   text: string;
   intent: Intent['kind'];
-  /** 'rules', 'qwen3:1.7b', 'codex:gpt-6-luna', 'claude:haiku'... */
+  /** 'rules', 'none', 'codex:gpt-6-luna', 'claude:haiku'... */
   model: string;
   reply: string | null;
 }
