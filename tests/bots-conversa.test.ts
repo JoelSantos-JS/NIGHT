@@ -241,7 +241,7 @@ describe('recado com Desbloqueia (lista do DougBot, item 7)', () => {
     const r = await orquestra.executar('chefe', 'lança a oferta');
     const fechamento = chamadas.filter((c) => c.bot === 'chefe')[1]!.pedido;
     assert.match(fechamento, /design \(bloqueado\):\s+[\s\S]*sem as fotos[\s\S]*Desbloqueia: o Joel mandar as fotos do produto/);
-    assert.match(fechamento, /não tem o trabalho refeito por você: leve o Desbloqueia ao Joel/);
+    assert.match(fechamento, /Alguém travou ou perguntou: resolva você/);
     assert.equal(r.raiz.filhos[0]!.desbloqueia, 'o Joel mandar as fotos do produto');
     assert.match(mensagemDoPedido(r, (n) => REGISTRO().bots.get(n) ?? null), /Precisa de você: design: o Joel mandar as fotos do produto\./);
   });

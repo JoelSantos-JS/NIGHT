@@ -50,6 +50,8 @@ export interface EntradaDaConferencia {
   modo?: 'entrega' | 'opiniao' | 'conversa';
   /** Na mesma conversa, uma volta anterior já trabalhou: esta não precisa fazer tudo de novo para valer. */
   jaFez?: boolean;
+  /** O DarkLune já mandou seguir uma vez neste pedido: a segunda resposta vale como está. */
+  cobrado?: boolean;
   /** Regras que o Joel deu ao bot na conversa: o juiz confere se a entrega as seguiu. */
   regrasDoDono?: string[];
 }
@@ -68,6 +70,43 @@ const PESQUISA = /^(WebSearch|WebFetch|web_search)$/;
 /** Ferramentas que contam como "fez algo" para o bot que escreve. */
 const FAZ = new Set(['Write', 'Edit', 'MultiEdit', 'Bash', 'NotebookEdit', 'comando', 'arquivo']);
 
+/** O que é do dono: parar nisso é certo, e o DarkLune nunca empurra. */
+const SO_DO_DONO = /(Joel|voc[eê]) (me )?(mand|pass|entreg|cola|abr|mostr)|gast|pag(ar|amento|o\b)|compr|assin|cr[eé]dito|cart[aã]o|dinheiro|or[cç]amento|pre[cç]o|public|post(ar|e\b)|sub(ir|a) (o|a) (an[uú]ncio|campanha)|envi|mand(ar|e|o) (para|pro|pra|o e-?mail|a mensagem)|e-?mail|apag|exclu|delet|instal|senha|login|conta\b|entrar n|acesso|chave|token|autoriz|aprov|permiss|sim (dele|do Joel|seu)|seu sim|depoimento|documento pessoal|cpf|cnpj/i;
+/** Anuncia ou oferece um passo que ele mesmo podia dar agora. */
+const DEIXOU_PARA_DEPOIS = [
+  /\b(o |meu |seu )?pr[oó]ximo passo (é|seria|agora é)(?=[\s:])/i,
+  /\b(agora|a seguir|em seguida|depois disso|na sequ[eê]ncia),? (eu )?(vou|posso) \p{L}+/iu,
+  /\b(quer|deseja|prefere) que eu (j[aá] )?(fa[cç]a|crie|monte|escreva|comece|continue|siga|gere|prepare|monte|pesquise|teste|conserte|corrija|ajuste|junte|desenhe|refa[cç]a)\b/i,
+  /\bposso (j[aá] )?(criar|montar|come[cç]ar|seguir|continuar|fazer|escrever|gerar|preparar|pesquisar|testar|consertar|ajustar)\b[^.\n]*\?/i,
+  /\bse (voc[eê] )?quiser,? (eu )?(posso|fa[cç]o|crio|monto|escrevo|sigo)\b/i,
+  /\b(me )?(diz|diga|avisa|avise|fala|confirma|confirme) (que|se|e) (eu )?(j[aá] )?(sigo|continuo|come[cç]o|fa[cç]o|posso)\b/i,
+];
+/** A frase em que ele parou com o passo na mão; null = não parou, ou parou no que é do dono. */
+export function passoDeixado(resposta: string): string | null {
+  const limpo = resposta.replace(/```[\s\S]*?```/g, ' ').replace(/^\s*>.*$/gm, ' ').replace(/^\s*\**(Status|Prova|Desbloqueia|Objetivo|Checagem \d+)\**\s*:.*$/gim, ' ');
+  // Só o fim da resposta diz onde ele parou: "agora vou abrir" no começo, com o trabalho feito embaixo, é normal.
+  const frases = limpo.split(/(?<=[.!?])\s+|\n+/).map((x) => x.trim()).filter(Boolean).slice(-4);
+  return frases.find((f) => DEIXOU_PARA_DEPOIS.some((r) => r.test(f)) && !SO_DO_DONO.test(f))?.slice(0, 200) ?? null;
+}
+
+/** Ele parou sem precisar? Devolve a ordem de seguir, uma vez só por pedido. */
+function seguirSozinho(e: EntradaDaConferencia, bloco: ReturnType<typeof lerBlocoFinal>): string | null {
+  const t = e.transcricao;
+  if (e.cobrado || e.modo === 'opiniao' || /^\s*\**Depois da call\**\s*:/im.test(t.resultado)) return null;
+  // Passou o trabalho a outro bot, ou fez a pergunta de tocar: a bola não está com ele.
+  if (t.resultado.includes(`\`\`\`${BLOCO_MANDAR}`) || t.ferramentas.some((f) => /(^|__)(perguntar|reuniao|entrevistar)$/.test(f.nome))) return null;
+  const destrava = `${bloco.desbloqueia} ${bloco.resultado}`;
+  if (bloco.status === 'bloqueado' && !SO_DO_DONO.test(destrava)) {
+    return 'você parou, mas isso não é gastar, publicar, mandar para fora, apagar, instalar nem entrar numa conta: tente agora um caminho bem diferente (outra ferramenta, um script seu, outra fonte, um passo menor). Se ainda travar, entregue o que dá e diga o que tentou';
+  }
+  if (bloco.status === 'perguntar' && !SO_DO_DONO.test(destrava)) {
+    return 'dá para seguir sem essa resposta: escolha você o mais provável, diga em uma linha o que assumiu e termine o trabalho. Só pergunte de novo se for um dado que só o Joel tem e a escolha errada estraga o resultado';
+  }
+  if (bloco.status === 'perguntar' || bloco.status === 'bloqueado') return null;
+  const passo = passoDeixado(t.resultado);
+  return passo ? `você parou sabendo o próximo passo ("${passo}"): faça agora, sem pedir licença, e conte o que ficou pronto` : null;
+}
+
 /** Primeira camada: só regras. Sempre roda; o juiz só vem depois de um "pronto" que passou aqui. */
 export function conferirPorRegras(e: EntradaDaConferencia): Conferencia {
   const t = e.transcricao;
@@ -79,6 +118,8 @@ export function conferirPorRegras(e: EntradaDaConferencia): Conferencia {
   if (bloco.status === 'bloqueado' && !bloco.desbloqueia && e.modo !== 'opiniao') {
     return { ...base, veredito: 'continuar', falta: ['você disse bloqueado sem dizer o que destrava: escreva a linha "Desbloqueia:" com o que falta e de quem'] };
   }
+  const seguir = seguirSozinho(e, bloco);
+  if (seguir) return { ...base, veredito: 'continuar', falta: [seguir] };
   // Conversa: papo e pergunta não têm entrega. Se ele criou ou rodou algo, ou usou o bloco, vale a regra de sempre.
   if (e.modo === 'conversa' && !bloco.status && !t.ferramentas.some((f) => FAZ.has(f.nome))) return { ...base, veredito: 'pronto', falta: [], por: 'conversa' };
   // Na conversa, "não acabou" porque passou uma parte a outro bot não é volta dele: o resultado chega sozinho.

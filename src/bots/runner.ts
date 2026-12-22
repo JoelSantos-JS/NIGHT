@@ -542,7 +542,7 @@ export class BotRunner {
           : saida.stderr.trim().split(/\r?\n/).slice(-3).join(' ') || `saiu com código ${saida.code}`;
       }
       if (transcricao.tokens) contarUso({ origem: `bot:${bot.nome}`, modelo: bot.motor, ...transcricao.tokens, entrada: transcricao.tokens.entrada + transcricao.tokens.cache });
-      let conferencia = await conferir({ bot, pedido, skills, transcricao, falhou, modo: o.modo, regrasDoDono, ...(o.jaFez ? { jaFez: true } : {}) }, falhou ? null : o.juiz);
+      let conferencia = await conferir({ bot, pedido, skills, transcricao, falhou, modo: o.modo, regrasDoDono, ...(o.jaFez ? { jaFez: true } : {}), ...(o.volta > 0 || o.ultima || o.convidado ? { cobrado: true } : {}) }, falhou ? null : o.juiz);
       if (!falhou) conferencia = regrasDuras(bot, pasta, transcricao, conferencia, inicio, o.modo);
       // Círculo: volta uma vez mandando mudar de caminho; na segunda, vai para o Joel.
       if (parado) conferencia = { ...conferencia, veredito: 'continuar', circulo: parado, falta: [`você ${parado}. Não repita: mude de caminho (outro comando, outra ferramenta, um passo menor) ou, se depende do Joel, use Status: perguntar com a linha Desbloqueia`] };

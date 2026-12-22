@@ -43,7 +43,7 @@ describe('conferência por regras', () => {
   });
 
   test('perguntar e bloqueado passam direto; sem bloco final volta; rodada que falhou fica bloqueada', () => {
-    assert.equal(conferirPorRegras(entrada('design', [fim('Status: perguntar\nResultado: qual o preço?\nProva: -')])).veredito, 'perguntar');
+    assert.equal(conferirPorRegras(entrada('design', [fim('Status: perguntar\nResultado: posso publicar?\nProva: -')])).veredito, 'perguntar');
     assert.equal(conferirPorRegras(entrada('design', [fim('Status: bloqueado\nResultado: sem dados\nProva: -\nDesbloqueia: o Joel mandar a planilha de preços')])).veredito, 'bloqueado');
     const semDestrava = conferirPorRegras(entrada('design', [fim('Status: bloqueado\nResultado: sem dados\nProva: -')]));
     assert.equal(semDestrava.veredito, 'continuar', 'bloqueado sem Desbloqueia volta uma vez');
