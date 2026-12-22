@@ -74,15 +74,15 @@ describe('mensagens entre bots', () => {
       { para: 'marketing', objetivo: 'copy' },
       { para: 'video', objetivo: 'roteiro' },
       { para: 'campanha', objetivo: 'plano' },
-      { para: 'produto' },
+      { para: 'produto', objetivo: 'z' }, { para: 'radar' },
       { para: 'ninguem', objetivo: 'y' },
     ])}`;
     const r = lerPedidos(resposta, bots.get('chefe')!, existe);
-    assert.deepEqual(r.pedidos.map((p) => p.para), ['design', 'radar', 'marketing']);
+    assert.deepEqual(r.pedidos.map((p) => p.para), ['design', 'radar', 'marketing', 'video', 'campanha']);
     assert.deepEqual(r.pedidos[0]!.arquivos, ['produto/oferta-2/produto.md']);
     assert.equal(r.pedidos[0]!.esperaResposta, true);
-    assert.equal(r.recusados.length, 4);
-    assert.ok(r.recusados.some((x) => /mais de 3 pedidos/.test(x)));
+    assert.equal(r.recusados.length, 3);
+    assert.ok(r.recusados.some((x) => /mais de 5 pedidos/.test(x)));
     assert.ok(r.recusados.some((x) => /não existe bot "ninguem"/.test(x)));
     const design = lerPedidos(`x${mandar([{ para: 'radar', objetivo: 'oi' }, { para: 'design', objetivo: 'eu' }])}`, bots.get('design')!, existe);
     assert.deepEqual(design.recusados, ['design não fala com radar (fora do pode_falar_com)', 'design não manda pedido para si mesmo']);

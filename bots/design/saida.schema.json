@@ -9,6 +9,20 @@
           "conserto": "sobrou texto de modelo: troque pelo texto da oferta ou anote no LEIA.md o que falta"
         },
         {
+          "padrao": "<form[^>]*action=[\"']https?://",
+          "conserto": "a página não envia formulário para fora: tire o action (checkout e cadastro o Joel liga depois)"
+        },
+        {
+          "padrao": "<script[^>]*src=[\"']https?://(?!cdn\\.jsdelivr\\.net|unpkg\\.com|cdnjs\\.cloudflare\\.com|fonts\\.googleapis\\.com)",
+          "conserto": "script de site de fora só de CDN conhecido; tire ou copie para a pasta"
+        }
+      ]
+    },
+    {
+      "arquivo": "**/index.html",
+      "quando": "R\\$ ?\\d|comprar|checkout|oferta",
+      "proibido": [
+        {
           "padrao": "\\b(cura|curar|curou|tratamento definitivo)\\b",
           "conserto": "tire a promessa de cura: o anúncio de saúde não pode prometer cura (regra da Meta e da lei)"
         },
@@ -24,14 +38,6 @@
           "padrao": "[\"“][^\"”]{10,}[\"”]\\s*[-–—]\\s*[A-ZÀ-Ý][a-zà-ÿ]+",
           "flags": "u",
           "conserto": "depoimento com nome só se o Joel mandou; tire ou ponha a fonte no LEIA.md/briefing.md"
-        },
-        {
-          "padrao": "<form[^>]*action=[\"']https?://",
-          "conserto": "a página não envia formulário para fora: tire o action (checkout e cadastro o Joel liga depois)"
-        },
-        {
-          "padrao": "<script[^>]*src=[\"']https?://(?!cdn\\.jsdelivr\\.net|unpkg\\.com|cdnjs\\.cloudflare\\.com|fonts\\.googleapis\\.com)",
-          "conserto": "script de site de fora só de CDN conhecido; tire ou copie para a pasta"
         }
       ]
     }

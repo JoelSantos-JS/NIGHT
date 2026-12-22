@@ -14,6 +14,7 @@ lista uma skill, o DarkLune procura primeiro aqui e depois em `openbot/skills`, 
 | `modelar-pagina` | marketing, design | Página de vendas na ordem de blocos da que vende |
 | `montar-pagina` | design | Página de vendas com imagens do produto, feita pelo ChatGPT |
 | `modelar-criativo` | marketing, video | Desmonta os anúncios há mais tempo no ar e faz os nossos |
+| `editar-video` | video | Edita gravação bruta neste computador: corta silêncio e erro, anima abertura e fechamento |
 | `roteiro-ugc` | video | Roteiro de vídeo com cara de gente, pronto para gravar |
 
 Regra: uma skill de verificação que nunca rodou de ponta a ponta é rascunho.

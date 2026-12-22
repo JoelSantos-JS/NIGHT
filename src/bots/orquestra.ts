@@ -16,7 +16,7 @@ import type { RegrasDoDono } from './regras-do-dono.ts';
 import type { BotsLike } from './tipos.ts';
 
 export interface OrquestraOptions {
-  /** Teto de rodadas por pedido do Joel (contando voltas da conferência e bots acordados). Padrão 50. */
+  /** Teto de rodadas por pedido do Joel (contando voltas da conferência e bots acordados). Padrão 150. */
   maxRodadas?: number;
   /** Quantos níveis de "bot pede a bot". Padrão 3. */
   maxProfundidade?: number;
@@ -116,7 +116,7 @@ export class Orquestra implements BotsLike {
   readonly regras?: RegrasDoDono;
 
   constructor(private readonly runner: BotRunner, private readonly store: BotStore, private readonly o: OrquestraOptions = {}) {
-    this.maxRodadas = o.maxRodadas ?? 50;
+    this.maxRodadas = o.maxRodadas ?? 150;
     this.maxProfundidade = o.maxProfundidade ?? 3;
     if (o.regras) this.regras = o.regras;
   }

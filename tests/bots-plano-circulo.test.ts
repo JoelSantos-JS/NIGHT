@@ -119,11 +119,11 @@ describe('bot andando em círculo (item 8)', () => {
     assert.equal(rodar('claude', [1, 2, 3, 4, 5].flatMap((i) => [edita(i), verifica()])), null, 'consertar e conferir é trabalho');
   });
 
-  test('mesmo erro 3 vezes (mudando só número) e 6 erros seguidos', () => {
+  test('mesmo erro 3 vezes (mudando só número) e 10 erros seguidos', () => {
     const e = (i: number) => chama('Bash', { command: `node t${i}.mjs` }, `Exit code 1 erro na linha ${i}`);
     assert.match(rodar('claude', [e(1), e(2), e(3)])!, /mesmo erro 3 vezes/);
-    const letras = ['a', 'b', 'c', 'd', 'e', 'f'];
-    assert.match(rodar('claude', letras.map((x) => chama('Bash', { command: x }, `falta ${x}`)))!, /6 erros seguidos/);
+    const letras = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'];
+    assert.match(rodar('claude', letras.map((x) => chama('Bash', { command: x }, `falta ${x}`)))!, /10 erros seguidos/);
     assert.match(rodar('codex', letras.slice(0, 3).map((x) => l({ type: 'item.completed', item: { type: 'command_execution', command: x, exit_code: 1, aggregated_output: 'sem módulo' } })))!, /mesmo erro/);
   });
 

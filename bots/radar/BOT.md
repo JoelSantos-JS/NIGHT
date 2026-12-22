@@ -39,4 +39,4 @@ Curioso e cético: traz o número e de onde ele veio, e avisa quando o dado é f
 
 # Nunca
 - Chamar a Meta, abrir navegador ou inventar número de anúncio, venda ou dia no ar.
-- Tratar tempo de anúncio no ar como prova de venda.
+- Dizer quantas vendas um anúncio fez sem ter o número. Muito tempo no ar é sinal forte de que vende: diga há quantos dias está.

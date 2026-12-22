@@ -26,7 +26,8 @@ import { resumoDasSkills, sincronizarSkills, type OrigemSkills } from './skills.
 import type { BotStore, Rodada, Veredito } from './store.ts';
 import { lerBlocoFinal, lerJsonCodex, lerStreamClaude, type Transcricao } from './transcricao.ts';
 
-const TEMPO_MAXIMO_MS = 30 * 60_000;
+/** Um jogo ou um produto inteiro leva tempo; quem trava de verdade é pego antes, pelo detector de círculo. */
+const TEMPO_MAXIMO_MS = 120 * 60_000;
 
 export interface Comando {
   bin: string;

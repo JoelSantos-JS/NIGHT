@@ -60,7 +60,7 @@ export interface Pergunta { pergunta: string; opcoes: { texto: string; detalhe?:
 interface EmCurso { canal: string; id: string; fio: string | null; pessoaId: string | null; falas: string[]; usou: boolean; ajuda: Ajuda[]; guardou: { id: string; texto: string }[]; perguntas: Pergunta[]; mudancas: { id: string; texto: string }[]; partes: { motor: string; tipo: string }[]; parar?: boolean; solto?: TrabalhoSolto; entregue?: boolean }
 
 /** Quantas vezes seguidas o trabalho pode voltar, seguir para outro bot e voltar de novo num pedido só. */
-const MAX_ELOS = 4;
+const MAX_ELOS = 12;
 
 const PARE = /^(por favor,? )?(para|pare|parar|stop|cancela|cancelar|chega|deixa pra la|esquece)( (ai|tudo|agora|ja|isso|com isso|por favor))*[.! ]*$/;
 const SIM = /^(sim|pode|pode sim|pode ir|pode mandar|pode fazer|pode enviar|pode rodar|pode criar|ok|okay|beleza|blz|manda|manda ver|manda bala|vai|vai la|bora|isso|isso ai|aprovo|aprovado|aprovada|aprova|ta aprovado|autorizo|autorizado|confirmo|confirmado|fechado|yes|go|approved)([,! .]+(pode|sim|mandar|manda|ir|ver|tudo|enviar|fazer|rodar|criar|todos|todas))*[.! ]*$/;

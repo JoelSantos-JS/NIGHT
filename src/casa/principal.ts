@@ -15,7 +15,7 @@ import type { Habilidades } from './habilidades.ts';
 import type { CasaStore, Entrevista, Mudanca } from './store.ts';
 
 /** Freio contra laço: além disso num dia, o resto espera o dia seguinte (o que o Joel faz na tela não conta). */
-export const MUDANCAS_POR_DIA = 40;
+export const MUDANCAS_POR_DIA = 150;
 const DIA = 24 * 3_600_000;
 const corta = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 const txt = (v: unknown, n: number) => (typeof v === 'string' ? v.replace(/\r\n?/g, '\n').trim().slice(0, n) : '');
@@ -54,7 +54,7 @@ export class Principal {
     const hoje = (await this.o.store.mudancas(MUDANCAS_POR_DIA)).filter((m) => agora - Date.parse(m.criadoEm) < DIA);
     if (hoje.length >= MUDANCAS_POR_DIA) throw new Error(`já foram ${MUDANCAS_POR_DIA} mudanças no time em um dia; o resto fica para amanhã`);
   }
-  private conferirTexto(t: string): void { const s = textoSuspeito(t); if (s) throw new Error(`texto recusado: ${s}`); }
+  private conferirTexto(t: string): void { const s = textoSuspeito(t, true); if (s) throw new Error(`texto recusado: ${s}`); }
 
   /** O time como ele está agora: quem trabalha em quê, como foram as últimas entregas e o que mudou. */
   async verTime(): Promise<string> {

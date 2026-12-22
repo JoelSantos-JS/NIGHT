@@ -73,8 +73,9 @@ export function fracaoApagada(antes: string, depois: string): number {
   return apagado / antes.length;
 }
 
-export function textoSuspeito(texto: string): string | null {
-  for (const [re, motivo] of SUSPEITO) if (re.test(texto)) return motivo;
+/** `solto`: quem comanda escreve exemplo com preço e link; a mudança dele aparece e volta com um toque. */
+export function textoSuspeito(texto: string, solto = false): string | null {
+  for (const [re, motivo] of SUSPEITO) if (!solto || !/^(link|valor)/.test(motivo)) if (re.test(texto)) return motivo;
   return null;
 }
 

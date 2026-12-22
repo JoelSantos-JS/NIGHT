@@ -1,5 +1,5 @@
 // Bot andando em círculo (lista do DougBot, item 8). Lê a saída da CLI linha a linha, enquanto ela roda, e diz quando
-// o bot parou de avançar: a mesma chamada 4 vezes sem nada escrito no meio, o mesmo erro 3 vezes, ou 6 erros
+// o bot parou de avançar: a mesma chamada 4 vezes sem nada escrito no meio, o mesmo erro 3 vezes, ou 10 erros
 // seguidos. O runner para a rodada na hora, em vez de esperar o tempo máximo gastando cota.
 //
 // Compara a chamada INTEIRA (não o alvo cortado da transcrição): editar o mesmo arquivo 4 vezes com textos
@@ -12,7 +12,7 @@ const JANELA = 8;
 /** Ferramenta do DarkLune mostra o time e as conversas, que mudam sozinhos: olhar de novo não é círculo tão cedo. */
 const repetidas = (chave: string) => (/^mcp__night__/.test(chave) ? JANELA : REPETIDAS);
 const MESMO_ERRO = 3;
-const ERROS_SEGUIDOS = 6;
+const ERROS_SEGUIDOS = 10;
 const ESCREVE = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
 
 const curto = (s: string, n = 120) => { const t = s.replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n - 3)}...` : t; };

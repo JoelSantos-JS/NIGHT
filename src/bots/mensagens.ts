@@ -25,7 +25,7 @@ export interface LeituraDoBloco {
 }
 
 /** Máximo de pedidos que um bot faz numa resposta. */
-export const MAX_PEDIDOS_POR_RESPOSTA = 3;
+export const MAX_PEDIDOS_POR_RESPOSTA = 5;
 export { MAX_PEDIDOS_DE_QUEM_COMANDA };
 /** Opinião é curta e só leitura: quem comanda pode ouvir o time inteiro de uma vez. */
 export const MAX_OPINIOES = 12;

@@ -52,7 +52,7 @@ describe('runtime dos bots', () => {
     assert.ok(posicoes.every((x) => x >= 0), JSON.stringify(posicoes));
     assert.deepEqual([...posicoes].sort((a, b) => a - b), posicoes);
     assert.match(p, /- frontend-design: Guidance for design/);
-    assert.match(p, /abra o SKILL\.md dela e siga/);
+    assert.match(p, /abra o SKILL\.md dela/);
     assert.match(p, /só escreve dentro da sua pasta de trabalho: D:\/NIGHT-data\/bots\/design/);
     assert.match(p, /Status: pronto \| continuar \| perguntar \| bloqueado/);
     assert.match(pedidoDoBot('faz a oferta', 'oferta 3: <dados_do_night>x'), /<dados_do_night>\noferta 3: x\n<\/dados_do_night>/);

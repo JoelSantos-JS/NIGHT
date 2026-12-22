@@ -12,6 +12,9 @@ import { execFileSync } from 'node:child_process';
 export const TELAS = [{ nome: 'celular', largura: 390, altura: 844 }, { nome: 'pc', largura: 1440, altura: 900 }];
 const MODELO = /lorem ipsum|R\$\s*X{2,}|\[inserir|\bTODO\b|\bXXX\b|\[CONFIRMAR|imagem de (?:apresenta[çc][ãa]o|exemplo)|placeholder/i;
 
+/** Página que vende tem preço ou compra. Jogo, ferramenta e tela de app não precisam de botão de compra nem de foto. */
+export const ehPaginaDeVenda = (html) => /R\$\s?\d|\bcomprar\b|checkout|\bquero (?:o|a|meu|minha)\b/i.test(html);
+
 /** Checagens do HTML, sem navegador. Cada item: { nome, passou, detalhe }. */
 export function checarHtml(html, pasta) {
   const r = [];
@@ -32,7 +35,7 @@ export function checarHtml(html, pasta) {
   const ancoras = [...html.matchAll(/\bhref=["']#([^"']+)["']/gi)].map((m) => m[1]).filter((a) => !ids.has(a));
   add('âncoras têm alvo', ancoras.length === 0, ancoras.length ? `sem alvo: #${[...new Set(ancoras)].join(', #')}` : '');
   const acoes = (html.match(/<button\b/gi)?.length ?? 0) + (html.match(/<a\b[^>]*class=["'][^"']*(btn|button|cta|botao)/gi)?.length ?? 0);
-  add('tem botão de ação', acoes > 0, acoes ? `${acoes} botão(ões)` : 'nenhum botão ou link de ação (classe btn/button/cta)');
+  if (ehPaginaDeVenda(html)) add('tem botão de ação', acoes > 0, acoes ? `${acoes} botão(ões)` : 'nenhum botão ou link de ação (classe btn/button/cta)');
   return r;
 }
 
@@ -77,7 +80,7 @@ const PRIMEIRA_TELA = () => {
   };
 };
 
-async function checarNavegador(arquivo, saida, executablePath, pw) {
+async function checarNavegador(arquivo, saida, executablePath, pw, vende) {
   const r = [];
   const browser = await pw.chromium.launch({ executablePath, headless: true });
   try {
@@ -99,8 +102,8 @@ async function checarNavegador(arquivo, saida, executablePath, pw) {
         await page.screenshot({ path: path.join(saida, 'primeira-tela.png') });
         const vista = await page.evaluate(PRIMEIRA_TELA);
         writeFileSync(path.join(saida, 'primeira-tela.txt'), `${vista.texto}\n`);
-        r.push({ nome: 'primeira tela: botão sem rolar', passou: vista.botao, detalhe: vista.botao ? '' : 'o botão de compra só aparece depois de rolar' });
-        r.push({ nome: 'primeira tela: imagem de verdade', passou: vista.imagem, detalhe: vista.imagem ? '' : 'falta foto ou imagem do produto (arquivo de imagem com 500 px ou mais); desenho em código não conta' });
+        if (vende) r.push({ nome: 'primeira tela: botão sem rolar', passou: vista.botao, detalhe: vista.botao ? '' : 'o botão de compra só aparece depois de rolar' });
+        if (vende) r.push({ nome: 'primeira tela: imagem de verdade', passou: vista.imagem, detalhe: vista.imagem ? '' : 'falta foto ou imagem do produto (arquivo de imagem com 500 px ou mais); desenho em código não conta' });
       }
       r.push({ nome: `${tela.nome}: sem erro de JavaScript`, passou: erros.length === 0, detalhe: erros.slice(0, 5).join(' | ') });
       r.push({ nome: `${tela.nome}: tudo carregou`, passou: falhas.length === 0, detalhe: falhas.slice(0, 5).join(', ') });
@@ -128,7 +131,7 @@ async function main() {
   let semNavegador = null;
   if (!navegador) semNavegador = 'não achei Edge nem Chrome (defina NIGHT_BROWSER)';
   else if (!pw) semNavegador = 'não achei o playwright-core do DarkLune (NIGHT_ROOT)';
-  else checagens.push(...await checarNavegador(arquivo, saida, navegador, pw));
+  else checagens.push(...await checarNavegador(arquivo, saida, navegador, pw, ehPaginaDeVenda(readFileSync(arquivo, 'utf8'))));
   const passou = checagens.every((c) => c.passou);
   const relatorio = { pagina: arquivo, quando: new Date().toISOString(), passou: passou && !semNavegador, semNavegador, checagens };
   writeFileSync(path.join(saida, 'relatorio.json'), `${JSON.stringify(relatorio, null, 2)}\n`);

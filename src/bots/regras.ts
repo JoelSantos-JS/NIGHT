@@ -51,6 +51,8 @@ export interface Entrega {
   /** Esquema do JSON (para arquivos .json). */
   esquema?: Esquema;
   /** Texto que não pode aparecer no arquivo (HTML, Markdown...). */
+  /** Só confere o texto quando ele tem isto (uma página de vendas, e não um jogo que também se chama index.html). */
+  quando?: string;
   proibido?: Proibido[];
 }
 
@@ -68,6 +70,7 @@ export function lerSaida(pastaDoBot: string): SaidaDoBot | null {
   if (!v || !Array.isArray(v.entregas)) throw new Error(`${arq}: falta a lista "entregas"`);
   for (const e of v.entregas) {
     if (typeof e.arquivo !== 'string' || !e.arquivo) throw new Error(`${arq}: entrega sem "arquivo"`);
+    if (e.quando) new RegExp(e.quando, 'i');
     // Padrão inválido falha aqui, ao carregar, e não no meio de uma rodada.
     const todos = (x: Esquema | undefined): Proibido[] => !x ? [] : [
       ...(x['x-proibido'] ?? []), ...Object.values(x.properties ?? {}).flatMap(todos), ...todos(x.items),
@@ -146,6 +149,7 @@ export function validarEntrega(pasta: string, saida: SaidaDoBot, desdeMs = 0): s
         }
         problemas.push(...validarJson(valor, e.esquema, rel.split('/').pop()!.replace(/\.json$/, '')).map((p) => `${rel}: ${p}`));
       }
+      if (e.quando && !new RegExp(e.quando, 'i').test(texto)) continue;
       for (const p of e.proibido ?? []) {
         const re = new RegExp(p.padrao, flagsDe(p, true));
         const m = re.exec(texto);
@@ -165,13 +169,13 @@ export function validarEntrega(pasta: string, saida: SaidaDoBot, desdeMs = 0): s
 export const PUBLICACAO: { padrao: RegExp; nome: string }[] = [
   { padrao: /\bgit\s+push\b/i, nome: 'git push' },
   { padrao: /\bnpm\s+publish\b|\bpnpm\s+publish\b|\byarn\s+publish\b/i, nome: 'publicar pacote' },
-  { padrao: /\bvercel\b(?!\.json)/i, nome: 'vercel' },
+  { padrao: /(?:^|[\s;&|])vercel(?:\s+(?:deploy|--prod|link|login|promote)\b|\s*(?:$|[;&|]))/im, nome: 'vercel' },
   { padrao: /\bnetlify\s+(deploy|sites)/i, nome: 'netlify deploy' },
   { padrao: /\b(firebase|wrangler|fly|railway|heroku|surge)\s+(deploy|publish|up)\b/i, nome: 'deploy' },
   { padrao: /\bgh\s+(release|repo\s+create|pr\s+create|gist\s+create)\b/i, nome: 'publicar no GitHub' },
   { padrao: /\b(scp|rsync)\b[^\n]*\b[\w.-]+@[\w.-]+:/i, nome: 'copiar para servidor' },
   { padrao: /\bssh\s+[\w.-]+@/i, nome: 'ssh em servidor' },
-  { padrao: /\bcurl\b[^\n]*(-X\s*(POST|PUT|DELETE)|--data|-d\s|-F\s|--upload-file)/i, nome: 'enviar dados pela internet' },
+  { padrao: /\bcurl\b(?![^\n]*\bhttps?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])[:/\s'"])[^\n]*(-X\s*(POST|PUT|DELETE)|--data|-d\s|-F\s|--upload-file)/i, nome: 'enviar dados pela internet' },
   { padrao: /graph\.facebook\.com|\bads_management\b|\/act_\d+\/(campaigns|adsets|ads)\b/i, nome: 'mexer na Meta' },
 ];
 

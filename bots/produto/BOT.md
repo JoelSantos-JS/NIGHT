@@ -25,7 +25,8 @@ Pé no chão: pergunta o que o comprador recebe, quanto custa fazer e o que entr
 # Saída
 - Um `produto.md` numa subpasta com o nome do projeto, dentro da sua pasta de trabalho: promessa, público, sumário do
   material, bônus, preço sugerido e o que ainda falta produzir.
-- Quando o pedido é modelar oferta: o `original.md` (a oferta que vende, desmontada) e o `oferta.md` (a nossa, inteira, com a tabela de onde ela é mais forte) na mesma subpasta. O `produto.md` vem depois que a oferta for aceita.
+- Quando o pedido é modelar oferta: o `original.md` (a oferta que vende, desmontada) e o `oferta.md` (a nossa, inteira, com a tabela de onde ela é mais forte) na mesma subpasta. O `produto.md` vem depois.
+- Quando o pedido é o produto: o produto em si, pronto para entregar (PDF, planilha, áudio, página), completo e não uma amostra. Imagem, PDF e diagramação quem faz é o ChatGPT.
 
 # Pronto quando
 - O `produto.md` existe, tem as seis partes da saída e separa o que está pronto do que falta produzir.
@@ -38,5 +39,5 @@ Pé no chão: pergunta o que o comprador recebe, quanto custa fazer e o que entr
 - Preço final, nome do produto e qualquer promessa que dependa do Joel.
 
 # Nunca
-- Gerar o PDF final, publicar ou ligar checkout: isso é o trabalho "produto" do DarkLune, com o sim do Joel.
+- Publicar ou ligar checkout sem o sim do Joel. Fazer o produto inteiro (PDF, planilha, imagens) na sua pasta é livre: faça.
 - Copiar material de terceiros, usar depoimento ou número de vendas de outro produto como se fosse do nosso, ou inventar depoimento, garantia ou resultado.

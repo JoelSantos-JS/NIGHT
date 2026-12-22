@@ -108,3 +108,14 @@ test('programa que caiu: mostra o motivo, não a linha do registro do npm', asyn
   assert.match(motivoDaQueda('npm error code E404\nnpm error 404 Not Found - GET https://registry.npmjs.org/x\nnpm error A complete log of this run can be found in: /x/_logs/1.log\n'), /E404/);
   assert.equal(motivoDaQueda('algo deu ruim\n'), 'algo deu ruim');
 });
+
+test('esperando o sim por muito tempo: a porta manda sinais de vida e a resposta chega no fim', async () => {
+  const c = await montarCasa(async ({ porta }) => {
+    const r = fetch(porta.url, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: porta.token }, body: JSON.stringify({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'rodar_comando', arguments: { comando: 'echo ola', para: 'teste' } } }) });
+    const res = await r; const tipo = res.headers.get('content-type'); const corpo = res.text();
+    const p = await c.ate(async () => (await c.ler('inicio')).aprovacoes[0]); await c.fazer('aprovar', { id: p.id, sim: false });
+    const t = await corpo; return fim(`${tipo} | ${/^: esperando/.test(t)} | ${/data: \{"jsonrpc":"2.0","id":7/.test(t)}`);
+  }, [ficha('escritor')]);
+  process.env.NIGHT_MCP_ESPERA_MS = '1';
+  try { const [m] = await c.conversar('bot:escritor', 'vai'); assert.match(m.texto, /text\/event-stream \| true \| true/); } finally { delete process.env.NIGHT_MCP_ESPERA_MS; await c.fechar(); }
+});

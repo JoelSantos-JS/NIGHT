@@ -112,7 +112,7 @@ describe('scripts das skills de verificação', () => {
     assert.ok(checarHtml(bom, pasta).every((c: { passou: boolean }) => c.passou));
     const ruim = '<html><head></head><body><p>Lorem ipsum R$ XX</p><a href="#nada">x</a><img src="falta.png"></body></html>';
     const falhas = checarHtml(ruim, pasta).filter((c: { passou: boolean }) => !c.passou).map((c: { nome: string }) => c.nome);
-    assert.deepEqual(falhas, ['title', 'viewport', 'lang', 'sem texto de modelo', 'imagens com alt', 'arquivos locais existem', 'âncoras têm alvo', 'tem botão de ação']);
+    assert.deepEqual(falhas, ['title', 'viewport', 'lang', 'sem texto de modelo', 'imagens com alt', 'arquivos locais existem', 'âncoras têm alvo']);
   });
 
   test('verificar-design como o bot roda; sem navegador: grava o relatório e sai com código 2', () => {

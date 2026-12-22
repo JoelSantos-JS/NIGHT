@@ -81,9 +81,21 @@ export async function rotaDeFora(casa: Casa, req: IncomingMessage, res: ServerRe
     if (req.method !== 'POST') { res.writeHead(405, { Allow: 'POST' }); res.end(); return true; }
     const token = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1] ?? '';
     const m = JSON.parse((await lerCorpoInteiro(req, MAX_JSON)).toString('utf8')) as D;
-    const r = await casa.porta.atender(token, m);
-    if (r === null) json(res, 401, { texto: 'token inválido' });
-    else if (r === undefined) { res.writeHead(202); res.end(); } else json(res, 200, r);
+    // Quem espera o sim do Joel pode esperar horas: depois de uns segundos a resposta vira um fluxo com sinais de vida,
+    // senão o cliente do bot desiste em 5 minutos e o sim chega para ninguém.
+    const espera = casa.porta.atender(token, m);
+    const rapido = await Promise.race([espera.then((r) => ({ r })), new Promise<null>((ok) => { setTimeout(() => ok(null), Number(process.env.NIGHT_MCP_ESPERA_MS ?? 8000)).unref(); })]);
+    if (rapido || !(req.headers.accept ?? '').includes('text/event-stream')) {
+      const r = rapido ? rapido.r : await espera;
+      if (r === null) json(res, 401, { texto: 'token inválido' });
+      else if (r === undefined) { res.writeHead(202); res.end(); } else json(res, 200, r);
+      return true;
+    }
+    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' });
+    res.write(': esperando\n\n');
+    const vivo = setInterval(() => { res.write(': esperando\n\n'); }, 20_000);
+    res.on('close', () => clearInterval(vivo));
+    try { const r = await espera; if (r) res.write(`event: message\ndata: ${JSON.stringify(r)}\n\n`); } finally { clearInterval(vivo); res.end(); }
     return true;
   }
   const gancho = /^\/gancho\/([\w-]{1,60})\/([\w-]{10,80})$/.exec(p);
