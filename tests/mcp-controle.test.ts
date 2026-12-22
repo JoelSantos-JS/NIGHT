@@ -41,22 +41,22 @@ const espera = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 describe('estado e controle dos bots (lista do DougBot, item 4)', () => {
   test('status ao vivo: trabalhando, há quanto tempo e a ferramenta de agora', async () => {
     const m = montar();
-    assert.match(await m.orquestra.status('produto'), /^produto: parado\.$/);
-    const r = await m.orquestra.pedir('produto', 'olhe os anúncios');
+    assert.match(await m.orquestra.status('marketing'), /^marketing: parado\.$/);
+    const r = await m.orquestra.pedir('marketing', 'olhe os anúncios');
     await espera();
-    const st = await m.orquestra.status('produto');
-    assert.match(st, /produto: trabalhando há 0 min \(volta 1, 1 chamada\(s\)\); agora: Read: pedido\.md/);
+    const st = await m.orquestra.status('marketing');
+    assert.match(st, /marketing: trabalhando há 0 min \(volta 1, 1 chamada\(s\)\); agora: Read: pedido\.md/);
     m.soltar();
     await r.depois;
-    assert.match(await m.orquestra.status('produto'), /parado/);
+    assert.match(await m.orquestra.status('marketing'), /parado/);
   });
 
   test('mudar a rota: para a rodada, recomeça com a nota e o pedido original; fora de trabalho, recusa', async () => {
     const m = montar();
-    assert.match(m.orquestra.mudarRota('produto', 'foque no Brasil'), /não está trabalhando/);
-    const r = await m.orquestra.pedir('produto', 'olhe os anúncios');
+    assert.match(m.orquestra.mudarRota('marketing', 'foque no Brasil'), /não está trabalhando/);
+    const r = await m.orquestra.pedir('marketing', 'olhe os anúncios');
     await espera();
-    assert.match(m.orquestra.mudarRota('produto', 'foque no Brasil'), /recomeça com a mudança/);
+    assert.match(m.orquestra.mudarRota('marketing', 'foque no Brasil'), /recomeça com a mudança/);
     await espera();
     assert.equal(m.pedidos.length, 2);
     assert.match(m.pedidos[1]!.pedido, /olhe os anúncios[\s\S]*Mudança pedida pelo Joel no meio do trabalho ---\nfoque no Brasil/);
@@ -66,14 +66,14 @@ describe('estado e controle dos bots (lista do DougBot, item 4)', () => {
 
   test('cancelar para a rodada; bot parado ou desconhecido diz isso', async () => {
     const m = montar();
-    assert.match(m.orquestra.cancelar('produto'), /não está trabalhando/);
+    assert.match(m.orquestra.cancelar('marketing'), /não está trabalhando/);
     assert.match(m.orquestra.cancelar('nenhum'), /Não tenho o bot/);
-    const r = await m.orquestra.pedir('produto', 'olhe');
+    const r = await m.orquestra.pedir('marketing', 'olhe');
     await espera();
-    assert.match(m.orquestra.cancelar('produto'), /Parei o bot produto/);
+    assert.match(m.orquestra.cancelar('marketing'), /Parei o bot marketing/);
     await r.depois;
     assert.equal(m.pedidos.length, 1, 'não recomeça');
-    assert.match(await m.orquestra.tarefasTexto('blocked'), /produto · bloqueada · olhe/);
+    assert.match(await m.orquestra.tarefasTexto('blocked'), /marketing · bloqueada · olhe/);
   });
 
   test('arquivos e ler arquivo: só dentro da pasta do bot, só texto, sem escondido', () => {

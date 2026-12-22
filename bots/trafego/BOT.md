@@ -1,7 +1,7 @@
 ---
 nome: trafego
 titulo: Lê os resultados dos anúncios na Meta (só lê)
-motor: claude
+motor: auto
 skills: [ler-resultados]
 autonomia: investigar
 pode_falar_com: [chefe, campanha]

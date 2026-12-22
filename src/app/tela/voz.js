@@ -1,5 +1,5 @@
 // Voz ao vivo: direto do navegador com o serviço de voz (WebRTC); o Night só apresenta os dois. Uma conversa por vez,
-// que continua quando você troca de tela. Na reunião, cada bot chamado ganha uma conexão só de ouvir, com a voz dele.
+// que continua quando você troca de tela. Na ligação com o time, cada bot chamado ganha uma conexão só de ouvir, com a voz dele.
 import { $, h, por, icone, postar, recado, iconeBtn, menu } from './nucleo.js';
 import { app } from './app.js';
 
@@ -21,7 +21,7 @@ function faixa() {
   if (!V.ligada && !V.ligando) { f?.remove(); return; }
   if (!f) { f = h('div.voz', { id: 'voz', role: 'region', 'aria-label': 'Voz ao vivo' }); document.body.append(f); }
   f.replaceChildren(); por(f, [
-    h('span.onda', { 'aria-hidden': 'true' }, h('i'), h('i'), h('i')), h('div.voz-t', h('strong', V.com === '@reuniao' ? 'Reunião com o Dr. Night' : V.com || 'NIGHT'), h('span.sub.uma', V.legenda.length ? `${V.legenda.at(-1).quem}: ${V.legenda.at(-1).texto}` : V.estado)),
+    h('span.onda', { 'aria-hidden': 'true' }, h('i'), h('i'), h('i')), h('div.voz-t', h('strong', V.com === '@time' ? 'Ligação com o time' : V.com || 'NIGHT'), h('span.sub.uma', V.legenda.length ? `${V.legenda.at(-1).quem}: ${V.legenda.at(-1).texto}` : V.estado)),
     V.ligada ? h('button.b.p', { type: 'button', 'aria-pressed': String(V.mudo), onclick: () => { V.mudo = !V.mudo; for (const t of V.mic?.getAudioTracks() || []) t.enabled = !V.mudo; faixa(); } }, V.mudo ? 'Ligar microfone' : 'Mudo') : null,
     h('button.b.p.perigo', { type: 'button', onclick: () => desligar() }, 'Desligar')]);
 }
@@ -34,10 +34,10 @@ export async function desligar(erro) {
   faixa(); if (erro) recado(`Voz: ${erro}`, true);
   if (s) await postar('/api/voz/parar', { sessionId: s }).catch(() => {});
 }
-async function ligar(com) {
+async function ligar(com, quem = com ? { bot: com } : {}) {
   if (V.ligada || V.ligando) return desligar();
   const vez = ++V.vez; const minha = () => vez === V.vez;
-  V.ligando = true; V.com = com; V.estado = 'Conectando…'; faixa();
+  V.ligando = true; V.com = com; V.lead = quem.bot || ''; V.estado = 'Conectando…'; faixa();
   try {
     const mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }).catch(() => { throw new Error('o navegador não deu acesso ao microfone'); });
     if (!minha()) { for (const t of mic.getTracks()) t.stop(); return; }
@@ -48,7 +48,7 @@ async function ligar(com) {
     pc.onconnectionstatechange = () => { if (pc === V.pc && pc.connectionState === 'failed') desligar('a conexão de áudio caiu'); };
     await pc.setLocalDescription(await pc.createOffer()); await esperarIce(pc, 2000);
     if (!minha()) return;
-    const r = await postar('/api/voz/iniciar', { sdp: pc.localDescription.sdp, ...(com === '@reuniao' ? { modo: 'reuniao' } : com ? { bot: com } : {}) });
+    const r = await postar('/api/voz/iniciar', { sdp: pc.localDescription.sdp, ...quem });
     if (!minha()) { if (r?.sessionId) postar('/api/voz/parar', { sessionId: r.sessionId }).catch(() => {}); return; }
     // Guarda já: se algo falhar daqui em diante, o desligar avisa o servidor.
     V.sessao = r?.sessionId || null;
@@ -77,8 +77,8 @@ async function consultar() {
     if (vez !== V.vez) return;
     for (const e of r?.eventos || []) {
       if (typeof e.n === 'number') V.desde = Math.max(V.desde, e.n);
-      if (e.tipo === 'transcricao' || e.tipo === 'aviso') V.legenda = [...V.legenda, { quem: e.papel === 'voce' ? 'Você' : e.quem || (V.com === '@reuniao' ? 'dr-night' : V.com || 'NIGHT'), texto: String(e.texto || '') }].slice(-2);
-      else if (e.tipo === 'chamar') { const b = (e.bots || []).map(String); fecharFalantes(b); for (const n of b) if (!V.falantes[n]) falante(n); V.estado = b.length ? `Na reunião: ${b.join(', ')}` : 'Ouvindo'; }
+      if (e.tipo === 'transcricao' || e.tipo === 'aviso') V.legenda = [...V.legenda, { quem: e.papel === 'voce' ? 'Você' : e.quem || (V.lead || 'NIGHT'), texto: String(e.texto || '') }].slice(-2);
+      else if (e.tipo === 'chamar') { const b = (e.bots || []).map(String); fecharFalantes(b); for (const n of b) if (!V.falantes[n]) falante(n); V.estado = b.length ? `Na ligação: ${b.join(', ')}` : 'Ouvindo'; }
       else if (e.tipo === 'fim') { await desligar(e.erro); return; }
     }
     if (r?.ativa === false && !r.eventos?.length) await desligar(); else faixa();
@@ -86,10 +86,11 @@ async function consultar() {
 }
 addEventListener('pagehide', () => { if (V.sessao) fetch('/api/voz/parar', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: V.sessao, token: $('meta[name=night-token]').content }), keepalive: true }).catch(() => {}); });
 
-/** No NIGHT dá para escolher a reunião; num bot, fala com ele. Grupo não tem voz. */
+/** Num bot, liga para ele (e dá para chamar os outros falando). Num grupo, liga para todos dele. No NIGHT, escolhe. */
 export function botaoDeVoz(canal) {
-  if (canal.tipo === 'grupo' || !navigator.mediaDevices?.getUserMedia) return null;
-  if (canal.id !== 'night') return iconeBtn('som', `Falar com ${canal.nome}`, () => { ligar(canal.nome); });
-  const temDr = app.resumo.bots.some((b) => b.nome === 'dr-night');
-  return iconeBtn('som', 'Falar por voz', (b) => { if (V.ligada || V.ligando) return void desligar(); menu(b, [{ texto: 'Falar com o NIGHT', fn: () => { ligar(''); } }, temDr ? { texto: 'Reunião com o Dr. Night', fn: () => { ligar('@reuniao'); } } : null]); });
+  if (!navigator.mediaDevices?.getUserMedia) return null;
+  const lead = app.resumo.bots.find((b) => b.comanda)?.nome;
+  if (canal.tipo === 'grupo') return lead || canal.bots.length ? iconeBtn('som', 'Ligar para o grupo', () => { ligar('@time', { bot: canal.bots.includes(lead) || !canal.bots.length ? lead : canal.bots[0], com: canal.bots, canal: canal.id }); }) : null;
+  if (canal.id !== 'night') return iconeBtn('som', `Ligar para ${canal.nome}`, () => { ligar(canal.nome); });
+  return iconeBtn('som', 'Falar por voz', (b) => { if (V.ligada || V.ligando) return void desligar(); menu(b, [{ texto: 'Falar com o NIGHT', fn: () => { ligar(''); } }, lead ? { texto: 'Ligar para o time', fn: () => { ligar('@time', { bot: lead }); } } : null]); });
 }

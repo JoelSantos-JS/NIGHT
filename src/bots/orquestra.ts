@@ -334,9 +334,11 @@ export class Orquestra implements BotsLike {
       const t = await this.store.moverTarefa(tarefa.id, 'blocked', 'freio', trecho.freio);
       return { ...vazio, tarefa: t, status: 'bloqueado', resultado: trecho.freio, prova: '' };
     }
+    // Conta antes de rodar: bots ao mesmo tempo não passam juntos do teto.
+    trecho.rodadas += 1;
     await this.store.moverTarefa(tarefa.id, 'working', nome);
     let r = await this.runner.rodar(nome, texto, { tarefaId: tarefa.id, ...extras });
-    trecho.rodadas += r.rodadas;
+    trecho.rodadas += r.rodadas - 1;
     // Mudança de rota no meio: a rodada foi parada de propósito; recomeça com a nota, com os arquivos já feitos na pasta.
     for (let nota = this.notas.get(nome); nota !== undefined && trecho.rodadas < this.maxRodadas; nota = this.notas.get(nome)) {
       this.notas.delete(nome);
@@ -363,7 +365,14 @@ export class Orquestra implements BotsLike {
       if (prof >= this.maxProfundidade) {
         recusados.push(...pedidos.map((p) => `pedido a ${p.para} passou da profundidade máxima (${this.maxProfundidade})`));
       } else {
-        for (const p of pedidos) filhos.push(await this.acordar(bot, p, tarefa, trecho, [...acima, nome], prof + 1, conversa.aoPassar));
+        // Cada bot no seu trabalho ao mesmo tempo; dois pedidos para o mesmo bot vão um depois do outro.
+        const feitos = new Map<PedidoEntreBots, Trabalho>();
+        const falhas = await Promise.allSettled([...new Set(pedidos.map((p) => p.para))].map(async (para) => {
+          for (const p of pedidos.filter((x) => x.para === para)) feitos.set(p, await this.acordar(bot, p, tarefa, trecho, [...acima, nome], prof + 1, conversa.aoPassar));
+        }));
+        filhos.push(...pedidos.flatMap((p) => feitos.get(p) ?? []));
+        const falha = falhas.find((f) => f.status === 'rejected');
+        if (falha) throw falha.reason;
         const esperando = pedidos.filter((p) => p.esperaResposta).map((p) => filhos.find((f) => f.bot === p.para)!);
         // Fechamento: quem pediu recebe as respostas e fecha o trabalho. Pedido novo nesta volta fica de fora.
         if (esperando.length && trecho.rodadas < this.maxRodadas) {

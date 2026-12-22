@@ -11,6 +11,7 @@ import type { RegrasDoDono } from '../bots/regras-do-dono.ts';
 import { lerBot, vozesAceitas, type Bot } from '../bots/registry.ts';
 import type { CasaDoBot } from '../bots/runner.ts';
 import type { BotStore } from '../bots/store.ts';
+import type { Contas, TipoDeTrabalho } from '../bots/quem-faz.ts';
 import { ehConversa } from '../bots/orquestra.ts';
 import type { Porta } from '../app/porta.ts';
 import { Aprovacoes } from './aprovacoes.ts';
@@ -19,7 +20,7 @@ import type { Celular } from './celular.ts';
 import { Cofre } from './cofre.ts';
 import { Comeco } from './comeco.ts';
 import { Conectores } from './conectores.ts';
-import { Conversas, NIGHT } from './conversas.ts';
+import { Conversas, NIGHT, VOCE } from './conversas.ts';
 import { Equipe, escreverBot, type FichaDoBot } from './equipe.ts';
 import { Correio } from './correio.ts';
 import { Eventos } from './eventos.ts';
@@ -29,6 +30,8 @@ import { Navegadores } from './navegador.ts';
 import { PortaDeFerramentas, type OpcoesDaPorta } from './porta-de-ferramentas.ts';
 import { Provedores } from './provedores.ts';
 import { chaveDoServidor, mandarPush } from './push.ts';
+import { Principal } from './principal.ts';
+import { Reunioes } from './reunioes.ts';
 import type { CasaStore } from './store.ts';
 import { escreverZip, lerZip, type ArquivoZip } from './zip.ts';
 
@@ -56,6 +59,10 @@ export interface OpcoesDaCasa {
   /** Só nos testes: o certificado do servidor de e-mail falso. */
   correioCa?: string;
   navegador?: false | { binario?: string };
+  /** Quais contas (Claude, ChatGPT) estão ligadas neste computador. */
+  contas?: () => Promise<Contas>;
+  /** A outra IA faz uma parte do trabalho de um bot. */
+  parte?: (bot: string, tipo: TipoDeTrabalho, pedido: string) => Promise<{ texto: string; ok: boolean }>;
   /** Quanto o bot espera por mais uma mensagem antes de começar. */
   juntarMs?: number;
   /** Contato que vai no push (o padrão pede um endereço): o do servidor, quando há. */
@@ -77,6 +84,8 @@ export class Casa {
   readonly porta: PortaDeFerramentas;
   readonly comeco: Comeco;
   readonly correio: Correio;
+  readonly principal: Principal;
+  readonly reunioes: Reunioes;
   readonly store: CasaStore;
   /** Entrada pelo celular; só existe no computador do dono (o servidor já tem endereço próprio). */
   celular: Celular | null = null;
@@ -87,6 +96,7 @@ export class Casa {
 
   constructor(readonly o: OpcoesDaCasa) {
     this.store = o.store;
+    const casa = this;
     this.cofre = new Cofre(o.data);
     this.correio = new Correio(o.data, this.cofre, o.correioCa);
     this.conectores = new Conectores(o.data, this.cofre);
@@ -109,7 +119,19 @@ export class Casa {
       bots: () => o.orquestra.botsCompletos().map((b) => b.nome), criarGrupo: (n, b, t) => this.conversas.criarGrupo(n, b, t),
       enviar: (canal, bot, texto) => this.conversas.enviar(canal, { texto, para: [bot] }),
     });
+    this.principal = new Principal({
+      store: o.store, botStore: o.botStore, equipe: this.equipe, habilidades: this.habilidades, pastaBots: o.pastaBots,
+      bots: () => o.orquestra.botsCompletos(), rodando: () => o.orquestra.aoVivo(), salvarBot: (f) => this.salvarBot(f), guardarBot: (n) => this.guardarBot(n),
+      aoMudar: () => this.eventos.emitir({ tipo: 'mudou', o: 'bots' }),
+    });
     this.porta = new PortaDeFerramentas({
+      comando: {
+        principal: this.principal, get reunioes() { return casa.reunioes; }, dizer: (c, b, t) => this.conversas.dizer(c, b, t), naReuniao: (b) => this.conversas.ondeEsta(b)?.startsWith('grupo:reuniao-') ?? false,
+        falando: (b) => this.conversas.ondeEsta(b) !== null,
+        rotina: async (b, r) => { const f = this.equipe.ficha(b); const ja = (f?.secoes.Rotinas ?? '').split('\n').some((l) => l.trim().startsWith(`- ${r.nome}:`)); await this.salvarRotina(b, r, ja ? r.nome : undefined); return `${await o.agenda.decidir(`${b}/${r.nome}`, 'ligar')} Ele pode mudar ou pausar em Rotinas.`; },
+        aoMudarTime: (b, m) => { if (!this.conversas.mudou(b, { id: m.id, texto: m.resumo })) void this.avisar({ tipo: 'mudou', titulo: `${b} ${m.resumo}`, texto: 'Se não era isso, dá para desfazer em Equipe.', onde: 'equipe' }); },
+      },
+      ...(o.parte ? { parte: o.parte } : {}),
       aoGuardar: (bot, m) => this.conversas.guardou(bot, m), aoPerguntar: (bot, ps) => this.conversas.perguntou(bot, ps),
       store: o.store, conectores: this.conectores, aprovacoes: this.aprovacoes, navegadores: this.navegadores, eventos: this.eventos,
       oficina: this.oficina(), correio: this.correio, arquivos: this.arquivos, bots: () => o.orquestra.botsCompletos().map((b) => b.nome), base: () => this.base, pastaDoBot: o.pastaDoBot, avisar: (a) => this.avisar(a),
@@ -124,6 +146,9 @@ export class Casa {
       caminhoDoAnexo: (a) => this.arquivos.caminhoDoAnexo(a.arquivo),
       ...(o.perguntar ? { escolher: (t: string, bots: Bot[]) => this.escolher(t, bots) } : {}),
       aoResponder: (canal, m) => { void this.avisarResposta(canal.id, canal.nome, m.id); },
+    });
+    this.reunioes = new Reunioes({
+      store: o.store, conversas: this.conversas, principal: () => this.principal.bot(), bot: (n) => this.bot(n), ...(o.perguntar ? { perguntar: o.perguntar } : {}), avisar: (a) => this.avisar(a),
     });
     this.gatilhos = new Gatilhos(o.store, (bot, titulo, pedido, dados) => this.pedirPorFora(bot, titulo, pedido, dados), async () => (await o.agenda.pausadaTudo()) ? 'o que roda sozinho está pausado' : await o.teto?.() ?? null);
   }
@@ -142,6 +167,8 @@ export class Casa {
     g.provedor = (nome) => this.provedores.endereco(nome);
     g.esperando = (bot) => this.aprovacoes.esperandoDe(bot);
     g.aoMudar = (v) => this.conversas.aoVivo(v);
+    if (this.o.contas) g.contas = this.o.contas;
+    g.aoParte = (bot, p) => { if (p.ok) this.conversas.parte(bot, { motor: p.motor, tipo: p.tipo }); };
     g.aoTerminar = (bot, t) => { this.arquivos.guardarVersoes(bot.nome, t.arquivosEscritos); if (t.arquivosEscritos.length) this.eventos.emitir({ tipo: 'mudou', o: 'arquivos', bot: bot.nome }); };
     g.aoEntregar = (bot, r) => { void this.gatilhos.botTerminou(bot.nome, r).catch(() => undefined); };
   }
@@ -190,7 +217,7 @@ Responda só com uma lista JSON de 1 a 3 nomes, do mais indicado para o menos. U
         if (a.autonomia !== 'investigar' && a.autonomia !== 'rascunho') throw new Error('autonomia: investigar ou rascunho');
         const usadas = new Set(this.o.orquestra.botsCompletos().map((b) => b.voz));
         const f: FichaDoBot = {
-          nome, titulo: txt(a.titulo, 160), motor: 'claude', modelo: '', provedor: '', reserva: 'codex', autonomia: a.autonomia, voz: vozesAceitas().find((v) => !usadas.has(v)) ?? '', skills, podeFalarCom: fala, conectores: [],
+          nome, titulo: txt(a.titulo, 160), motor: 'auto', modelo: '', provedor: '', reserva: '', autonomia: a.autonomia, voz: vozesAceitas().find((v) => !usadas.has(v)) ?? '', skills, podeFalarCom: fala, conectores: [],
           web: a.pesquisa_na_internet === true, navegador: a.navegador === true, criaBots: false, limiteMes: null, cor: '', icone: '',
           secoes: { Papel: txt(a.papel, 12_000), Personalidade: txt(a.personalidade, 800), Entradas: txt(a.entradas, 4000), 'Saída': txt(a.saida, 4000), 'Pronto quando': txt(a.pronto_quando, 4000), Pode: txt(a.pode, 4000), 'Pergunta antes': txt(a.pergunta_antes, 4000), Nunca: txt(a.nunca, 4000), Rotinas: txt(a.rotinas, 6000) },
         };
@@ -200,10 +227,55 @@ Responda só com uma lista JSON de 1 a 3 nomes, do mais indicado para o menos. U
       salvarBot: async (f, criador) => {
         await this.salvarBot(f);
         const dono = this.equipe.ficha(criador);
-        if (dono && !dono.podeFalarCom.includes(f.nome)) await this.salvarBot({ ...dono, podeFalarCom: [...dono.podeFalarCom, f.nome] });
+        if (dono && !dono.comanda && !dono.podeFalarCom.includes(f.nome)) await this.salvarBot({ ...dono, podeFalarCom: [...dono.podeFalarCom, f.nome] });
       },
       salvarHabilidade: (nome, texto) => this.habilidades.escrever(nome, texto),
     };
+  }
+
+  // ---------- Ligação de voz com o time ----------
+
+  /** A conversa escrita da ligação: a do próprio bot, a do grupo de onde ela saiu, ou uma nova quando entram vários. */
+  async abrirCall(presentes: string[], doGrupo: string | null): Promise<{ canal: string; desde: number }> {
+    const grupo = doGrupo?.startsWith('grupo:') ? await this.store.canal(doGrupo) : null;
+    const quando = new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).format(new Date()).replace(',', '');
+    const canal = grupo ?? (presentes.length === 1 ? await this.store.canal(`bot:${presentes[0]!}`) : null) ?? await this.conversas.criarGrupo(`Ligação ${quando}`, presentes, 'ligação de voz');
+    return { canal: canal.id, desde: ((await this.store.mensagens(canal.id, { limite: 1 })).at(-1)?.seq ?? 0) + 1 };
+  }
+
+  /** O que a pessoa disse vai para quem ela chamou, um de cada vez; um bot pode puxar outro que está na ligação. */
+  async falarNaCall(canal: string, texto: string, quem: string[], presentes: string[], aoFalar: (bot: string, texto: string) => void): Promise<void> {
+    const c = await this.store.canal(canal);
+    const faltam = c?.tipo === 'grupo' ? presentes.filter((b) => !c.bots.includes(b)) : [];
+    if (c && faltam.length) await this.store.mudarCanal(canal, { bots: [...c.bots, ...faltam] });
+    const m = await this.store.criarMensagem({ canal, autor: VOCE, texto, meta: { voz: true } });
+    await this.store.lerCanal(canal);
+    this.eventos.emitir({ tipo: 'mensagem', canal, id: m.id });
+    const jaFalou = new Set<string>();
+    const fila = [...quem];
+    for (let passes = 0; fila.length;) {
+      const bot = fila.shift()!;
+      if (jaFalou.has(bot)) continue;
+      jaFalou.add(bot);
+      const outros = presentes.filter((b) => b !== bot);
+      const r = await this.conversas.vez(bot, m, [
+        `Vocês estão numa ligação de voz${outros.length ? `, com ${outros.join(', ')}` : ''}. O que você escrever vai ser falado: responda como gente falando, em 1 a 3 frases, sem lista, símbolo, link nem nome de arquivo.`,
+        'O que dá para responder em menos de um minuto, responda agora. Trabalho que demora não começa durante a ligação: diga em uma frase o que vai fazer e escreva na última linha "Depois da call: <o que você vai entregar, com os detalhes que ele deu>"; começa sozinho quando ele desligar.',
+        ...(outros.length ? ['Se quem sabe a resposta é outro que está na ligação, chame com @nome no fim da frase.'] : []),
+      ].join('\n'));
+      aoFalar(bot, r.texto);
+      // Um puxa o outro, no máximo duas vezes por fala dele.
+      const puxou = outros.find((b) => !jaFalou.has(b) && new RegExp(`@${b}(?![\\w-])`).test(r.texto));
+      if (puxou && passes < 2 && !fila.includes(puxou)) { passes++; fila.unshift(puxou); }
+    }
+  }
+
+  /** Ele desligou: segue só se tiver assunto ou trabalho combinado (src/casa/reunioes.ts). */
+  async acabouCall(canal: string, presentes: string[], desde: number): Promise<void> {
+    const r = await this.reunioes.depoisDaCall(canal, presentes, desde);
+    if (!r.reuniao && !r.trabalhos.length) return;
+    await r.fim;
+    if (r.trabalhos.length) await this.avisar({ tipo: 'resposta', titulo: 'Saiu da ligação', texto: r.trabalhos.join('; ').slice(0, 280), onde: canal });
   }
 
   // ---------- Avisos ----------
@@ -250,9 +322,12 @@ Responda só com uma lista JSON de 1 a 3 nomes, do mais indicado para o menos. U
   async salvarBot(f: FichaDoBot): Promise<Bot> {
     for (const c of f.conectores) if (!this.conectores.achar(c)) throw new Error(`a ferramenta ${c} não está cadastrada`);
     if (f.provedor && !this.provedores.endereco(f.provedor)) throw new Error('essa IA ainda não tem chave em Ajustes');
+    const novo = !this.bot(f.nome);
     const b = this.equipe.salvar(f);
     await this.o.botStore.registrar(b);
     await this.conversas.conversasDosBots();
+    // Bot novo já abre a conversa dizendo quem é e o que pedir. Texto pronto: não gasta nada.
+    if (novo) await this.conversas.dizer(`bot:${b.nome}`, b.nome, `Oi! Eu sou o **${b.nome}**. ${b.titulo.replace(/\.$/, '')}.\n\nPode mandar o primeiro pedido do seu jeito. Se eu errar a mão, me corrija aqui mesmo que eu guardo.`, { oi: true });
     this.eventos.emitir({ tipo: 'mudou', o: 'bots' });
     return b;
   }

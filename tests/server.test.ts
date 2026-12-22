@@ -485,8 +485,6 @@ describe('voz por bot pelas rotas do painel', () => {
   let origin: string;
   const rpcs: Rpc[] = [];
   const coord = new FakeCoord();
-  let aoFalar: ((bot: string, texto: string) => void) | null = null;
-  let fecharSala!: (t: string) => void;
   const post = (caminho: string, dados: object) => http(servidor.port, 'POST', caminho, JSON.stringify({ token, ...dados }), { 'Content-Type': 'application/json', Origin: origin });
   const corpo = (r: { body: string }) => JSON.parse(r.body);
 
@@ -505,8 +503,8 @@ describe('voz por bot pelas rotas do painel', () => {
           { nome: 'marketing', titulo: 'Copy', voz: 'breeze', personalidade: null },
         ],
         sala: async (_ideia, _convidados, falar) => {
-          aoFalar = falar;
-          return { texto: 'abri', depois: new Promise<string>((ok) => { fecharSala = ok; }) };
+          falar('radar', 'x');
+          return { texto: 'abri' };
         },
       },
     };
@@ -531,27 +529,12 @@ describe('voz por bot pelas rotas do painel', () => {
     await post('/api/voz/parar', { sessionId: corpo(r).sessionId });
   });
 
-  test('reunião: o Dr. Night abre, chama os bots, e cada fala sai na voz do bot que a disse', async () => {
-    assert.equal((await post('/api/voz/falante', { sdp: 'v=0 o', bot: 'radar' })).status, 400, 'sem reunião aberta');
+  test('ligação com o time sem a casa ligada: abre com a voz de quem comanda e não deixa entrar quem não foi chamado', async () => {
+    assert.equal((await post('/api/voz/falante', { sdp: 'v=0 o', bot: 'radar' })).status, 400, 'sem ligação aberta');
     const r = await post('/api/voz/iniciar', { sdp: 'v=0 o', modo: 'reuniao' });
     assert.equal(r.status, 200);
-    const dr = rpcs.at(-1)!;
-    assert.equal(dr.param('thread/realtime/start').voice, 'cove');
-    assert.match(dr.param('thread/realtime/appendText').text, /conduzindo a reunião/);
-    dr.emitir('pedido', { id: 1, method: 'item/tool/call', params: { threadId: 't1', namespace: 'night', tool: 'pedir_ao_night', arguments: { pedido: 'reunião sobre o planner' } } });
-    for (let i = 0; i < 50 && !dr.respostas.length; i++) await new Promise((ok) => setTimeout(ok, 10));
-    const eventos = corpo(await post('/api/voz/eventos', { desde: 0 })).eventos as { tipo: string; bots?: string[] }[];
-    assert.deepEqual(eventos.find((e) => e.tipo === 'chamar')?.bots, ['radar', 'produto', 'marketing', 'design', 'chefe']);
-    const f = await post('/api/voz/falante', { sdp: 'v=0 o', bot: 'radar' });
-    assert.equal(f.status, 200);
-    const radar = rpcs.at(-1)!;
-    assert.equal(radar.param('thread/realtime/start').voice, 'ember');
-    assert.equal((await post('/api/voz/falante', { sdp: 'v=0 o', bot: 'video' })).status, 502, 'bot não chamado');
-    aoFalar!('radar', 'Mercado bom.');
-    for (let i = 0; i < 100 && !radar.param('thread/realtime/appendSpeech'); i++) await new Promise((ok) => setTimeout(ok, 10));
-    assert.equal(radar.param('thread/realtime/appendSpeech').text, 'Mercado bom.');
-    assert.equal(dr.param('thread/realtime/appendSpeech'), undefined, 'o Dr. Night não fala pelo radar');
-    fecharSala('Sala fechada.');
+    assert.equal(rpcs.at(-1)!.param('thread/realtime/start').voice, 'cove');
+    assert.equal((await post('/api/voz/falante', { sdp: 'v=0 o', bot: 'radar' })).status, 400);
     await post('/api/voz/parar', { sessionId: corpo(r).sessionId });
   });
 });

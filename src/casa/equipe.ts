@@ -7,15 +7,15 @@ import { lerBot, SECOES, SECOES_OPCIONAIS, type Bot } from '../bots/registry.ts'
 
 export interface FichaDoBot {
   nome: string; titulo: string; motor: string; modelo: string; provedor: string; reserva: string; autonomia: string; voz: string;
-  skills: string[]; podeFalarCom: string[]; conectores: string[]; web: boolean; navegador: boolean; criaBots: boolean; limiteMes: number | null; cor: string; icone: string;
+  skills: string[]; podeFalarCom: string[]; conectores: string[]; web: boolean; navegador: boolean; criaBots: boolean; comanda?: boolean; limiteMes: number | null; cor: string; icone: string;
   secoes: Record<string, string>;
   hash?: string;
 }
 
 export function fichaDe(b: Bot): FichaDoBot {
   return {
-    nome: b.nome, titulo: b.titulo, motor: b.motor, modelo: b.modelo ?? '', provedor: b.provedor ?? '', reserva: b.reserva ?? '', autonomia: b.autonomia, voz: b.voz ?? '',
-    skills: b.skills, podeFalarCom: b.podeFalarCom, conectores: b.conectores, web: b.web, navegador: b.navegador, criaBots: b.criaBots, limiteMes: b.limiteMes, cor: b.cor ?? '', icone: b.icone ?? '',
+    nome: b.nome, titulo: b.titulo, motor: b.auto ? 'auto' : b.motor, modelo: b.modelo ?? '', provedor: b.provedor ?? '', reserva: b.reserva ?? '', autonomia: b.autonomia, voz: b.voz ?? '',
+    skills: b.skills, podeFalarCom: b.podeFalarCom, conectores: b.conectores, web: b.web, navegador: b.navegador, criaBots: b.criaBots, ...(b.comanda ? { comanda: true } : {}), limiteMes: b.limiteMes, cor: b.cor ?? '', icone: b.icone ?? '',
     secoes: Object.fromEntries([...SECOES, ...SECOES_OPCIONAIS].map((s) => [s, b.secoes[s] ?? ''])), hash: b.hash,
   };
 }
@@ -30,9 +30,9 @@ export function escreverBot(f: FichaDoBot, pastaSaida?: string): string {
     ...(umaLinha(f.modelo) ? [['modelo', umaLinha(f.modelo, 80)] as [string, string]] : []),
     ...(f.provedor ? [['provedor', umaLinha(f.provedor, 40)] as [string, string]] : []),
     ...(f.reserva ? [['reserva', umaLinha(f.reserva, 20)] as [string, string]] : []),
-    ['skills', `[${lista(f.skills).join(', ')}]`], ['autonomia', f.autonomia], ['pode_falar_com', `[${lista(f.podeFalarCom).join(', ')}]`],
+    ['skills', `[${lista(f.skills).join(', ')}]`], ['autonomia', f.autonomia], ['pode_falar_com', `[${f.comanda ? '' : lista(f.podeFalarCom).join(', ')}]`],
     ...(lista(f.conectores).length ? [['conectores', `[${lista(f.conectores).join(', ')}]`] as [string, string]] : []),
-    ...(f.web ? [['web', 'sim'] as [string, string]] : []), ...(f.navegador ? [['navegador', 'sim'] as [string, string]] : []), ...(f.criaBots ? [['cria_bots', 'sim'] as [string, string]] : []),
+    ...(f.web ? [['web', 'sim'] as [string, string]] : []), ...(f.navegador ? [['navegador', 'sim'] as [string, string]] : []), ...(f.comanda ? [['comanda', 'sim'] as [string, string]] : f.criaBots ? [['cria_bots', 'sim'] as [string, string]] : []),
     ...(f.limiteMes ? [['limite_mes', String(Math.round(Number(f.limiteMes)))] as [string, string]] : []),
     ['pasta_saida', pastaSaida ?? f.nome],
     ...(f.voz ? [['voz', umaLinha(f.voz, 40)] as [string, string]] : []),
@@ -58,7 +58,7 @@ export function traduzirAgente(texto: string, nomeDoArquivo: string): FichaDoBot
   const base = (cab.name ?? cab.nome ?? titulo1 ?? path.basename(nomeDoArquivo).replace(/\.\w+$/, '')).normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^[^a-z]+|-+$/g, '').slice(0, 30);
   const ferramentas = (cab.tools ?? '').toLowerCase();
   return {
-    nome: base.length > 1 ? base : 'bot-novo', titulo: umaLinha(cab.description ?? cab.titulo ?? titulo1 ?? base, 160) || base, motor: 'claude', modelo: '', provedor: '', reserva: 'codex',
+    nome: base.length > 1 ? base : 'bot-novo', titulo: umaLinha(cab.description ?? cab.titulo ?? titulo1 ?? base, 160) || base, motor: 'auto', modelo: '', provedor: '', reserva: '',
     autonomia: cab.tools && !/write|edit|bash/.test(ferramentas) ? 'investigar' : 'rascunho', voz: '', skills: [], podeFalarCom: [], conectores: [], web: /web/.test(ferramentas), navegador: false, criaBots: false, limiteMes: null, cor: '', icone: '',
     secoes: {
       Papel: corpo, Entradas: '- O pedido do Joel, como ele escreveu.', 'Saída': '- O que o pedido descreve, em português, com o caminho de cada arquivo.',
@@ -92,7 +92,7 @@ export class Equipe {
     if (!f.hash && existsSync(arquivo)) throw new Error(`já existe um bot chamado ${f.nome}`);
     if (f.hash && !atual) throw new Error('esse bot não existe mais');
     if (f.hash && atual && atual.hash !== f.hash) throw new Error('esse bot mudou depois que você abriu a página; abra de novo');
-    const md = escreverBot(f, atual?.pastaSaida);
+    const md = escreverBot({ ...f, comanda: atual?.comanda ?? false }, atual?.pastaSaida);
     lerBot(arquivo, md);
     const antes = existsSync(arquivo) ? readFileSync(arquivo, 'utf8') : null;
     mkdirSync(path.dirname(arquivo), { recursive: true });
@@ -114,7 +114,7 @@ export class Equipe {
     if (!id || !/^# Papel/m.test(texto)) return traduzirAgente(texto, nome);
     const f = fichaDe(lerBot(this.arquivo(id), texto));
     const temos = new Set(this.o.bots().map((b) => b.nome));
-    return { ...f, hash: undefined, conectores: [], provedor: '', criaBots: false, podeFalarCom: f.podeFalarCom.filter((b) => temos.has(b)) };
+    return { ...f, hash: undefined, conectores: [], provedor: '', criaBots: false, comanda: false, podeFalarCom: f.podeFalarCom.filter((b) => temos.has(b)) };
   }
   private guardarVersao(nome: string, texto: string): void {
     const pasta = path.join(this.o.pastaDados, 'bots-historico', nome);
@@ -136,7 +136,7 @@ export class Equipe {
   guardar(nome: string): string[] {
     const arquivo = this.arquivo(nome);
     if (!existsSync(arquivo)) throw new Error('esse bot não existe');
-    const ligados = this.o.bots().filter((b) => b.podeFalarCom.includes(nome));
+    const ligados = this.o.bots().filter((b) => !b.comanda && b.podeFalarCom.includes(nome));
     for (const b of ligados) this.salvar({ ...fichaDe(b), podeFalarCom: b.podeFalarCom.filter((x) => x !== nome) });
     const destino = path.join(this.o.pastaDados, 'bots-guardados');
     mkdirSync(destino, { recursive: true });

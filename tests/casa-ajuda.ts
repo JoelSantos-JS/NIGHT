@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { aoUsar } from '../src/agents/uso.ts';
 import { PgUsoStore } from '../src/agents/uso-store.ts';
-import { startNightServer, type ServerDeps } from '../src/app/server.ts';
+import { startNightServer, type ServerDeps, type ServerOptions } from '../src/app/server.ts';
 import { Orquestra } from '../src/bots/orquestra.ts';
 import { carregarBots } from '../src/bots/registry.ts';
 import { RegrasDoDono } from '../src/bots/regras-do-dono.ts';
@@ -42,7 +42,7 @@ function portaDe(cmd: Comando): Porta {
 /** Endereços de rede que o Night de teste enxerga (127.0.0.0/8 atende no Linux e no Windows). */
 export const redes: string[] = [];
 
-export async function montarCasa(roteiro: Roteiro, bots: FichaDoBot[] = [ficha('chefe'), ficha('escritor', { titulo: 'Escreve copy de anúncio' }), ficha('leitor', { titulo: 'Lê resultados de campanha' })], opcoes: Partial<OpcoesDaCasa> = {}) {
+export async function montarCasa(roteiro: Roteiro, bots: FichaDoBot[] = [ficha('chefe'), ficha('escritor', { titulo: 'Escreve copy de anúncio' }), ficha('leitor', { titulo: 'Lê resultados de campanha' })], opcoes: Partial<OpcoesDaCasa> = {}, servidor: Partial<ServerOptions> = {}) {
   await resetTestDb(TEST_URL);
   const data = mkdtempSync(join(tmpdir(), 'night-casa-'));
   const pastaBots = join(data, 'time');
@@ -68,7 +68,7 @@ export async function montarCasa(roteiro: Roteiro, bots: FichaDoBot[] = [ficha('
   const agenda = new AgendaDosBots({ bots: () => orquestra.botsCompletos(), rodando: () => orquestra.rodando(), rodarRotina: (b, p, r) => orquestra.rodarRotina(b, p, r) }, new MemoriaRotinaStore());
   const casa = new Casa({
     store: await CasaStore.open(TEST_URL), botStore, orquestra, agenda, uso, regras, data, pastaBots, habilidadesProntas: [], recarregar: () => runner.recarregar(), erros: () => runner.erros(), pastaDoBot: (b) => runner.pastaDoBot(b),
-    night: async (t) => ({ texto: `NIGHT: ${t}` }), navegador: false, juntarMs: 0, ...opcoes,
+    night: async (t) => ({ texto: `NIGHT: ${t}` }), navegador: false, juntarMs: 0, parte: (b, t, x) => runner.parte(b, t, x), ...opcoes,
   });
   casa.ligar(casaDoBot);
   await casa.abrir();
@@ -77,7 +77,7 @@ export async function montarCasa(roteiro: Roteiro, bots: FichaDoBot[] = [ficha('
     criarCoordenador: () => ({ handle: async () => ({ text: '', language: 'pt', intent: 'chat', model: 'x' }), decidir: async () => ({ text: '' }), pendingRunInfo: () => null }),
     bots: orquestra, casa,
   } as unknown as ServerDeps;
-  const s = await startNightServer(deps, { port: 0, redes: () => redes });
+  const s = await startNightServer(deps, { port: 0, redes: () => redes, ...servidor });
   const base = `http://127.0.0.1:${s.port}`;
   const token = /name="night-token" content="([0-9a-f]+)"/.exec(await (await fetch(`${base}/painel`)).text())![1]!;
   const ler = async (oque: string, q: Record<string, string> = {}): Promise<any> => { const r = await fetch(`${base}/api/casa/${oque}?${new URLSearchParams(q)}`); const v = await r.json() as any; if (!r.ok) throw new Error(v.texto); return v; };

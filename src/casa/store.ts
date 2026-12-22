@@ -19,6 +19,8 @@ export interface Doc { id: string; titulo: string; corpo: string; versao: number
 export interface Nota { id: string; bot: string; arquivo: string; autor: string; texto: string; x: number | null; y: number | null; segundo: number | null; resolvida: boolean; criadoEm: string }
 export type EstadoAprovacao = 'esperando' | 'sim' | 'nao' | 'venceu';
 export interface Aprovacao { id: string; bot: string; ferramenta: string; resumo: string; detalhe: string; estado: EstadoAprovacao; criadoEm: string; decididoEm: string | null }
+export interface Mudanca { id: string; quem: string; tipo: 'bot-novo' | 'bot' | 'cargo' | 'habilidade-nova' | 'habilidade'; alvo: string; resumo: string; motivo: string; antes: string | null; depois: string; criadoEm: string; desfeitaEm: string | null }
+export interface Entrevista { id: string; bot: string; vaga: string; canal: string; respostas: number; passou: boolean | null; motivo: string; criadoEm: string; fechadaEm: string | null }
 export interface Gatilho { id: string; tipo: 'endereco' | 'bot'; bot: string; nome: string; pedido: string; chave: string; ligado: boolean; ultimaVez: string | null; ultimo: string | null; criadoEm: string }
 export interface Peca { bot: string; arquivo: string }
 export interface LinkCliente { id: string; titulo: string; pecas: Peca[]; respostas: Record<string, { resposta: 'aprovado' | 'ajuste'; texto: string; em: string }>; venceEm: string; criadoEm: string }
@@ -38,6 +40,8 @@ const aprovacao = (r: Row): Aprovacao => ({ id: r.id, bot: r.bot, ferramenta: r.
 const gatilho = (r: Row): Gatilho => ({ id: r.id, tipo: r.tipo, bot: r.bot, nome: r.nome, pedido: r.pedido, chave: r.chave, ligado: r.ligado, ultimaVez: iso(r.ultima_vez), ultimo: r.ultimo, criadoEm: iso(r.criado_em)! });
 const link = (r: Row): LinkCliente => ({ id: r.id, titulo: r.titulo, pecas: r.pecas, respostas: r.respostas, venceEm: iso(r.vence_em)!, criadoEm: iso(r.criado_em)! });
 
+const mudanca = (r: Row): Mudanca => ({ id: r.id, quem: r.quem, tipo: r.tipo, alvo: r.alvo, resumo: r.resumo, motivo: r.motivo, antes: r.antes, depois: r.depois, criadoEm: r.criado_em.toISOString(), desfeitaEm: r.desfeita_em?.toISOString() ?? null });
+const entrevista = (r: Row): Entrevista => ({ id: r.id, bot: r.bot, vaga: r.vaga, canal: r.canal, respostas: r.respostas, passou: r.passou, motivo: r.motivo, criadoEm: r.criado_em.toISOString(), fechadaEm: r.fechada_em?.toISOString() ?? null });
 export const sha = (s: string): string => createHash('sha256').update(s).digest('hex');
 
 export class CasaStore {
@@ -176,6 +180,19 @@ export class CasaStore {
   }
 
   // ---------- Gatilhos ----------
+
+  // ---------- O bot principal ----------
+
+  async criarMudanca(m: Omit<Mudanca, 'id' | 'criadoEm' | 'desfeitaEm'>): Promise<Mudanca> { return mudanca((await this.q('INSERT INTO casa_mudancas (id,quem,tipo,alvo,resumo,motivo,antes,depois) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *', [randomUUID(), m.quem, m.tipo, m.alvo, m.resumo, m.motivo, m.antes, m.depois]))[0]!); }
+  async mudancas(limite = 50): Promise<Mudanca[]> { return (await this.q('SELECT * FROM casa_mudancas ORDER BY criado_em DESC LIMIT $1', [limite])).map(mudanca); }
+  async mudanca(id: string): Promise<Mudanca | null> { const r = await this.q('SELECT * FROM casa_mudancas WHERE id=$1', [id]); return r[0] ? mudanca(r[0]) : null; }
+  async desfazerMudanca(id: string): Promise<void> { await this.q('UPDATE casa_mudancas SET desfeita_em=now() WHERE id=$1', [id]); }
+  async criarEntrevista(e: { bot: string; vaga: string; canal: string }): Promise<Entrevista> { return entrevista((await this.q('INSERT INTO casa_entrevistas (id,bot,vaga,canal) VALUES ($1,$2,$3,$4) RETURNING *', [randomUUID(), e.bot, e.vaga, e.canal]))[0]!); }
+  /** A entrevista em andamento deste bot (a de mais de 3 dias não conta). */
+  async entrevistaAberta(bot: string): Promise<Entrevista | null> { const r = await this.q("SELECT * FROM casa_entrevistas WHERE bot=$1 AND fechada_em IS NULL AND criado_em > now() - interval '3 days' ORDER BY criado_em DESC LIMIT 1", [bot]); return r[0] ? entrevista(r[0]) : null; }
+  async respondeuEntrevista(id: string): Promise<void> { await this.q('UPDATE casa_entrevistas SET respostas=respostas+1 WHERE id=$1', [id]); }
+  async fecharEntrevista(id: string, passou: boolean, motivo: string): Promise<Entrevista | null> { const r = await this.q('UPDATE casa_entrevistas SET passou=$2, motivo=$3, fechada_em=now() WHERE id=$1 RETURNING *', [id, passou, motivo]); return r[0] ? entrevista(r[0]) : null; }
+  async entrevistas(bot: string): Promise<Entrevista[]> { return (await this.q('SELECT * FROM casa_entrevistas WHERE bot=$1 ORDER BY criado_em DESC LIMIT 10', [bot])).map(entrevista); }
 
   async criarGatilho(g: { tipo: 'endereco' | 'bot'; bot: string; nome: string; pedido: string; chave: string }): Promise<Gatilho> {
     const r = await this.q('INSERT INTO casa_gatilhos (id, tipo, bot, nome, pedido, chave) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *', [randomUUID(), g.tipo, g.bot, g.nome, g.pedido, g.chave]);

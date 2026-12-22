@@ -16,6 +16,7 @@ function anexos(l) {
     : a.tipo.startsWith('audio/') ? h('audio', { src: anexoUrl(a), controls: true }) : a.tipo.startsWith('video/') ? h('video', { src: anexoUrl(a), controls: true, preload: 'metadata' })
       : h('a.anexo', { href: anexoUrl(a, true) }, icone('arquivos'), h('span', a.nome), h('small', tamanho(a.bytes)))))) : null;
 }
+const IA = { claude: 'Claude', codex: 'ChatGPT' };
 const passoCurto = (f) => { const [n, ...r] = String(f || '').split(': '); const alvo = r.join(': ').split(/[\\/]/).slice(-2).join('/').slice(0, 90); const nomes = { Read: 'lendo', Write: 'escrevendo', Edit: 'mudando', Bash: 'rodando', comando: 'rodando', arquivo: 'escrevendo', Skill: 'abrindo a habilidade', WebSearch: 'pesquisando', WebFetch: 'lendo na internet', Glob: 'procurando arquivos', Grep: 'procurando', TodoWrite: 'organizando os passos' }; const m = /^mcp(?:__|:)night(?:__|\/)(.+)$/.exec(n); return m ? `usando ${m[1].replace(/__/g, ', ').replace(/_/g, ' ')}` : `${nomes[n] || n} ${alvo}`.trim(); };
 
 function detalhe(m) {
@@ -26,8 +27,9 @@ function detalhe(m) {
     x.erro ? ['O que o programa disse', x.erro] : null, x.tokens ? ['Gastou', `${mil(x.tokens)} tokens`] : null, x.recusados?.length ? ['Recusado', x.recusados.join('; ')] : null].filter(Boolean);
   for (const f of x.filhos || []) partes.push(h('details.ajudou', h('summary', avatar(app.bot(f.bot)), h('span', `${f.bot} ajudou`)), markdown(f.texto || 'Sem texto.')));
   for (const g of x.guardou || []) partes.push(h('p.guardou', icone('habilidades'), h('span', `Guardei: ${g.texto}`), acao('b.lk', 'Desfazer', async (b) => { await fazer('memoria-tirar', { id: g.id }); b.closest('.guardou').replaceChildren('Esqueci.'); })));
+  for (const g of x.mudancas || []) partes.push(h('p.guardou', icone('equipe'), h('span', `Mudei no time: ${g.texto}`), acao('b.lk', 'Desfazer', async (b) => { const r = await fazer('desfazer-mudanca', { id: g.id }); b.closest('.guardou').replaceChildren(r.texto); })));
   if (x.passos?.length || linhas.length) {
-    partes.push(h('details.passos', h('summary', ['Ver o que ele fez', x.segundos >= 60 ? `${Math.round(x.segundos / 60)} min` : null, x.motor ? `com o ${x.motor === 'claude' ? 'Claude' : 'Codex'}` : null].filter(Boolean).join(', ')),
+    partes.push(h('details.passos', h('summary', ['Ver o que ele fez', x.segundos >= 60 ? `${Math.round(x.segundos / 60)} min` : null, x.motor ? `com o ${IA[x.motor]}` : null, ...[...new Set((x.partes || []).map((p) => `${p.tipo} com o ${IA[p.motor]}`))]].filter(Boolean).join(', ')),
       linhas.map(([a, b]) => h('p', h('strong', `${a}: `), b)),
       x.passos ? h('ol', x.passos.map((p) => h('li', { class: p.erro ? 'erro' : '' }, passoCurto(`${p.nome}: ${p.alvo}`)))) : null));
   }

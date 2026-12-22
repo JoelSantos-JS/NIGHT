@@ -1,7 +1,7 @@
 ---
 nome: campanha
 titulo: Plano de teste de criativo na Meta (só o plano)
-motor: codex
+motor: auto
 skills: []
 autonomia: investigar
 pode_falar_com: [chefe, marketing]

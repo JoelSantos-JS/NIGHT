@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
-import { ReuniaoDeVoz, regraDoBot, regraDoFalante, type BotComVoz } from '../src/app/voz-bots.ts';
-import type { OpcoesDaSessao, RespostaNight, VozAoVivo } from '../src/app/voz-ao-vivo.ts';
+import { regraDoBot, regraDoFalante, type BotComVoz } from '../src/app/voz-bots.ts';
+import { CallComBots } from '../src/app/call.ts';
+import type { OpcoesDaSessao, VozAoVivo } from '../src/app/voz-ao-vivo.ts';
 import { carregarBots, lerBot, VOZES, vozesAceitas } from '../src/bots/registry.ts';
 import { promptDoBot } from '../src/bots/prompt.ts';
 
@@ -32,33 +33,23 @@ const BOTS: BotComVoz[] = [
   { nome: 'marketing', titulo: 'Copy', voz: 'breeze', personalidade: null },
 ];
 
-function montar(sala?: (ideia: string, convidados: string[] | undefined, aoFalar: (b: string, t: string) => void) => Promise<RespostaNight>, calados = false) {
+function montar(o: { lead?: string; comecaCom?: string[] } = {}) {
   const linha: string[] = [];
-  const principal = new VozFalsa(linha, 'dr-night');
+  const principal = new VozFalsa(linha, 'principal');
   principal.ativa = true;
   const criadas: VozFalsa[] = [];
-  const salas: { ideia: string; convidados?: string[] }[] = [];
-  const gerais: string[] = [];
-  let falar: (b: string, t: string) => void = () => {};
-  let fechar!: (t: string) => void;
-  const reuniao = new ReuniaoDeVoz({
-    bot: (n) => BOTS.find((b) => b.nome === n) ?? null,
-    bots: () => BOTS,
-    sala: sala ?? (async (ideia, convidados, aoFalar) => {
-      salas.push({ ideia, convidados });
-      falar = aoFalar;
-      return { texto: 'abri', depois: new Promise<string>((ok) => { fechar = ok; }) };
-    }),
-    pedirGeral: async (t) => { gerais.push(t); return { texto: 'geral' }; },
+  const pedidos: { texto: string; quem: string[]; presentes: string[] }[] = [];
+  const fins: { canal: string; presentes: string[]; desde: number }[] = [];
+  const call = new CallComBots({
+    bot: (n) => BOTS.find((b) => b.nome === n) ?? null, bots: () => BOTS, lead: o.lead ?? 'dr-night', ...(o.comecaCom ? { comecaCom: o.comecaCom } : {}),
     principal: principal as unknown as VozAoVivo,
     novaVoz: () => { const v = new VozFalsa(linha, `voz${criadas.length}`); criadas.push(v); return v as unknown as VozAoVivo; },
-    padrao: ['radar', 'design'],
-    calados,
+    abrir: async () => ({ canal: 'grupo:ligacao', desde: 7 }),
+    responder: async (_c, texto, quem, presentes, aoFalar) => { pedidos.push({ texto, quem, presentes }); for (const b of quem) aoFalar(b, `${b} respondeu`); },
+    acabou: (canal, presentes, desde) => { fins.push({ canal, presentes, desde }); },
   });
-  return { reuniao, principal, criadas, salas, gerais, linha, falar: (b: string, t: string) => falar(b, t), fechar: (t: string) => fechar(t) };
+  return { call, principal, criadas, linha, pedidos, fins };
 }
-
-const esperar = (ms = 10) => new Promise((ok) => setTimeout(ok, ms));
 
 describe('voz por bot: BOT.md', () => {
   test('cada bot do NIGHT tem voz própria e personalidade; voz desconhecida e personalidade longa são recusadas', () => {
@@ -90,78 +81,48 @@ describe('voz por bot: BOT.md', () => {
   });
 });
 
-describe('voz por bot: reunião com o Dr. Night', () => {
-  test('o assunto abre a sala, chama os bots, cada fala sai na voz do dono, em ordem, e no fim as vozes fecham', async () => {
+describe('ligação com o time', () => {
+  test('sem chamar ninguém, quem ouve responde; chama um pelo nome e ele fala na voz dele, e a conversa segue com ele', async () => {
     const m = montar();
-    const r = await m.reuniao.pedir('abre uma reunião sobre curso de inglês para mães');
-    assert.deepEqual(m.salas, [{ ideia: 'curso de inglês para mães', convidados: ['radar', 'design'] }]);
-    assert.match(r.texto, /Vou chamar radar, design e chefe/);
-    assert.deepEqual(m.principal.eventos[0], { tipo: 'chamar', bots: ['radar', 'design', 'chefe'] });
-    await assert.rejects(m.reuniao.abrirFalante('marketing', 'v=0'), /não foi chamado/);
-    await m.reuniao.abrirFalante('radar', 'v=0');
-    await m.reuniao.abrirFalante('chefe', 'v=0');
+    assert.equal((await m.call.pedir('como está o time hoje?')).texto, 'dr-night respondeu');
+    assert.equal((await m.call.pedir('chama o radar')).texto, 'Radar entrou. Pode falar.');
+    assert.deepEqual(m.principal.eventos.at(-1), { tipo: 'chamar', bots: ['radar'] });
+    await assert.rejects(m.call.abrirFalante('design', 'v=0'), /não está nesta ligação/);
+    await m.call.abrirFalante('radar', 'v=0');
     assert.deepEqual([m.criadas[0]!.opcoes!.voz, m.criadas[0]!.opcoes!.quem, m.criadas[0]!.opcoes!.ouvir], ['ember', 'radar', false]);
-    assert.match(m.criadas[0]!.opcoes!.regra!, /bot radar do NIGHT numa reunião/);
-    m.falar('design', 'a página primeiro');
-    m.falar('radar', 'o mercado é grande');
-    m.falar('chefe', 'plano: testar com 20 reais');
-    await esperar();
-    assert.deepEqual(m.linha, ['dr-night: design disse: a página primeiro', 'radar: o mercado é grande', 'chefe: plano: testar com 20 reais'],
-      'o design não abriu a voz: o Dr. Night lê a fala dele');
-    assert.ok(m.principal.eventos.some((e) => JSON.stringify(e) === JSON.stringify({ tipo: 'transcricao', papel: 'night', texto: 'o mercado é grande', quem: 'radar' })));
-    assert.equal((await m.reuniao.pedir('quanto custa o curso?')).texto, 'geral', 'com a reunião rodando, o resto vai ao NIGHT');
-    m.fechar('Sala de ideia fechada. Plano...');
-    assert.equal(await r.depois, 'Fim da reunião. O plano e as tarefas novas estão no painel.');
-    assert.equal(m.reuniao.emAndamento, false);
-    assert.deepEqual(m.principal.eventos.at(-1), { tipo: 'chamar', bots: [] });
-    assert.ok(m.criadas.every((v) => !v.ativa), 'as vozes dos bots fecham no fim (cota)');
+    const r = await m.call.pedir('o que você achou do mercado?');
+    assert.equal(r.texto, 'Radar, é com você.'); assert.equal(await r.depois, '');
+    assert.deepEqual(m.pedidos.at(-1), { texto: 'o que você achou do mercado?', quem: ['radar'], presentes: ['dr-night', 'radar'] });
+    assert.deepEqual(m.linha, ['radar: radar respondeu']);
+    assert.equal((await m.call.pedir('dr night, e você?')).texto, 'dr-night respondeu', 'chamou o principal de volta');
   });
 
-  test('calados (padrão): o Dr. Night avisa a fala pronta, o bot só fala quando o Joel chama, e as vozes ficam até ouvir todos', async () => {
-    const m = montar(undefined, true);
-    const r = await m.reuniao.pedir('abre uma reunião sobre curso de inglês para mães');
-    assert.match(r.texto, /Eles ficam calados/);
-    await m.reuniao.abrirFalante('radar', 'v=0');
-    m.falar('radar', 'o mercado é grande');
-    m.falar('radar', 'e caro de entrar');
-    m.falar('design', 'a página primeiro');
-    await esperar();
-    assert.deepEqual(m.linha, ['dr-night: radar tem a fala pronta.', 'dr-night: design tem a fala pronta.'], 'um aviso por bot, nenhuma fala dele');
-    assert.equal((await m.reuniao.pedir('fala, radar')).texto, 'Com a palavra, radar.');
-    await esperar();
-    assert.deepEqual(m.linha.slice(2), ['radar: o mercado é grande', 'radar: e caro de entrar']);
-    assert.equal((await m.reuniao.pedir('fala, radar')).texto, 'geral', 'sem fala esperando, vai ao NIGHT');
-    m.fechar('Plano...');
-    assert.match(await r.depois!, /Ainda dá para ouvir design: diga "fala, design"/);
-    assert.ok(m.criadas[0]!.ativa, 'com fala esperando, as vozes ficam abertas');
-    assert.equal((await m.reuniao.pedir('quero ouvir o design')).texto, 'Com a palavra, design.');
-    await esperar();
-    assert.ok(m.linha.includes('dr-night: design disse: a página primeiro'));
-    assert.ok(m.criadas.every((v) => !v.ativa), 'ouviu todos depois do fim: as vozes fecham');
-  });
-
-  test('bots citados no pedido viram os convidados; sala que não abre devolve só o motivo', async () => {
+  test('chamar quem não está pelo nome já traz; todo mundo responde um de cada vez; quem não abriu a voz é lido', async () => {
     const m = montar();
-    await m.reuniao.pedir('reunião com o marketing e o design sobre o planner');
-    assert.deepEqual(m.salas[0]!.convidados, ['design', 'marketing']);
-    const n = montar(async () => ({ texto: 'Não dá para abrir a sala agora: radar já está trabalhando.' }));
-    const r = await n.reuniao.pedir('reunião sobre X');
-    assert.match(r.texto, /Não dá/);
-    assert.equal(n.principal.eventos.length, 0);
-    assert.equal(n.reuniao.emAndamento, false);
+    await (await m.call.pedir('design, a página está boa?')).depois;
+    assert.deepEqual(m.call.convidados, ['design']);
+    assert.deepEqual(m.linha, ['principal: Design disse: design respondeu']);
+    assert.match((await m.call.pedir('chama todo mundo')).texto, /entraram/);
+    assert.deepEqual(m.call.convidados, ['design', 'chefe', 'radar', 'marketing']);
+    await (await m.call.pedir('o que vocês acham?')).depois;
+    assert.deepEqual(m.pedidos.at(-1)!.quem, ['design', 'chefe', 'radar', 'marketing']);
+    assert.equal((await m.call.pedir('pode tirar o marketing')).texto, 'Marketing saiu.');
+    assert.ok(!m.call.convidados.includes('marketing'));
   });
 
-  test('"encerra a reunião" fecha as vozes, e fala que chega depois não toca', async () => {
-    const m = montar();
-    const r = await m.reuniao.pedir('reunião sobre o planner');
-    await m.reuniao.abrirFalante('radar', 'v=0');
-    assert.match((await m.reuniao.pedir('encerra a reunião')).texto, /Reunião encerrada/);
-    assert.equal(m.criadas[0]!.ativa, false);
-    m.falar('radar', 'atrasado');
-    await esperar();
-    assert.deepEqual(m.linha, []);
-    m.fechar('fim');
-    assert.match(await r.depois!, /encerrada antes do fim/);
-    assert.match((await montar().reuniao.pedir('encerra a reunião')).texto, /Não há reunião aberta/);
+  test('desligar fecha as vozes, avisa uma vez só com todos que passaram, e fala atrasada não toca', async () => {
+    const m = montar({ comecaCom: ['radar', 'design'] });
+    m.call.comecar();
+    assert.deepEqual(m.call.convidados, ['radar', 'design']);
+    await m.call.abrirFalante('radar', 'v=0');
+    await (await m.call.pedir('radar, oi')).depois;
+    await m.call.pedir('tira o design');
+    assert.equal((await m.call.pedir('tchau, pode desligar')).texto, 'Até mais.');
+    await m.call.encerrar();
+    assert.ok(m.criadas.every((v) => !v.ativa));
+    assert.deepEqual(m.fins, [{ canal: 'grupo:ligacao', presentes: ['dr-night', 'radar', 'design'], desde: 7 }]);
+    assert.equal(m.call.emAndamento, false);
+    const vazia = montar(); await vazia.call.encerrar();
+    assert.deepEqual(vazia.fins, [], 'ligou e desligou sem falar: nada acontece');
   });
 });

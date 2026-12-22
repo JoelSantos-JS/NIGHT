@@ -1,7 +1,7 @@
 ---
 nome: produto
 titulo: Produto low-ticket (estrutura, PDFs e bônus)
-motor: claude
+motor: auto
 skills: []
 autonomia: rascunho
 pode_falar_com: [chefe, design, marketing]

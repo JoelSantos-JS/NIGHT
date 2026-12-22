@@ -73,7 +73,7 @@ export function fracaoApagada(antes: string, depois: string): number {
   return apagado / antes.length;
 }
 
-function textoSuspeito(texto: string): string | null {
+export function textoSuspeito(texto: string): string | null {
   for (const [re, motivo] of SUSPEITO) if (re.test(texto)) return motivo;
   return null;
 }

@@ -54,6 +54,8 @@ export interface OpcoesDaSessao {
   quem?: string;
   /** false = voz que só fala (bot na reunião): não atende pedido nenhum. */
   ouvir?: boolean;
+  /** A sessão acabou, por qualquer motivo (desligou, caiu, aba fechada). */
+  aoFechar?: () => void;
 }
 
 export type EventoVoz =
@@ -418,6 +420,7 @@ export class VozAoVivo {
     apagarPasta(s.pasta);
     setTimeout(() => apagarPasta(s.pasta), 3_000).unref();
     this.registrar({ tipo: 'fim', erro });
+    s.opcoes.aoFechar?.();
   }
 
   /** O painel pergunta pelos eventos a cada segundo; sem pergunta por PRAZO_SEM_PAINEL_MS, a aba morreu: desliga. */
@@ -493,7 +496,7 @@ export class VozAoVivo {
   }
 
   private seguir(s: Sessao, depois?: Promise<string>): void {
-    depois?.then((t) => { this.anotar(s, t); this.falar(s, t); }, (err: Error) => this.falar(s, `A pesquisa falhou: ${err.message}`));
+    depois?.then((t) => { if (!t.trim()) return; this.anotar(s, t); this.falar(s, t); }, (err: Error) => this.falar(s, `A pesquisa falhou: ${err.message}`));
   }
 
   /** Fala uma resposta que nenhum pedido aberto espera (chegou depois). Longa: só o começo. */

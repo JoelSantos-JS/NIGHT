@@ -81,7 +81,15 @@ export class Habilidades {
   private copiar(nome: string): void {
     const alvo = path.join(this.minhas, '.antes', `${nome}-${Date.now()}`);
     mkdirSync(path.dirname(alvo), { recursive: true });
-    cpSync(path.join(this.minhas, nome), alvo, { recursive: true });
+    cpSync(this.onde(nome)!, alvo, { recursive: true });
+  }
+  /** O bot principal melhorou o texto: troca onde a habilidade está, inclusive a que veio com o Night (a de antes fica guardada). */
+  trocarTexto(nome: string, texto: string): void {
+    const p = this.onde(nome);
+    if (!p) throw new Error('essa habilidade não existe');
+    if (!descricaoDaSkill(texto)) throw new Error('a linha "description:" do começo não pode sair');
+    this.copiar(nome);
+    writeFileSync(path.join(p, 'SKILL.md'), texto);
   }
 
   async abrirLink(link: string): Promise<{ zip: Buffer; achadas: HabilidadeNoPacote[] }> {

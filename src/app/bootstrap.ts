@@ -278,10 +278,11 @@ export async function createNight(opts: CreateNightOptions = {}) {
     regras: regrasDosBots,
     dados: async (bot, pedido, rotina) => (bot === 'trafego' && leituraTrafego ? leituraTrafego.dados(pedido, rotina) : null),
   });
-  // Fase 4: o Dr. Night lê as rodadas e propõe consertos. Autoaprovação desligada (NIGHT_DR_AUTO liga por tipo).
+  let casa: Casa | null = null;
+  // Fase 4: o Dr. Night lê as rodadas e conserta o que é só texto, com histórico e desfazer. O resto espera no painel.
   const drStore = await PgDrStore.open();
   const drNight = new DrNight({
-    bots: botStore, dr: drStore, raiz: equipe, runner: bots, autoaprovar: tiposDoAmbiente(),
+    bots: botStore, dr: drStore, raiz: equipe, runner: bots, autoaprovar: tiposDoAmbiente(), livre: !process.env.NIGHT_DR_AUTO,
     // Teste da fase 5 antes do painel: gasta cota (2 versões x casos x 2 motores), por isso só com NIGHT_DR_TESTAR=on.
     testar: process.env.NIGHT_DR_TESTAR === 'on'
       ? testadorDeProposta({ raiz: equipe, pastaResultados: join(nightPaths().data, 'dr', 'testes'), juiz: (m) => juizPara(m) })
@@ -299,7 +300,7 @@ export async function createNight(opts: CreateNightOptions = {}) {
       if (unlock) await tasks.enqueue(task.id);
       return `Virou a tarefa de código ${task.id} no ${night.name}: o Claude faz numa pasta separada, o Codex revisa e o merge espera você.`;
     },
-    avisar: (texto) => console.log(`[dr-night] ${texto}`),
+    avisar: (texto) => { console.log(`[dr-night] ${texto}`); void casa?.avisar({ tipo: 'mudou', titulo: 'Dr. Night', texto, onde: 'inicio' }).catch(() => undefined); },
   });
   // Fase 8: toda chamada às CLIs conta os tokens; o banco guarda (uso_tokens). Medir nunca derruba a chamada.
   const usoStore = await PgUsoStore.open();
@@ -322,7 +323,6 @@ export async function createNight(opts: CreateNightOptions = {}) {
   const rotinaStore = await PgRotinaStore.open();
   const revisaoStore = await PgRevisaoStore.open();
   const ouvintesDasRotinas = new Set<(texto: string) => void>();
-  let casa: Casa | null = null;
   const agendaDosBots = new AgendaDosBots(
     { bots: () => orquestra.botsCompletos(), rodando: () => orquestra.rodando(), rodarRotina: (b, p, r) => orquestra.rodarRotina(b, p, r) },
     rotinaStore,
@@ -529,6 +529,9 @@ export async function createNight(opts: CreateNightOptions = {}) {
       return { texto: textoInteiro(r), ...(r.followUp ? { depois: r.followUp.then(textoInteiro) } : {}) };
     },
     criarBot: (d) => drNight.criarBot(d),
+    // Sem resposta da CLI ("erro"), conta como ligada: quem diz que não está é o próprio pedido.
+    contas: async () => { const c = await verClis(); const tem = (a: 'claude' | 'codex') => { const x = c.find((y) => y.agente === a); return !x || x.estado === 'pronto' || x.estado === 'erro'; }; return { claude: tem('claude'), codex: tem('codex') }; },
+    parte: (b, tipo, pedido) => bots.parte(b, tipo, pedido),
     ...(process.env.NIGHT_ESCOLHA === 'off' ? {} : { perguntar: (p: string) => quemEscolhe.perguntar(p) }),
     teto: () => motivoDoTeto(usoStore, Number(process.env.NIGHT_TETO_TOKENS_DIA ?? 0)),
     ...(process.env.NIGHT_ENDERECO?.startsWith('https:') ? { contato: process.env.NIGHT_ENDERECO } : {}),

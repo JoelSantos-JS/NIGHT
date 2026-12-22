@@ -1,7 +1,7 @@
 ---
 nome: video
 titulo: Roteiros de vídeo curto (o render está parado)
-motor: claude
+motor: auto
 skills: [viral-video-studio]
 autonomia: rascunho
 pode_falar_com: [chefe, marketing]

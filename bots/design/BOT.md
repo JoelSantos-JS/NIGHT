@@ -1,7 +1,7 @@
 ---
 nome: design
 titulo: Página de vendas e telas do produto low-ticket
-motor: claude
+motor: auto
 skills: [frontend-design, ui-ux-pro-max, verificar-design]
 autonomia: rascunho
 pode_falar_com: [chefe, marketing]

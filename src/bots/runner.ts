@@ -11,6 +11,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { agentEnv } from '../agents/env.ts';
+import { DONO_DO_TIPO, escolherIA, NOME_DA_IA, outra, type Contas, type TipoDeTrabalho } from './quem-faz.ts';
 import { abrirCli } from '../agents/processo.ts';
 import { contarUso } from '../agents/uso.ts';
 import { findClaudeBin, findCodexBin } from '../agents/research.ts';
@@ -74,6 +75,10 @@ export interface CasaDoBot {
   aoEntregar?(bot: Bot, resultado: string): void;
   /** A cada passo do bot. */
   aoMudar?(v: AoVivo): void;
+  /** Quais contas estão ligadas (para quem escolhe a IA pelo trabalho). */
+  contas?(): Promise<Contas>;
+  /** A outra IA fez uma parte do pedido. */
+  aoParte?(bot: string, p: { motor: Motor; tipo: TipoDeTrabalho; ok: boolean }): void;
   /** O bot está parado num pedido de aprovação? */
   esperando?(bot: string): boolean;
 }
@@ -142,6 +147,8 @@ export interface OpcoesDaRodada {
    * `id` null = começa uma agora. `completo` = o contexto escrito, usado só se a sessão não existir mais.
    */
   sessao?: SessaoDoBot;
+  /** Uma parte do pedido em andamento, feita por esta IA na mesma pasta (não conta como o bot ocupado). */
+  parteDe?: Motor;
 }
 
 export interface SessaoDoBot { id: string | null; motor?: string; completo?: string }
@@ -326,7 +333,7 @@ export class BotRunner {
   }
 
   rodando(): string[] {
-    return [...this.emAndamento.keys()];
+    return [...this.emAndamento.keys()].filter((n) => !n.includes('/'));
   }
 
   /** O que cada bot rodando está fazendo agora. */
@@ -348,6 +355,7 @@ export class BotRunner {
     const c = this.emAndamento.get(nome);
     if (!c) return false;
     c.abort();
+    this.emAndamento.get(`${nome}/parte`)?.abort();
     return true;
   }
 
@@ -360,12 +368,14 @@ export class BotRunner {
     const lido = this.bot(nome);
     const original = lido && opts.convidado ? paraConvidado(lido) : lido;
     // Opinião (sala de ideia): o bot só lê, mesmo que normalmente escreva.
-    const bot = original && opts.modo === 'opiniao' && original.autonomia !== 'investigar' ? { ...original, autonomia: 'investigar' as const } : original;
-    if (!bot) throw new Error(`não existe bot "${nome}"; bots: ${this.bots().map((b) => b.nome).join(', ') || 'nenhum'}`);
-    if (this.emAndamento.has(nome)) throw new Error(`o bot ${nome} já está trabalhando em outro pedido`);
+    const escolhido = original && opts.modo === 'opiniao' && original.autonomia !== 'investigar' ? { ...original, autonomia: 'investigar' as const } : original;
+    if (!escolhido) throw new Error(`não existe bot "${nome}"; bots: ${this.bots().map((b) => b.nome).join(', ') || 'nenhum'}`);
+    const vaga = opts.parteDe ? `${nome}/parte` : nome;
+    if (this.emAndamento.has(vaga)) throw new Error(`o bot ${nome} já está trabalhando em outro pedido`);
     const controle = new AbortController();
-    this.emAndamento.set(nome, controle);
+    this.emAndamento.set(vaga, controle);
     try {
+      const { bot, recado } = await this.comIA(escolhido, pedido, opts);
       const tarefaId = opts.tarefaId ?? randomUUID();
       const maxVoltas = this.o.maxVoltas ?? 2;
       const juizDe = this.o.juiz ?? ((m: Motor) => juizPara(m));
@@ -375,13 +385,14 @@ export class BotRunner {
       let texto = pedido;
       let circulos = 0;
       let dados = opts.dados;
+      const comRecado = (x: string | undefined) => [x, recado].filter(Boolean).join('\n\n') || undefined;
       const guarda = opts.sessao && !opts.convidado && opts.modo === 'conversa' ? opts.sessao : null;
       const chave = (b: Bot) => `${b.motor}:${b.provedor ?? ''}`;
       // Sessão de outra IA não serve: começa outra, com a conversa escrita.
       let sessao = guarda?.id && guarda.motor === chave(bot) ? { id: guarda.id, retomar: true } : null;
       if (guarda && !sessao && guarda.completo !== undefined) dados = guarda.completo;
       for (let volta = 0; ; volta++) {
-        const pedir = () => this.umaRodada(atual, texto, { tarefaId, volta, dados, sessao: guarda ? sessao ?? { id: randomUUID(), retomar: false } : null, ultima: volta >= maxVoltas || circulos > 0, juiz: juizDe(atual.motor), modo: opts.modo ?? 'entrega', imagens: opts.imagens, pastas: opts.pastas, convidado: opts.convidado }, controle.signal);
+        const pedir = () => this.umaRodada(atual, texto, { tarefaId, volta, dados: volta ? dados : comRecado(dados), parte: Boolean(opts.parteDe), sessao: guarda ? sessao ?? { id: randomUUID(), retomar: false } : null, ultima: volta >= maxVoltas || circulos > 0, juiz: juizDe(atual.motor), modo: opts.modo ?? 'entrega', imagens: opts.imagens, pastas: opts.pastas, convidado: opts.convidado }, controle.signal);
         let r = await pedir();
         if (sessao?.retomar && r.rodada.estado === 'falhou' && !controle.signal.aborted && !r.transcricao.ferramentas.length && SESSAO_SUMIU.test([r.transcricao.resultado, ...r.transcricao.outros].join('\n'))) {
           sessao = null;
@@ -405,17 +416,37 @@ export class BotRunner {
         if (guarda && r.sessaoId) { sessao = { id: r.sessaoId, retomar: true }; dados = undefined; texto = `${DO_NIGHT} Ainda falta: ${r.conferencia.falta.join('; ')}.\nFaça agora e responda ao Joel de novo, inteiro, sem falar desta conferência.`; } else texto = pedidoDeVolta(pedido, r.transcricao.resultado, r.conferencia, volta + 1);
       }
     } finally {
-      this.emAndamento.delete(nome);
-      this.vivos.delete(nome);
+      this.emAndamento.delete(vaga);
+      if (!opts.parteDe) this.vivos.delete(nome);
     }
   }
 
+  /** Bot em "motor: auto": a IA sai do tipo de trabalho e das contas ligadas; no limite, a outra assume. */
+  private async comIA(bot: Bot, pedido: string, opts: OpcoesDaRodada): Promise<{ bot: Bot; recado: string | null }> {
+    if (opts.parteDe) return { bot: { ...bot, motor: opts.parteDe, ...(opts.parteDe === bot.motor ? {} : { modelo: null, provedor: null }), reserva: null, podeFalarCom: [] }, recado: null };
+    if (!bot.auto || bot.provedor || opts.convidado) return { bot, recado: null };
+    const contas = await this.o.casa?.contas?.().catch(() => null) ?? { claude: true, codex: true };
+    const e = escolherIA(bot, pedido, contas, (opts.sessao?.motor?.split(':')[0] as Motor | undefined) ?? null);
+    return { bot: { ...bot, motor: e.motor, modelo: null, reserva: contas[outra(e.motor)] ? outra(e.motor) : null }, recado: e.recado };
+  }
+
+  /** A outra IA faz uma parte do trabalho deste bot, na pasta dele, e devolve o resultado para quem pediu. */
+  async parte(nome: string, tipo: TipoDeTrabalho, pedido: string): Promise<{ texto: string; ok: boolean; motor: Motor }> {
+    const motor = DONO_DO_TIPO[tipo];
+    const contas = await this.o.casa?.contas?.().catch(() => null) ?? { claude: true, codex: true };
+    if (!contas[motor]) return { ok: false, motor, texto: `O ${NOME_DA_IA[motor]} não está conectado neste computador. ${tipo === 'imagem' ? 'Só ele cria imagem de verdade: diga isso ao Joel e siga com o resto.' : 'Faça você mesmo esta parte.'}` };
+    const r = await this.rodar(nome, pedido, { parteDe: motor, dados: 'Esta é uma parte de um trabalho maior. Faça só ela, deixe os arquivos na pasta e responda com o que ficou pronto e o nome de cada arquivo.' });
+    const ok = r.status === 'pronto';
+    this.o.casa?.aoParte?.(nome, { motor, tipo, ok });
+    return { ok, motor, texto: `${ok ? 'Pronto' : 'Não terminou'}: ${r.resultado}${r.conferencia.falta.length && !ok ? `\nFaltou: ${r.conferencia.falta.join('; ')}` : ''}` };
+  }
+
   private async umaRodada(
-    bot: Bot, pedido: string, o: { tarefaId: string; volta: number; dados?: string; ultima: boolean; juiz: Juiz | null; modo: ModoDaRodada; imagens?: string[]; pastas?: string[]; convidado?: boolean; sessao?: { id: string; retomar: boolean } | null }, sinal: AbortSignal,
+    bot: Bot, pedido: string, o: { parte?: boolean; tarefaId: string; volta: number; dados?: string; ultima: boolean; juiz: Juiz | null; modo: ModoDaRodada; imagens?: string[]; pastas?: string[]; convidado?: boolean; sessao?: { id: string; retomar: boolean } | null }, sinal: AbortSignal,
   ): Promise<Omit<ResultadoDaRodada, 'rodadas' | 'sessao'> & { sessaoId: string | null }> {
     const temp = mkdtempSync(path.join(tmpdir(), `night-bot-${bot.nome}-`));
     const casa = this.o.casa;
-    const porta = o.modo === 'opiniao' || o.convidado ? null : await casa?.porta?.(bot, o.tarefaId) ?? null;
+    const porta = o.modo === 'opiniao' || o.convidado || o.parte ? null : await casa?.porta?.(bot, o.tarefaId) ?? null;
     try {
       const pasta = this.pastaDoBot(bot);
       mkdirSync(pasta, { recursive: true });
@@ -464,8 +495,7 @@ export class BotRunner {
           ...(porta && bot.motor === 'claude' ? { MCP_TOOL_TIMEOUT: '43500000' } : {}),
           ...(provedor ? { ANTHROPIC_BASE_URL: provedor.url, ANTHROPIC_AUTH_TOKEN: provedor.chave, ANTHROPIC_API_KEY: '', ANTHROPIC_MODEL: provedor.modelo, ANTHROPIC_SMALL_FAST_MODEL: provedor.modelo } : {}) };
         const vivo: AoVivo = { bot: bot.nome, tarefaId: o.tarefaId, pedido: pedido.slice(0, 300), volta: o.volta, desde: new Date().toISOString(), ferramenta: null, ferramentaEm: null, chamadas: 0, texto: null, comecou: null };
-        this.vivos.set(bot.nome, vivo);
-        casa?.aoMudar?.({ ...vivo });
+        if (!o.parte) { this.vivos.set(bot.nome, vivo); casa?.aoMudar?.({ ...vivo }); }
         let resto = '';
         const detector = new DetectorDeCirculo(bot.motor);
         const aoSair = (pedaco: string) => {
@@ -482,7 +512,7 @@ export class BotRunner {
             if (f) { vivo.ferramenta = `${f.nome}: ${String(f.alvo ?? '').slice(0, 120)}`; vivo.ferramentaEm = new Date().toISOString(); vivo.chamadas += t.ferramentas.length; }
             const fala = t.mensagens.at(-1);
             if (fala) vivo.texto = fala;
-            if (f || fala) casa?.aoMudar?.({ ...vivo });
+            if ((f || fala) && !o.parte) casa?.aoMudar?.({ ...vivo });
           }
         };
         saida = await this.executar({ bin, args, cwd: pasta, env, aoSair, esperando: () => casa?.esperando?.(bot.nome) === true }, AbortSignal.any([sinal, parar.signal]));

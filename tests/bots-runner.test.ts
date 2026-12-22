@@ -132,7 +132,7 @@ describe('runtime dos bots', () => {
       };
     });
     const { runner } = montar(executar);
-    (runner.bot('marketing') as { motor: string }).motor = 'codex';
+    Object.assign(runner.bot('marketing')!, { motor: 'codex', auto: false });
     const r = await runner.rodar('marketing', 'escreve a copy');
     assert.equal(r.status, 'pronto');
     assert.equal(r.resultado, 'briefing.md');

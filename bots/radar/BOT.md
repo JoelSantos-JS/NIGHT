@@ -1,7 +1,7 @@
 ---
 nome: radar
 titulo: Leitura de mercado e das ofertas do Radar
-motor: codex
+motor: auto
 skills: [verificar-night]
 autonomia: investigar
 pode_falar_com: [chefe, produto]

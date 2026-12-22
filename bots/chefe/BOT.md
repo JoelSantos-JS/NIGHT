@@ -1,7 +1,7 @@
 ---
 nome: chefe
 titulo: Chefe dos bots (divide o pedido e junta as respostas)
-motor: claude
+motor: auto
 skills: [verificar-night, criar-bot]
 autonomia: investigar
 pode_falar_com: [radar, produto, design, marketing, video, campanha]

@@ -161,11 +161,12 @@ async function ler(casa: Casa, oque: string, q: URLSearchParams): Promise<unknow
   const g = (k: string) => q.get(k) ?? '';
   const bots = o.orquestra.botsCompletos();
   switch (oque) {
+    case 'mudancas': return (await store.mudancas(60)).map(({ antes: _a, depois: _d, ...m }) => m);
     case 'resumo': {
       const canais = (await store.canais()).filter((c) => !c.arquivado && (c.tipo === 'grupo' || c.id === 'night' || bots.some((b) => `bot:${b.nome}` === c.id)));
       return {
         canais: canais.map((c) => ({ id: c.id, tipo: c.tipo, nome: c.nome, topico: c.topico, bots: c.bots, novas: c.novas, ultima: c.ultima ? { texto: c.ultima.texto.slice(0, 120), autor: c.ultima.autor, em: c.ultima.criadoEm, estado: c.ultima.estado } : null })),
-        bots: bots.map((b) => ({ nome: b.nome, titulo: b.titulo, cor: b.cor, icone: b.icone, voz: b.voz, motor: b.motor })), quebrados: o.erros().map((e) => e.replace(/^.*[\\/]([\w-]+)[\\/]BOT\.md/, '$1')),
+        bots: bots.map((b) => ({ nome: b.nome, titulo: b.titulo, cor: b.cor, icone: b.icone, voz: b.voz, motor: b.motor, ...(b.comanda ? { comanda: true } : {}) })), quebrados: o.erros().map((e) => e.replace(/^.*[\\/]([\w-]+)[\\/]BOT\.md/, '$1')),
         dono: casa.comeco.nome(), idioma: casa.comeco.idioma(), vivos: vivosDe(casa), avisosNovos: await store.avisosNovos(), aprovacoes: (await store.aprovacoes('esperando')).length,
       };
     }
@@ -192,6 +193,7 @@ async function ler(casa: Casa, oque: string, q: URLSearchParams): Promise<unknow
         ficha: fichaDe(b), versoes: casa.equipe.versoes(b.nome).map((v) => v.id), memorias: await store.memorias(b.nome), usadoNoMes: await o.uso.doMes(`bot:${b.nome}`),
         regras: o.regras.lista(b.nome), regrasDeTodos: o.regras.lista(TODOS), trabalhando: o.orquestra.rodando().includes(b.nome),
         rotinas: (await o.agenda.listar()).filter((r) => r.bot === b.nome), arquivos: casa.arquivos.listar([b.nome], 8),
+        entrevistas: await store.entrevistas(b.nome), mudancas: (await store.mudancas(200)).filter((m) => m.alvo === b.nome || (b.comanda && m.quem === b.nome)).slice(0, 12).map(({ antes: _a, depois: _d, ...m }) => m), comanda: b.comanda === true,
       };
     }
     case 'opcoes': return {
@@ -284,7 +286,17 @@ async function fazer(casa: Casa, acao: string, d: D, endereco: string, local: bo
     }
     // Bots
     case 'bot-salvar': { const b = await casa.salvarBot(d.ficha as FichaDoBot); return { nome: b.nome, texto: `Salvo. Vale no próximo pedido do bot ${b.nome}.` }; }
-    case 'bot-criar': { if (!o.criarBot) throw new Recusa(400, 'criar por descrição não está ligado'); return { texto: await o.criarBot(precisa(s(d, 'descricao', 3000), 'dizer o que o bot faz')) }; }
+    case 'desfazer-mudanca': { const texto = await casa.principal.desfazer(s(d, 'id')); mudou('bots'); return { texto }; }
+    case 'entrevistar': {
+      const p = casa.principal.bot(); if (!p) throw new Recusa(400, 'ninguém está no comando do time');
+      const canal = `bot:${p.nome}`; const vaga = s(d, 'vaga', 200);
+      await conversas.enviar(canal, { texto: `Entreviste o ${bot()} para ${vaga || 'a função que ele tem hoje'}. Se ele não passar, dê a ele um cargo que combine mais.` });
+      return { texto: 'O Dr. Night vai entrevistar.', canal };
+    }
+    case 'bot-criar': {
+      // Com alguém no comando, criar é uma conversa: ele escreve, o bot já existe e dá para ajustar falando.
+      const p = casa.principal.bot();
+      if (p) { const canal = `bot:${p.nome}`; await conversas.enviar(canal, { texto: `Crie um bot: ${precisa(s(d, 'descricao', 3000), 'dizer o que o bot faz')}` }); return { texto: '', canal }; } if (!o.criarBot) throw new Recusa(400, 'criar por descrição não está ligado'); return { texto: await o.criarBot(precisa(s(d, 'descricao', 3000), 'dizer o que o bot faz')) }; }
     case 'bot-guardar': { const l = await casa.guardarBot(bot()); return { texto: `Tirei da equipe e guardei a pasta dele.${l.length ? ` Também tirei o contato dele em: ${l.join(', ')}.` : ''}` }; }
     case 'bot-voltar-versao': { const b = casa.equipe.voltar(bot(), s(d, 'id', 60)); await o.botStore.registrar(b); mudou('bots'); return { texto: 'Voltei a versão.' }; }
     case 'regra-por': return { texto: o.regras.adicionar(d.todos === true ? TODOS : bot(), s(d, 'texto', 600)) };

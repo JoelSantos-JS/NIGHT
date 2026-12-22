@@ -48,6 +48,8 @@ export interface Bot {
   nome: string;
   titulo: string;
   motor: Motor;
+  /** "motor: auto": a IA é escolhida a cada pedido, pelo tipo de trabalho (quem-faz.ts). */
+  auto?: boolean;
   skills: string[];
   autonomia: Autonomia;
   podeFalarCom: string[];
@@ -66,6 +68,8 @@ export interface Bot {
   navegador: boolean;
   /** Pode montar bots e habilidades novos (cada um só existe depois do sim do Joel). */
   criaBots: boolean;
+  /** O bot principal: fala com todos, cria e melhora os outros por conta própria. No máximo um. */
+  comanda?: boolean;
   /** Ferramentas conectadas (src/casa/conectores.ts) que este bot pode usar. */
   conectores: string[];
   /** Tokens novos por mês; null = sem limite. */
@@ -170,7 +174,7 @@ function lista(campos: Record<string, Valor>, chave: string, arquivo: string): s
   return v;
 }
 
-const CAMPOS = new Set(['nome', 'titulo', 'motor', 'skills', 'autonomia', 'pode_falar_com', 'pasta_saida', 'voz',
+const CAMPOS = new Set(['comanda', 'nome', 'titulo', 'motor', 'skills', 'autonomia', 'pode_falar_com', 'pasta_saida', 'voz',
   'modelo', 'provedor', 'reserva', 'web', 'navegador', 'cria_bots', 'conectores', 'limite_mes', 'cor', 'icone']);
 
 function simOuNao(campos: Record<string, Valor>, chave: string, arquivo: string): boolean {
@@ -191,7 +195,7 @@ export function lerBot(arquivo: string, conteudo = readFileSync(arquivo, 'utf8')
   const pasta = path.basename(path.dirname(arquivo));
   if (pasta !== nome) throw new BotInvalido(arquivo, `o nome "${nome}" tem que ser igual ao nome da pasta "${pasta}"`);
   const motor = texto(campos, 'motor', arquivo, true);
-  if (!(MOTORES as readonly string[]).includes(motor)) throw new BotInvalido(arquivo, `motor "${motor}" inválido; use ${MOTORES.join(' ou ')}`);
+  if (motor !== 'auto' && !(MOTORES as readonly string[]).includes(motor)) throw new BotInvalido(arquivo, `motor "${motor}" inválido; use ${MOTORES.join(', ')} ou auto`);
   const autonomia = texto(campos, 'autonomia', arquivo, false) ?? 'rascunho';
   if (!(AUTONOMIAS as readonly string[]).includes(autonomia)) {
     throw new BotInvalido(arquivo, `autonomia "${autonomia}" inválida; use ${AUTONOMIAS.join(', ')}`);
@@ -231,7 +235,9 @@ export function lerBot(arquivo: string, conteudo = readFileSync(arquivo, 'utf8')
   return {
     nome,
     titulo: texto(campos, 'titulo', arquivo, true),
-    motor: motor as Motor,
+    motor: motor === 'auto' ? 'claude' : motor as Motor,
+    ...(motor === 'auto' ? { auto: true } : {}),
+    ...(simOuNao(campos, 'comanda', arquivo) ? { comanda: true } : {}),
     skills,
     autonomia: autonomia as Autonomia,
     podeFalarCom,
@@ -242,7 +248,7 @@ export function lerBot(arquivo: string, conteudo = readFileSync(arquivo, 'utf8')
     reserva: reserva as Motor | null,
     web: simOuNao(campos, 'web', arquivo),
     navegador: simOuNao(campos, 'navegador', arquivo),
-    criaBots: simOuNao(campos, 'cria_bots', arquivo),
+    criaBots: simOuNao(campos, 'cria_bots', arquivo) || simOuNao(campos, 'comanda', arquivo),
     conectores,
     limiteMes: limite ? Number(limite) : null,
     cor: cor ? `#${cor.toLowerCase()}` : null,
@@ -293,5 +299,9 @@ export function carregarBots(pastaBots: string, pastaSkills?: OrigemSkills): Reg
       erros.push(`${bot.arquivo}: ${partes.join('; ')}`);
     }
   }
+  // O principal fala com todo mundo, sem lista para manter. Dois no comando seria nenhum.
+  const chefes = [...bots.values()].filter((b) => b.comanda);
+  for (const b of chefes.slice(1)) { bots.delete(b.nome); erros.push(`${b.arquivo}: já existe um bot no comando (${chefes[0]!.nome})`); }
+  if (chefes[0]) bots.set(chefes[0].nome, { ...chefes[0], podeFalarCom: [...bots.keys()].filter((n) => n !== chefes[0]!.nome) });
   return { bots, erros };
 }

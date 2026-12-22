@@ -26,7 +26,8 @@ import { rotaDoConvidado } from '../casa/convidado.ts';
 import { rotaDaCasa, rotaDeFora } from '../casa/http.ts';
 import { VozAoVivo, type OpcoesDaSessao, type RespostaNight, type RpcCliente } from './voz-ao-vivo.ts';
 import type { TranscricoesLike } from '../transcricao/servico.ts';
-import { REGRA_DA_REUNIAO, ReuniaoDeVoz, regraDoBot, type BotComVoz } from './voz-bots.ts';
+import { CallComBots } from './call.ts';
+import { REGRA_DA_CALL, regraDoBot, type BotComVoz } from './voz-bots.ts';
 import type { EstadoOpenBot } from '../openbot/tipos.ts';
 
 /** Uma tela por agente no OpenBot; cada uma tem a sua conversa no NIGHT. */
@@ -697,40 +698,29 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
   // ---------- Voz por bot: chat de voz com um bot e reunião de voz com o Dr. Night ----------
 
   const botComVoz = (nome: string): BotComVoz | null => deps.bots?.comVoz?.().find((b) => b.nome === nome) ?? null;
-  const reuniao = deps.bots?.sala && deps.bots.comVoz
-    ? new ReuniaoDeVoz({
-      bot: botComVoz,
-      bots: () => deps.bots?.comVoz?.() ?? [],
-      sala: (ideia, convidados, aoFalar) => deps.bots!.sala!(ideia, convidados, aoFalar),
-      pedirGeral: pedirPorVoz,
-      principal: voz,
-      // A voz de um bot na reunião só fala: não tem para onde mandar pedido.
-      novaVoz: () => new VozAoVivo({ pedir: async () => ({ texto: '' }), criarCliente: opts.criarClienteVoz }),
-      anotar: (quem, texto) => falar('night', { quem: 'night', texto: quem === 'night' ? texto : `${quem}: ${texto}` }),
-      calados: process.env.NIGHT_REUNIAO_CALADOS !== 'off',
-    })
-    : null;
-
-  /** Pedido falado ao Dr. Night na reunião: fica escrito na conversa do painel, como os outros pedidos de voz. */
-  async function pedirNaReuniao(texto: string): Promise<RespostaNight> {
-    falar('night', { quem: 'voce', texto: `🎙 ${texto}` });
-    const r = await reuniao!.pedir(texto);
-    falar('night', { quem: 'night', texto: `dr-night: ${r.texto}` });
-    return r;
-  }
+  /** A ligação aberta agora (uma por vez). */
+  const ligacao: { atual: CallComBots | null } = { atual: null };
 
   /** Com quem é o chat de voz: o NIGHT (padrão), um bot ou a reunião. Erro em texto para o painel. */
   function opcoesDaVoz(dados: Record<string, unknown>): OpcoesDaSessao | string {
-    if (dados.modo === 'reuniao') {
-      if (!reuniao) return 'A reunião de voz precisa dos bots do NIGHT ligados.';
-      const dr = botComVoz('dr-night') ?? { nome: 'dr-night', titulo: 'Cuida dos outros bots', voz: null, personalidade: null };
-      return { voz: dr.voz, regra: regraDoBot(dr, REGRA_DA_REUNIAO), quem: 'dr-night', pedir: pedirNaReuniao };
-    }
-    if (typeof dados.bot === 'string' && dados.bot) {
-      const b = botComVoz(dados.bot);
-      if (!b) return `Não tenho o bot ${dados.bot}.`;
-      // Tudo o que é falado vai para o bot, pelo mesmo caminho de "bot <nome>, ..." digitado (mesmas regras de voz).
-      return { voz: b.voz, regra: regraDoBot(b), quem: b.nome, pedir: (t) => pedirPorVoz(`bot ${b.nome}, ${t}`) };
+    const casa = deps.casa;
+    if (dados.modo === 'reuniao' || (typeof dados.bot === 'string' && dados.bot)) {
+      const lead = typeof dados.bot === 'string' && dados.bot ? dados.bot : casa?.principal.bot()?.nome ?? 'dr-night';
+      const b = botComVoz(lead);
+      if (!b) return `Não tenho o bot ${lead}.`;
+      // Sem a casa (só nos testes do servidor), a fala vai pelo mesmo caminho de "bot <nome>, ..." digitado.
+      if (!casa) return { voz: b.voz, regra: regraDoBot(b), quem: b.nome, pedir: (t) => pedirPorVoz(`bot ${b.nome}, ${t}`) };
+      const convidados = Array.isArray(dados.com) ? dados.com.filter((x): x is string => typeof x === 'string') : [];
+      const minha = new CallComBots({
+        bot: botComVoz, bots: () => deps.bots?.comVoz?.() ?? [], principal: voz, lead, comecaCom: convidados,
+        // A voz de quem foi chamado só fala: não tem para onde mandar pedido.
+        novaVoz: () => new VozAoVivo({ pedir: async () => ({ texto: '' }), criarCliente: opts.criarClienteVoz }),
+        abrir: (presentes) => casa.abrirCall(presentes, typeof dados.canal === 'string' ? dados.canal : null),
+        responder: (canal, texto, quem, presentes, aoFalar) => casa.falarNaCall(canal, texto, quem, presentes, aoFalar),
+        acabou: (canal, presentes, desde) => { void casa.acabouCall(canal, presentes, desde).catch((err: Error) => console.error(`[call] ${err.message}`)); },
+      });
+      ligacao.atual = minha;
+      return { voz: b.voz, regra: regraDoBot(b, REGRA_DA_CALL), quem: b.nome, pedir: (t) => minha.pedir(t), aoFechar: () => { void minha.encerrar(); } };
     }
     return {};
   }
@@ -740,33 +730,35 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
     const sdpOk = sdp.startsWith('v=0') && sdp.length <= 20_000;
     if (rota === '/api/voz/iniciar') {
       if (!sdpOk) return { status: 400, corpo: { texto: 'oferta de áudio inválida' } };
+      await ligacao.atual?.encerrar();
+      ligacao.atual = null;
       const o = opcoesDaVoz(dados);
       if (typeof o === 'string') return { status: 400, corpo: { texto: o } };
-      // Uma conversa de voz por vez: abrir outra fecha a reunião que houver.
-      await reuniao?.encerrar();
+      // Uma conversa de voz por vez: abrir outra desliga a que houver.
       try {
-        return { status: 200, corpo: await voz.iniciar(sdp, o) };
+        const corpo = await voz.iniciar(sdp, o);
+        (ligacao.atual as CallComBots | null)?.comecar();
+        return { status: 200, corpo };
       } catch (err) {
         return { status: 502, corpo: { texto: (err as Error).message } };
       }
     }
     if (rota === '/api/voz/falante') {
       if (!sdpOk) return { status: 400, corpo: { texto: 'oferta de áudio inválida' } };
-      if (!reuniao || !voz.ativa) return { status: 400, corpo: { texto: 'não há reunião de voz aberta' } };
+      if (!ligacao.atual?.emAndamento || !voz.ativa) return { status: 400, corpo: { texto: 'não há ligação aberta' } };
       try {
-        return { status: 200, corpo: await reuniao.abrirFalante(typeof dados.bot === 'string' ? dados.bot : '', sdp) };
+        return { status: 200, corpo: await ligacao.atual.abrirFalante(typeof dados.bot === 'string' ? dados.bot : '', sdp) };
       } catch (err) {
         return { status: 502, corpo: { texto: (err as Error).message } };
       }
     }
     if (rota === '/api/voz/parar') {
       const id = typeof dados.sessionId === 'string' ? dados.sessionId : '';
-      if (id && id === voz.sessaoId) await reuniao?.encerrar();
       await voz.parar(id);
       return { status: 200, corpo: { ok: true } };
     }
     const desde = typeof dados.desde === 'number' ? dados.desde : 0;
-    reuniao?.manterVivas();
+    ligacao.atual?.manterVivas();
     return { status: 200, corpo: { ativa: voz.ativa, eventos: voz.eventosDesde(desde) } };
   }
 
@@ -896,7 +888,7 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
     painelUrl: painelUrl(),
     close: async () => {
       // Espera a voz fechar: no Windows o codex.exe não morre junto com o NIGHT.
-      await reuniao?.encerrar();
+      await ligacao.atual?.encerrar();
       await voz.pararTudo();
       await deps.casa?.celular?.fechar();
       await new Promise<void>((resolve) => {

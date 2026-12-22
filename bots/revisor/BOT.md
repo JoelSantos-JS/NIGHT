@@ -1,7 +1,7 @@
 ---
 nome: revisor
 titulo: Revisa cada peça antes do ar (PASSA, AVISA ou BLOQUEIA)
-motor: claude
+motor: auto
 skills: []
 autonomia: investigar
 pode_falar_com: []
