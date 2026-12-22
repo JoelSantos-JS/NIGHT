@@ -42,6 +42,15 @@ await foto(w, '3-ias');
 if (!w.url().includes('/painel')) await abrirNight.click();
 await w.waitForURL(/\/painel/);
 await w.locator('.lado .conv').first().waitFor();
+// Night novo abre no primeiro uso: nome, caminhos e a saída para quem já conhece.
+await w.getByRole('heading', { name: 'Como você quer ser chamado?' }).waitFor();
+await w.getByLabel('Seu nome').fill('Ana');
+await w.getByRole('button', { name: 'Continuar' }).click();
+await w.getByRole('heading', { name: 'Ana, o que você quer fazer?' }).waitFor();
+assert.equal(await w.locator('.trilha').count(), 4, 'os 4 caminhos aparecem com a equipe que vem no pacote');
+await foto(w, '3b-primeiro-uso');
+await w.getByRole('button', { name: 'Já conheço, ir para o Início' }).click();
+passou('primeiro uso');
 for (const t of ['tarefas', 'rotinas', 'arquivos', 'docs', 'equipe', 'habilidades', 'ferramentas', 'gasto', 'ajustes', 'inicio']) {
   await w.locator(`.lado a[href="#/${t}"]`).first().click();
   await w.locator(`.palco.t-${t} h1`).waitFor();
