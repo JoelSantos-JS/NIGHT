@@ -9,17 +9,17 @@ import { SpeechService } from '../speech/speech-service.ts';
 import type { Transcript } from '../core/interfaces.ts';
 
 const PHRASES: { lang: 'pt-BR' | 'en'; text: string }[] = [
-  { lang: 'pt-BR', text: 'Night, pesquisa pra mim a cotação do dólar hoje.' },
+  { lang: 'pt-BR', text: 'EcliBot, pesquisa pra mim a cotação do dólar hoje.' },
   { lang: 'pt-BR', text: 'Salva essa ideia para o Soaken: um modo karaokê com as músicas do usuário.' },
-  { lang: 'pt-BR', text: 'Pede pro Claude corrigir o bug do login no Night, e o Codex revisa.' },
+  { lang: 'pt-BR', text: 'Pede pro Claude corrigir o bug do login no EcliBot, e o Codex revisa.' },
   { lang: 'pt-BR', text: 'O que você acha que vai acontecer na reunião do Copom hoje?' },
   { lang: 'pt-BR', text: 'Roda o AWS Prep pra mim.' },
   { lang: 'pt-BR', text: 'Mostra as mudanças, e depois eu aprovo.' },
   { lang: 'pt-BR', text: 'Tô meio cansado hoje, estudei a manhã inteira e não rendeu nada.' },
   { lang: 'pt-BR', text: 'Procura os comentários sobre o último episódio da série Um Amor Diferente do Seu.' },
-  { lang: 'pt-BR', text: 'Cancela a tarefa do Night, por favor.' },
+  { lang: 'pt-BR', text: 'Cancela a tarefa do EcliBot, por favor.' },
   { lang: 'pt-BR', text: 'Me explica o que é uma API em poucas palavras.' },
-  { lang: 'en', text: 'Night, search for the latest news about the Ollama project.' },
+  { lang: 'en', text: 'EcliBot, search for the latest news about the Ollama project.' },
   { lang: 'en', text: 'Ask Codex to write a parser for trading signals.' },
   { lang: 'en', text: 'What do you think I should study next for the AWS exam?' },
 ];

@@ -1,4 +1,4 @@
-// Monta o Night: memória, modelo local, roteador, pesquisadores, executor de tarefas e coordenador.
+// Monta o EcliBot: memória, modelo local, roteador, pesquisadores, executor de tarefas e coordenador.
 // Usado pelo modo texto, pelo modo voz e pelo teste de voz.
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -66,7 +66,7 @@ import { CasaStore } from '../casa/store.ts';
 import { testadorDeProposta } from '../bots/avaliar.ts';
 import { JuizClaude, juizPara } from '../bots/checagem.ts';
 
-/** Pasta de dados do NIGHT; cada parte fica fora do repositório. */
+/** Pasta de dados do EcliBot; cada parte fica fora do repositório. */
 export interface NightPaths {
   data: string;
   artifacts: string;
@@ -246,15 +246,15 @@ export async function createNight(opts: CreateNightOptions = {}) {
   // Claude e Codex: instalados e logados? Roda junto com o resto da abertura (as CLIs levam até alguns segundos).
   const verClis = conexoesComCache();
   const clisAoAbrir = verClis();
-  // Bots do NIGHT (fase 1): bots/<nome>/BOT.md, skills de openbot/skills, cada bot trabalhando em NIGHT_DATA/bots.
+  // Bots do EcliBot (fase 1): bots/<nome>/BOT.md, skills de openbot/skills, cada bot trabalhando em NIGHT_DATA/bots.
   const raizNight = join(import.meta.dirname, '..', '..');
-  // No app instalado, bots e skills moram na pasta de dados (NIGHT_EQUIPE): o Dr. Night muda BOT.md, e uma atualização
+  // No app instalado, bots e skills moram na pasta de dados (NIGHT_EQUIPE): o Dr. Eclipse muda BOT.md, e uma atualização
   // do programa não pode apagar isso. No repositório é tudo a mesma pasta.
   const equipe = process.env.NIGHT_EQUIPE ?? raizNight;
   const botStore = await PgBotStore.open();
-  // Skills do NIGHT (skills/) antes das de terceiros (openbot/skills, cada uma com a licença dela).
+  // Skills do EcliBot (skills/) antes das de terceiros (openbot/skills, cada uma com a licença dela).
   const habilidadesProntas = [join(equipe, 'skills'), join(equipe, 'openbot', 'skills')];
-  // Por último as que o Joel instala no painel: nunca tomam o lugar das que vêm com o NIGHT.
+  // Por último as que o Joel instala no painel: nunca tomam o lugar das que vêm com o EcliBot.
   const pastasSkills = [...habilidadesProntas, join(nightPaths().data, 'habilidades')];
   const casaDosBots: CasaDoBot = {};
   const regrasDosBots = new RegrasDoDono(join(nightPaths().data, 'bots-regras.json'));
@@ -272,14 +272,14 @@ export async function createNight(opts: CreateNightOptions = {}) {
   });
   await bots.registrarTodos();
   // Fase 3: o pedido passa pela orquestra, que acorda os bots que o primeiro chamar e junta tudo no fim.
-  // Lista do DougBot, item 2: antes do bot Tráfego trabalhar, o NIGHT lê a conta (só leitura) e entrega a tabela pronta.
+  // Lista do DougBot, item 2: antes do bot Tráfego trabalhar, o EcliBot lê a conta (só leitura) e entrega a tabela pronta.
   let leituraTrafego: LeituraDoTrafego | null = null;
   const orquestra = new Orquestra(bots, botStore, {
     regras: regrasDosBots,
     dados: async (bot, pedido, rotina) => (bot === 'trafego' && leituraTrafego ? leituraTrafego.dados(pedido, rotina) : null),
   });
   let casa: Casa | null = null;
-  // Fase 4: o Dr. Night lê as rodadas e conserta o que é só texto, com histórico e desfazer. O resto espera no painel.
+  // Fase 4: o Dr. Eclipse lê as rodadas e conserta o que é só texto, com histórico e desfazer. O resto espera no painel.
   const drStore = await PgDrStore.open();
   const drNight = new DrNight({
     bots: botStore, dr: drStore, raiz: equipe, runner: bots, autoaprovar: tiposDoAmbiente(), livre: !process.env.NIGHT_DR_AUTO,
@@ -287,11 +287,11 @@ export async function createNight(opts: CreateNightOptions = {}) {
     testar: process.env.NIGHT_DR_TESTAR === 'on'
       ? testadorDeProposta({ raiz: equipe, pastaResultados: join(nightPaths().data, 'dr', 'testes'), juiz: (m) => juizPara(m) })
       : null,
-    // Regra dura aprovada vira tarefa de código no próprio NIGHT, revisada pelo outro agente (o merge espera o Joel).
+    // Regra dura aprovada vira tarefa de código no próprio EcliBot, revisada pelo outro agente (o merge espera o Joel).
     tarefaDeCodigo: async (objetivo) => {
       const projetos = await memory.listProjects();
-      const night = projetos.find((p) => p.repoPath && resolve(p.repoPath) === resolve(raizNight)) ?? projetos.find((p) => /^night$/i.test(p.name));
-      if (!night?.repoPath) return 'Para virar tarefa de código, cadastre o projeto NIGHT com a pasta dele ("a pasta do NIGHT é ...").';
+      const night = projetos.find((p) => p.repoPath && resolve(p.repoPath) === resolve(raizNight)) ?? projetos.find((p) => /^(night|eclibot)$/i.test(p.name));
+      if (!night?.repoPath) return 'Para virar tarefa de código, cadastre o projeto EcliBot com a pasta dele ("a pasta do EcliBot é ...").';
       const task = await memory.createTask({
         id: randomUUID().slice(0, 8), projectId: night.id, objective: objetivo, scope: 'bots/, src/bots/, tests/',
         status: unlock ? 'queued' : 'captured', primaryAgent: 'claude', reviewAgent: 'codex',
@@ -300,7 +300,7 @@ export async function createNight(opts: CreateNightOptions = {}) {
       if (unlock) await tasks.enqueue(task.id);
       return `Virou a tarefa de código ${task.id} no ${night.name}: o Claude faz numa pasta separada, o Codex revisa e o merge espera você.`;
     },
-    avisar: (texto) => { console.log(`[dr-night] ${texto}`); void casa?.avisar({ tipo: 'mudou', titulo: 'Dr. Night', texto, onde: 'inicio' }).catch(() => undefined); },
+    avisar: (texto) => { console.log(`[dr-night] ${texto}`); void casa?.avisar({ tipo: 'mudou', titulo: 'Dr. Eclipse', texto, onde: 'inicio' }).catch(() => undefined); },
   });
   // Fase 8: toda chamada às CLIs conta os tokens; o banco guarda (uso_tokens). Medir nunca derruba a chamada.
   const usoStore = await PgUsoStore.open();
@@ -411,11 +411,11 @@ export async function createNight(opts: CreateNightOptions = {}) {
   // Só a instância que pega a trava executa tarefas e faz a checagem de reinício. Uma segunda janela
   // conversa, pesquisa e salva ideias, mas não mexe nas tarefas da primeira.
   const unlock = await memory.acquireTaskLock();
-  // O que estava rodando quando o Night fechou não recomeça sozinho.
+  // O que estava rodando quando o EcliBot fechou não recomeça sozinho.
   const stuck = unlock ? await tasks.reconcile() : [];
   // Trabalhadores de Radar e vídeo: só a janela com a trava executa; a outra só registra pedidos.
   const jobRunners: Partial<Record<'radar' | 'video' | 'lowticket', JobRunner>> = {};
-  // As rotinas do Dr. Night só rodam na janela que tem a trava de execução.
+  // As rotinas do Dr. Eclipse só rodam na janela que tem a trava de execução.
   if (unlock && process.env.NIGHT_DR !== 'off') agenda.iniciar();
   // As rotinas dos bots também só rodam na janela com a trava (NIGHT_ROTINAS=off desliga todas).
   if (unlock && process.env.NIGHT_ROTINAS !== 'off') agendaDosBots.iniciar();
@@ -576,8 +576,8 @@ export async function createNight(opts: CreateNightOptions = {}) {
     { nome: 'Meta: conta de anúncios (campanha)', ok: metaAdAccount !== null, detalhe: metaAdAccount ?? 'falta NIGHT_META_AD_ACCOUNT' },
     { nome: 'OpenBot (automação)', ok: openbot.estado().ligado, detalhe: openbot.estado().motivo ?? `agentes: ${openbot.estado().agentes.map((a) => a.nome).join(', ')}` },
     { nome: 'OpenBot (telas)', ok: existsSync(join(process.env.LOCALAPPDATA ?? '', 'Programs', 'OpenBot', 'OpenBot.exe')), detalhe: 'telas pelo servidor MCP; pacote com pnpm night:telas' },
-    { nome: 'Bots do NIGHT (bots/)', ok: bots.erros().length === 0 && bots.bots().length > 0, detalhe: bots.erros().length ? `recusados: ${bots.erros().join(' | ')}` : bots.bots().map((b) => b.nome).join(', ') },
-    { nome: 'Executa trabalhos nesta janela', ok: Boolean(unlock), detalhe: unlock ? 'sim' : 'outra janela do NIGHT tem a trava' },
+    { nome: 'Bots do EcliBot (bots/)', ok: bots.erros().length === 0 && bots.bots().length > 0, detalhe: bots.erros().length ? `recusados: ${bots.erros().join(' | ')}` : bots.bots().map((b) => b.nome).join(', ') },
+    { nome: 'Executa trabalhos nesta janela', ok: Boolean(unlock), detalhe: unlock ? 'sim' : 'outra janela do EcliBot tem a trava' },
   ];
   const aviso = avisoDasConexoes(await clisAoAbrir);
   return { memory, aviso, tasks, stuck, runsTasks: Boolean(unlock), night, makeCoordinator, radar: radarStore, connections, openbot, bots: orquestra, dr: drNight, transcricoes, rotinas, casa, close };

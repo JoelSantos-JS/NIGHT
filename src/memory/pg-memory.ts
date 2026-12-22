@@ -1,4 +1,4 @@
-// Memória do Night em PostgreSQL 18 (docs/DECISIONS.md, D-002).
+// Memória do EcliBot em PostgreSQL 18 (docs/DECISIONS.md, D-002).
 // A senha nunca fica no projeto: o driver lê %APPDATA%\postgresql\pgpass.conf (scripts/setup-db.ps1).
 
 import { randomUUID } from 'node:crypto';
@@ -456,7 +456,7 @@ export class PgMemory implements Memory {
   }
 
   /**
-   * Só uma instância do Night executa tarefas por vez (a trava vive enquanto a conexão estiver aberta).
+   * Só uma instância do EcliBot executa tarefas por vez (a trava vive enquanto a conexão estiver aberta).
    * Sem isso, abrir uma segunda janela marcaria como "falhou" as tarefas vivas da primeira.
    * Devolve a função que solta a trava, ou null se outra instância já tem.
    */

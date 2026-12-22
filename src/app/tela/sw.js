@@ -1,11 +1,11 @@
-// Só notificação: o Night não funciona sem o servidor dele, então nada fica guardado para uso sem conexão.
+// Só notificação: o EcliBot não funciona sem o servidor dele, então nada fica guardado para uso sem conexão.
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch', () => {});
 self.addEventListener('push', (e) => {
   let d = {};
   try { d = e.data.json(); } catch { /* aviso sem conteúdo */ }
-  e.waitUntil(self.registration.showNotification(d.titulo || 'Night', { body: d.texto || '', tag: d.id, icon: '/tela/icone-192.png', badge: '/tela/icone-192.png', data: { onde: d.onde || '' } }));
+  e.waitUntil(self.registration.showNotification(d.titulo || 'EcliBot', { body: d.texto || '', tag: d.id, icon: '/tela/icone-192.png', badge: '/tela/icone-192.png', data: { onde: d.onde || '' } }));
 });
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();

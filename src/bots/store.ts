@@ -1,5 +1,5 @@
 // Onde ficam os bots registrados e as rodadas (migração 014_bots.sql). A versão em memória serve aos testes e ao
-// NIGHT sem banco; a do PostgreSQL é a de verdade.
+// EcliBot sem banco; a do PostgreSQL é a de verdade.
 
 import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
@@ -51,7 +51,7 @@ export interface FimDaRodada {
 export const ESTADOS_TAREFA = ['todo', 'working', 'blocked', 'review', 'done'] as const;
 export type EstadoTarefa = (typeof ESTADOS_TAREFA)[number];
 
-/** Tarefa do quadro. Só o "checker" (a conferência do NIGHT) move de review para done. */
+/** Tarefa do quadro. Só o "checker" (a conferência do EcliBot) move de review para done. */
 export interface TarefaBot {
   id: string;
   titulo: string;
@@ -96,7 +96,7 @@ export interface BotStore {
   rodada(id: string): Promise<Rodada | null>;
   /** Mais nova primeiro. */
   rodadas(filtro?: { bot?: string; limite?: number; desde?: string; tarefaId?: string }): Promise<Rodada[]>;
-  /** O que o Joel corrigiu depois da entrega: é o sinal mais forte para o Dr. Night. */
+  /** O que o Joel corrigiu depois da entrega: é o sinal mais forte para o Dr. Eclipse. */
   corrigir(id: string, correcao: string): Promise<void>;
 
   /** Cria a tarefa; com id já existente, devolve a que existe (criada=false). */

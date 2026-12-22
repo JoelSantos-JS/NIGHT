@@ -176,7 +176,7 @@ export class DeepSeekAdvisor {
       const content = body.choices?.[0]?.message?.content;
       if (typeof content !== 'string') return fail('resposta_invalida', 'resposta do DeepSeek sem conteúdo');
 
-      // Só vale citar evidência que o NIGHT mandou: ref inventada derruba o parecer.
+      // Só vale citar evidência que o EcliBot mandou: ref inventada derruba o parecer.
       const allowedRefs = new Set(input.evidencias.map((ev) => ev.ref));
       const parsed = parseOpinion(content, allowedRefs);
       if (!parsed.ok) return fail('resposta_invalida', `parecer inválido: ${parsed.error}`);

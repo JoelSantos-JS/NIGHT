@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Night</title>
+<title>EcliBot</title>
 <link rel="stylesheet" href="montar.css">
 </head>
 <body>
@@ -12,10 +12,10 @@
   <img class="lua" src="../recursos/icone.png" alt="" width="64" height="64">
 
   <section id="escolha" hidden>
-    <h1>Onde o Night vai morar?</h1>
+    <h1>Onde o EcliBot vai morar?</h1>
     <p class="sub">Dá para trocar depois, no ícone perto do relógio.</p>
     <button class="lugar" id="aqui"><b>Neste computador</b><span>De graça. Tudo fica guardado aqui. Os bots trabalham com o PC ligado.</span></button>
-    <button class="lugar" id="fora"><b>Num servidor seu</b><span>Você já tem um Night ligado em outro lugar e entra pelo endereço.</span></button>
+    <button class="lugar" id="fora"><b>Num servidor seu</b><span>Você já tem um EcliBot ligado em outro lugar e entra pelo endereço.</span></button>
     <div class="lugar parado"><b>Conta na nuvem</b><span>Ainda não existe.</span></div>
   </section>
 
@@ -33,14 +33,14 @@
     <h1 id="titulo-preparo">Preparando tudo</h1>
     <ol id="passos" aria-live="polite">
       <li data-passo="pasta">Guardando um lugar para os seus dados</li>
-      <li data-passo="ligar">Ligando o Night</li>
+      <li data-passo="ligar">Ligando o EcliBot</li>
       <li data-passo="ias">Chamando o Claude e o ChatGPT</li>
     </ol>
     <div id="falhou" hidden><p class="erro" id="motivo" role="alert"></p><div class="acoes"><button class="leve" data-voltar>Voltar</button><button class="forte" id="de-novo">Tentar de novo</button></div></div>
     <div id="ias" hidden>
-      <p class="sub">O Night pensa com a sua assinatura, sem chave de API. Um dos dois já basta para começar.</p>
+      <p class="sub">O EcliBot pensa com a sua assinatura, sem chave de API. Um dos dois já basta para começar.</p>
       <div id="lista-ias"></div>
-      <div class="acoes"><button class="leve" id="conferir">Conferir de novo</button><button class="forte" id="abrir">Abrir o Night</button></div>
+      <div class="acoes"><button class="leve" id="conferir">Conferir de novo</button><button class="forte" id="abrir">Abrir o EcliBot</button></div>
     </div>
   </section>
 

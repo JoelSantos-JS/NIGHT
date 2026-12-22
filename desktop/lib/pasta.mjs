@@ -1,4 +1,4 @@
-// A pasta do Night neste computador: dados, banco embutido, equipe (bots e skills) e cópias de segurança.
+// A pasta do EcliBot neste computador: dados, banco embutido, equipe (bots e skills) e cópias de segurança.
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 

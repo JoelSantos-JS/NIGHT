@@ -43,7 +43,7 @@ function lojaCom(rodadas: Rodada[]) {
   return loja;
 }
 
-describe('Dr. Night: sinais e classes', () => {
+describe('Dr. Eclipse: sinais e classes', () => {
   test('1 caso não vira classe; 2 pedidos diferentes viram; voltas do mesmo pedido contam uma vez', () => {
     const um = [rodada('design', 'a', { skillIgnorada: 'frontend-design' })];
     assert.deepEqual(classesComDoisCasos(um), []);
@@ -61,7 +61,7 @@ describe('Dr. Night: sinais e classes', () => {
   });
 });
 
-describe('Dr. Night: aplicador e travas', () => {
+describe('Dr. Eclipse: aplicador e travas', () => {
   test('acrescenta na seção certa e mede o que foi apagado', () => {
     const md = '# Papel\nfaz\n\n# Nunca\n- publicar\n\n# Pode\n- x\n';
     assert.equal(acrescentarNaSecao(md, 'Nunca', '- comprar'), '# Papel\nfaz\n\n# Nunca\n- publicar\n- comprar\n\n# Pode\n- x\n');
@@ -105,7 +105,7 @@ describe('Dr. Night: aplicador e travas', () => {
     assert.throws(() => desfazer(raiz, { arquivo: b.arquivo, conteudoAntes: b.conteudoAntes, versaoDepois: b.versaoDepois }), /mudou depois/);
   });
 
-  test('a agenda só aceita as rotinas do Dr. Night com dia e hora válidos', () => {
+  test('a agenda só aceita as rotinas do Dr. Eclipse com dia e hora válidos', () => {
     const raiz = raizTemporaria();
     const linha = readFileSync(join(raiz, 'bots/agenda.json'), 'utf8').split('\n').find((l) => l.includes('dr-leitura'))!;
     assert.equal(simular(raiz, 'rotina', { arquivo: 'bots/agenda.json', acao: 'substituir', de: linha, texto: linha.replace(/\[1, 2, 3, 4, 5\]/, '[1]') }).ok, true);
@@ -113,7 +113,7 @@ describe('Dr. Night: aplicador e travas', () => {
   });
 });
 
-describe('Dr. Night: leitura, painel e decisão', () => {
+describe('Dr. Eclipse: leitura, painel e decisão', () => {
   const dois = () => [rodada('design', 'a', { skillIgnorada: 'frontend-design', falta: ['x'] }), rodada('design', 'b', { skillIgnorada: 'frontend-design', falta: ['x'] })];
 
   test('sem rodada nova não acorda modelo e fica calado', async () => {
@@ -245,7 +245,7 @@ describe('Dr. Night: leitura, painel e decisão', () => {
     const dr = new DrNight({ bots: lojaCom(depois), dr: store, raiz: raizTemporaria(), redator: null, agora: daqui, avisar: (t) => avisos.push(t) });
     const r = await dr.semana();
     assert.match(r!, /Proposta 1 \(design sem abrir a skill\): funcionou\? não \(1 caso\(s\) depois\)/);
-    assert.match(avisos[0]!, /^Dr\. Night, semana:/);
+    assert.match(avisos[0]!, /^Dr. Eclipse, semana:/);
   });
 
   test('criar bot: o BOT.md do dr-night vai ao painel como bot_novo; aprovar cria o arquivo', async () => {
@@ -299,7 +299,7 @@ describe('agenda das rotinas', () => {
   });
 });
 
-describe('Dr. Night: teste da fase 5 antes do painel', () => {
+describe('Dr. Eclipse: teste da fase 5 antes do painel', () => {
   const doisCasos = () => [rodada('design', 'ta', { skillIgnorada: 'frontend-design', falta: ['x'] }), rodada('design', 'tb', { skillIgnorada: 'frontend-design', falta: ['x'] })];
 
   test('perdeu no teste: fica recusada e fora do painel, com o placar gravado', async () => {
@@ -350,7 +350,7 @@ describe('Dr. Night: teste da fase 5 antes do painel', () => {
   });
 });
 
-describe('Dr. Night: regra dura vira tarefa de código (fase 6)', () => {
+describe('Dr. Eclipse: regra dura vira tarefa de código (fase 6)', () => {
   test('aprovada pelo Joel, vira tarefa de código com o caso real; o arquivo do bot não muda', async () => {
     const falta = ['rode a verificação verificar-design (o script da skill) e ponha o resultado na Prova'];
     const casos = [rodada('design', 'ra', { veredito: 'bloqueado', falta }), rodada('design', 'rb', { veredito: 'bloqueado', falta })];
@@ -359,13 +359,13 @@ describe('Dr. Night: regra dura vira tarefa de código (fase 6)', () => {
     const objetivos: string[] = [];
     const dr = new DrNight({
       bots: lojaCom(casos), dr: new MemoriaDrStore(), raiz, redator: null,
-      tarefaDeCodigo: async (o) => { objetivos.push(o); return 'Virou a tarefa de código abc12345 no NIGHT.'; },
+      tarefaDeCodigo: async (o) => { objetivos.push(o); return 'Virou a tarefa de código abc12345 no EcliBot.'; },
     });
     const [p] = (await dr.leitura()).propostas;
     assert.equal(p!.tipo, 'regra_dura');
     assert.match(await dr.decidir(p!.numero, 'aprovar'), /Aprovei a proposta \d+\. Virou a tarefa de código abc12345/);
     assert.equal(objetivos.length, 1);
-    assert.match(objetivos[0]!, /Regra dura dos bots do NIGHT \(proposta \d+[\s\S]*bots\/design\/saida\.schema\.json[\s\S]*teste com o caso real[\s\S]*Não mude BOT\.md/);
+    assert.match(objetivos[0]!, /Regra dura dos bots do EcliBot \(proposta \d+[\s\S]*bots\/design\/saida\.schema\.json[\s\S]*teste com o caso real[\s\S]*Não mude BOT\.md/);
     assert.equal(readFileSync(join(raiz, 'bots/design/BOT.md'), 'utf8'), antes);
     const quebra = new DrNight({ bots: lojaCom([rodada('design', 'rc', { veredito: 'bloqueado', falta }), rodada('design', 'rd', { veredito: 'bloqueado', falta })]), dr: new MemoriaDrStore(), raiz, redator: null, tarefaDeCodigo: async () => { throw new Error('sem banco'); } });
     const [q] = (await quebra.leitura()).propostas;

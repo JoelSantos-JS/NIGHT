@@ -91,12 +91,12 @@ describe('NightCoordinator', () => {
   });
 
   test('troca de idioma no meio: o agente recebe o idioma da fala e o histórico original', async () => {
-    await night.handle('Bom dia, Night');
+    await night.handle('Bom dia, EcliBot');
     await night.handle('What is a git worktree?');
     const msgs = llm.calls[1]!.messages;
     assert.match(msgs[0]!.content, /^\[en\]/);
     assert.deepEqual(msgs.at(-1), { role: 'user', content: 'What is a git worktree?' });
-    assert.equal(msgs[1]!.content, 'Bom dia, Night');
+    assert.equal(msgs[1]!.content, 'Bom dia, EcliBot');
   });
 
   test('a conversa leva o histórico', async () => {
@@ -470,7 +470,7 @@ describe('NightCoordinator', () => {
       'aprovo montar a campanha da oferta 1 com R$ 20 por dia', 'cancela o vídeo 1', 'cancela a tarefa',
     ]) {
       const r = await night.handle(frase, undefined, tela);
-      assert.match(r.text, /^Essa decisão é do Joel e não vale pela tela\. Decida no painel do NIGHT http:\/\/127\.0\.0\.1:4517\/painel/, frase);
+      assert.match(r.text, /^Essa decisão é do Joel e não vale pela tela\. Decida no painel do EcliBot http:\/\/127\.0\.0\.1:4517\/painel/, frase);
       assert.equal(r.model, 'rules');
     }
     const progress = (await mem.listJobEvents(job.id)).filter((e) => e.eventType === 'progress');
@@ -579,11 +579,11 @@ describe('NightCoordinator', () => {
 });
 
 describe('chamamento (uso real 04/11)', () => {
-  test('tira o "Night" de chamamento', async () => {
+  test('tira o "EcliBot" de chamamento', async () => {
     const { withoutVocative } = await import('../src/app/coordinator.ts');
-    assert.equal(withoutVocative('Bom dia, Night!'), 'Bom dia!');
-    assert.equal(withoutVocative('Night, tudo bem?'), 'tudo bem?');
-    assert.equal(withoutVocative('o projeto Night tá parado'), 'o projeto Night tá parado');
+    assert.equal(withoutVocative('Bom dia, EcliBot!'), 'Bom dia!');
+    assert.equal(withoutVocative('EcliBot, tudo bem?'), 'tudo bem?');
+    assert.equal(withoutVocative('o projeto EcliBot tá parado'), 'o projeto EcliBot tá parado');
   });
 });
 
@@ -639,13 +639,13 @@ describe('conversa com Sonnet e Luna alternando (pedido do Joel, 04/11)', () => 
     assert.deepEqual(llm.calls[0]!.messages.slice(1).map((m) => m.content), ['e agora?']);
   });
 
-  test('o chamamento "Night" não vai junto para o modelo', async () => {
+  test('o chamamento "EcliBot" não vai junto para o modelo', async () => {
     const seen: string[] = [];
     const llm = new FakeLlm();
     const n = new NightCoordinator(mem, new NightRouter(llm, async () => []), {
       chatters: [chatter('claude:sonnet', 'oi', seen)],
     });
-    await n.handle('Bom dia, Night!');
+    await n.handle('Bom dia, EcliBot!');
     assert.deepEqual(seen, ['Bom dia!']);
   });
 });
@@ -721,7 +721,7 @@ describe('reservas DeepSeek (D11)', () => {
     assert.match(later.text, /^Não consegui pesquisar agora/);
   });
 
-  test('pesquisa no PC (D-017): só o pesquisador de arquivos, na pasta do NIGHT, sem a internet', async () => {
+  test('pesquisa no PC (D-017): só o pesquisador de arquivos, na pasta do EcliBot, sem a internet', async () => {
     const web = new FakeResearcher('codex:gpt-6-luna', 'da internet');
     const pc = new FakeResearcher('claude:sonnet:pc', 'Os agentes estão em src/agents. Chave gsk_abcdefghijklmnopqrstu achada.');
     const n = new NightCoordinator(mem, router(), { chatters: [llm], researchers: [web], pcResearchers: [pc], nightRoot: 'D:/NIGHT' });
@@ -742,7 +742,7 @@ describe('reservas DeepSeek (D11)', () => {
 
   test('"os dois": internet e PC separados, juntados por um modelo sem ferramentas', async () => {
     const web = new FakeResearcher('codex:gpt-6-luna', 'O OpenBot liga o WhatsApp por QR code.');
-    const pc = new FakeResearcher('claude:sonnet:pc', 'O NIGHT não tem WhatsApp ainda.');
+    const pc = new FakeResearcher('claude:sonnet:pc', 'O EcliBot não tem WhatsApp ainda.');
     const seen: string[] = [];
     const n = new NightCoordinator(mem, router(), {
       researchers: [web], pcResearchers: [pc], nightRoot: 'D:/NIGHT', chatters: [{ id: 'claude:sonnet', async reply(_h: unknown, text: string) { seen.push(text); return 'Resposta juntada.'; } }],
@@ -752,7 +752,7 @@ describe('reservas DeepSeek (D11)', () => {
     assert.equal(later.model, 'codex:gpt-6-luna + claude:sonnet:pc + claude:sonnet');
     assert.equal(web.roots[0], undefined, 'a pesquisa na internet não recebe pasta');
     assert.deepEqual(pc.roots, ['D:/NIGHT']);
-    assert.match(seen[0]!, /Dos arquivos do PC: O NIGHT não tem WhatsApp ainda\.\nDa internet: O OpenBot liga o WhatsApp por QR code\./);
+    assert.match(seen[0]!, /Dos arquivos do PC: O EcliBot não tem WhatsApp ainda\.\nDa internet: O OpenBot liga o WhatsApp por QR code\./);
   });
 
   test('"os dois" com uma falha ainda responde com a outra, sem modelo junta como veio', async () => {
@@ -1126,7 +1126,7 @@ describe('ligação com o OpenBot pelo coordenador', () => {
   test('g) pedido de trabalho do dono e da voz vai também para o executor; de tela, conversa e decisão não', async () => {
     const comExecutor = (openbot: OpenBotLike) => {
       const llm = new FakeLlm(() => 'resposta do agente');
-      return new NightCoordinator(memoriaFalsa(), new NightRouter(llm, async () => []), { chatters: [llm], openbot, openbotExecutor: 'NIGHT Executor' });
+      return new NightCoordinator(memoriaFalsa(), new NightRouter(llm, async () => []), { chatters: [llm], openbot, openbotExecutor: 'EcliBot Executor' });
     };
     const pesquisa = 'pesquisa pra mim a cotação do dólar hoje';
     for (const origem of ['dono', 'voz'] as const) {
@@ -1135,8 +1135,8 @@ describe('ligação com o OpenBot pelo coordenador', () => {
       assert.equal(r.intent, 'research', origem);
       await r.followUp;
       assert.equal(openbot.enviados.length, 1, origem);
-      assert.equal(openbot.enviados[0]!.agente, 'NIGHT Executor');
-      assert.match(openbot.enviados[0]!.tarefa, /^Pedido do Joel ao NIGHT .*: pesquisa pra mim a cotação do dólar hoje$/);
+      assert.equal(openbot.enviados[0]!.agente, 'EcliBot Executor');
+      assert.match(openbot.enviados[0]!.tarefa, /^Pedido do Joel ao EcliBot .*: pesquisa pra mim a cotação do dólar hoje$/);
     }
     const daTela = new OpenBotFalso();
     await (await comExecutor(daTela).handle(pesquisa, undefined, { origem: 'tela' })).followUp;
@@ -1144,8 +1144,8 @@ describe('ligação com o OpenBot pelo coordenador', () => {
     const conversa = new OpenBotFalso();
     await comExecutor(conversa).handle('bom dia', undefined, { origem: 'dono' });
     await comExecutor(conversa).handle('o que o openbot fez?', undefined, { origem: 'dono' });
-    assert.equal(conversa.enviados.length, 0, 'conversa e status ficam só no NIGHT');
-    // Revisão do Codex: chave não sai do NIGHT, e o mesmo pedido em seguida não vai duas vezes.
+    assert.equal(conversa.enviados.length, 0, 'conversa e status ficam só no EcliBot');
+    // Revisão do Codex: chave não sai do EcliBot, e o mesmo pedido em seguida não vai duas vezes.
     const comChave = new OpenBotFalso();
     await (await comExecutor(comChave).handle('pesquisa pra mim se a chave sk-abcdefghijklmnop123 ainda vale')).followUp;
     assert.equal(comChave.enviados.length, 0, 'pedido com chave não vai ao OpenBot');
@@ -1164,11 +1164,11 @@ describe('ligação com o OpenBot pelo coordenador', () => {
 
   test('f) sem a opção openbot, a ligação não está ligada', async () => {
     const r = await montar().handle(frase);
-    assert.equal(r.text, 'A ligação com o OpenBot não está ligada neste NIGHT.');
+    assert.equal(r.text, 'A ligação com o OpenBot não está ligada neste EcliBot.');
   });
 });
 
-describe('bots do NIGHT pelo coordenador (fase 1)', () => {
+describe('bots do EcliBot pelo coordenador (fase 1)', () => {
   const memoriaFalsa = () => ({
     recentActivity: async () => [],
     logRoute: async () => {},
@@ -1224,16 +1224,16 @@ describe('bots do NIGHT pelo coordenador (fase 1)', () => {
 
   test('sem bots ligados, avisa em vez de cair no chat', async () => {
     const r = await montar().handle('quais bots eu tenho?');
-    assert.equal(r.text, 'Os bots do NIGHT não estão ligados nesta janela.');
+    assert.equal(r.text, 'Os bots do EcliBot não estão ligados nesta janela.');
   });
 });
 
-describe('Dr. Night pelo coordenador (fase 4)', () => {
+describe('Dr. Eclipse pelo coordenador (fase 4)', () => {
   const memoriaFalsa = () => ({ recentActivity: async () => [], logRoute: async () => {}, listProjects: async () => [] }) as unknown as Memory;
   const BOTS = { bots: () => [{ nome: 'dr-night', titulo: 'Dr' }], rodando: () => [], erros: () => [], pedir: async () => ({ texto: '' }) };
   const decisoes: [number, string][] = [];
   const dr = {
-    resumo: async () => 'Dr. Night: nada para você agora.',
+    resumo: async () => 'Dr. Eclipse: nada para você agora.',
     leitura: async () => ({ propostas: [{ numero: 4, estado: 'no_painel', proposta: { problema: 'design sem skill' } }], rodadas: 7, pulou: false }),
     auditoria: async () => [],
     semana: async () => null,
@@ -1245,10 +1245,10 @@ describe('Dr. Night pelo coordenador (fase 4)', () => {
     return new NightCoordinator(memoriaFalsa(), new NightRouter(llm, async () => [], () => ['dr-night']), { chatters: [llm], bots: BOTS, dr });
   };
   test('status, leitura sob pedido e criar bot', async () => {
-    assert.equal((await montar().handle('o que o Dr. Night achou?')).text, 'Dr. Night: nada para você agora.');
-    const r = await montar().handle('Dr Night, lê as conversas agora');
-    assert.equal(r.text, 'O Dr. Night começou. Te aviso quando terminar.');
-    assert.equal((await r.followUp!).text, 'Dr. Night leu 7 rodada(s) e pôs 1 proposta(s) no painel: 4) design sem skill');
+    assert.equal((await montar().handle('o que o Dr. Eclipse achou?')).text, 'Dr. Eclipse: nada para você agora.');
+    const r = await montar().handle('Dr Eclipse, lê as conversas agora');
+    assert.equal(r.text, 'O Dr. Eclipse começou. Te aviso quando terminar.');
+    assert.equal((await r.followUp!).text, 'Dr. Eclipse leu 7 rodada(s) e pôs 1 proposta(s) no painel: 4) design sem skill');
     const c = await montar().handle('cria um bot que acompanha o preço do dólar');
     assert.equal((await c.followUp!).text, 'bot criado: acompanha o preço do dólar');
   });

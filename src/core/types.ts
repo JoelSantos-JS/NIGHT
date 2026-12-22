@@ -1,4 +1,4 @@
-// Tipos do domínio do Night (blueprint §8 e §13).
+// Tipos do domínio do EcliBot (blueprint §8 e §13).
 // Mudar este arquivo exige revisão do outro agente (docs/PLANO_INICIAL.md §4).
 
 export type Id = string;

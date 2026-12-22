@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { escolherFonteRadar, nightPaths } from '../src/app/bootstrap.ts';
 
 // Só caminhos puros: não abre banco, não sobe rede e não chama createNight.
-test('nightPaths põe artefatos, vídeo e Flow sob a pasta de dados do NIGHT', () => {
+test('nightPaths põe artefatos, vídeo e Flow sob a pasta de dados do EcliBot', () => {
   const raiz = join('D:', 'NIGHT-data');
   const paths = nightPaths(raiz);
   assert.equal(paths.data, raiz);

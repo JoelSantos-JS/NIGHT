@@ -96,12 +96,12 @@ export type Executar = (cmd: Comando, sinal: AbortSignal) => Promise<Saida>;
 
 export interface BotRunnerOptions {
   registro: Registro;
-  /** Pasta bots/: com ela, recarregar() relê os BOT.md (o Dr. Night chama depois de aplicar uma mudança). */
+  /** Pasta bots/: com ela, recarregar() relê os BOT.md (o Dr. Eclipse chama depois de aplicar uma mudança). */
   pastaBots?: string;
   store: BotStore;
-  /** Onde ficam as pastas das skills, em ordem (skills/ do NIGHT, depois openbot/skills). */
+  /** Onde ficam as pastas das skills, em ordem (skills/ do EcliBot, depois openbot/skills). */
   pastaSkills: OrigemSkills;
-  /** Raiz do repositório do NIGHT: os scripts das skills de verificação acham o playwright-core por ela. */
+  /** Raiz do repositório do EcliBot: os scripts das skills de verificação acham o playwright-core por ela. */
   raizNight?: string;
   /** Pasta de trabalho de todos os bots (NIGHT_DATA/bots); cada um usa <pasta>/<pasta_saida>. */
   pastaTrabalho: string;
@@ -138,7 +138,7 @@ export interface OpcoesDaRodada {
   /** Pastas de fora que o bot pode ler neste pedido (o que o Joel mandou junto). */
   pastas?: string[];
   /**
-   * Quem pediu foi alguém que o dono convidou: o bot responde sem terminal, sem a memória, sem as ferramentas do Night e
+   * Quem pediu foi alguém que o dono convidou: o bot responde sem terminal, sem a memória, sem as ferramentas do EcliBot e
    * sem chamar outro bot. Sempre pelo Claude, que só lê a pasta do bot (o Codex lê o disco inteiro).
    */
   convidado?: boolean;
@@ -233,7 +233,7 @@ function ferramentasDaAutonomia(bot: Bot): { tools: string; permitidas: string[]
 export function comandoDoBot(bot: Bot, o: {
   pedido: string; arquivoPrompt: string; prompt: string; pasta: string; arquivoSaida: string;
   claudeBin: string; codexBin: string | null; claudeModelo?: string; codexModelo?: string; mcpConfig?: string | null;
-  /** Porta de ferramentas do NIGHT: no Claude o endereço vai no mcpConfig; no Codex, aqui (o token vai no ambiente). */
+  /** Porta de ferramentas do EcliBot: no Claude o endereço vai no mcpConfig; no Codex, aqui (o token vai no ambiente). */
   porta?: { url: string } | null; imagens?: string[]; pastas?: string[];
   /** Sem isto, nada fica guardado na CLI. `retomar` = segue a sessão; senão começa uma (o Claude já com este id). */
   sessao?: { id: string; retomar: boolean } | null;
@@ -271,7 +271,7 @@ export function comandoDoBot(bot: Bot, o: {
       ...(o.porta ? [
         '-c', `mcp_servers.night.url=${JSON.stringify(o.porta.url)}`,
         '-c', `mcp_servers.night.bearer_token_env_var="${VAR_PORTA}"`,
-        // Uma ferramenta pode esperar o sim do Joel no painel; quem aprova é o NIGHT, não o Codex.
+        // Uma ferramenta pode esperar o sim do Joel no painel; quem aprova é o EcliBot, não o Codex.
         '-c', 'mcp_servers.night.tool_timeout_sec=43500',
         '-c', 'mcp_servers.night.default_tools_approval_mode="approve"',
       ] : []),
@@ -296,8 +296,8 @@ export const VAR_PORTA = 'NIGHT_PORTA';
 /** A IA parou porque a conta chegou no limite (ou está sobrecarregada): vale tentar a reserva. */
 export const CHEGOU_NO_LIMITE = /(usage|rate|hit your|session|weekly|5-hour) limit|limit (reached|will reset)|too many requests|\b429\b|overloaded|quota|insufficient_quota|out of credits/i;
 
-/** Começo do recado que o próprio NIGHT manda ao bot no meio de uma conversa. */
-const DO_NIGHT = '(Do NIGHT, não do Joel.)';
+/** Começo do recado que o próprio EcliBot manda ao bot no meio de uma conversa. */
+const DO_NIGHT = '(Do EcliBot, não do Joel.)';
 /** A CLI não achou a sessão guardada (limpeza dela, outra conta, outro computador). */
 const SESSAO_SUMIU = /no conversation found|session (id )?(not found|does not exist)|no (saved |recorded )?(session|rollout|thread) (found|with)|thread not found|failed to (load|find) (session|rollout|thread)/i;
 
@@ -490,12 +490,12 @@ export class BotRunner {
       const rodada = await this.o.store.iniciarRodada({ bot, pedido, tarefaId: o.tarefaId, volta: o.volta });
       // Os arquivos desta rodada são os que mudaram daqui em diante (2 s de folga para relógio de sistema de arquivos).
       const inicio = Date.now() - 2_000;
-      // Em círculo, o NIGHT para só esta rodada (o cancelar do Joel para o pedido inteiro).
+      // Em círculo, o EcliBot para só esta rodada (o cancelar do Joel para o pedido inteiro).
       const parar = new AbortController();
       let circulo: string | null = null;
       let saida: Saida;
       try {
-        // NIGHT_ROOT não é segredo: os scripts de verificação acham o playwright-core do NIGHT por ele.
+        // NIGHT_ROOT não é segredo: os scripts de verificação acham o playwright-core do EcliBot por ele.
         const env = { ...agentEnv(), ...(this.o.raizNight ? { NIGHT_ROOT: this.o.raizNight } : {}),
           ...(porta && bot.motor === 'codex' ? { [VAR_PORTA]: porta.token } : {}),
           // O sim do Joel pode demorar: o Claude espera a ferramenta em vez de desistir.

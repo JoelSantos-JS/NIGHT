@@ -1,6 +1,6 @@
 # Bots
 
-- **O que é:** cada bot é `bots/<nome>/BOT.md`; o NIGHT roda o Claude ou o Codex com o BOT.md como instrução de
+- **O que é:** cada bot é `bots/<nome>/BOT.md`; o EcliBot roda o Claude ou o Codex com o BOT.md como instrução de
   sistema e as skills do bot na pasta dele.
 - **Como chegar:** "quais bots eu tenho?", "faz a landing da oferta 3" (Design), "escreve a copy da oferta 2"
   (Marketing), "manda pro bot X …", "X: …".

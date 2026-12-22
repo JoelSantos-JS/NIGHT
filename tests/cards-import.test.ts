@@ -11,7 +11,7 @@ import type { Project } from '../src/core/types.ts';
 import { resetTestDb, TEST_URL, truncateAll } from './helpers.ts';
 
 const night: Project = {
-  id: 'night', name: 'Night', description: 'assistente pessoal', repoPath: null,
+  id: 'night', name: 'EcliBot', description: 'assistente pessoal', repoPath: null,
   defaultBranch: 'main', allowedPaths: [], status: 'active',
 };
 

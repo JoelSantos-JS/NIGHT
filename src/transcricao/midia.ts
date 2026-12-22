@@ -1,4 +1,4 @@
-// Fase 7 completa: o que o NIGHT tira do arquivo de vídeo com ffmpeg (formato, cortes de cena, quadros e o áudio em
+// Fase 7 completa: o que o EcliBot tira do arquivo de vídeo com ffmpeg (formato, cortes de cena, quadros e o áudio em
 // 16 kHz mono para o Whisper). Reaproveita a análise de referência de src/video (ffprobe e detecção de cena).
 
 import { existsSync, mkdirSync, readdirSync } from 'node:fs';
@@ -12,7 +12,7 @@ export const binFfprobe = () => process.env.NIGHT_FFPROBE || 'ffprobe';
 
 const rodar = async (executar: Executar, bin: string, args: string[], cwd: string, sinal: AbortSignal) => {
   const s = await executar({ bin, args, cwd, env: process.env }, sinal);
-  if (s.code === null && /ENOENT/.test(s.stderr)) throw new Error(`${path.basename(bin)} não está instalado neste PC (o NIGHT usa o ffmpeg para ver o vídeo)`);
+  if (s.code === null && /ENOENT/.test(s.stderr)) throw new Error(`${path.basename(bin)} não está instalado neste PC (o EcliBot usa o ffmpeg para ver o vídeo)`);
   return s;
 };
 

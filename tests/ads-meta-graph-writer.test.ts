@@ -22,7 +22,7 @@ describe('GraphMetaWriter', () => {
   test('campanha nasce PAUSED, com CBO em centavos, menor custo e sem categoria especial', async () => {
     const m = fakeMeta(() => ({ id: '111' }));
     const w = new GraphMetaWriter({ token: TOKEN, fetch: m.fetch });
-    assert.deepEqual(await w.createCampaign({ adAccountId: '123', nome: 'NIGHT x', objetivo: 'OUTCOME_SALES', orcamentoDiarioCentavos: 1500, status: 'PAUSED' }), { id: '111' });
+    assert.deepEqual(await w.createCampaign({ adAccountId: '123', nome: 'EcliBot x', objetivo: 'OUTCOME_SALES', orcamentoDiarioCentavos: 1500, status: 'PAUSED' }), { id: '111' });
     const c = m.chamadas[0]!;
     assert.match(c.url, /\/act_123\/campaigns$/);
     assert.equal(c.method, 'POST');
@@ -101,13 +101,13 @@ describe('GraphMetaWriter', () => {
     const m = fakeMeta((url) => {
       if (url.includes('fields=id%2Cstatus')) return { id: '9', status: 'paused' };
       if (url.includes('daily_budget')) return { id: '9', daily_budget: '1500' };
-      if (url.includes('/campaigns')) return { data: [{ id: '8', name: 'NIGHT x', status: 'PAUSED' }] };
+      if (url.includes('/campaigns')) return { data: [{ id: '8', name: 'EcliBot x', status: 'PAUSED' }] };
       return {};
     });
     const w = new GraphMetaWriter({ token: TOKEN, fetch: m.fetch });
     assert.equal(await w.getStatus('9'), 'PAUSED');
     assert.equal(await w.getCampaignDailyBudgetCentavos('9'), 1500);
-    assert.deepEqual(await w.findCampaignByName('123', 'NIGHT x'), { id: '8', status: 'PAUSED' });
+    assert.deepEqual(await w.findCampaignByName('123', 'EcliBot x'), { id: '8', status: 'PAUSED' });
     assert.equal(await w.findCampaignByName('123', 'outra'), null);
     await assert.rejects(w.getStatus('x; drop'), /id inválido/);
   });

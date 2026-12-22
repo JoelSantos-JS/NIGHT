@@ -1,4 +1,4 @@
-// Night por texto no terminal: `pnpm night`. O modo voz é `pnpm night:voz` (src/app/voice.ts).
+// EcliBot por texto no terminal: `pnpm night`. O modo voz é `pnpm night:voz` (src/app/voice.ts).
 // Funciona digitando ou com texto vindo de um pipe (útil para testar uma conversa inteira).
 import { createInterface } from 'node:readline';
 import { stdin, stdout } from 'node:process';
@@ -10,9 +10,9 @@ const DIM = '\u001b[2m';
 const RESET = '\u001b[0m';
 
 const { memory, aviso, night, tasks, stuck, runsTasks, close, makeCoordinator, radar, connections, openbot, bots, dr, transcricoes, rotinas, casa } = await createNight();
-if (!runsTasks) console.log('Outra janela do Night já cuida das tarefas de código; esta conversa, pesquisa e salva ideias.');
+if (!runsTasks) console.log('Outra janela do EcliBot já cuida das tarefas de código; esta conversa, pesquisa e salva ideias.');
 tasks.on('update', (u) => console.log(u.important ? `\nnight › ${u.message}` : `${DIM}[tarefa ${u.task.id}] ${u.message}${RESET}`));
-if (stuck.length) console.log(`${stuck.length} tarefa(s) estavam rodando quando o Night fechou; marquei como falha.`);
+if (stuck.length) console.log(`${stuck.length} tarefa(s) estavam rodando quando o EcliBot fechou; marquei como falha.`);
 if (aviso) console.error(aviso);
 // Telas do OpenBot e painel: só na janela que roda os trabalhos.
 const server = runsTasks ? await startNightServerFor({ makeCoordinator, memory, ofertas: radar, tasks, conexoes: connections, openbot, bots, dr, transcricoes, rotinas, casa: casa ?? undefined }) : null;
@@ -25,7 +25,7 @@ function show(reply: Reply, startedAt: number) {
 }
 
 const rl = createInterface({ input: stdin, output: stdout, prompt: '\nvocê › ' });
-console.log('Night (texto). Escreva em português ou inglês; "sair" para fechar.');
+console.log('EcliBot (texto). Escreva em português ou inglês; "sair" para fechar.');
 rl.prompt();
 try {
   for await (const raw of rl) {

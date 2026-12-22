@@ -14,7 +14,7 @@ test('código QR: o mesmo desenho que um leitor de verdade já leu', () => {
   assert.equal(qr('x'.repeat(200)).length, 57); assert.throws(() => qr('x'.repeat(300)), /longo/);
 });
 
-describe('Night no celular', { skip: process.platform === 'darwin' ? 'o Mac só tem 127.0.0.1' : false }, () => {
+describe('EcliBot no celular', { skip: process.platform === 'darwin' ? 'o Mac só tem 127.0.0.1' : false }, () => {
   let c: Awaited<ReturnType<typeof montarCasa>>; let fora = '';
   before(async () => { redes.length = 0; c = await montarCasa(() => fim('oi do computador')); fora = c.base.replace('127.0.0.1', '127.0.0.2'); });
   after(async () => { redes.length = 0; await c.fechar(); });

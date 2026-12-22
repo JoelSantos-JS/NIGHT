@@ -1,7 +1,7 @@
 # Checagens fixas de toda skill
 
 Rodam por código, sem modelo e sem gastar cota: `pnpm skill:avaliar <nome> --checar`. Uma skill que falha aqui não
-entra em bot nenhum, e o Dr. Night não propõe mudança que quebre uma delas.
+entra em bot nenhum, e o Dr. Eclipse não propõe mudança que quebre uma delas.
 
 1. Tem `SKILL.md` com cabeçalho entre `---`, `name` igual ao nome da pasta e `description`.
 2. A `description` tem de 40 a 1024 caracteres e diz quando usar (é ela que faz o modelo abrir a skill).

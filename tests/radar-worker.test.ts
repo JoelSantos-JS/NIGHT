@@ -528,7 +528,7 @@ describe('trabalhador do Radar', () => {
     assert.ok(await store.getOffer(1));
     assert.equal(await store.getOffer(2), null);
 
-    // Reinício do NIGHT: instância nova relê o relatório e não refaz a mesma oferta.
+    // Reinício do EcliBot: instância nova relê o relatório e não refaz a mesma oferta.
     const reiniciado = new RadarWorker({
       store, artifacts, source: new FakeSource([[ALTA]]), generator,
       advisor: servicoComConselheiro(),

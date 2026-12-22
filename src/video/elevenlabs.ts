@@ -1,4 +1,4 @@
-// Adaptador TTS da ElevenLabs para o agente de vídeos do NIGHT.
+// Adaptador TTS da ElevenLabs para o agente de vídeos do EcliBot.
 // Compatível com o contrato Synth (Narrator / VideoAgent). Lê a chave apenas de
 // ELEVENLABS_API_KEY ou ~/.elevenlabs/api_key e nunca a expõe em JSON, inspect ou erros.
 // Suporta também referência ao servidor MCP remoto oficial (OAuth) da ElevenLabs.

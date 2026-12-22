@@ -92,7 +92,7 @@ function hojeIso(): string {
 
 /**
  * Mensagens system+user para o modelo gerar o manifesto.
- * O briefing vem do NIGHT (dado do pedido); o modelo não escolhe tema nem plataforma.
+ * O briefing vem do EcliBot (dado do pedido); o modelo não escolhe tema nem plataforma.
  */
 export function buildScriptPrompt(input: GenerateManifestInput): ScriptMessage[] {
   const template = resolveTemplateForStyle(input.brief.estilo);
@@ -114,7 +114,7 @@ export function buildScriptPrompt(input: GenerateManifestInput): ScriptMessage[]
     : '- promptImagem em inglês, descritivo, com o mesmo estilo visual e a mesma paleta em todas as cenas.';
 
   const system = [
-    'Você escreve o roteiro original de um vídeo para o NIGHT e entrega o manifesto de cenas.',
+    'Você escreve o roteiro original de um vídeo para o EcliBot e entrega o manifesto de cenas.',
     'Responda em português do Brasil e envie SOMENTE um objeto JSON, sem markdown, no formato:',
     FORMATO_JSON,
     'Regras obrigatórias:',
@@ -133,7 +133,7 @@ export function buildScriptPrompt(input: GenerateManifestInput): ScriptMessage[]
 
   const linhas: string[] = [
     `jobId: ${input.jobId}`,
-    'briefing (o NIGHT mantém este briefing; use o tema, o idioma, o estilo e a duração):',
+    'briefing (o EcliBot mantém este briefing; use o tema, o idioma, o estilo e a duração):',
     JSON.stringify(input.brief, null, 2),
     `duração alvo: ${input.brief.duracaoAlvoSeg} s; idioma: ${input.brief.idioma}; formato: ${input.brief.formato}.`,
     ...(template !== null ? [`template visual: ${template.id} (${template.nome}); motor: ${template.motorPadrao}.`] : []),
@@ -159,7 +159,7 @@ function lerManifesto(resposta: string): { ok: true; raw: unknown } | { ok: fals
 }
 
 /**
- * jobId e brief são do NIGHT, não do modelo: sobrescreve antes de validar para que o
+ * jobId e brief são do EcliBot, não do modelo: sobrescreve antes de validar para que o
  * manifesto pertença sempre ao trabalho e ao briefing pedidos.
  */
 function comPedidoDoInput(raw: unknown, input: GenerateManifestInput): unknown {

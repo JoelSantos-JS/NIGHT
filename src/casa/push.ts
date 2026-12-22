@@ -1,4 +1,4 @@
-// Notificação no aparelho (Web Push), direto do Night para o serviço do navegador, sem empresa no meio. O conteúdo vai
+// Notificação no aparelho (Web Push), direto do EcliBot para o serviço do navegador, sem empresa no meio. O conteúdo vai
 // cifrado (RFC 8291): só o aparelho que se inscreveu lê. A chave do servidor (VAPID, RFC 8292) fica no cofre.
 
 import { createCipheriv, createECDH, createPrivateKey, generateKeyPairSync, hkdfSync, randomBytes, sign } from 'node:crypto';

@@ -1,4 +1,4 @@
-// Contexto compartilhado: o que todo agente do Night (Codex, Claude) recebe junto com o pedido, para saber
+// Contexto compartilhado: o que todo agente do EcliBot (Codex, Claude) recebe junto com o pedido, para saber
 // quem ele é, quem são os outros, o que já foi conversado/respondido e quais tarefas estão abertas.
 // Fonte: o banco (route_log e tasks), não a memória de nenhum modelo — sobrevive a reinício.
 // Blueprint §18 A (handoff estruturado); o ai-memory pode substituir isto depois, se valer a pena.
@@ -12,7 +12,7 @@ export const MAX_CONTEXT_CHARS = 2500;
 const ACTIVITY_ITEMS = 8;
 const REPLY_CHARS = 220;
 
-const AGENTS_PT = `Agentes do Night: conversa normal com o Codex gpt-6-luna e o Claude sonnet, alternando a cada mensagem
+const AGENTS_PT = `Agentes do EcliBot: conversa normal com o Codex gpt-6-luna e o Claude sonnet, alternando a cada mensagem
 (um por vez); pesquisa com o Codex gpt-6-luna (reserva: Claude haiku); código com o Codex gpt-6-astra ou o Claude, um faz
 e o outro revisa. O dono é o Joel.`;
 const AGENTS_EN = `Night's agents: everyday chat with Codex gpt-6-luna and Claude sonnet, alternating each message (one at a
@@ -30,13 +30,13 @@ export async function buildSharedContext(memory: Memory, selfId: string, languag
   const open = tasks.filter((t) => !FINAL_TASK_STATUSES.includes(t.status));
 
   const lines: string[] = [
-    pt ? `Você é ${selfId}, um dos agentes do Night.` : `You are ${selfId}, one of Night's agents.`,
+    pt ? `Você é ${selfId}, um dos agentes do EcliBot.` : `You are ${selfId}, one of EcliBot's agents.`,
     comONome(pt ? AGENTS_PT : AGENTS_EN),
   ];
   if (activity.length) {
     lines.push(pt ? 'Conversa recente (quem respondeu o quê):' : 'Recent conversation (who answered what):');
     for (const a of activity) {
-      const who = a.model === 'rules' ? 'Night' : a.model;
+      const who = a.model === 'rules' ? 'EcliBot' : a.model;
       lines.push(`- [${hhmm(a.at)}] ${comONome('Joel')}: ${clip(a.text, 140)}${a.reply ? ` → ${who}: ${clip(a.reply, REPLY_CHARS)}` : ''}`);
     }
   }

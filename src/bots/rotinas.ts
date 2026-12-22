@@ -196,7 +196,7 @@ const corta = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 3)}...
 export function pedidoDaRotina(r: Rotina): string {
   return [
     `Rotina "${r.nome}" (${r.quando} ${r.hora}), rodando sozinha, sem o Joel olhando.`,
-    'Nesta rodada: não gaste dinheiro, não publique, não mande nada para fora do NIGHT e não mude nada em conta externa. O que precisar do Joel vira pergunta no fim (Status: perguntar).',
+    'Nesta rodada: não gaste dinheiro, não publique, não mande nada para fora do EcliBot e não mude nada em conta externa. O que precisar do Joel vira pergunta no fim (Status: perguntar).',
     'Nunca invente número: o que não deu para ler, diga que não leu e por quê.',
     `Pedido da rotina:\n${r.pedido}`,
   ].join('\n');

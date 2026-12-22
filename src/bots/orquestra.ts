@@ -23,7 +23,7 @@ export interface OrquestraOptions {
   /** Bots da sala de ideia, em ordem. Padrão: radar, produto, marketing, design (os que existirem). */
   sala?: string[];
   /**
-   * Dados que o NIGHT lê antes do bot trabalhar (ex.: a conta de anúncios para o Tráfego). Vão como dado, não
+   * Dados que o EcliBot lê antes do bot trabalhar (ex.: a conta de anúncios para o Tráfego). Vão como dado, não
    * instrução, só para o bot do pedido. null = nada a juntar.
    */
   dados?: (bot: string, pedido: string, rotina?: string) => Promise<string | null>;
@@ -38,7 +38,7 @@ export interface ProblemaDeBot {
   id: string;
   bot: string;
   titulo: string;
-  /** 'pergunta' = o bot quer uma resposta; 'travado' = não passou na conferência; 'interrompido' = o NIGHT fechou no meio. */
+  /** 'pergunta' = o bot quer uma resposta; 'travado' = não passou na conferência; 'interrompido' = o EcliBot fechou no meio. */
   tipo: 'pergunta' | 'travado' | 'interrompido';
   motivo: string;
   em: string;
@@ -265,8 +265,8 @@ export class Orquestra implements BotsLike {
     return recentes.flatMap((t): ProblemaDeBot[] => {
       const base = { id: t.id, bot: t.dono, titulo: t.titulo, em: t.atualizadoEm };
       if (t.estado === 'working') {
-        // Ninguém rodando e a tarefa segue "trabalhando": o NIGHT fechou no meio dela.
-        return parados && agora - Date.parse(t.atualizadoEm) > 120_000 ? [{ ...base, tipo: 'interrompido', motivo: 'o NIGHT fechou no meio deste pedido' }] : [];
+        // Ninguém rodando e a tarefa segue "trabalhando": o EcliBot fechou no meio dela.
+        return parados && agora - Date.parse(t.atualizadoEm) > 120_000 ? [{ ...base, tipo: 'interrompido', motivo: 'o EcliBot fechou no meio deste pedido' }] : [];
       }
       const motivo = t.motivo ?? 'sem motivo gravado';
       return [motivo.startsWith('pergunta: ') ? { ...base, tipo: 'pergunta', motivo: motivo.slice(10) } : { ...base, tipo: 'travado', motivo }];
@@ -323,7 +323,7 @@ export class Orquestra implements BotsLike {
     return mensagemDoPedido(await this.executar(nome, pedido, rotina), (n) => this.runner.bot(n));
   }
 
-  /** Roda o bot com um dado que o NIGHT preparou (ex.: a peça para o revisor) e devolve a mensagem do fim. */
+  /** Roda o bot com um dado que o EcliBot preparou (ex.: a peça para o revisor) e devolve a mensagem do fim. */
   async rodarComDados(nome: string, pedido: string, dados: string): Promise<string> {
     if (!this.runner.bot(nome)) throw new Error(`o bot ${nome} não está carregado`);
     if (this.rodando().includes(nome)) throw new Error(`o bot ${nome} já está trabalhando em outro pedido`);
@@ -404,7 +404,7 @@ export class Orquestra implements BotsLike {
         if (respostas && trecho.rodadas < this.maxRodadas) {
           await this.store.moverTarefa(tarefa.id, 'working', nome).catch(() => undefined);
           const fecho = `${respostas}\nNão mande pedido novo agora.`;
-          const [t, x] = seguir(r, `(Do NIGHT, não do Joel.) ${fecho}`, `${texto}\n\n${fecho}`);
+          const [t, x] = seguir(r, `(Do EcliBot, não do Joel.) ${fecho}`, `${texto}\n\n${fecho}`);
           atual = await this.runner.rodar(nome, t, { tarefaId: tarefa.id, ...x });
           trecho.rodadas += atual.rodadas;
           if (lerPedidos(atual.transcricao.resultado, bot, () => true).pedidos.length) recusados.push(`${nome} pediu de novo na resposta de fechamento; ficou para o próximo pedido do Joel`);

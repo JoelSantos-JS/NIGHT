@@ -51,10 +51,10 @@ describe('OpenBotApi (arquivos de automação + fetch falso)', () => {
 
   test('3. agentes() manda o Bearer e devolve id/nome', async () => {
     const token = 'tok-abc';
-    const { f, chamadas } = fetchFalso(() => respostaJson([{ id: 'a1', name: 'NIGHT Radar' }]));
+    const { f, chamadas } = fetchFalso(() => respostaJson([{ id: 'a1', name: 'EcliBot Radar' }]));
     const api = new OpenBotApi({ pasta: pastaAutomacao('http://127.0.0.1:4599/', token), fetch: f });
     const agentes = await api.agentes();
-    assert.deepEqual(agentes, [{ id: 'a1', name: 'NIGHT Radar' }]);
+    assert.deepEqual(agentes, [{ id: 'a1', name: 'EcliBot Radar' }]);
     assert.equal(chamadas.length, 1);
     const [chamada] = chamadas;
     assert.equal(chamada!.url, 'http://127.0.0.1:4599/v1/agents');
@@ -96,17 +96,17 @@ describe('OpenBotApi (arquivos de automação + fetch falso)', () => {
 
 describe('acharAgente', () => {
   const agentes: AgenteApi[] = [
-    { id: 'a1', name: 'NIGHT Radar' },
-    { id: 'a2', name: 'NIGHT Código' },
+    { id: 'a1', name: 'EcliBot Radar' },
+    { id: 'a2', name: 'EcliBot Código' },
   ];
 
-  test('"Radar" acha o único "NIGHT Radar"; "night" é ambíguo', () => {
+  test('"Radar" acha o único "EcliBot Radar"; "eclibot" é ambíguo', () => {
     assert.deepEqual(acharAgente(agentes, 'Radar'), agentes[0]);
-    assert.equal(acharAgente(agentes, 'night'), 'varios');
+    assert.equal(acharAgente(agentes, 'eclibot'), 'varios');
   });
 
   test('nome exato ganha e acentos/maiúsculas não importam', () => {
-    const comExato: AgenteApi[] = [{ id: 'x', name: 'Radar' }, { id: 'a1', name: 'NIGHT Radar' }];
+    const comExato: AgenteApi[] = [{ id: 'x', name: 'Radar' }, { id: 'a1', name: 'EcliBot Radar' }];
     assert.deepEqual(acharAgente(comExato, 'Radar'), comExato[0]);
     assert.deepEqual(acharAgente(agentes, 'codigo'), agentes[1]);
     assert.deepEqual(acharAgente(agentes, 'CÓDIGO'), agentes[1]);
@@ -134,7 +134,7 @@ describe('textoPendencia', () => {
 
 /** API falsa no lugar de OpenBotApi: grava as chamadas e responde o que o teste armar. */
 class ApiFalsa {
-  agentesLista: AgenteApi[] = [{ id: 'a1', name: 'NIGHT Radar' }];
+  agentesLista: AgenteApi[] = [{ id: 'a1', name: 'EcliBot Radar' }];
   falhaAgentes: Error | null = null;
   enviados: { agenteId: string; texto: string; clientMessageId: string }[] = [];
   entregas: EntregaApi[] = [];
@@ -179,10 +179,10 @@ describe('OpenBotEspelho', () => {
     const segura = setInterval(() => {}, 1000);
     try {
       const r = await espelho.enviar('Radar', 'pesquisa café');
-      assert.match(r.texto, /^Mandei para o NIGHT Radar do OpenBot\./);
+      assert.match(r.texto, /^Mandei para o EcliBot Radar do OpenBot\./);
       assert.ok(r.depois);
       const depois = await r.depois!;
-      assert.equal(depois, 'O NIGHT Radar do OpenBot respondeu: achei café');
+      assert.equal(depois, 'O EcliBot Radar do OpenBot respondeu: achei café');
       assert.ok(novidades.includes(depois), 'ouvir recebeu a novidade');
     } finally {
       clearInterval(segura);
@@ -203,7 +203,7 @@ describe('OpenBotEspelho', () => {
     const segura = setInterval(() => {}, 1000);
     try {
       const r = await espelho.enviar('Radar', 'pesquisa café');
-      assert.equal(await r.depois!, 'A tarefa do NIGHT Radar do OpenBot falhou: sem internet');
+      assert.equal(await r.depois!, 'A tarefa do EcliBot Radar do OpenBot falhou: sem internet');
     } finally {
       clearInterval(segura);
     }
@@ -214,11 +214,11 @@ describe('OpenBotEspelho', () => {
 
   test('8. agente inexistente lista os agentes e não manda nada', async () => {
     const api = new ApiFalsa();
-    api.agentesLista = [{ id: 'a1', name: 'NIGHT Radar' }, { id: 'a2', name: 'NIGHT Código' }];
+    api.agentesLista = [{ id: 'a1', name: 'EcliBot Radar' }, { id: 'a2', name: 'EcliBot Código' }];
     const espelho = espelhoCom(api);
     const r = await espelho.enviar('Pesquisa', 'pesquisa café');
     assert.match(r.texto, /^Não achei o agente "Pesquisa" no OpenBot\./);
-    assert.match(r.texto, /NIGHT Radar, NIGHT Código/);
+    assert.match(r.texto, /EcliBot Radar, EcliBot Código/);
     assert.equal(r.depois, undefined);
     assert.equal(api.enviados.length, 0);
   });
@@ -268,7 +268,7 @@ describe('OpenBotEspelho', () => {
     assert.equal(api.aprovacoes.length, 0);
 
     const aceito = await espelho.responderAprovacao('a1', 'p1', 'accept');
-    assert.equal(aceito, 'Aceito no NIGHT Radar do OpenBot.');
+    assert.equal(aceito, 'Aceito no EcliBot Radar do OpenBot.');
     assert.deepEqual(api.aprovacoes, [{ agenteId: 'a1', pedidoId: 'p1', decisao: 'accept' }]);
     assert.equal(espelho.estado().pendentes.length, 0);
   });

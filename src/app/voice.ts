@@ -1,6 +1,6 @@
-// Night por voz: `pnpm night:voz`. Automático: o microfone fica ouvindo, o Night percebe quando você
+// EcliBot por voz: `pnpm night:voz`. Automático: o microfone fica ouvindo, o EcliBot percebe quando você
 // para de falar (~1,3 s de silêncio) e responde. Pausa curta no meio continua a mesma fala.
-//   Falar enquanto o Night fala → ele se cala e escuta
+//   Falar enquanto o EcliBot fala → ele se cala e escuta
 //   Enter                       → pausa / retoma o microfone
 //   texto + Enter               → manda escrito
 //   "sair"                      → fecha
@@ -27,12 +27,12 @@ const HALLUCINATIONS = [
   /^[\s.…!?,-]*$/,
 ];
 
-// A voz já existe antes do Night porque os vídeos usam o mesmo Kokoro para narrar.
+// A voz já existe antes do EcliBot porque os vídeos usam o mesmo Kokoro para narrar.
 const speech = new SpeechService();
 const { memory, aviso, night, tasks, stuck, runsTasks, close, makeCoordinator, radar, connections, openbot, bots, dr, transcricoes, rotinas, casa } = await createNight({
   synth: (text, language, file) => speech.synthesizeToFile(text, language, file),
 });
-if (!runsTasks) console.log('Outra janela do Night já cuida das tarefas de código; esta conversa, pesquisa e salva ideias.');
+if (!runsTasks) console.log('Outra janela do EcliBot já cuida das tarefas de código; esta conversa, pesquisa e salva ideias.');
 if (aviso) console.error(`${RED}${aviso}${RESET}`);
 // Telas do OpenBot e painel: só na janela que roda os trabalhos.
 const server = runsTasks ? await startNightServerFor({ makeCoordinator, memory, ofertas: radar, tasks, conexoes: connections, openbot, bots, dr, transcricoes, rotinas, casa: casa ?? undefined }) : null;
@@ -49,7 +49,7 @@ function say(reply: Reply) {
   return speech.speak(reply.text, reply.language).catch((e) => console.error(`${RED}erro na fala: ${e.message}${RESET}`));
 }
 
-/** O Night ouvindo a própria voz (caixa de som em vez de fone) — não responder a isso. */
+/** O EcliBot ouvindo a própria voz (caixa de som em vez de fone) — não responder a isso. */
 function isEcho(text: string): boolean {
   if (!lastNightText) return false;
   const a = new Set(normalize(text).split(' '));
@@ -121,17 +121,17 @@ speech.on('auto', (ev) => {
   else if (ev.type === 'error') console.error(`${RED}erro na escuta: ${ev.message}${RESET}`);
 });
 
-// Tarefas de código: o Night avisa sozinho quando termina, falha ou precisa de aprovação.
+// Tarefas de código: o EcliBot avisa sozinho quando termina, falha ou precisa de aprovação.
 tasks.on('update', (u) => {
   if (!u.important) { console.log(`${DIM}[tarefa ${u.task.id}] ${u.message}${RESET}`); return; }
   console.log(`\nnight › ${u.message}`);
   lastNightText = u.message;
   speech.speak(u.message, 'pt-BR').catch(() => {});
 });
-if (stuck.length) console.log(`${DIM}${stuck.length} tarefa(s) estavam rodando quando o Night fechou; marquei como falha (não recomecei sozinho).${RESET}`);
+if (stuck.length) console.log(`${DIM}${stuck.length} tarefa(s) estavam rodando quando o EcliBot fechou; marquei como falha (não recomecei sozinho).${RESET}`);
 
 await speech.startAuto();
-console.log(`\n${GREEN}🎙 Pode falar.${RESET} O Night responde quando você para (~1,3 s de silêncio).`);
+console.log(`\n${GREEN}🎙 Pode falar.${RESET} O EcliBot responde quando você para (~1,3 s de silêncio).`);
 console.log(`${DIM}Enter = pausar/retomar o microfone · ou digite · "sair" para fechar${RESET}`);
 
 const rl = createInterface({ input: stdin, output: stdout });

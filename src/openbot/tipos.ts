@@ -1,4 +1,4 @@
-// Formatos da ligação NIGHT ↔ OpenBot (API local de automação do OpenBot, docs/automation.md dele).
+// Formatos da ligação EcliBot ↔ OpenBot (API local de automação do OpenBot, docs/automation.md dele).
 
 /** O que o coordenador usa do OpenBot. */
 export interface OpenBotLike {
@@ -7,7 +7,7 @@ export interface OpenBotLike {
    * ("mandei para o Radar"); `depois` = a resposta do agente quando a tarefa termina.
    */
   enviar(agente: string, tarefa: string): Promise<{ texto: string; depois?: Promise<string> }>;
-  /** Resumo falável: agentes, tarefas que o NIGHT mandou e o que espera o Joel. */
+  /** Resumo falável: agentes, tarefas que o EcliBot mandou e o que espera o Joel. */
   resumo(): Promise<string>;
 }
 
@@ -20,7 +20,7 @@ export interface EstadoOpenBot {
   /** Por que não está ligado, em português simples. */
   motivo: string | null;
   agentes: { id: string; nome: string }[];
-  /** Tarefas que o NIGHT mandou, mais novas primeiro. */
+  /** Tarefas que o EcliBot mandou, mais novas primeiro. */
   tarefas: { id: string; agente: string; texto: string; status: StatusEntrega; resposta: string | null; erro: string | null; em: string }[];
   /** O que um agente do OpenBot espera do Joel. Aprovação dá para aceitar/recusar no painel; pergunta, só no OpenBot. */
   pendentes: { agenteId: string; agente: string; tipo: 'aprovacao' | 'pergunta'; id: string; texto: string }[];

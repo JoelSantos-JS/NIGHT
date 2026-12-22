@@ -1,7 +1,7 @@
-// Espelho do OpenBot no NIGHT: manda tarefas aos agentes do OpenBot, acompanha até a resposta, mostra o que
+// Espelho do OpenBot no EcliBot: manda tarefas aos agentes do OpenBot, acompanha até a resposta, mostra o que
 // espera o Joel (perguntas e aprovações) e guarda o diário que as telas mandam por night_relatar.
 //
-// A API do OpenBot não mostra o histórico das conversas; o que o NIGHT vê é o que ele mandou, o que está
+// A API do OpenBot não mostra o histórico das conversas; o que o EcliBot vê é o que ele mandou, o que está
 // pendente e o que as telas relatam.
 
 import { randomUUID } from 'node:crypto';
@@ -15,7 +15,7 @@ const MAX_RELATOS = 100;
 const MAX_RELATO = 1000;
 const MAX_TAREFA = 4000;
 const MAX_RESPOSTA = 4000;
-/** Quanto o NIGHT acompanha uma tarefa antes de desistir de esperar (ela continua no OpenBot). */
+/** Quanto o EcliBot acompanha uma tarefa antes de desistir de esperar (ela continua no OpenBot). */
 const PRAZO_TAREFA_MS = 30 * 60_000;
 
 type Tarefa = EstadoOpenBot['tarefas'][number] & { agenteId: string };
@@ -36,7 +36,7 @@ export function semAcento(s: string): string {
   return s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim();
 }
 
-/** Acha o agente pelo nome: igual; senão um único que contenha o nome ("Radar" acha "NIGHT Radar"). */
+/** Acha o agente pelo nome: igual; senão um único que contenha o nome ("Radar" acha "EcliBot Radar"). */
 export function acharAgente(agentes: AgenteApi[], pedido: string): AgenteApi | 'varios' | null {
   const p = semAcento(pedido);
   const exato = agentes.find((a) => a.id === pedido || semAcento(a.name) === p);
@@ -86,7 +86,7 @@ export class OpenBotEspelho implements OpenBotLike {
     this.api = opts.api ?? new OpenBotApi();
   }
 
-  /** Quem quer saber das novidades (o servidor põe na conversa do painel e nas novidades da tela NIGHT). */
+  /** Quem quer saber das novidades (o servidor põe na conversa do painel e nas novidades da tela EcliBot). */
   ouvir(fn: (texto: string) => void): void { this.ouvintes.push(fn); }
 
   private avisar(texto: string): void {

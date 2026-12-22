@@ -72,7 +72,7 @@ export class DeepSeekApi {
     this.fetchImpl = config.fetchImpl ?? ((url, init) => globalThis.fetch(url, init));
   }
 
-  /** Devolve o texto da resposta. 402/429 viram QuotaError: o NIGHT tenta o próximo, não repete. */
+  /** Devolve o texto da resposta. 402/429 viram QuotaError: o EcliBot tenta o próximo, não repete. */
   async ask(prompt: string, signal?: AbortSignal): Promise<string> {
     const key = this.apiKey();
     const controller = new AbortController();

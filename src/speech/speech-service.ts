@@ -40,7 +40,7 @@ export class SpeechService extends EventEmitter<{ auto: [AutoEvent] }> implement
     super();
   }
 
-  /** Liga a escuta automática: o Night acha sozinho o começo e o fim da sua fala. */
+  /** Liga a escuta automática: o EcliBot acha sozinho o começo e o fim da sua fala. */
   async startAuto(): Promise<void> {
     await this.request({ type: 'auto_start' });
   }
@@ -126,7 +126,7 @@ export class SpeechService extends EventEmitter<{ auto: [AutoEvent] }> implement
     return this.listenId !== null;
   }
 
-  /** Abre o microfone (e cala o Night, se estiver falando). */
+  /** Abre o microfone (e cala o EcliBot, se estiver falando). */
   startListening(): void {
     if (this.listenId !== null) throw new Error('já está ouvindo');
     this.listenId = this.nextId++;

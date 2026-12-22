@@ -86,7 +86,7 @@ describe('achar pasta e rodar projeto (uso real 04/11)', () => {
       const n = make();
       const tela = { origem: 'tela' as const, painelUrl: 'http://127.0.0.1:4517/painel' };
       const ask = await n.handle('roda o AWS Prepping pra mim', undefined, tela);
-      assert.match(ask.text, /Posso rodar\? Para rodar, confirme no painel do NIGHT http:\/\/127\.0\.0\.1:4517\/painel em até 5 minutos\.$/);
+      assert.match(ask.text, /Posso rodar\? Para rodar, confirme no painel do EcliBot http:\/\/127\.0\.0\.1:4517\/painel em até 5 minutos\.$/);
       await n.handle('pode', undefined, tela);
       assert.equal(launched.length, 0, 'modelo da tela não confirma');
       assert.equal(n.pendingRunInfo()?.title, 'AWS PREP', 'pedido continua esperando o painel');

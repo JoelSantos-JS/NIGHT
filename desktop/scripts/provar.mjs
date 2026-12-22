@@ -25,7 +25,7 @@ const t0 = Date.now();
 const passou = (m) => console.log(`${((Date.now() - t0) / 1000).toFixed(1)}s  ${m}`);
 
 let { app, w } = await abrir();
-await w.getByRole('heading', { name: 'Onde o Night vai morar?' }).waitFor();
+await w.getByRole('heading', { name: 'Onde o EcliBot vai morar?' }).waitFor();
 await foto(w, '1-escolha');
 await w.getByRole('button', { name: /Num servidor seu/ }).click();
 await w.getByLabel('Endereço').fill('http://exemplo.com');
@@ -42,7 +42,7 @@ await foto(w, '3-ias');
 if (!w.url().includes('/painel')) await abrirNight.click();
 await w.waitForURL(/\/painel/);
 await w.locator('.lado .conv').first().waitFor();
-// Night novo abre no primeiro uso: nome, caminhos e a saída para quem já conhece.
+// EcliBot novo abre no primeiro uso: nome, caminhos e a saída para quem já conhece.
 await w.getByRole('heading', { name: 'Como você quer ser chamado?' }).waitFor();
 await w.getByLabel('Seu nome').fill('Ana');
 await w.getByRole('button', { name: 'Continuar' }).click();
@@ -52,7 +52,9 @@ await foto(w, '3b-primeiro-uso');
 await w.getByRole('button', { name: 'Já conheço, ir para o Início' }).click();
 passou('primeiro uso');
 for (const t of ['tarefas', 'rotinas', 'arquivos', 'docs', 'equipe', 'habilidades', 'ferramentas', 'gasto', 'ajustes', 'inicio']) {
-  await w.locator(`.lado a[href="#/${t}"]`).first().click();
+  // O que não cabe no menu do lado fica dentro de "Mais".
+  if (!(await w.locator(`.lado a[href="#/${t}"]`).count())) { await w.locator('.lado a[href="#/mais"]').click(); await w.locator('.palco.t-mais h1').waitFor(); }
+  await w.locator(`a[href="#/${t}"]`).first().click();
   await w.locator(`.palco.t-${t} h1`).waitFor();
   assert.equal(await w.getByText('Não abriu.').count(), 0, `a tela ${t} não abriu`);
 }

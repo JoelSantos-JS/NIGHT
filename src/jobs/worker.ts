@@ -1,11 +1,11 @@
-// Contrato com trabalhadores do Night (F03): local ou na nuvem, sem tocar em conta externa.
-// O Night só fala por este contrato; trocar o trabalhador não muda o resto do sistema.
+// Contrato com trabalhadores do EcliBot (F03): local ou na nuvem, sem tocar em conta externa.
+// O EcliBot só fala por este contrato; trocar o trabalhador não muda o resto do sistema.
 import type { ArtifactStore } from '../artifacts/store.ts';
 import type { JobKind } from '../core/types.ts';
 
 export const WORKER_CONTRACT = 'worker/1';
 
-/** O que o Night manda para o trabalhador começar (ou retomar) um trabalho. */
+/** O que o EcliBot manda para o trabalhador começar (ou retomar) um trabalho. */
 export interface WorkerRequest {
   contract: 'worker/1';
   jobId: string;
@@ -41,7 +41,7 @@ export interface JobWorker {
    * ou terminou com sucesso. Se a última execução daquele jobId terminou em 'waiting',
    * 'failed' ou 'cancelled', start começa uma NOVA tentativa (novo runId); o trabalhador
    * reaproveita os artefatos já verificados no ArtifactStore, sem repetir o que está pronto.
-   * É isso que permite retomar depois de reiniciar o NIGHT ou de uma espera, sem duplicar
+   * É isso que permite retomar depois de reiniciar o EcliBot ou de uma espera, sem duplicar
    * uma execução que ainda está viva.
    */
   start(request: WorkerRequest): Promise<{ runId: string }>;
@@ -253,7 +253,7 @@ export class FakeWorker implements JobWorker {
     }
     run.state = 'cancelled';
     run.message = 'cancelado';
-    return { cancelled: true, detail: 'cancelado pelo pedido do NIGHT' };
+    return { cancelled: true, detail: 'cancelado pelo pedido do EcliBot' };
   }
 
   private runOf(runId: string): FakeRun {

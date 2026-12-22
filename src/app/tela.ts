@@ -1,4 +1,4 @@
-// A tela do Night: arquivos prontos em src/app/tela/ (HTML, CSS e JavaScript simples, sem montagem). O servidor só põe
+// A tela do EcliBot: arquivos prontos em src/app/tela/ (HTML, CSS e JavaScript simples, sem montagem). O servidor só põe
 // o token deste início na página. Tudo que vem do servidor entra na página como texto (veja nucleo.js), nunca como HTML.
 
 import { createHash } from 'node:crypto';
@@ -8,7 +8,7 @@ import path from 'node:path';
 const PASTA = path.join(import.meta.dirname, 'tela');
 const TIPOS: Record<string, string> = { '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json' };
 
-/** Ícone do NIGHT: quadrado preto de cantos suaves, lua crescente branca e uma estrela. Desenho próprio. */
+/** Ícone do EcliBot: quadrado preto de cantos suaves, lua crescente branca e uma estrela. Desenho próprio. */
 export const ICONE_NIGHT = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
 <defs><mask id="lua"><rect width="64" height="64" fill="#fff"/><circle cx="39" cy="25" r="14" fill="#000"/></mask></defs>
 <rect width="64" height="64" rx="15" fill="#000"/>

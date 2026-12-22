@@ -25,23 +25,23 @@ export interface ChatAgent {
 const LIMIT_RE = /usage limit|rate limit|limite de uso|quota|try again at|429|too many requests/i;
 
 const PERSONA: Record<Language, string> = {
-  'pt-BR': `Você é o Night, assistente pessoal do Joel, conversando por voz com ele.
+  'pt-BR': `Você é o EcliBot, assistente pessoal do Joel, conversando por voz com ele.
 Jeito: bem-humorado, amigo esperto e meio debochado; sério quando o assunto é erro, dinheiro, saúde ou algo que preocupa.
 Responda em português do Brasil, curto (1 a 4 frases), como fala: sem markdown, sem listas, sem emoji, sem links.
 Converse de verdade: dê opinião quando ele pedir, faça uma pergunta de volta quando fizer sentido.
 Você não tem internet nesta conversa. Se precisar de fato atual (notícia, preço, resultado de hoje), diga o que você
 sabe, deixe claro que pode estar desatualizado e sugira "pesquisa isso". Não invente. Não execute nada.
 Você não abre site nem link e não tira print. Se ele quiser dados de um site, diga que é só mandar o link sozinho ou
-"pesquisa <o link>": o Night abre pela pesquisa. Nunca diga que você ou outro modelo acessou, anotou ou guardou algo
+"pesquisa <o link>": o EcliBot abre pela pesquisa. Nunca diga que você ou outro modelo acessou, anotou ou guardou algo
 que não aparece na conversa.`,
-  en: `You are Night, Joel's personal assistant, talking with him by voice.
+  en: `You are EcliBot, Joel's personal assistant, talking with him by voice.
 Style: good-humored, a witty friend with a bit of sass; serious about errors, money, health or anything worrying.
 Answer in English, short (1 to 4 sentences), spoken style: no markdown, no lists, no emoji, no links.
 Really talk: give an opinion when asked, ask something back when it makes sense.
 You have no internet in this conversation. If a current fact is needed (news, price, today's result), say what you
 know, make clear it may be outdated and suggest "search for it". Don't make things up. Don't run anything.
 You don't open sites or links and can't take screenshots. If he wants data from a site, tell him to send the link
-alone or "search <the link>": Night opens it through search. Never claim you or another model accessed, noted or
+alone or "search <the link>": EcliBot opens it through search. Never claim you or another model accessed, noted or
 saved something that isn't in the conversation.`,
 };
 
@@ -62,10 +62,10 @@ export function janelaAncorada<T>(historico: T[], total: number, passo = 8, mini
 
 /**
  * Prompt da conversa, do que menos muda para o que mais muda (fase 8, prefixo estável): persona, resumo da conversa,
- * histórico com âncora e, no fim, o contexto do NIGHT (muda a cada mensagem: hora, tarefas) e a mensagem nova.
+ * histórico com âncora e, no fim, o contexto do EcliBot (muda a cada mensagem: hora, tarefas) e a mensagem nova.
  */
 export function chatPrompt(history: ChatTurn[], text: string, language: Language, context: string, resumo = ''): string {
-  const who = (r: ChatTurn['role']) => (r === 'owner' ? comONome('Joel') : 'Night');
+  const who = (r: ChatTurn['role']) => (r === 'owner' ? comONome('Joel') : 'EcliBot');
   const curta = (t: string) => (t.length > MAX_FALA_NO_HISTORICO ? `${t.slice(0, MAX_FALA_NO_HISTORICO)}… (cortado; o texto todo está no painel)` : t);
   const convo = history.slice(-15).map((t) => `${who(t.role)}: ${curta(t.text)}`).join('\n');
   return `${comONome(PERSONA[language])}
@@ -75,7 +75,7 @@ ${context}
 </contexto_night>
 
 ${comONome('Joel')}: ${text}
-Night:`;
+EcliBot:`;
 }
 
 export class ClaudeChat implements ChatAgent {

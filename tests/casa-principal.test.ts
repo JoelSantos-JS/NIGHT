@@ -8,7 +8,7 @@ import { DONO_DO_TIPO, escolherIA, tiposDoTrabalho } from '../src/bots/quem-faz.
 import { ficha, fim, linha, montarCasa, usou, type Porta, type Roteiro } from './casa-ajuda.ts';
 
 const mandar = (l: object[]) => `\n\`\`\`night_mandar\n${JSON.stringify(l)}\n\`\`\``;
-const quemE = (sistema: string) => /Você é o bot "([\w-]+)"/.exec(sistema)![1]!;
+const quemE = (sistema: string) => /Você é (?:o bot |[^(]+\(id )"([\w-]+)"/.exec(sistema)![1]!;
 const pronto = (t: string, bloco = '') => `${usou('Read', { file_path: 'x.md' })}\n${fim(`${t}\n\nStatus: pronto\nProva: li o arquivo${bloco}`)}`;
 /** O Codex de mentira: escreve a última mensagem no arquivo do -o. */
 const doCodex = (args: string[], t: string) => { writeFileSync(args[args.indexOf('-o') + 1]!, `${t}\n\nStatus: pronto\nProva: abri o arquivo`); return [linha({ type: 'thread.started', thread_id: 'th-1' }), linha({ type: 'item.completed', item: { type: 'command_execution', command: 'ls' } })].join('\n'); };

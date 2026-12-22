@@ -139,7 +139,7 @@ function painel(raiz, canal, fio) {
     sair: () => { clearInterval(relogio); document.removeEventListener('visibilitychange', li); caixa.sair(); },
   };
 }
-/** Pedidos que mostram do que o Dr. Night é capaz, para quem ainda não sabe o que pedir. */
+/** Pedidos que mostram do que o Dr. Eclipse é capaz, para quem ainda não sabe o que pedir. */
 export const EXEMPLOS = ['Modela uma oferta de até R$ 50 para mim', 'Acha algo que dê dinheiro com pouco investimento', 'Cria um bot que me ajuda toda semana'];
 function boasVindas(c) {
   const b = c.tipo === 'direto' ? app.bot(c.nome) : null;

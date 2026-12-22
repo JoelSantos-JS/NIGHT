@@ -236,7 +236,7 @@ details p { margin: 10px 0 0; color: #444; }
  */
 export function buildSalesPage(offer: OfferProposal, opts: SalesPageOptions): string {
   const checkoutUrl = opts.checkoutUrl === null ? null : validarCheckout(opts.checkoutUrl);
-  const marca = (opts.marca ?? '').trim() || offer.nome.trim() || 'NIGHT';
+  const marca = (opts.marca ?? '').trim() || offer.nome.trim() || 'EcliBot';
 
   const diasPedidos = opts.garantiaDias;
   const garantiaDias = typeof diasPedidos === 'number' && Number.isFinite(diasPedidos) && diasPedidos >= 1

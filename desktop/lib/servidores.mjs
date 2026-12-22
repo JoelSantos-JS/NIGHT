@@ -1,4 +1,4 @@
-// Entrar num Night que roda em outro computador, pelo endereço.
+// Entrar num EcliBot que roda em outro computador, pelo endereço.
 
 /** Rede do Tailscale (já cifrada) e o próprio computador podem ser http; o resto, só https. */
 const privado = (h) => h === 'localhost' || h === '127.0.0.1' || h.endsWith('.ts.net') || (/^100\.(\d+)\.\d+\.\d+$/.test(h) && Number(h.split('.')[1]) >= 64 && Number(h.split('.')[1]) <= 127);
@@ -14,13 +14,13 @@ export function lerEndereco(texto) {
   return { erro: 'O endereço precisa começar com https://. Sem isso, a sua senha passaria aberta pela rede.' };
 }
 
-/** Confere se tem um Night do outro lado antes de abrir a página. */
+/** Confere se tem um EcliBot do outro lado antes de abrir a página. */
 export async function conferirServidor(origem, buscar = fetch) {
   try {
     const r = await buscar(`${origem}/api/ola`, { redirect: 'error', signal: AbortSignal.timeout(10_000) });
     const d = r.ok ? await r.json() : null;
     if (d?.app === 'night') return { ok: true, entrar: d.entrar === true };
-    return { ok: false, motivo: 'Esse endereço respondeu, mas não é um Night.' };
+    return { ok: false, motivo: 'Esse endereço respondeu, mas não é um EcliBot.' };
   } catch {
     return { ok: false, motivo: 'Não consegui falar com esse servidor. Confira o endereço e se ele está ligado.' };
   }

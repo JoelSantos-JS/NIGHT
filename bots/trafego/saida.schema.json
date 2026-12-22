@@ -10,7 +10,7 @@
         },
         {
           "padrao": "\\b(estimad[oa]s?|aproximadamente|cerca de|em torno de|por volta de|mais ou menos)\\b",
-          "conserto": "não estime: use só o número da tabela do NIGHT ou escreva \"não lido\""
+          "conserto": "não estime: use só o número da tabela do EcliBot ou escreva \"não lido\""
         },
         {
           "padrao": "\\blucro\\s+(garantido|certo)\\b",

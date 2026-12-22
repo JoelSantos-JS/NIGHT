@@ -24,7 +24,7 @@ node .claude/skills/verificar-marketing/scripts/verificar-anuncios.mjs <subpasta
 No Codex o caminho é `.agents/skills/verificar-marketing/scripts/verificar-anuncios.mjs`.
 
 ## Saúde
-Limites do NIGHT por campo (ficam no começo do script, para o Joel ajustar):
+Limites do EcliBot por campo (ficam no começo do script, para o Joel ajustar):
 
 | Campo | feed | stories / reels |
 |---|---|---|

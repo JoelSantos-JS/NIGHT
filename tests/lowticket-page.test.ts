@@ -163,7 +163,7 @@ describe('página de vendas low-ticket', () => {
     const root = await mkdtemp(join(tmpdir(), 'night-pagina-'));
     try {
       const store = new ArtifactStore(root);
-      const html = buildSalesPage(proposta(), { checkoutUrl: null, marca: 'NIGHT' });
+      const html = buildSalesPage(proposta(), { checkoutUrl: null, marca: 'EcliBot' });
       const item = await saveSalesPage(store, 'job-pagina', html, 1);
       assert.equal(item.name, 'pagina-vendas-v1.html');
       assert.equal(item.origin, 'lowticket');

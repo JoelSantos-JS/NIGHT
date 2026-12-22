@@ -1,6 +1,6 @@
 # Regras dos bots e o que garante cada uma
 
-Regra que só está no texto do BOT.md o bot pode esquecer. Esta tabela mostra cada regra e o que a garante. O Dr. Night
+Regra que só está no texto do BOT.md o bot pode esquecer. Esta tabela mostra cada regra e o que a garante. O Dr. Eclipse
 propõe mover regras da coluna "só texto" para as outras (proposta do tipo `regra_dura`, que vira tarefa de código com
 revisão). Toda checagem nova é testada contra um caso real em que o erro aconteceu: `pnpm regras:provar <bot>` passa
 o esquema nos arquivos que o bot já entregou e nas rodadas gravadas.
@@ -20,10 +20,10 @@ o esquema nos arquivos que o bot já entregou e nas rodadas gravadas.
 | Página não envia formulário para fora nem carrega script de site desconhecido | design | esquema | `bots/design/saida.schema.json` |
 | Página conferida no celular e no PC | design | conferência: "Pronto quando" pede a skill verificar-design | `bots/design/BOT.md`, `skills/verificar-design` |
 | Vídeo 1080x1920 com áudio (`check_media.py`) | video | ainda não se aplica: o bot só escreve roteiro; entra no esquema quando ele renderizar | `bots/video/saida.schema.json` |
-| Campanha sempre pausada | campanha (e o NIGHT) | código: a campanha nasce pausada | `src/ads/campaign.ts` |
+| Campanha sempre pausada | campanha (e o EcliBot) | código: a campanha nasce pausada | `src/ads/campaign.ts` |
 | Decisão de dinheiro e aprovação só pelo painel | todos | coordenador: origem `voz` e bots não aprovam | `src/app/coordinator.ts` |
-| Dr. Night não muda motor, autonomia, skills nem com quem o bot fala | dr-night | aplicador com travas | `src/bots/dr/aplicar.ts` |
-| Proposta do Dr. Night só vale se melhorar no teste | dr-night | teste da fase 5 (`NIGHT_DR_TESTAR=on`) | `src/bots/avaliar.ts` |
+| Dr. Eclipse não muda motor, autonomia, skills nem com quem o bot fala | dr-night | aplicador com travas | `src/bots/dr/aplicar.ts` |
+| Proposta do Dr. Eclipse só vale se melhorar no teste | dr-night | teste da fase 5 (`NIGHT_DR_TESTAR=on`) | `src/bots/avaliar.ts` |
 | Orçamento é só sugestão | campanha | só texto | `bots/campanha/BOT.md` |
 | Plano de produto separa pronto de falta | produto | só texto (conferência por modelo) | `bots/produto/BOT.md` |
 

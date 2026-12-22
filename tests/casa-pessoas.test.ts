@@ -46,7 +46,7 @@ describe('pessoas convidadas', { skip: process.platform === 'darwin' ? 'o Mac s�
     const disco = readFileSync(`${c.data}/dono.json`, 'utf8'); assert.ok(!disco.includes(SENHA) && !disco.includes(doLink(conv.link)));
   });
 
-  test('vê só o grupo dela; todo o resto do Night é recusado, rota por rota', async () => {
+  test('vê só o grupo dela; todo o resto do EcliBot é recusado, rota por rota', async () => {
     await c.conversar(outro, 'plano secreto'); await c.conversar('bot:chefe', 'meu salário');
     const r = (await ana.ler('resumo')).d; assert.deepEqual(r.canais.map((x: any) => x.id), [grupo]); assert.deepEqual(r.bots.map((b: any) => b.nome), ['escritor']); assert.equal(r.pessoa, 'Ana');
     for (const canal of [outro, 'bot:chefe', 'night']) { assert.equal((await ana.ler('mensagens', { canal })).status, 404, canal); assert.equal((await ana.faz('enviar', { canal, texto: 'oi' })).status, 404, canal); }

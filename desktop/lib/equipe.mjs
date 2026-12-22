@@ -1,4 +1,4 @@
-// A equipe (bots/ e skills/) mora na pasta de dados, porque o Dr. Night e o dono mudam os arquivos. Versão nova do
+// A equipe (bots/ e skills/) mora na pasta de dados, porque o Dr. Eclipse e o dono mudam os arquivos. Versão nova do
 // programa atualiza só o que ninguém mexeu: compara com o resumo (hash) do que foi instalado da última vez.
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';

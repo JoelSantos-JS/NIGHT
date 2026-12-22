@@ -7,7 +7,7 @@ import type { DiffReport, Worktree, WorktreeManager } from '../core/interfaces.t
 import type { AgentName, Approval, Id, Project } from '../core/types.ts';
 
 const execFileAsync = promisify(execFile);
-const identity = ['-c', 'user.name=Night', '-c', 'user.email=night@local'];
+const identity = ['-c', 'user.name=EcliBot', '-c', 'user.email=night@local'];
 
 async function git(cwd: string, args: string[]): Promise<string> {
   const { stdout } = await execFileAsync('git', ['-C', cwd, ...args], {

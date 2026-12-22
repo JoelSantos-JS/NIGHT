@@ -5,7 +5,7 @@ import type { Language } from '../src/core/types.ts';
 
 export const TEST_URL = process.env.NIGHT_TEST_DATABASE_URL ?? 'postgres://night@localhost:5433/night_test';
 
-/** Consulta direta no banco de teste (PostgreSQL ou embutido), fora das classes do NIGHT. */
+/** Consulta direta no banco de teste (PostgreSQL ou embutido), fora das classes do EcliBot. */
 export function clienteDeTeste(url: string = TEST_URL) {
   const pool = abrirPool(url, 1);
   return { connect: async () => {}, query: (q: string, v?: unknown[]) => pool.query(q, v), end: () => pool.end() };

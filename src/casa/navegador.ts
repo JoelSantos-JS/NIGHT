@@ -1,5 +1,5 @@
 // Navegador do bot: um Edge ou Chrome próprio de cada bot (perfil em NIGHT_DATA/navegador/<bot>), que ele usa pelas
-// ferramentas do NIGHT. O Joel vê a tela ao vivo no painel e pode assumir (entrar numa conta, passar por uma
+// ferramentas do EcliBot. O Joel vê a tela ao vivo no painel e pode assumir (entrar numa conta, passar por uma
 // verificação) e devolver.
 //
 // Travas: só http e https, nunca este computador nem a rede de casa; botão que compra, publica, envia ou apaga espera o

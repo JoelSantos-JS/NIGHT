@@ -5,7 +5,7 @@
 // Dois níveis de problema, de propósito:
 // - ERRO impede montar o manifesto (estrutura, sequência, fonte inexistente, URL,
 //   duração fora da meta, imagens acima do limite);
-// - AVISO não impede a montagem, mas o NIGHT mostra ao Joel e o render final só
+// - AVISO não impede a montagem, mas o EcliBot mostra ao Joel e o render final só
 //   libera quando as pendências de readyForFinalRender forem resolvidas.
 // O aviso de imagem realista gerada existe porque a plataforma pode exigir
 // identificação de conteúdo realista gerado por IA (ver plano de vídeos).

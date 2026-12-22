@@ -86,7 +86,7 @@ export class Equipe {
 
   /** Cria (sem hash) ou muda (com o hash que a tela leu). Só grava se o conjunto inteiro continuar carregando. */
   salvar(f: FichaDoBot): Bot {
-    if (['night', 'voce', 'todos', 'joel'].includes(f.nome)) throw new Error('esse nome é do próprio Night');
+    if (['night', 'voce', 'todos', 'joel'].includes(f.nome)) throw new Error('esse nome é do próprio EcliBot');
     const arquivo = this.arquivo(f.nome);
     const atual = this.o.bots().find((b) => b.nome === f.nome);
     if (!f.hash && existsSync(arquivo)) throw new Error(`já existe um bot chamado ${f.nome}`);

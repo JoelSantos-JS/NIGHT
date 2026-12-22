@@ -5,6 +5,7 @@
 // Como a voz da OpenAI não troca de voz no meio da sessão, cada bot chamado ganha uma sessão que só fala; quem ouve é
 // uma só. Cada uma gasta a cota de voz do ChatGPT: abre quando o bot entra e fecha quando ele sai.
 
+import { FALA_PRINCIPAL, ID_PRINCIPAL, nomeDoBot } from '../core/nome.ts';
 import type { RespostaNight, VozAoVivo } from './voz-ao-vivo.ts';
 import { regraDoFalante, type BotComVoz } from './voz-bots.ts';
 
@@ -91,7 +92,7 @@ export class CallComBots {
       // "Chama o radar e pergunta o que ele achou do preço": o pedido segue junto. "Chama o radar" só chama.
       if (!/\b(pergunt\w*|quero saber|o que|qual|como|por que|sobre)\b/.test(t)) return { texto: novos.length ? `${lista(novos)} ${novos.length > 1 ? 'entraram' : 'entrou'}.${cabem} Pode falar.` : 'Já está aqui.' };
     }
-    const leadChamado = VOCATIVO(this.o.lead.replace(/-/g, '[- ]')).test(t) || (this.o.lead === 'dr-night' && /\b(doutor|dr\.?) ?night|\bdoutor\b/.test(t));
+    const leadChamado = VOCATIVO(this.o.lead.replace(/-/g, '[- ]')).test(t) || (this.o.lead === ID_PRINCIPAL && new RegExp(`\\b(${FALA_PRINCIPAL}|doutor)\\b`).test(t));
     const chamados = citados.filter((n) => VOCATIVO(n.replace(/-/g, '[- ]')).test(t));
     // Falar o nome de quem não está na ligação já traz o bot.
     this.entrar(chamados);
@@ -142,5 +143,5 @@ export class CallComBots {
   }
 }
 
-const nome = (n: string) => (n === 'dr-night' ? 'Dr. Night' : n.charAt(0).toUpperCase() + n.slice(1));
+const nome = nomeDoBot;
 function lista(ns: string[]): string { const x = ns.map(nome); return x.length <= 1 ? (x[0] ?? '') : `${x.slice(0, -1).join(', ')} e ${x.at(-1)}`; }

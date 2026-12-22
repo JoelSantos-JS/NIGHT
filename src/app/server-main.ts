@@ -1,4 +1,4 @@
-// `pnpm night:servidor`: o NIGHT sem voz e sem terminal, só para as telas do OpenBot e o painel.
+// `pnpm night:servidor`: o EcliBot sem voz e sem terminal, só para as telas do OpenBot e o painel.
 // Se a voz ou o terminal já estiver aberto, quem sobe o servidor é ele (a janela com a trava).
 import { createNight } from './bootstrap.ts';
 import { startNightServerFor } from './server-start.ts';
@@ -10,19 +10,19 @@ function avisarApp(m: { tipo: 'pronto'; painelUrl: string } | { tipo: 'erro'; mo
 
 const { memory, aviso, tasks, stuck, runsTasks, close, makeCoordinator, radar, connections, openbot, bots, dr, transcricoes, rotinas, casa } = await createNight();
 if (!runsTasks) {
-  console.log('Outra janela do Night já roda os trabalhos; o servidor das telas sobe nela. Fechando esta.');
-  avisarApp({ tipo: 'erro', motivo: 'Outra janela do Night já está aberta neste computador.' });
+  console.log('Outra janela do EcliBot já roda os trabalhos; o servidor das telas sobe nela. Fechando esta.');
+  avisarApp({ tipo: 'erro', motivo: 'Outra janela do EcliBot já está aberta neste computador.' });
   await close();
   await memory.close();
   process.exit(0);
 }
 if (aviso) console.error(aviso);
-if (stuck.length) console.log(`${stuck.length} tarefa(s) estavam rodando quando o Night fechou; marquei como falha.`);
+if (stuck.length) console.log(`${stuck.length} tarefa(s) estavam rodando quando o EcliBot fechou; marquei como falha.`);
 tasks.on('update', (u) => { if (u.important) console.log(`night › ${u.message}`); });
 
 const server = await startNightServerFor({ makeCoordinator, memory, ofertas: radar, tasks, conexoes: connections, openbot, bots, dr, transcricoes, rotinas, casa: casa ?? undefined });
 if (!server) {
-  avisarApp({ tipo: 'erro', motivo: `Não consegui abrir a porta ${process.env.NIGHT_PORT ?? 4517}. Feche o outro Night e tente de novo.` });
+  avisarApp({ tipo: 'erro', motivo: `Não consegui abrir a porta ${process.env.NIGHT_PORT ?? 4517}. Feche o outro EcliBot e tente de novo.` });
   await close();
   await memory.close();
   process.exit(1);

@@ -1,4 +1,4 @@
-// O que uma pessoa convidada alcança: só os grupos que o dono escolheu. Lista fechada de propósito: rota nova do Night
+// O que uma pessoa convidada alcança: só os grupos que o dono escolheu. Lista fechada de propósito: rota nova do EcliBot
 // nasce proibida para convidado, e só entra aqui quem for pensada para isso.
 
 import type { IncomingMessage, ServerResponse } from 'node:http';

@@ -71,7 +71,7 @@ export class TaskScheduler extends EventEmitter<{ update: [TaskUpdate] }> {
   private busy = false;
   private runs = new Map<string, { run: AgentRun; agent: CodingAgent }>();
   private cancelRequested = new Set<string>();
-  /** Revisões em andamento: cancelar ou fechar o Night mata o revisor também (2ª revisão do Codex). */
+  /** Revisões em andamento: cancelar ou fechar o EcliBot mata o revisor também (2ª revisão do Codex). */
   private reviews = new Map<string, AbortController>();
 
   constructor(
@@ -441,7 +441,7 @@ export class TaskScheduler extends EventEmitter<{ update: [TaskUpdate] }> {
   }
 
   /**
-   * Ao fechar o Night: mata os agentes que estão rodando e espera eles saírem, ANTES de soltar a trava.
+   * Ao fechar o EcliBot: mata os agentes que estão rodando e espera eles saírem, ANTES de soltar a trava.
    * Senão outra instância assumiria e marcaria como falha uma tarefa com processo ainda vivo (revisão do Codex).
    */
   async shutdown(timeoutMs = 10_000): Promise<void> {
@@ -501,19 +501,19 @@ export class TaskScheduler extends EventEmitter<{ update: [TaskUpdate] }> {
   }
 
   /**
-   * No início: o que estava rodando quando o Night fechou vira `failed`. Nada recomeça sozinho,
+   * No início: o que estava rodando quando o EcliBot fechou vira `failed`. Nada recomeça sozinho,
    * nenhum diff parcial vira aprovação e nenhuma worktree é apagada (D13).
    */
   async reconcile(): Promise<Task[]> {
     const stuck = await this.memory.listTasks({ status: RUNNING });
     for (const t of stuck) {
       if (!t.worktreePath) {
-        await this.fail(t, 'o Night fechou durante a execução; nada foi alterado; pode pedir de novo com segurança');
+        await this.fail(t, 'o EcliBot fechou durante a execução; nada foi alterado; pode pedir de novo com segurança');
         continue;
       }
       if (!t.branch || !t.baseRef) {
         // Worktree registrada pela metade não dá para conferir; não invente "nada mudou".
-        await this.fail(t, 'o Night fechou durante a execução; não consegui conferir a worktree (dados incompletos) e não apaguei nada — confira antes de pedir de novo');
+        await this.fail(t, 'o EcliBot fechou durante a execução; não consegui conferir a worktree (dados incompletos) e não apaguei nada — confira antes de pedir de novo');
         continue;
       }
       const wt: Worktree = { path: t.worktreePath, branch: t.branch, baseRef: t.baseRef };
@@ -522,15 +522,15 @@ export class TaskScheduler extends EventEmitter<{ update: [TaskUpdate] }> {
         diff = await this.worktrees.diff(wt);
       } catch (err) {
         // Worktree sumiu ou não pôde ser lida: não invente "está tudo certo" nem apague nada.
-        await this.fail(t, `o Night fechou durante a execução; não consegui conferir a worktree (${(err as Error).message}) e não apaguei nada — confira antes de pedir de novo`);
+        await this.fail(t, `o EcliBot fechou durante a execução; não consegui conferir a worktree (${(err as Error).message}) e não apaguei nada — confira antes de pedir de novo`);
         continue;
       }
       const n = diff.changedFiles.length;
       if (n === 0) {
-        await this.fail(t, 'o Night fechou durante a execução; nada foi alterado; pode pedir de novo com segurança');
+        await this.fail(t, 'o EcliBot fechou durante a execução; nada foi alterado; pode pedir de novo com segurança');
         continue;
       }
-      await this.fail(t, `o Night fechou durante a execução; a worktree tem ${n} arquivo(s) mudado(s) e foi mantida — confira antes de pedir de novo`);
+      await this.fail(t, `o EcliBot fechou durante a execução; a worktree tem ${n} arquivo(s) mudado(s) e foi mantida — confira antes de pedir de novo`);
       // A lista no evento deixa o Joel conferir o que ficou sem abrir a worktree.
       await this.event(t, 'progress', 'scheduler',
         `worktree mantida em ${wt.path}: ${diff.changedFiles.map((f) => `${f.status}: ${f.path}`).join(', ')}`);

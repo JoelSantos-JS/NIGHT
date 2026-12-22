@@ -1,5 +1,5 @@
 // Campanha na Meta a partir de uma oferta aprovada (M03, M04, M06 do plano mestre).
-// Regra central: criar é diferente de gastar. O NIGHT só cria campanha, conjunto e anúncio PAUSADOS;
+// Regra central: criar é diferente de gastar. O EcliBot só cria campanha, conjunto e anúncio PAUSADOS;
 // ativar fica com o Joel no Gerenciador (a chave "editar status" fica desligada na Meta), e o orçamento
 // só entra com o valor que o Joel aprovou na frase. Mexe com conta de anúncios: implementado pelo Claude.
 
@@ -179,7 +179,7 @@ export function buildCampaignDraft(
     offerNumber: opts.offerNumber,
     offerVersion: opts.offerVersion,
     tag,
-    nome: `NIGHT ${tag} · ${offer.nome}`.slice(0, 120),
+    nome: `EcliBot ${tag} · ${offer.nome}`.slice(0, 120),
     objetivo: 'OUTCOME_SALES',
     publico: { pais: 'BR', idadeMin: cfg.idadeMin, idadeMax: cfg.idadeMax, generos: cfg.generos, descricao: offer.publico },
     pixelId: cfg.pixelId,
@@ -246,7 +246,7 @@ export function describeDraft(draft: CampaignDraft): { voz: string; tela: string
 // ---------- Criação pausada (M04) ----------
 
 /**
- * O que o NIGHT pede ao MCP da Meta. A implementação real roda uma sessão do Claude Code só com as
+ * O que o EcliBot pede ao MCP da Meta. A implementação real roda uma sessão do Claude Code só com as
  * ferramentas de criação e leitura; nos testes é falsa. Nenhum método ativa nada.
  */
 export interface MetaAdsWriter {
@@ -264,7 +264,7 @@ export interface MetaAdsWriter {
     adAccountId: string; adSetId: string; nome: string; criativo: CreativeDraft; destinoUrl: string;
     paginaFacebookId: string; status: 'PAUSED';
   }): Promise<{ id: string }>;
-  /** Leitura de volta: o NIGHT confere o status em vez de confiar na resposta da criação. */
+  /** Leitura de volta: o EcliBot confere o status em vez de confiar na resposta da criação. */
   getStatus(id: string): Promise<string>;
   /** Orçamento diário real da campanha, em centavos, para conferir depois de criar e na retomada. */
   getCampaignDailyBudgetCentavos(id: string): Promise<number>;
@@ -278,7 +278,7 @@ export interface BuildApproval {
   frase: string;
 }
 
-/** Teto absoluto por dia num teste: acima disso o NIGHT recusa mesmo com aprovação (proteção contra "R$ 2000" mal ouvido). */
+/** Teto absoluto por dia num teste: acima disso o EcliBot recusa mesmo com aprovação (proteção contra "R$ 2000" mal ouvido). */
 export const ORCAMENTO_DIARIO_MAXIMO_BRL = 200;
 
 export type BuildResult =

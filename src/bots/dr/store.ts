@@ -1,4 +1,4 @@
-// Onde o Dr. Night guarda as propostas e as execuções das rotinas (migração 017).
+// Onde o Dr. Eclipse guarda as propostas e as execuções das rotinas (migração 017).
 
 import { randomUUID } from 'node:crypto';
 import type pg from 'pg';

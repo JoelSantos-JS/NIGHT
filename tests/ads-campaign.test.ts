@@ -1,6 +1,6 @@
 // Campanha na Meta (M03, M04, M06) com MCP falso e banco de teste. O que se prova: nada nasce ativo,
 // o orçamento é só o aprovado (com teto), retomar não cria duas vezes, erro para sem repetir e o
-// NIGHT acusa qualquer coisa que a Meta devolva fora de PAUSED.
+// EcliBot acusa qualquer coisa que a Meta devolva fora de PAUSED.
 
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, describe, test } from 'node:test';
@@ -108,7 +108,7 @@ describe('rascunho de campanha (M03)', () => {
   test('sai da oferta com 5 criativos, orçamento sugerido e pendências claras', () => {
     const d = buildCampaignDraft(offer, { offerNumber: 2, offerVersion: 1, destinoUrl: null });
     assert.equal(d.criativos.length, 5);
-    assert.match(d.nome, /^NIGHT [0-9a-f]{8} · Rotina Enxuta$/);
+    assert.match(d.nome, /^EcliBot [0-9a-f]{8} · Rotina Enxuta$/);
     assert.ok(d.pendencias.some((p) => /URL https da página/.test(p)));
     assert.ok(d.pendencias.some((p) => /nenhum criativo tem imagem/.test(p)));
     assert.deepEqual(d.testes, []);

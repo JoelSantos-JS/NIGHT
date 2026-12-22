@@ -288,7 +288,7 @@ describe('JobRunner com trabalhador falso', () => {
     assert.equal(first.status, 'retryable');
     assert.equal(worker.startedRuns, 1);
 
-    // JobRunner novo, mesmo trabalhador: é o que acontece ao reiniciar o NIGHT.
+    // JobRunner novo, mesmo trabalhador: é o que acontece ao reiniciar o EcliBot.
     const second = await runnerFor(worker, { maxPolls: 2 }).run(job.id);
     assert.equal(second.status, 'retryable');
     assert.equal(worker.startedRuns, 1, 'start repetido devolve o mesmo runId');

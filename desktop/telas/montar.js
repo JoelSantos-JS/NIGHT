@@ -9,7 +9,7 @@ window.night.aoPasso(({ passo: p, estado }) => passo(p, estado));
 async function preparar() {
   ver('preparo');
   $('#falhou').hidden = true; $('#ias').hidden = true;
-  $('#titulo-preparo').textContent = q.get('modo') === 'aqui' ? 'Abrindo o Night' : 'Preparando tudo';
+  $('#titulo-preparo').textContent = q.get('modo') === 'aqui' ? 'Abrindo o EcliBot' : 'Preparando tudo';
   for (const li of document.querySelectorAll('#passos li')) delete li.dataset.estado;
   const r = await window.night.preparar();
   if (!r.ok) {
@@ -54,7 +54,7 @@ async function conferir(primeira) {
     }
     caixa.append(linha);
   }
-  $('#abrir').textContent = prontas ? 'Abrir o Night' : 'Abrir assim mesmo';
+  $('#abrir').textContent = prontas ? 'Abrir o EcliBot' : 'Abrir assim mesmo';
   $('#ias').hidden = false;
 }
 async function abrir() {

@@ -17,7 +17,7 @@ Além do rótulo, toda linha tem a coluna "de quem": nossa, ou o nome da oferta.
 
 ## Passos
 1. Escolha de 3 a 5 ofertas do mesmo público e da mesma dor. Diga como achou e o que ficou de fora.
-2. Leia uma página por vez e feche a ficha dela antes de abrir a próxima: promessa, para quem, mecanismo (como funciona), o que entrega, preço, extras, garantia, prova mostrada. Anote também a escassez que ela usa (vagas, prazo, preço de lançamento, bônus que acaba). Tempo no ar e número de anúncios entram quando vierem junto do pedido, nos dados do Radar do NIGHT; sem isso, uma linha só na lista do que não deu para ver.
+2. Leia uma página por vez e feche a ficha dela antes de abrir a próxima: promessa, para quem, mecanismo (como funciona), o que entrega, preço, extras, garantia, prova mostrada. Anote também a escassez que ela usa (vagas, prazo, preço de lançamento, bônus que acaba). Tempo no ar e número de anúncios entram quando vierem junto do pedido, nos dados do Radar do EcliBot; sem isso, uma linha só na lista do que não deu para ver.
    Escolheu a que vai ser modelada? Anote os blocos da página na ordem, com a função de cada um, e os anúncios mais antigos ainda no ar: é o que a modelar-oferta e a modelar-criativo usam.
 3. Prova: ao lado de cada promessa, o que a página mostra para sustentar. Nada? "sem prova na página".
    Procure também reclamação e avaliação de quem comprou, em página aberta. Uma ou duas são [INDÍCIO]; nada aberto é NÃO APARECE.

@@ -47,19 +47,19 @@ describe('peças soltas', () => {
     assert.match(doc, /Oferta &lt;1&gt;/); assert.match(doc, /<w:b\/><\/w:rPr><w:t[^>]*>forte/); assert.match(doc, /&amp; fim/); assert.match(doc, /<w:tbl>/); assert.match(doc, /&lt;b&gt;/);
   });
 
-  test('habilidades: mostra o que vem, instala só a escolhida, guarda a de antes e não troca a do Night', async () => {
+  test('habilidades: mostra o que vem, instala só a escolhida, guarda a de antes e não troca a do EcliBot', async () => {
     const d = pasta(); const prontas = join(d, 'prontas'); mkdirSync(join(prontas, 'do-night'), { recursive: true }); writeFileSync(join(prontas, 'do-night', 'SKILL.md'), SKILL('do-night').dados);
     const zip = escreverZip([{ nome: 'repo-main/README.md', dados: Buffer.from('oi') }, ...[SKILL('anuncio'), SKILL('do-night'), SKILL('sem-descricao', '')].map((s) => ({ ...s, nome: `repo-main/skills/${s.nome}` })), { nome: 'repo-main/skills/anuncio/scripts/a.py', dados: Buffer.from('print(1)') }]);
     const h = new Habilidades(join(d, 'minhas'), [prontas], async (url) => { assert.equal(url, 'https://codeload.github.com/dono/repo/zip/main'); return zip; });
     const r = await h.abrirLink('https://github.com/dono/repo/tree/main/skills'); assert.deepEqual(r.achadas.map((x) => x.nome).sort(), ['anuncio', 'do-night', 'sem-descricao']);
     assert.deepEqual(r.achadas.find((x) => x.nome === 'anuncio')!.programas, ['scripts/a.py']); assert.ok(r.achadas.find((x) => x.nome === 'do-night')!.jaExiste);
-    assert.deepEqual(h.instalar(zip, 'skills', ['anuncio']), ['anuncio']); assert.ok(existsSync(join(d, 'minhas/anuncio/scripts/a.py'))); assert.throws(() => h.instalar(zip, 'skills', ['do-night']), /vem com o Night/); assert.throws(() => h.instalar(zip, 'skills', ['sem-descricao']), /description/);
+    assert.deepEqual(h.instalar(zip, 'skills', ['anuncio']), ['anuncio']); assert.ok(existsSync(join(d, 'minhas/anuncio/scripts/a.py'))); assert.throws(() => h.instalar(zip, 'skills', ['do-night']), /vem com o EcliBot/); assert.throws(() => h.instalar(zip, 'skills', ['sem-descricao']), /description/);
     h.escrever('anuncio', SKILL('anuncio', 'nova').dados.toString()); assert.equal(h.listar().find((x) => x.nome === 'anuncio')!.descricao, 'nova'); assert.throws(() => h.escrever('do-night', SKILL('do-night').dados.toString()), /outro nome/); assert.throws(() => h.escrever('../x', 'x'));
     h.guardar('anuncio'); assert.equal(h.ler('anuncio'), null);
     for (const l of ['https://gitlab.com/a/b', 'http://github.com/a/b', 'https://github.com/a']) assert.throws(() => lerLinkDoGitHub(l), l);
   });
 
-  test('agente de outro programa vira bot que o Night lê', () => {
+  test('agente de outro programa vira bot que o EcliBot lê', () => {
     const f = traduzirAgente('---\nname: Code Reviewer\ndescription: Revisa código\ntools: Read, Grep\n---\n# Papel\nVocê revisa.\n# Nunca\nmexa', 'x.md');
     assert.equal(f.nome, 'code-reviewer'); assert.equal(f.autonomia, 'investigar'); const b = lerBot('/x/code-reviewer/BOT.md', escreverBot(f)); assert.match(b.secoes.Papel, /Você revisa[\s\S]*## Nunca/); assert.throws(() => traduzirAgente('---\nname: x\n---\n', 'x.md'), /instruções/);
   });

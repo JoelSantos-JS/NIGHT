@@ -1,4 +1,4 @@
-# Night para computador
+# EcliBot para computador
 
 O servidor, o banco e os bots num app só. Quem instala não precisa de Node, pnpm nem PostgreSQL; precisa do Claude Code
 ou do Codex logado (a tela de preparo mostra o que falta).
@@ -6,7 +6,7 @@ ou do Codex logado (a tela de preparo mostra o que falta).
 | Escolha na primeira tela | O que acontece |
 |---|---|
 | Neste computador | Cria a pasta `Night` na pasta do usuário, com o banco embutido, e liga o servidor em 127.0.0.1 |
-| Num servidor seu | Abre um Night ligado em outro lugar, pelo endereço (https ou Tailscale), com a senha do dono |
+| Num servidor seu | Abre um EcliBot ligado em outro lugar, pelo endereço (https ou Tailscale), com a senha do dono |
 | Conta na nuvem | Ainda não existe: depende de um serviço central |
 
 ## Montar o instalador (Windows)
@@ -29,7 +29,7 @@ na execução; não publica nada.
 - `bots/`: o que cada bot entregou. `app.json`: a escolha da primeira tela.
 - `NIGHT_PASTA` muda o lugar da pasta.
 
-Para levar os dados do Night antigo (PostgreSQL na porta 5433), **antes de abrir o app pela primeira vez** e com o Night
+Para levar os dados do EcliBot antigo (PostgreSQL na porta 5433), **antes de abrir o app pela primeira vez** e com o EcliBot
 fechado: `pnpm night:levar-banco C:\Users\<você>\Night`. O banco antigo só é lido.
 
 ## Falta antes de vender

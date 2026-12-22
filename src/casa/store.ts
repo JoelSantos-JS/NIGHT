@@ -1,4 +1,4 @@
-// O banco da casa do Night (migração 024): conversas, avisos, memória, documentos, notas, aprovações, gatilhos e links.
+// O banco da casa do EcliBot (migração 024): conversas, avisos, memória, documentos, notas, aprovações, gatilhos e links.
 // Só guarda e lê; as regras de quem pode o quê ficam em cada serviço de src/casa/.
 
 import { createHash, randomUUID } from 'node:crypto';

@@ -1,4 +1,4 @@
-// Documentos do Night: os bots leem e escrevem os mesmos. Cada salvamento guarda a versão anterior.
+// Documentos do EcliBot: os bots leem e escrevem os mesmos. Cada salvamento guarda a versão anterior.
 import { h, ler, fazer, acao, cabeca, quando, markdown, vazio, janela, menu, iconeBtn, recado, confirmar, trocar, juntar } from './nucleo.js';
 import { app } from './app.js';
 

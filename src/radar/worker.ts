@@ -5,7 +5,7 @@
 // Retomada: a coleta continua do cursor salvo, a nota só é recalculada nos candidatos sem
 // score e a oferta não é refeita para o mesmo conjunto de candidatos. O relatório no
 // ArtifactStore guarda os ids coletados e os grupos que já viraram oferta, então reiniciar
-// o NIGHT e chamar start de novo reaproveita o que já foi feito.
+// o EcliBot e chamar start de novo reaproveita o que já foi feito.
 //
 // Sem fonte provada o trabalho espera 'fonte'; sem gerador espera 'gerador'. Espera não é
 // falha: o JobRunner marca o trabalho 'waiting' e a retomada começa outra tentativa.

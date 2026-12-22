@@ -168,7 +168,7 @@ function dadoSeguro(conteudo: string): string {
  */
 export function buildAdvisorMessages(input: AdvisorInput): AdvisorMessage[] {
   const system = [
-    'Você é o conselheiro independente do NIGHT e dá um parecer curto, verificável, sobre a fase de um job.',
+    'Você é o conselheiro independente do EcliBot e dá um parecer curto, verificável, sobre a fase de um job.',
     'Responda em português do Brasil e envie SOMENTE um objeto JSON, sem markdown, com exatamente estas chaves:',
     '{"job_id": "...", "fase": "...", "recomendacao": "prosseguir|revisar|parar|perguntar_joel", "motivos": ["..."], "evidencias": [{"ref": "...", "sustenta": "..."}], "contrapontos": ["..."], "lacunas": ["..."], "proximo_teste": "...", "confianca": "baixa|media|alta"}',
     'Em "evidencias", cite apenas refs de evidências recebidas e diga o que cada uma sustenta; não afirme sem fonte.',

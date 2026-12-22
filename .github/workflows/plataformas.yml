@@ -1,4 +1,4 @@
-# Prova o Night fora do Windows: servidor com Docker, Mac e Linux. Não publica nada.
+# Prova o EcliBot fora do Windows: servidor com Docker, Mac e Linux. Não publica nada.
 name: Plataformas
 on:
   workflow_dispatch:
@@ -37,7 +37,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { so: macos-latest, alvo: mac, programa: 'release/mac*/Night.app/Contents/MacOS/Night', tela: '' }
+          - { so: macos-latest, alvo: mac, programa: 'release/mac*/EcliBot.app/Contents/MacOS/EcliBot', tela: '' }
           - { so: ubuntu-latest, alvo: linux, programa: 'release/linux-unpacked/night-desktop', tela: 'xvfb-run -a' }
     runs-on: ${{ matrix.so }}
     timeout-minutes: 30
@@ -59,7 +59,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: Night-${{ matrix.alvo }}
+          name: EcliBot-${{ matrix.alvo }}
           retention-days: 14
           path: |
             desktop/release/*.dmg

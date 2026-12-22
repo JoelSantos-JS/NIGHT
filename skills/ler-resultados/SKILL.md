@@ -1,12 +1,12 @@
 ---
 name: ler-resultados
-description: Use sempre que for escrever o relatório de resultados dos anúncios (manhã, fim do dia ou pedido do Joel) ou o resumo do vigia da Biblioteca de Anúncios. Diz como ler a tabela que o NIGHT entrega, o que é fadiga, o que é venda real e como escrever sugestão sem inventar número.
+description: Use sempre que for escrever o relatório de resultados dos anúncios (manhã, fim do dia ou pedido do Joel) ou o resumo do vigia da Biblioteca de Anúncios. Diz como ler a tabela que o EcliBot entrega, o que é fadiga, o que é venda real e como escrever sugestão sem inventar número.
 ---
 
 # Ler resultados
 
 ## De onde vêm os números
-O NIGHT lê a Meta com uma sessão só de leitura e calcula tudo em código (`src/ads/metricas.ts`): CPA de ontem e de 7
+O EcliBot lê a Meta com uma sessão só de leitura e calcula tudo em código (`src/ads/metricas.ts`): CPA de ontem e de 7
 dias, CTR de ontem contra a semana, frequência e fadiga. Você recebe a tabela no bloco de dados. Você não recalcula,
 não arredonda e não completa: copie o número como veio.
 

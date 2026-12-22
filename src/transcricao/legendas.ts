@@ -5,7 +5,7 @@ export interface Trecho {
   inicio: number;
   fim: number;
   texto: string;
-  /** 'fala' (padrão) ou 'tela' (o que o NIGHT viu no quadro). */
+  /** 'fala' (padrão) ou 'tela' (o que o EcliBot viu no quadro). */
   tipo?: 'fala' | 'tela';
 }
 

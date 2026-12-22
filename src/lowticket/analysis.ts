@@ -3,7 +3,7 @@
 // é marcada como hipótese (hipotese: true) e nunca promete resultado.
 //
 // A escala só SUGERE. Mudar orçamento é efeito externo na conta de anúncios: exige
-// aprovação 'spend' do Joel com valor e campanha (M08). O NIGHT nunca aplica sozinho.
+// aprovação 'spend' do Joel com valor e campanha (M08). O EcliBot nunca aplica sozinho.
 
 /** Números de um teste, como o Joel informa; visitas e checkouts podem não existir. */
 export interface TestNumbers {
@@ -354,7 +354,7 @@ function diasDesde(ultimaISO: string | null, hojeISO: string): number | null {
 
 /**
  * Sugestão de escala (L06). Só SUGERE: mudar orçamento é uma aprovação 'spend' do Joel
- * com valor e campanha (M08); o NIGHT nunca aplica sozinho, nem arredonda a decisão dele.
+ * com valor e campanha (M08); o EcliBot nunca aplica sozinho, nem arredonda a decisão dele.
  */
 export function suggestScaling(input: ScalingInput): ScalingSuggestion {
   const sem = (motivo: string): ScalingSuggestion => ({ sugerir: false, novoOrcamentoBRL: null, motivo });
@@ -404,6 +404,6 @@ export function suggestScaling(input: ScalingInput): ScalingSuggestion {
       `ROAS ${decimal(input.roas)} e CPA de ${brl(input.cpaAtual)} abaixo do preço de ${brl(input.precoBRL)}; ` +
       `${input.vendasUltimos3Dias} vendas em 3 dias. Sugestão: subir 30% por vez, de ` +
       `${brl(input.orcamentoDiarioAtualBRL)} para ${brl(novo)}, nunca o dobro. ` +
-      `Mudar o orçamento exige aprovação 'spend' do Joel (M08); o NIGHT não aplica sozinho.`,
+      `Mudar o orçamento exige aprovação 'spend' do Joel (M08); o EcliBot não aplica sozinho.`,
   };
 }

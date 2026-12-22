@@ -1,4 +1,4 @@
-// A página que o cliente abre pelo link, sem conta: vê cada peça, aprova ou pede ajuste. Não mostra mais nada do Night.
+// A página que o cliente abre pelo link, sem conta: vê cada peça, aprova ou pede ajuste. Não mostra mais nada do EcliBot.
 import { tipoDe } from './arquivos.ts';
 import type { LinkCliente } from './store.ts';
 

@@ -137,7 +137,7 @@ describe('validateCard', () => {
   });
 
   test('id fora do formato é recusado', () => {
-    for (const id of ['NIGHT 12', 'a'.repeat(41), 'NIGHT/12']) {
+    for (const id of ['EcliBot 12', 'a'.repeat(41), 'NIGHT/12']) {
       const erros = errosDe({ ...cartaoValido, id });
       assert.ok(erros.some((erro) => erro.campo === 'id'), `id ${id} passou`);
     }

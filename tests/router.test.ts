@@ -3,7 +3,7 @@ import { describe, test } from 'node:test';
 import { detectLanguage, ideaBody, NightRouter, ruleIntent, stripWakeWord } from '../src/router/router.ts';
 import { FakeLlm } from './helpers.ts';
 
-const PROJECTS = ['Abstrike', 'Soaken', 'Night'];
+const PROJECTS = ['Abstrike', 'Soaken', 'EcliBot'];
 const kind = (text: string) => ruleIntent(text, PROJECTS)?.kind ?? null;
 
 describe('regras do roteador', () => {
@@ -12,7 +12,7 @@ describe('regras do roteador', () => {
     ['Salva essa ideia para o Abstrike: avisar quando o depósito atrasar', 'save-idea'],
     ['salve uma ideia', 'save-idea'],
     ['anota essa ideia pro Soaken, modo karaokê', 'save-idea'],
-    ['Hey Night, save this idea for Abstrike: exchange delay alerts', 'save-idea'],
+    ['Hey EcliBot, save this idea for Abstrike: exchange delay alerts', 'save-idea'],
     ['new idea: a k-drama page', 'save-idea'],
     // buscar ideias
     ['Quais ideias eu tenho do Abstrike?', 'find-ideas'],
@@ -39,7 +39,7 @@ describe('regras do roteador', () => {
     ['Descarta', 'approval'],
     // conversa (nenhuma regra)
     ['Me explica o que é uma closure em JavaScript', null],
-    ['Bom dia, Night!', null],
+    ['Bom dia, EcliBot!', null],
     ['What is a git branch?', null],
     ['Qual a diferença entre TCP e UDP?', null],
     ['What is a git branch?', null],
@@ -72,16 +72,16 @@ describe('regras do roteador', () => {
     assert.equal(ideaBody('salva essa ideia que dá pra vender curso de coreano', null), 'dá pra vender curso de coreano');
   });
 
-  test('chamar o Night pelo nome não atrapalha a regra nem vira projeto', () => {
-    assert.equal(kind('Night, pesquisa o que mudou nessa versão'), 'research');
-    assert.equal(kind('Hey Night, what is running?'), 'status');
-    assert.deepEqual(ruleIntent('Night, salva essa ideia: modo karaokê', PROJECTS), { kind: 'save-idea', projectHint: null, text: 'modo karaokê' });
-    assert.equal(stripWakeWord('Night'), 'Night', 'só o nome fica como está');
-    assert.equal(stripWakeWord('o projeto Night tá parado'), 'o projeto Night tá parado');
+  test('chamar o EcliBot pelo nome não atrapalha a regra nem vira projeto', () => {
+    assert.equal(kind('EcliBot, pesquisa o que mudou nessa versão'), 'research');
+    assert.equal(kind('Hey EcliBot, what is running?'), 'status');
+    assert.deepEqual(ruleIntent('EcliBot, salva essa ideia: modo karaokê', PROJECTS), { kind: 'save-idea', projectHint: null, text: 'modo karaokê' });
+    assert.equal(stripWakeWord('EcliBot'), 'EcliBot', 'só o nome fica como está');
+    assert.equal(stripWakeWord('o projeto EcliBot tá parado'), 'o projeto EcliBot tá parado');
   });
 
   test('aprovar/rejeitar só com a frase no formato esperado (revisão do Codex)', () => {
-    for (const ok of ['aprovo', 'Aprovo o merge', 'aprovo a tarefa', 'aprovo a do Night', 'aprovo isso', 'pode fazer o merge', 'approve it', 'Approve the changes.', 'descarta', 'descarta a do Soaken', 'reject it']) {
+    for (const ok of ['aprovo', 'Aprovo o merge', 'aprovo a tarefa', 'aprovo a do EcliBot', 'aprovo isso', 'pode fazer o merge', 'approve it', 'Approve the changes.', 'descarta', 'descarta a do Soaken', 'reject it']) {
       assert.equal(kind(ok), 'approval', ok);
     }
     for (const no of ['aprovo a ideia de vender curso', 'aprova esse texto pra mim', 'approve my essay', 'descarta essa ideia que eu falei', 'aprovo, mas antes me explica']) {
@@ -90,16 +90,16 @@ describe('regras do roteador', () => {
   });
 
   test('negação nunca vira cancelar, aprovar ou rejeitar (revisão do Codex)', () => {
-    for (const t of ['não cancela a tarefa', 'nao cancela a tarefa do Night', "don't cancel the task", 'não aprovo', 'nunca descarta']) {
+    for (const t of ['não cancela a tarefa', 'nao cancela a tarefa do EcliBot', "don't cancel the task", 'não aprovo', 'nunca descarta']) {
       assert.ok(!['cancel', 'approval'].includes(kind(t) ?? ''), t);
     }
   });
 
   test('pergunta nunca vira cancelar/aprovar (2ª revisão do Codex)', () => {
-    for (const t of ['Como cancelar a tarefa do Night?', 'como cancela a tarefa', 'dá pra cancelar a tarefa?', 'How do I cancel the task?', 'aprovo?', 'e se eu cancelar a tarefa?', 'why stop the task']) {
+    for (const t of ['Como cancelar a tarefa do EcliBot?', 'como cancela a tarefa', 'dá pra cancelar a tarefa?', 'How do I cancel the task?', 'aprovo?', 'e se eu cancelar a tarefa?', 'why stop the task']) {
       assert.ok(!['cancel', 'approval'].includes(kind(t) ?? ''), t);
     }
-    for (const t of ['por favor cancela a tarefa do Night', 'pode cancelar a tarefa', 'please cancel the task']) {
+    for (const t of ['por favor cancela a tarefa do EcliBot', 'pode cancelar a tarefa', 'please cancel the task']) {
       assert.equal(kind(t), 'cancel', t);
     }
   });
@@ -111,7 +111,7 @@ describe('regras do roteador', () => {
       assert.equal(kind(t), 'research', t);
     }
     for (const t of ['Me explica o que é uma API', 'o que é um merge?', 'Qual a diferença entre TCP e UDP?', 'What is a git branch?',
-      'Cadê você, Night? Você tá aí?', 'Tudo bem com você?', 'Me explica como o Docker funciona', 'eu preciso estudar hoje', 'Hello, Night.']) {
+      'Cadê você, EcliBot? Você tá aí?', 'Tudo bem com você?', 'Me explica como o Docker funciona', 'eu preciso estudar hoje', 'Hello, EcliBot.']) {
       assert.equal(kind(t), null, t);
     }
     assert.equal(kind('Tá precisando ainda?'), 'status', 'o Whisper troca pesquisando por precisando');
@@ -208,7 +208,7 @@ describe('NightRouter com modelo', () => {
 describe('nome de projeto com erro do Whisper (calibragem 04/11)', () => {
   test('uma letra errada ainda acha o projeto; palavra comum não', async () => {
     const { projectIn, normalize } = await import('../src/router/router.ts');
-    const P = ['Soaken', 'Night', 'Sandbox', 'Facebook', 'Sinais'];
+    const P = ['Soaken', 'EcliBot', 'Sandbox', 'Facebook', 'Sinais'];
     assert.equal(projectIn(normalize('salva essa ideia para o soken'), P), 'Soaken');
     assert.equal(projectIn(normalize('pede pro claude corrigir no sandbx'), P), 'Sandbox');
     assert.equal(projectIn(normalize('tô cansado hoje'), P), null);
@@ -247,7 +247,7 @@ describe('comandos de Radar, vídeo e oferta (F06) e status de trabalho (F07)', 
       ['quero que você pesquise produtos de lowticket', 'low ticket'],
       ['usa o radar e procura ofertas de emagrecimento', 'emagrecimento'],
       // Uso real 20/11 (radar 2): o nicho virou ". Quero que para pesquisar oferta low tickets".
-      ['Então, NIGHT, faça a pesquisa pra mim. Quero que use o radar para pesquisar oferta low tickets', 'low ticket'],
+      ['Então, EcliBot, faça a pesquisa pra mim. Quero que use o radar para pesquisar oferta low tickets', 'low ticket'],
       ['roda o radar para pesquisar ofertas de emagrecimento', 'emagrecimento'],
     ];
     for (const [text, query] of cases) {
@@ -521,7 +521,7 @@ describe('OpenBot: pedidos para os agentes (só por regra)', () => {
     const cases: [string, string, string][] = [
       ['manda pro Radar do OpenBot pesquisar fone bluetooth', 'Radar', 'pesquisar fone bluetooth'],
       ['pede pro agente Ada no openbot rodar os testes', 'Ada', 'rodar os testes'],
-      ['Night, fala pro NIGHT Código do OpenBot corrigir o login do Soaken', 'NIGHT Código', 'corrigir o login do Soaken'],
+      ['EcliBot, fala pro EcliBot Código do OpenBot corrigir o login do Soaken', 'EcliBot Código', 'corrigir o login do Soaken'],
       ['manda para o agente Campanha no OpenBot: monta o rascunho da oferta 2', 'Campanha', 'monta o rascunho da oferta 2'],
       ['openbot, Radar: vasculha ofertas de café gelado', 'Radar', 'vasculha ofertas de café gelado'],
       ['tell the Radar agent in OpenBot to search for coffee', 'Radar', 'search for coffee'],
@@ -538,7 +538,7 @@ describe('OpenBot: pedidos para os agentes (só por regra)', () => {
       'status do openbot',
       'what did openbot do?',
       // Diagnóstico da ligação (uso real 20/11, por voz): ia para a pesquisa na internet.
-      'Então, Night, faça uma... Quero que você dê uma olhada no... Na plataforma aqui. E verifique por quê as... tentativas de comunicando com o OpenBot',
+      'Então, EcliBot, faça uma... Quero que você dê uma olhada no... Na plataforma aqui. E verifique por quê as... tentativas de comunicando com o OpenBot',
       'por que o OpenBot não recebe?',
       'verifica a comunicação com o OpenBot',
       'checa a conexão com o open bot',
@@ -551,7 +551,7 @@ describe('OpenBot: pedidos para os agentes (só por regra)', () => {
   test('pedido ao OpenBot não vira coding-task nem research', () => {
     for (const text of [
       'manda pro Radar do OpenBot pesquisar fone bluetooth',
-      'Night, fala pro NIGHT Código do OpenBot corrigir o login do Soaken',
+      'EcliBot, fala pro EcliBot Código do OpenBot corrigir o login do Soaken',
       'tell the Radar agent in OpenBot to search for coffee',
     ]) {
       assert.equal(kind(text), 'openbot-task', text);
@@ -582,7 +582,7 @@ describe('OpenBot: pergunta não vira tarefa mandada (revisão de 20/11)', () =>
   });
 });
 
-describe('regras dos bots do NIGHT (fase 1)', () => {
+describe('regras dos bots do EcliBot (fase 1)', () => {
   const BOTS = ['chefe', 'design', 'marketing'];
   const r = (t: string) => ruleIntent(t, PROJECTS, BOTS);
   test('landing vai ao Design e copy/criativo ao Marketing', () => {
@@ -631,15 +631,25 @@ describe('sala de ideia dos bots (fase 3)', () => {
   });
 });
 
-describe('Dr. Night e criar bot (fase 4)', () => {
+describe('Dr. Eclipse e criar bot (fase 4)', () => {
   const BOTS = ['chefe', 'design', 'dr-night'];
-  test('frases do Dr. Night e de criar bot; aprovar proposta não tem frase', () => {
+  test('frases do Dr. Eclipse e de criar bot; aprovar proposta não tem frase', () => {
     assert.deepEqual(ruleIntent('cria um bot que acompanha o preço do dólar e me avisa', PROJECTS, BOTS), { kind: 'bot-create', descricao: 'acompanha o preço do dólar e me avisa' });
-    assert.deepEqual(ruleIntent('o que o Dr. Night achou?', PROJECTS, BOTS), { kind: 'dr-status' });
-    assert.deepEqual(ruleIntent('Dr Night, lê as conversas agora', PROJECTS, BOTS), { kind: 'dr-run', rotina: 'leitura' });
+    assert.deepEqual(ruleIntent('o que o Dr. Eclipse achou?', PROJECTS, BOTS), { kind: 'dr-status' });
+    assert.deepEqual(ruleIntent('Dr Eclipse, lê as conversas agora', PROJECTS, BOTS), { kind: 'dr-run', rotina: 'leitura' });
     assert.deepEqual(ruleIntent('doutor night roda a auditoria', PROJECTS, BOTS), { kind: 'dr-run', rotina: 'auditoria' });
     assert.equal(ruleIntent('cria um bot', PROJECTS, BOTS), null);
     assert.notEqual(ruleIntent('aprova a proposta 3 do dr night', PROJECTS, BOTS)?.kind, 'approval');
     assert.notEqual(ruleIntent('cria um bot que acompanha o dólar todo dia', PROJECTS, ['chefe'])?.kind, 'bot-create', 'sem o dr-night carregado');
+  });
+});
+
+describe('nome do programa e do bot principal', () => {
+  test('atende pelo nome novo, pelo jeito que a fala escreve e pelo antigo', async () => {
+    const { apelidoDoPrincipal } = await import('../src/core/nome.ts');
+    for (const f of ['EcliBot, salva essa ideia', 'ecli bot, salva essa ideia', 'Night, salva essa ideia']) assert.equal(stripWakeWord(f), 'salva essa ideia');
+    for (const n of ['dr-eclipse', 'eclipse', 'dr-night']) assert.ok(apelidoDoPrincipal(n), n);
+    assert.ok(!apelidoDoPrincipal('radar'));
+    assert.notEqual(ruleIntent('quando é o próximo eclipse lunar', PROJECTS, ['radar', 'dr-night'])?.kind, 'dr-run');
   });
 });

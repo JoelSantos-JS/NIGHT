@@ -4,7 +4,7 @@
 //
 // Regras:
 // - plataforma define os padrões de formato e duração (o canal manda);
-// - tema vazio é erro: o NIGHT não inventa o assunto do vídeo;
+// - tema vazio é erro: o EcliBot não inventa o assunto do vídeo;
 // - campo desconhecido é erro, para não aceitar typo em silêncio;
 // - a oferta do Radar, quando existe, guarda a versão aprovada (mudar a oferta depois
 //   não muda o roteiro por acidente).
@@ -112,7 +112,7 @@ export function validateBrief(
 
   const tema = raw.tema;
   if (typeof tema !== 'string' || tema.trim() === '') {
-    erro('tema', 'não pode ser vazio (o NIGHT não inventa tema)');
+    erro('tema', 'não pode ser vazio (o EcliBot não inventa tema)');
   }
 
   if (typeof raw.publico !== 'string') erro('publico', 'deve ser texto');

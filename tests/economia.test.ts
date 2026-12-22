@@ -82,7 +82,7 @@ describe('economia de tokens (fase 8): prompt da conversa', () => {
   test('do que menos muda para o que mais muda; fala longa vai cortada', () => {
     const hist: ChatTurn[] = [{ role: 'owner', text: 'pesquisa X' }, { role: 'night', text: 'r'.repeat(5000) }];
     const p = chatPrompt(hist, 'e agora?', 'pt-BR', 'Hora: 10:00', 'Objetivo: lançar');
-    const pos = ['Você é o Night', '<resumo_da_conversa>', 'Conversa até agora', '<contexto_night>', 'Joel: e agora?'].map((t) => p.indexOf(t));
+    const pos = ['Você é o EcliBot', '<resumo_da_conversa>', 'Conversa até agora', '<contexto_night>', 'Joel: e agora?'].map((t) => p.indexOf(t));
     assert.ok(pos.every((x, i) => x >= 0 && (i === 0 || x > pos[i - 1]!)), JSON.stringify(pos));
     assert.match(p, new RegExp(`r{${MAX_FALA_NO_HISTORICO}}… \\(cortado`));
     assert.ok(!p.includes('r'.repeat(MAX_FALA_NO_HISTORICO + 1)));

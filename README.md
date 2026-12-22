@@ -1,4 +1,4 @@
-# Night
+# EcliBot
 
 Assistente pessoal local, voz primeiro, em português e inglês. Conversa com o Claude e o Codex pela sua
 assinatura (sem API paga e sem modelo local), pesquisa com os modelos menores do Codex/Claude e delega código ao Claude Code e ao Codex em worktrees
@@ -19,7 +19,7 @@ O que dá para falar:
 
 | Exemplo | Quem responde |
 |---|---|
-| "Bom dia, Night", "me explica o que é uma API" | Claude Sonnet e Codex `gpt-6-luna`, alternando |
+| "Bom dia, EcliBot", "me explica o que é uma API" | Claude Sonnet e Codex `gpt-6-luna`, alternando |
 | "Salva essa ideia para o Soaken: …" / "Quais ideias eu tenho do Soaken?" | banco local |
 | "Pesquisa pra mim …", "qual a cotação do dólar hoje?" | Codex `gpt-6-luna` (depois Claude `haiku`), com internet |
 | "Pede pro Claude/Codex <mudança> no <projeto>" | o agente faz numa worktree; o outro revisa; ele avisa quando termina |

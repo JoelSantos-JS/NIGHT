@@ -1,5 +1,5 @@
-// A porta de ferramentas dos bots: um servidor MCP do próprio NIGHT, aberto por rodada, com um token que só vale para
-// aquele bot e morre no fim. Por ela passam as ferramentas do NIGHT (memória, documentos, tarefas, avisos, navegador)
+// A porta de ferramentas dos bots: um servidor MCP do próprio EcliBot, aberto por rodada, com um token que só vale para
+// aquele bot e morre no fim. Por ela passam as ferramentas do EcliBot (memória, documentos, tarefas, avisos, navegador)
 // e as conectadas que o BOT.md do bot libera. O que muda algo fora daqui espera o sim do Joel no painel.
 
 import { randomBytes } from 'node:crypto';
@@ -59,9 +59,9 @@ const so = { readOnlyHint: true };
 const DO_NIGHT: FerramentaMcp[] = [
   { name: 'lembrar', description: 'Guarda na sua memória um fato que vai servir de novo. Guarde por conta própria, sem ninguém pedir, quando ele corrige você, diz como gosta das coisas ou toma uma decisão que vale para as próximas vezes. Uma frase. Nunca senha, chave ou dado de cliente.', inputSchema: obj({ texto: S('Uma frase que se sustenta sozinha.') }, ['texto']) },
   { name: 'perguntar', description: 'Mostra ao Joel de 1 a 3 perguntas com respostas prontas para ele tocar (e um campo para escrever outra). Use quando falta uma decisão que só ele tem. Depois de chamar, termine a resposta com uma frase curta e Status: perguntar; a escolha dele chega como a próxima mensagem. Não pergunte o que você pode decidir sozinho.', inputSchema: obj({ perguntas: { type: 'array', items: { type: 'object', properties: { pergunta: S('Uma pergunta curta, que se entende sozinha'), opcoes: { type: 'array', items: { type: 'object', properties: { texto: S('A resposta, em poucas palavras. A que você indica vem primeiro.'), detalhe: S('O que muda se ele escolher esta (opcional)') }, required: ['texto'] }, description: 'De 2 a 5' } }, required: ['pergunta', 'opcoes'] } } }, ['perguntas']), annotations: so },
-  { name: 'procurar', description: 'Procura nas conversas, documentos, memórias e tarefas do Night.', inputSchema: obj({ texto: S('Palavras exatas a procurar.') }, ['texto']), annotations: so },
-  { name: 'documentos', description: 'Lista os documentos do Night (título e id).', inputSchema: obj({}), annotations: so },
-  { name: 'documento_ler', description: 'Lê um documento do Night pelo id ou pelo título.', inputSchema: obj({ documento: S('id ou título') }, ['documento']), annotations: so },
+  { name: 'procurar', description: 'Procura nas conversas, documentos, memórias e tarefas do EcliBot.', inputSchema: obj({ texto: S('Palavras exatas a procurar.') }, ['texto']), annotations: so },
+  { name: 'documentos', description: 'Lista os documentos do EcliBot (título e id).', inputSchema: obj({}), annotations: so },
+  { name: 'documento_ler', description: 'Lê um documento do EcliBot pelo id ou pelo título.', inputSchema: obj({ documento: S('id ou título') }, ['documento']), annotations: so },
   { name: 'documento_escrever', description: 'Cria um documento novo, ou troca o texto de um que existe (a versão anterior fica guardada). Texto em Markdown.', inputSchema: obj({ titulo: S('Título'), texto: S('O documento inteiro, em Markdown.'), documento: S('id, só para trocar um que existe') }, ['titulo', 'texto']) },
   { name: 'arquivos_da_equipe', description: 'Lista os arquivos que os bots da equipe entregaram, do mais novo para o mais velho.', inputSchema: obj({ bot: S('Só os deste bot; vazio = todos') }), annotations: so },
   { name: 'arquivo_ler', description: 'Lê um arquivo de texto que outro bot entregou (Markdown, HTML, CSV, código). Use antes de continuar o trabalho dele.', inputSchema: obj({ bot: S('De quem é'), arquivo: S('Caminho, como aparece em arquivos_da_equipe') }, ['bot', 'arquivo']), annotations: so },

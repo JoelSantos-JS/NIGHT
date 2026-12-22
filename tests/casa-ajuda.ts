@@ -1,4 +1,4 @@
-// Um Night de verdade para testar a casa: servidor, banco, orquestra e porta de ferramentas; só a CLI do bot é falsa.
+// Um EcliBot de verdade para testar a casa: servidor, banco, orquestra e porta de ferramentas; só a CLI do bot é falsa.
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -39,7 +39,7 @@ function portaDe(cmd: Comando): Porta {
   return { url: s?.url, token: s?.headers.Authorization, pedir, usar: async (name, args = {}) => { const r = await pedir('tools/call', { name, arguments: args }); const x = r.result; return { texto: (x?.content ?? []).map((c: any) => c.text ?? '').join('\n'), erro: x?.isError === true, resposta: x }; } };
 }
 
-/** Endereços de rede que o Night de teste enxerga (127.0.0.0/8 atende no Linux e no Windows). */
+/** Endereços de rede que o EcliBot de teste enxerga (127.0.0.0/8 atende no Linux e no Windows). */
 export const redes: string[] = [];
 
 export async function montarCasa(roteiro: Roteiro, bots: FichaDoBot[] = [ficha('chefe'), ficha('escritor', { titulo: 'Escreve copy de anúncio' }), ficha('leitor', { titulo: 'Lê resultados de campanha' })], opcoes: Partial<OpcoesDaCasa> = {}, servidor: Partial<ServerOptions> = {}) {
@@ -68,7 +68,7 @@ export async function montarCasa(roteiro: Roteiro, bots: FichaDoBot[] = [ficha('
   const agenda = new AgendaDosBots({ bots: () => orquestra.botsCompletos(), rodando: () => orquestra.rodando(), rodarRotina: (b, p, r) => orquestra.rodarRotina(b, p, r) }, new MemoriaRotinaStore());
   const casa = new Casa({
     store: await CasaStore.open(TEST_URL), botStore, orquestra, agenda, uso, regras, data, pastaBots, habilidadesProntas: [], recarregar: () => runner.recarregar(), erros: () => runner.erros(), pastaDoBot: (b) => runner.pastaDoBot(b),
-    night: async (t) => ({ texto: `NIGHT: ${t}` }), navegador: false, juntarMs: 0, parte: (b, t, x) => runner.parte(b, t, x), ...opcoes,
+    night: async (t) => ({ texto: `EcliBot: ${t}` }), navegador: false, juntarMs: 0, parte: (b, t, x) => runner.parte(b, t, x), ...opcoes,
   });
   casa.ligar(casaDoBot);
   await casa.abrir();

@@ -8,7 +8,7 @@ import type { Fonte } from './fonte.ts';
 import type { Trecho } from './legendas.ts';
 import type { Criativo, Ponto } from './resumo.ts';
 
-/** O que o NIGHT viu no vídeo. */
+/** O que o EcliBot viu no vídeo. */
 export interface Visual {
   formato?: string;
   largura?: number;
@@ -36,7 +36,7 @@ export interface Transcricao {
   idioma: string | null;
   origemTexto: 'legenda' | 'legenda-auto' | 'stt' | null;
   texto: string;
-  /** "[tela mm:ss] cena | texto: ..." quando o NIGHT viu o vídeo. */
+  /** "[tela mm:ss] cena | texto: ..." quando o EcliBot viu o vídeo. */
   textoTela: string;
   visual: Visual;
   /** Quem ouviu o áudio (faster-whisper:small, groq...), quando não havia legenda. */

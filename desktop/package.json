@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Night para computador: o servidor, o banco e os bots num app só",
+  "description": "EcliBot para computador: o servidor, o banco e os bots num app só",
   "author": "Joel Santos",
   "main": "main.mjs",
   "scripts": {
@@ -24,7 +24,7 @@
   },
   "build": {
     "appId": "com.joelsantos.night",
-    "productName": "Night",
+    "productName": "EcliBot",
     "copyright": "Joel Santos",
     "directories": {
       "output": "release",
@@ -63,13 +63,13 @@
         }
       ],
       "icon": "recursos/icone.png",
-      "artifactName": "Night-Setup-${version}.${ext}"
+      "artifactName": "EcliBot-Setup-${version}.${ext}"
     },
     "nsis": {
       "oneClick": true,
       "perMachine": false,
       "deleteAppDataOnUninstall": false,
-      "shortcutName": "Night",
+      "shortcutName": "EcliBot",
       "language": "1046",
       "installerLanguages": [
         "pt_BR"
@@ -90,7 +90,7 @@
       "identity": "-",
       "hardenedRuntime": false,
       "category": "public.app-category.productivity",
-      "artifactName": "Night-${version}-${arch}.${ext}"
+      "artifactName": "EcliBot-${version}-${arch}.${ext}"
     },
     "linux": {
       "target": [
@@ -98,7 +98,7 @@
       ],
       "icon": "recursos/icone.png",
       "category": "Office",
-      "artifactName": "Night-${version}.${ext}"
+      "artifactName": "EcliBot-${version}.${ext}"
     }
   }
 }

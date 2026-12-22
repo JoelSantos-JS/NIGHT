@@ -90,7 +90,7 @@ describe('Base de trabalhos de ponta a ponta (F08)', () => {
   let store: ArtifactStore;
   let llm: FakeLlm;
 
-  /** Coordenador novo a cada uso: é o que uma janela nova do Night faz ao abrir. */
+  /** Coordenador novo a cada uso: é o que uma janela nova do EcliBot faz ao abrir. */
   const coordinator = (memory: PgMemory = mem, model: FakeLlm = llm, opts: CoordinatorOptions = {}): NightCoordinator =>
     new NightCoordinator(
       memory,
@@ -161,7 +161,7 @@ describe('Base de trabalhos de ponta a ponta (F08)', () => {
     const readerLlm = new FakeLlm(() => 'não deveria ser usado');
     const reader = coordinator(mem, readerLlm);
     const status = await reader.handle('como está o radar 1?');
-    // O trabalhador falso não grava relatório: o NIGHT diz que terminou e que não leu o resultado (não inventa).
+    // O trabalhador falso não grava relatório: o EcliBot diz que terminou e que não leu o resultado (não inventa).
     assert.match(status.text, /^Radar 1 terminou, mas não consegui ler o relatório\./);
     assert.ok((status.detail ?? '').includes(`artefato: artefatos:${job.id}`));
     assert.equal(readerLlm.calls.length, 0, 'status vem do banco, não do modelo');
@@ -182,7 +182,7 @@ describe('Base de trabalhos de ponta a ponta (F08)', () => {
       'o efeito externo ficou registrado',
     );
 
-    // JobRunner novo = Night reiniciado: retoma pelo mesmo runId, sem repetir o efeito.
+    // JobRunner novo = EcliBot reiniciado: retoma pelo mesmo runId, sem repetir o efeito.
     worker.outcome = 'succeeded';
     const done = await runnerFor(worker).run(job.id);
     assert.equal(done.status, 'succeeded');
@@ -198,7 +198,7 @@ describe('Base de trabalhos de ponta a ponta (F08)', () => {
   test('4. reinício no meio: fechar a memória e reabrir mantém um só worker-start e termina', async () => {
     const job = await makeJob('video', 'e2e-reinicio-1', { topic: 'café gelado' });
     const worker = new TrabalhadorDeTeste(store);
-    // Estado exato de um Night que morreu logo depois de começar: running + efeito registrado.
+    // Estado exato de um EcliBot que morreu logo depois de começar: running + efeito registrado.
     await mem.transitionJob(job.id, 'running', { source: 'runner', message: 'começando o trabalho' });
     const { runId } = await worker.start(requestOf(job));
     assert.deepEqual(
@@ -245,7 +245,7 @@ describe('Base de trabalhos de ponta a ponta (F08)', () => {
 
     // Sem runner nesta janela, não dá para provar que o processo parou: só marca e diz isso.
     assert.equal((await night.handle('cancela o vídeo 1')).text,
-      'Marquei o Vídeo 1 como cancelado; nenhum trabalhador ativo neste NIGHT.');
+      'Marquei o Vídeo 1 como cancelado; nenhum trabalhador ativo neste EcliBot.');
     assert.equal((await mem.getJob(hanging.id))?.status, 'cancelled');
     assert.equal(worker.startCalls, 1, 'cancelar pelo dono não começa execução nova');
 

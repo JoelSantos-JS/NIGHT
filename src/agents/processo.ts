@@ -1,6 +1,6 @@
 // Abre a CLI de um agente (Claude Code, Codex) do jeito que funciona no Windows e no Linux:
 // - Pedido grande vai pela entrada padrão. No Windows a linha de comando inteira tem limite de 32.767 caracteres; a
-//   transcrição de um vídeo longo ou a leitura do Dr. Night passavam disso e a CLI nem abria (ENAMETOOLONG).
+//   transcrição de um vídeo longo ou a leitura do Dr. Eclipse passavam disso e a CLI nem abria (ENAMETOOLONG).
 // - A saída é lida como UTF-8 inteiro: juntar pedaços com toString() quebrava o acento que caía no meio de dois.
 
 import { spawn, type ChildProcess } from 'node:child_process';

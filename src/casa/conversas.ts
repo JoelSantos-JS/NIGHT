@@ -1,11 +1,12 @@
-// Conversas com os bots: uma própria com cada bot, uma com o NIGHT e grupos com vários. Cada mensagem fica no banco;
+// Conversas com os bots: uma própria com cada bot, uma com o EcliBot e grupos com vários. Cada mensagem fica no banco;
 // a de um bot nasce na fila, aparece trabalhando com o passo de agora e fecha com o texto dele.
 //
 // - Quem responde num grupo: quem foi chamado com @; num fio, quem já fala nele; senão a escolha por palavras do papel
 //   de cada bot e, na dúvida, um modelo pequeno. Escolher quem responde nunca dá permissão a ninguém.
-// - Um bot faz uma coisa por vez: o resto espera na fila, na ordem. Ao abrir o NIGHT, o que estava no meio fica
+// - Um bot faz uma coisa por vez: o resto espera na fila, na ordem. Ao abrir o EcliBot, o que estava no meio fica
 //   parado com "tentar de novo"; nada recomeça sozinho.
 
+import { apelidoDoPrincipal, ID_PRINCIPAL } from '../core/nome.ts';
 import path from 'node:path';
 import type { AoVivo } from '../bots/runner.ts';
 import type { Bot } from '../bots/registry.ts';
@@ -16,9 +17,9 @@ import type { Aprovacoes } from './aprovacoes.ts';
 import type { Ajuda, Eventos } from './eventos.ts';
 import type { Anexo, Canal, CasaStore, MensagemCasa } from './store.ts';
 
-/** Autor das mensagens do Joel e do NIGHT (nome de bot nunca é um destes). */
+/** Autor das mensagens do Joel e do EcliBot (nome de bot nunca é um destes). */
 export const VOCE = 'voce';
-export const NIGHT = 'night';
+export const CANAL_NIGHT = 'night';
 export const MAX_TEXTO = 20_000;
 const CONTEXTO_LETRAS = 9_000;
 const COMBINADO = /^\s*\**Depois da call\**\s*:\s*(.+)$/im;
@@ -37,7 +38,7 @@ export interface OpcoesDasConversas {
   store: CasaStore;
   time: TimeDeBots;
   eventos: Eventos;
-  /** A conversa com o NIGHT (o coordenador de sempre). */
+  /** A conversa com o EcliBot (o coordenador de sempre). */
   night?: (texto: string) => Promise<{ texto: string; depois?: Promise<string> }>;
   /** Caminho no disco de um anexo guardado. */
   caminhoDoAnexo?: (a: Anexo) => string;
@@ -86,12 +87,13 @@ export function chamados(texto: string, bots: readonly string[]): string[] {
   const out: string[] = [];
   for (const m of simples(texto).matchAll(/(?:^|[^\w@])@([a-z][a-z0-9-]*)/g)) {
     if (m[1] === 'todos') return [...bots];
-    if (bots.includes(m[1]!) && !out.includes(m[1]!)) out.push(m[1]!);
+    const n = !bots.includes(m[1]!) && bots.includes(ID_PRINCIPAL) && apelidoDoPrincipal(m[1]!) ? ID_PRINCIPAL : m[1]!;
+    if (bots.includes(n) && !out.includes(n)) out.push(n);
   }
   return out;
 }
 
-const VAZIAS = new Set('para como quando onde quero queria preciso pode fazer faz isso esse essa este esta mais menos muito sobre tudo todo toda cada pela pelo dele dela voce seu sua meu minha uma uns com sem que por dos das nos nas ele ela bot bots joel night status pronto resposta trabalho arquivo pedido papel'.split(' '));
+const VAZIAS = new Set('para como quando onde quero queria preciso pode fazer faz isso esse essa este esta mais menos muito sobre tudo todo toda cada pela pelo dele dela voce seu sua meu minha uma uns com sem que por dos das nos nas ele ela bot bots joel night eclibot status pronto resposta trabalho arquivo pedido papel'.split(' '));
 const palavras = (s: string) => new Set(simples(s).split(/[^a-z0-9]+/).filter((p) => p.length > 3 && !VAZIAS.has(p)));
 
 /** Nota de cada bot pelo quanto o texto fala do papel dele. O nome do bot no texto vale mais que tudo. */
@@ -143,18 +145,18 @@ export class Conversas {
 
   constructor(private readonly o: OpcoesDasConversas) {}
 
-  /** Cria a conversa do NIGHT e a de cada bot; marca como parado o que ficou no meio quando o NIGHT fechou. */
+  /** Cria a conversa do EcliBot e a de cada bot; marca como parado o que ficou no meio quando o EcliBot fechou. */
   async abrir(): Promise<void> {
-    await this.o.store.garantirCanal({ id: NIGHT, tipo: 'direto', nome: 'NIGHT', bots: [] });
+    await this.o.store.garantirCanal({ id: CANAL_NIGHT, tipo: 'direto', nome: 'EcliBot', bots: [] });
     await this.conversasDosBots();
     // O que foi passado a outros bots parou junto: dá para tocar em Continuar.
-    for (const m of await this.o.store.comAjudaAberta()) await this.o.store.mudarMensagem(m.id, { meta: { status: 'continuar', ajuda: (m.meta.ajuda as Ajuda[]).map((a) => (a.estado === 'trabalhando' ? { ...a, estado: 'parou', texto: 'o NIGHT fechou antes de terminar' } : a)) } });
-    for (const m of await this.o.store.emEstado('trabalhando')) await this.o.store.mudarMensagem(m.id, { estado: 'parada', meta: { motivo: 'o NIGHT fechou antes de terminar' } });
+    for (const m of await this.o.store.comAjudaAberta()) await this.o.store.mudarMensagem(m.id, { meta: { status: 'continuar', ajuda: (m.meta.ajuda as Ajuda[]).map((a) => (a.estado === 'trabalhando' ? { ...a, estado: 'parou', texto: 'o EcliBot fechou antes de terminar' } : a)) } });
+    for (const m of await this.o.store.emEstado('trabalhando')) await this.o.store.mudarMensagem(m.id, { estado: 'parada', meta: { motivo: 'o EcliBot fechou antes de terminar' } });
     // O que só esperava a vez não tinha começado: segue na ordem. Pedido velho espera a pessoa dizer que ainda quer.
     for (const m of await this.o.store.emEstado('fila')) {
       // Vez de reunião, entrevista ou ligação: quem esperava a resposta não existe mais.
-      if (m.meta.instrucao) { await this.o.store.mudarMensagem(m.id, { estado: 'parada', meta: { motivo: 'o NIGHT fechou no meio' } }); continue; }
-      if (Date.now() - Date.parse(m.criadoEm) > 12 * 3_600_000 || !this.bot(m.autor)) await this.o.store.mudarMensagem(m.id, { estado: 'parada', meta: { motivo: 'o NIGHT ficou fechado antes de começar' } });
+      if (m.meta.instrucao) { await this.o.store.mudarMensagem(m.id, { estado: 'parada', meta: { motivo: 'o EcliBot fechou no meio' } }); continue; }
+      if (Date.now() - Date.parse(m.criadoEm) > 12 * 3_600_000 || !this.bot(m.autor)) await this.o.store.mudarMensagem(m.id, { estado: 'parada', meta: { motivo: 'o EcliBot ficou fechado antes de começar' } });
       else { const t = setTimeout(() => { this.timers.delete(t); void this.andarFila(m.autor); }, this.o.esperaMs ?? 1500); this.timers.add(t); }
     }
   }
@@ -197,7 +199,7 @@ export class Conversas {
     const mensagem = await this.o.store.criarMensagem({ canal: canalId, autor: VOCE, texto, fio: e.fio ?? null, anexos, ...(e.pessoa ? { meta: { pessoa: e.pessoa.nome, pessoaId: e.pessoa.id } } : {}) });
     if (!e.pessoa) await this.o.store.lerCanal(canalId);
     this.contar(mensagem);
-    if (canalId === NIGHT) { void this.responderNight(mensagem); return { mensagem, quem: [NIGHT] }; }
+    if (canalId === CANAL_NIGHT) { void this.responderNight(mensagem); return { mensagem, quem: [CANAL_NIGHT] }; }
     const quem = e.para?.length ? e.para.filter((b) => canal.bots.includes(b)) : await this.quemResponde(canal, mensagem);
     for (const b of quem) await this.entregar(b, mensagem);
     return { mensagem, quem };
@@ -266,14 +268,14 @@ export class Conversas {
   /** Dá a vez a um bot numa mensagem que já está na conversa e espera a resposta dele. `instrucao` vai só para ele. */
   async vez(bot: string, m: MensagemCasa, instrucao = ''): Promise<MensagemCasa> {
     if (!this.bot(bot)) throw new Error(`não tenho o bot ${bot}`);
-    if (this.fechado) throw new Error('o NIGHT está fechando');
+    if (this.fechado) throw new Error('o EcliBot está fechando');
     const r = await this.o.store.criarMensagem({ canal: m.canal, autor: bot, texto: '', fio: m.fio, estado: 'fila', meta: { pedido: m.id, ...(instrucao ? { instrucao } : {}) } });
     this.contar(m);
     const fim = new Promise<MensagemCasa>((ok) => this.aoFechar.set(r.id, ok));
     void this.andarFila(bot);
     return fim;
   }
-  /** Fala de um bot (ou do NIGHT) na conversa, sem rodar ninguém. */
+  /** Fala de um bot (ou do EcliBot) na conversa, sem rodar ninguém. */
   async dizer(canal: string, autor: string, texto: string, meta: Record<string, unknown> = {}, fio: string | null = null): Promise<MensagemCasa> {
     const m = await this.o.store.criarMensagem({ canal, autor, texto, meta, fio });
     this.contar(m);
@@ -343,7 +345,7 @@ export class Conversas {
       const completo = com(await this.contexto(canal, ate, nome));
       const novidades = antes ? com(await this.contexto(canal, ate, nome, antes)) : completo;
       const em = new Date().toISOString();
-      const texto = fecho ? `(Do NIGHT, não do Joel.) ${fecho}${canal.tipo === 'grupo' ? ' O Joel já leu o que cada um respondeu: não repita, junte e decida.' : ' O Joel não leu essas respostas: conte o resultado com as suas palavras, sem repetir o que você já tinha dito.'}${elo < MAX_ELOS ? ' Se o próximo passo é de outro bot, passe agora; se acabou, só feche.' : ' Não passe trabalho novo agora.'}` : m.meta.continuar && antes ? 'Continue de onde você parou, até terminar o que eu pedi.' : todos.map((x) => `${x.autor === VOCE ? '' : `(Quem escreveu isto foi o ${x.autor === NIGHT ? 'NIGHT' : `bot ${x.autor}`}, não o Joel.) `}${this.pedidoComAnexos(x)}`).join('\n\n');
+      const texto = fecho ? `(Do EcliBot, não do Joel.) ${fecho}${canal.tipo === 'grupo' ? ' O Joel já leu o que cada um respondeu: não repita, junte e decida.' : ' O Joel não leu essas respostas: conte o resultado com as suas palavras, sem repetir o que você já tinha dito.'}${elo < MAX_ELOS ? ' Se o próximo passo é de outro bot, passe agora; se acabou, só feche.' : ' Não passe trabalho novo agora.'}` : m.meta.continuar && antes ? 'Continue de onde você parou, até terminar o que eu pedi.' : todos.map((x) => `${x.autor === VOCE ? '' : `(Quem escreveu isto foi o ${x.autor === CANAL_NIGHT ? 'EcliBot' : `bot ${x.autor}`}, não o Joel.) `}${this.pedidoComAnexos(x)}`).join('\n\n');
       const anexos = fecho ? [] : todos.flatMap((x) => x.anexos);
       const sessao: SessaoDoBot = { id: antes?.id ?? null, ...(antes ? { motor: antes.motor } : {}), completo: completo ?? '' };
       // O arquivo mandado antes nesta conversa continua valendo ("e aquele que te mandei?"), para ele e para quem ele chamar.
@@ -481,20 +483,20 @@ export class Conversas {
   }
 
   private async responderNight(pedido: MensagemCasa): Promise<void> {
-    const m = await this.o.store.criarMensagem({ canal: NIGHT, autor: NIGHT, texto: '', fio: pedido.fio, estado: 'trabalhando', meta: { pedido: pedido.id } });
+    const m = await this.o.store.criarMensagem({ canal: CANAL_NIGHT, autor: CANAL_NIGHT, texto: '', fio: pedido.fio, estado: 'trabalhando', meta: { pedido: pedido.id } });
     this.contar(m);
     const fechar = async (id: string, texto: string, estado: 'feita' | 'falhou') => {
       const p = await this.o.store.mudarMensagem(id, { texto, estado });
       this.contar(m);
-      const canal = await this.o.store.canal(NIGHT);
+      const canal = await this.o.store.canal(CANAL_NIGHT);
       if (p && canal) this.o.aoResponder?.(canal, p);
     };
     try {
-      if (!this.o.night) throw new Error('o NIGHT não está ligado nesta janela');
+      if (!this.o.night) throw new Error('o EcliBot não está ligado nesta janela');
       const r = await this.o.night(this.pedidoComAnexos(pedido));
       await fechar(m.id, r.texto, 'feita');
       if (r.depois) {
-        const t = await this.o.store.criarMensagem({ canal: NIGHT, autor: NIGHT, texto: '', fio: pedido.fio, estado: 'trabalhando', meta: { pedido: pedido.id } });
+        const t = await this.o.store.criarMensagem({ canal: CANAL_NIGHT, autor: CANAL_NIGHT, texto: '', fio: pedido.fio, estado: 'trabalhando', meta: { pedido: pedido.id } });
         this.contar(t);
         await r.depois.then((x) => fechar(t.id, x, 'feita'), (err: Error) => fechar(t.id, `Falhou: ${err.message}`, 'falhou'));
       }
@@ -586,7 +588,7 @@ export class Conversas {
     if (!m || (m.estado !== 'falhou' && m.estado !== 'parada' && !inacabada)) return 'Só dá para tentar de novo o que falhou ou parou.';
     const pedido = await this.o.store.mensagem(String(m.meta.pedido ?? ''));
     if (!pedido) return 'Não achei a mensagem original. Escreva de novo.';
-    if (m.autor === NIGHT) { void this.responderNight(pedido); return 'Tentando de novo.'; }
+    if (m.autor === CANAL_NIGHT) { void this.responderNight(pedido); return 'Tentando de novo.'; }
     if (!this.bot(m.autor)) return `O bot ${m.autor} não existe mais.`;
     await this.o.store.mudarMensagem(id, { meta: { seguiu: true } });
     this.contar(m);

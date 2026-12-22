@@ -27,7 +27,7 @@ export class Aprovacoes {
   private readonly sinais = new Map<string, AbortSignal>();
   constructor(private readonly store: CasaStore, private readonly eventos: Eventos, private readonly aoPedir?: (a: Aprovacao) => void, private readonly esperaMs = ESPERA_MS) {}
 
-  /** Ao abrir: quem pediu antes de o NIGHT fechar não está mais esperando. */
+  /** Ao abrir: quem pediu antes de o EcliBot fechar não está mais esperando. */
   async abrir(): Promise<void> { for (const a of await this.store.aprovacoes('esperando', 500)) await this.store.decidirAprovacao(a.id, 'venceu'); }
 
   /** `rascunho`: o que dá para corrigir no cartão. Se ele mudar, o próprio objeto fica com o texto novo. */

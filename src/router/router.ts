@@ -1,4 +1,4 @@
-// Roteador do Night (blueprint §5, "spend premium capacity only when useful").
+// Roteador do EcliBot (blueprint §5, "spend premium capacity only when useful").
 //
 // 1. Regras fixas primeiro: comandos conhecidos em PT/EN são reconhecidos sem modelo nenhum.
 // 2. Aprovar, rejeitar, cancelar e "parar de falar" SÓ saem das regras. O classificador nunca
@@ -7,6 +7,7 @@
 //    assinatura (haiku; reserva: Codex luna) classifica em JSON, e a saída é validada. Inválida = conversa.
 // 4. O resto é conversa, com o Claude e o Codex alternando (coordinator.ts).
 
+import { FALA_PRINCIPAL, FALA_PRODUTO } from '../core/nome.ts';
 import { acharLinkDeVideo } from '../transcricao/fonte.ts';
 import type { Classificador, Intent, ModelRouter, OfferEditField, RouteDecision } from '../core/interfaces.ts';
 import type { AgentName, Language } from '../core/types.ts';
@@ -83,7 +84,7 @@ const STOP_SPEAKING = /^(para|pare|parar) de falar\b|^(stop|quit) talking\b|^sil
 const CANCEL = /^(por favor |pode |agora |ok |entao )?(cancela|cancele|cancelar|interrompe|interrompa|interromper|para|pare|parar|mata)\b.{0,40}\b(tarefa|task|agentes?|tudo)\b|^(please |now |ok )?(cancel|stop|kill|abort)\b.{0,40}\b(task|agents?|everything|job)\b/;
 // Pergunta não é comando de controle.
 const QUESTION = /\?\s*$|^(como|por que|porque|pra que|quando|onde|da pra|e se|sera que|how|why|when|where|what if|can i|could i|should i)\b/;
-// Aprovar/rejeitar só com a frase INTEIRA no formato esperado: "aprovo", "aprovo o merge", "aprovo a do Night",
+// Aprovar/rejeitar só com a frase INTEIRA no formato esperado: "aprovo", "aprovo o merge", "aprovo a do EcliBot",
 // "approve it". "Aprovo a ideia" ou "aprova esse texto" não podem virar merge (revisão do Codex, 04/11).
 const DECISION_TAIL = /( (o |a |as |os |the )?(merge|tarefa|task|mudancas?|alteracoes|changes?|isso|it|tudo|everything))?( ((a|o) )?(do|da|no|na|de|for|in|on) (projeto |project )?[\w-]+)?[.!]?$/.source;
 const APPROVE = new RegExp(`^(eu )?(aprovo|aprova|aprovar|aprovado|pode fazer o merge|pode juntar|approve|approved)${DECISION_TAIL}`);
@@ -115,7 +116,7 @@ const RESEARCH = new RegExp([
 const FACT_QUESTION = /^(quem|quando|onde|quanto|quantos|quantas|who|when|where|how much|how many)\b|\b(o que|como) (voce acha que )?(vai|iria|deve) (acontecer|ser|rolar)\b|\bwhat (will|is going to) happen\b/;
 const CONCEPT = /\b(o que e|o que sao|o que significa|me explica|explica|como funciona|diferenca entre|para que serve|pra que serve|what is|what are|explain|how does|difference between)\b/;
 const ADDRESS_WORDS = new Set(['night', 'claude', 'codex', 'deepseek', 'joel', 'eu', 'i', 'ok', 'oi', 'hey']);
-/** Nome próprio no meio da frase ("reunião do GoPom", "CEO da Nvidia"), sem contar o Night e os agentes. */
+/** Nome próprio no meio da frase ("reunião do GoPom", "CEO da Nvidia"), sem contar o EcliBot e os agentes. */
 function hasProperNoun(original: string, projectNames: string[]): boolean {
   const own = new Set(projectNames.map(normalize)); // falar do próprio projeto não é pesquisa na internet
   const tokens = original.split(/\s+/);
@@ -145,9 +146,9 @@ export function ideaBody(original: string, projectName: string | null): string {
   return body.replace(/^[\s,:;.\-–—]+/, '').replace(/^(que|that|é|e)\s+/i, '').trim();
 }
 
-/** "Night, salva..." / "Hey Night, ..." → "salva...". Chamar o Night pelo nome não é falar do projeto Night. */
+/** "EcliBot, salva..." / "Hey EcliBot, ..." → "salva...". Chamar o EcliBot pelo nome não é falar do projeto EcliBot. */
 export function stripWakeWord(text: string): string {
-  return text.replace(/^\s*((hey|hi|oi|ola|olá|ok|e a[ií])[\s,]+)?night\b[\s,.!:;-]*/i, '').trim() || text.trim();
+  return text.replace(new RegExp(`^\\s*((hey|hi|oi|ola|olá|ok|e a[ií])[\\s,]+)?${FALA_PRODUTO}\\b[\\s,.!:;-]*`, 'i'), '').trim() || text.trim();
 }
 
 // Rodar/abrir um projeto ou achar uma pasta no PC (uso real 04/11: "roda o AWS Prepping pra mim").
@@ -171,7 +172,7 @@ export function targetName(text: string, verbRe: RegExp): string {
   t = t.replace(/\s+(pra mim|para mim|for me|no (meu )?(pc|computador|desktop)|na area de trabalho|no desktop|aqui|agora|please|por favor)\b.*$/i, '');
   for (let i = 0; i < 4; i++) t = t.replace(FILLER, '');
   t = t.replace(/\s+(projeto|project|folder|pasta|app)$/i, '').trim();
-  // Sem nome de verdade ("procura aqui as pastas"): fica vazio e o Night pergunta qual.
+  // Sem nome de verdade ("procura aqui as pastas"): fica vazio e o EcliBot pergunta qual.
   return /^(aqui|ali|isso|isto|as pastas|os arquivos|os projetos|tudo|it|this|that|here)?$/i.test(normalize(t)) ? '' : t;
 }
 
@@ -446,7 +447,7 @@ const RADAR_DEFAULT_NICHE = 'low ticket';
 // Também como a transcrição da voz costuma escrever (uso real 20/11: "Logtics", "Lowtickets").
 const LOW_TICKET_SRC = String.raw`low ?tickets?|lo ?tickets?|lou ?tickets?|low ?tiquetes?|logtics?|lowtics?|low ?tics?|infoprodutos?`;
 const LOW_TICKET_WORD = new RegExp(`\\b(${LOW_TICKET_SRC})\\b`);
-/** "Lowtickets, low tickets": a frase é só o nicho (resposta curta à pergunta do Night). */
+/** "Lowtickets, low tickets": a frase é só o nicho (resposta curta à pergunta do EcliBot). */
 const ONLY_LOW_TICKET = new RegExp(`^(?:(?:produtos?|ofertas?|radar)\\s+(?:de\\s+)?)?(?:${LOW_TICKET_SRC})(?:[\\s,.;!]+(?:${LOW_TICKET_SRC}))*[\\s.!]*$`);
 /** "use o radar e pesquise X": o verbo no meio da frase vale quando o Radar é citado pelo nome. */
 const USE_RADAR = /\b(usa|use|usar|usando|liga|ligue|abre|abra)\b.{0,10}\bradar\b/;
@@ -524,7 +525,7 @@ function openbotStatusIntent(n: string): Intent | null {
 
 // Conector entre o agente e o OpenBot: "Radar do OpenBot", "Ada no openbot", "Radar agent in OpenBot".
 const LOCATOR_TAIL = /(?:^|\s)(?:do|da|de|no|na|em|para|pra|to|in|on|of|for|the|agente|agent|com)\s*$/i;
-// Nome do agente = sequência de palavras com maiúscula no fim do trecho ("Radar", "NIGHT Código").
+// Nome do agente = sequência de palavras com maiúscula no fim do trecho ("Radar", "EcliBot Código").
 const CAP_SEQ = /([\p{Lu}][\p{L}\p{N}-]*(?:\s+[\p{Lu}][\p{L}\p{N}-]*)*)\s*$/u;
 
 /** Nome do agente que vem antes do "OpenBot": "manda pro Radar do OpenBot …" → "Radar". */
@@ -582,7 +583,7 @@ function openbotTaskIntent(text: string, n: string): Intent | null {
 }
 
 /** Só as regras, sem modelo. null = nenhuma regra reconheceu. */
-// ---------- Bots do NIGHT (fase 1 do guia): bots/<nome>/BOT.md ----------
+// ---------- Bots do EcliBot (fase 1 do guia): bots/<nome>/BOT.md ----------
 
 /** "faz", "cria", "monta"... pedido de trabalho, não pergunta. */
 const BOT_WORK_VERB = /\b(faz|faca|fazer|cria|crie|criar|monta|monte|montar|gera|gere|gerar|escreve|escreva|escrever|melhora|melhore|melhorar|refaz|refaca|refazer|ajusta|ajuste|ajustar|prepara|prepare|preparar|desenha|desenhe|redesenha|make|build|create|write|design|improve|redo|draft)\b/;
@@ -591,7 +592,7 @@ const COPY = /\b(copys?|headlines?|chamadas?|textos? (de|do|da|para) (venda|anun
 /** Pedido de trabalho solto, começando pelo verbo: vai ao Chefe, que divide entre os bots. */
 const CHEFE_WORK = /^(por favor\s+|pode\s+|agora\s+)?(faz|faca|cria|crie|monta|monte|prepara|prepare|planeja|planeje|organiza|organize|lanca|lance|bola|bole|estrutura|estruture)\b/;
 const SALA = /\b(abre|abra|abrir|faz|faca|fazer|chama|chame|monta|monte|junta|junte|reune|reuna|marca|marque)\b.{0,25}\b(sala|reuniao|reuniao dos bots)\b|\b(open|start)\b.{0,15}\b(room|meeting)\b|^(sala|reuniao)( de ideia| dos bots)?\s*[:,]/;
-const DR_NIGHT = /\b(dr\.?|doutor|doctor)\s*night\b/;
+const DR_NIGHT = new RegExp(`\\b${FALA_PRINCIPAL}\\b`);
 const DR_RUN = /\b(le|leia|ler|roda|rode|rodar|faz|faca|fazer|read|run)\b.{0,25}\b(conversas|leitura|auditoria|semana|rodadas)\b/;
 const BOT_CREATE = /^(?:por favor\s+|pode\s+)?(?:cria|crie|criar|monta|monte|faz|faca|create|make)\s+(?:um|uma|a|an)\s+(?:novo\s+|new\s+)?bot\b\s*(?:que|pra|para|de|that|to|for)?\s*(.+)$/;
 const BOT_LIST = /\b(quais|lista|liste|mostra|mostre)\b.{0,20}\bbots\b|\b(status|andamento) dos bots\b|\bcomo (estao|tao|andam) os bots\b|\b(list|show)\b.{0,10}\bbots\b/;
@@ -662,7 +663,7 @@ function transcricaoIntent(text: string, n: string): Intent | null {
   // "Cria um vídeo como esse <link>" é criação de vídeo, não transcrição.
   if (/\b(cria|crie|criar|faz|faca|fazer|gera|gere|gerar|monta|monte|edita|edite)\b.{0,20}\b(video|reels?|short)\b/.test(n) && !/\b(transcrev|resum|legenda|analis|assist|olh|ve o video|ver o video)/.test(n)) return null;
   const link = acharLinkDeVideo(text);
-  // "Analisa", "vê", "olha", "assiste", "criativo", "o que aparece": além de ouvir, o NIGHT vê o vídeo.
+  // "Analisa", "vê", "olha", "assiste", "criativo", "o que aparece": além de ouvir, o EcliBot vê o vídeo.
   const ver = /\b(analis\w*|ve|veja|ver|vendo|olha|olhe|olhar|assiste|assista|assistir|criativos?|anuncios?|aparece|imagem|imagens|cena|cenas|tela)\b/.test(n);
   return link ? { kind: 'video-transcribe', url: link.url, ver } : null;
 }
@@ -708,7 +709,7 @@ export function ruleIntent(rawText: string, projectNames: string[], botNames: st
   if (!NEGATED.test(n)) {
     const sala = botRoomIntent(text, n, botNames);
     if (sala) return sala;
-    // Fase 4: criar bot e o Dr. Night. Aprovar proposta não tem frase: só o botão do painel.
+    // Fase 4: criar bot e o Dr. Eclipse. Aprovar proposta não tem frase: só o botão do painel.
     if (botNames.includes('dr-night')) {
       const criar = BOT_CREATE.exec(n);
       if (criar && criar[1]!.split(' ').length >= 3) return { kind: 'bot-create', descricao: original(text, n, criar[1]!) };
@@ -821,7 +822,7 @@ const CLASSIFY_PROMPT = `Classifique o pedido do usuário. Responda SÓ com JSON
 - research: precisa de fato atual ou de pesquisa na internet (preço, notícia, versão, evento recente).
 - chat: qualquer outra coisa (pergunta, conversa, explicação).`;
 
-/** Onde procurar: arquivos do PC (o NIGHT ou um projeto), sem internet (D-017). */
+/** Onde procurar: arquivos do PC (o EcliBot ou um projeto), sem internet (D-017). */
 const PC_PLACE = /\b(seu|teu|nosso|meu|proprio|do night|no night)\b.{0,20}\b(codigo|repositorio|projeto|arquivos?|pastas?)\b|\bno codigo\b|\bnos arquivos\b|\bno repositorio\b|\bna pasta\b|\bno (meu )?(pc|computador)\b|\b(your|our|my) (own )?(code|codebase|repo|repository|files?)\b|\bin the (code|codebase|repo|files)\b/;
 const WEB_URL = /https?:\/\/[^\s<>"']+/i;
 const PC_SEARCH =/\b(vasculh\w*|procur\w*|olh\w*|verifi\w*|busc\w*|ach\w*|pesquis\w*|ve|veja|search|look|check|find)\b/;

@@ -1,4 +1,4 @@
-// O primeiro uso: quem nunca mexeu com isso escolhe o que quer fazer, responde poucas perguntas e o Night monta o
+// O primeiro uso: quem nunca mexeu com isso escolhe o que quer fazer, responde poucas perguntas e o EcliBot monta o
 // grupo com os bots certos e um passo de cada vez. Cada passo é um pedido pronto; nada roda sem a pessoa apertar.
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -85,7 +85,7 @@ export class Comeco {
   private gravar(g: Guardado): void { mkdirSync(path.dirname(this.arquivo), { recursive: true }); writeFileSync(this.arquivo, `${JSON.stringify(g, null, 2)}\n`); }
 
   idioma(): string { return this.ler().idioma ?? 'pt'; }
-  salvarIdioma(v: unknown): void { if (v !== 'pt' && v !== 'en') throw new Error('idioma que o Night ainda não tem'); this.gravar({ ...this.ler(), idioma: v }); definirIdioma(v); }
+  salvarIdioma(v: unknown): void { if (v !== 'pt' && v !== 'en') throw new Error('idioma que o EcliBot ainda não tem'); this.gravar({ ...this.ler(), idioma: v }); definirIdioma(v); }
   nome(): string { return this.ler().nome ?? ''; }
   salvarNome(v: unknown): string {
     const nome = limpo(v, 40).replace(/[^\p{L}\p{M}\p{N} .'-]/gu, '').replace(/\s+/g, ' ').trim();

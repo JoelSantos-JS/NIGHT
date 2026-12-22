@@ -6,14 +6,14 @@ description: Use quando o Joel pedir "cria um bot que ..." ou quando uma propost
 # Criar bot
 
 ## Quando usar
-O Joel descreveu um bot numa frase, ou o Dr. Night viu um domínio novo com memória, rotinas ou credenciais próprias.
+O Joel descreveu um bot numa frase, ou o Dr. Eclipse viu um domínio novo com memória, rotinas ou credenciais próprias.
 Tarefa nova é skill; domínio novo é bot.
 
 ## Passos
 1. Repita o objetivo e o processo em 2 linhas, sem executar nada.
 2. Liste o que você precisou assumir: gatilho (manual, depois de um evento, horário), idioma, formato da entrega, o
    que o bot nunca pode fazer e com quem ele fala. Na dúvida, escolha o mais seguro e diga que assumiu.
-3. Escreva o BOT.md no formato do NIGHT (bots/README.md):
+3. Escreva o BOT.md no formato do EcliBot (bots/README.md):
    - cabeçalho com nome (minúsculas e hífen), titulo, motor, skills (só as que existem), autonomia (investigar ou
      rascunho; nunca piloto), pode_falar_com, pasta_saida e voz (uma que nenhum outro bot use);
    - seções # Papel, # Personalidade (uma ou duas frases), # Entradas, # Saída, # Pronto quando, # Pode,

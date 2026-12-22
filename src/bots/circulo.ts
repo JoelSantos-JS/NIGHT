@@ -9,7 +9,7 @@ import type { Motor } from './registry.ts';
 
 const REPETIDAS = 4;
 const JANELA = 8;
-/** Ferramenta do NIGHT mostra o time e as conversas, que mudam sozinhos: olhar de novo não é círculo tão cedo. */
+/** Ferramenta do EcliBot mostra o time e as conversas, que mudam sozinhos: olhar de novo não é círculo tão cedo. */
 const repetidas = (chave: string) => (/^mcp__night__/.test(chave) ? JANELA : REPETIDAS);
 const MESMO_ERRO = 3;
 const ERROS_SEGUIDOS = 6;

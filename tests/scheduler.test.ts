@@ -126,7 +126,7 @@ const until = async (cond: () => Promise<boolean>, ms = 3000) => {
 describe('execução de tarefas de código', () => {
   let mem: PgMemory;
   let wts: FakeWorktrees;
-  const night: Project = { id: 'night', name: 'Night', description: '', repoPath: 'D:/NIGHT', defaultBranch: 'main', allowedPaths: [], status: 'active' };
+  const night: Project = { id: 'night', name: 'EcliBot', description: '', repoPath: 'D:/NIGHT', defaultBranch: 'main', allowedPaths: [], status: 'active' };
 
   before(async () => { await resetTestDb(); mem = await PgMemory.open(TEST_URL); });
   after(async () => { await mem?.close(); });
@@ -311,10 +311,10 @@ describe('execução de tarefas de código', () => {
   test('por voz: pede, mostra as mudanças e aprova', async () => {
     const llm = new FakeLlm();
     const s = new TaskScheduler(mem, wts, { claude: new FakeAgent('claude'), codex: new FakeAgent('codex') }, { claude: new FakeReviewer('claude') });
-    const n = new NightCoordinator(mem, new NightRouter(llm, async () => ['Night']), { chatters: [llm], tasks: s });
+    const n = new NightCoordinator(mem, new NightRouter(llm, async () => ['EcliBot']), { chatters: [llm], tasks: s });
 
-    const r = await n.handle('Pede pro Codex criar o parser de sinais no Night');
-    assert.match(r.text, /^Mandei a tarefa \w+ para o codex no Night, e o claude revisa\./);
+    const r = await n.handle('Pede pro Codex criar o parser de sinais no EcliBot');
+    assert.match(r.text, /^Mandei a tarefa \w+ para o codex no EcliBot, e o claude revisa\./);
     const [task] = await mem.listTasks();
     assert.equal(task!.primaryAgent, 'codex');
     assert.equal(task!.reviewAgent, 'claude');
@@ -360,8 +360,8 @@ describe('execução de tarefas de código', () => {
     await newTask('t12');
     await mem.updateTaskStatus('t12', 'running', 'scheduler', 'rodando na outra janela');
     const llm = new FakeLlm();
-    const n = new NightCoordinator(mem, new NightRouter(llm, async () => ['Night']), { chatters: [llm] });
-    assert.match((await n.handle('cancela a tarefa do Night')).text, /está com a outra janela do Night/);
+    const n = new NightCoordinator(mem, new NightRouter(llm, async () => ['EcliBot']), { chatters: [llm] });
+    assert.match((await n.handle('cancela a tarefa do EcliBot')).text, /está com a outra janela do EcliBot/);
     assert.equal(await status('t12'), 'running');
   });
 
@@ -390,7 +390,7 @@ describe('execução de tarefas de código', () => {
     await assert.rejects(s.approve('t14'), /não está esperando aprovação/);
   });
 
-  test('cancelar e fechar o Night matam o revisor também (2ª revisão do Codex)', async () => {
+  test('cancelar e fechar o EcliBot matam o revisor também (2ª revisão do Codex)', async () => {
     const aborted: string[] = [];
     let reviewing = 0;
     // Revisor que só termina quando é interrompido.
@@ -440,7 +440,7 @@ describe('execução de tarefas de código', () => {
     assert.equal(await status('t16'), 'accepted');
   });
 
-  test('fechar o Night mata o agente e marca a tarefa como cancelada antes de soltar', async () => {
+  test('fechar o EcliBot mata o agente e marca a tarefa como cancelada antes de soltar', async () => {
     const claude = new FakeAgent('claude', null);
     const s = new TaskScheduler(mem, wts, { claude, codex: new FakeAgent('codex') });
     await newTask('t17');
@@ -454,12 +454,12 @@ describe('execução de tarefas de código', () => {
   test('esperando o texto da ideia, "cancela a tarefa" é comando, não ideia (revisão do Codex)', async () => {
     const llm = new FakeLlm();
     const s = new TaskScheduler(mem, wts, { claude: new FakeAgent('claude', null), codex: new FakeAgent('codex') });
-    const n = new NightCoordinator(mem, new NightRouter(llm, async () => ['Night']), { chatters: [llm], tasks: s });
-    await n.handle('pede pro claude criar o parser de sinais no Night');
+    const n = new NightCoordinator(mem, new NightRouter(llm, async () => ['EcliBot']), { chatters: [llm], tasks: s });
+    await n.handle('pede pro claude criar o parser de sinais no EcliBot');
     const [task] = await mem.listTasks();
     await until(async () => s.running().includes(task!.id));
-    await n.handle('salva uma ideia para o Night');
-    const r = await n.handle('cancela a tarefa do Night');
+    await n.handle('salva uma ideia para o EcliBot');
+    const r = await n.handle('cancela a tarefa do EcliBot');
     assert.match(r.text, /^Cancelei a tarefa/);
     assert.equal((await mem.findIdeas({})).length, 0, 'não virou ideia');
     await until(async () => (await status(task!.id)) === 'cancelled');
@@ -468,8 +468,8 @@ describe('execução de tarefas de código', () => {
   test('"sem revisão" desliga o segundo agente', async () => {
     const llm = new FakeLlm();
     const s = new TaskScheduler(mem, wts, { claude: new FakeAgent('claude'), codex: new FakeAgent('codex') });
-    const n = new NightCoordinator(mem, new NightRouter(llm, async () => ['Night']), { chatters: [llm], tasks: s });
-    const r = await n.handle('pede pro claude corrigir o bug do roteador no Night, sem revisão');
+    const n = new NightCoordinator(mem, new NightRouter(llm, async () => ['EcliBot']), { chatters: [llm], tasks: s });
+    const r = await n.handle('pede pro claude corrigir o bug do roteador no EcliBot, sem revisão');
     assert.doesNotMatch(r.text, /revisa/);
     const [task] = await mem.listTasks();
     assert.equal(task!.reviewAgent, null);

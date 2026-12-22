@@ -1,4 +1,4 @@
-// Night para computador. Três jeitos de usar: neste PC (servidor, banco e bots aqui dentro), entrando num servidor
+// EcliBot para computador. Três jeitos de usar: neste PC (servidor, banco e bots aqui dentro), entrando num servidor
 // pelo endereço, ou uma conta na nuvem (ainda não existe). Janela, bandeja, início com o Windows e atualização.
 import { app, BrowserWindow, desktopCapturer, dialog, ipcMain, Menu, nativeImage, session, shell, Tray } from 'electron';
 import { existsSync } from 'node:fs';
@@ -13,14 +13,16 @@ import { ambienteDoServidor, criarAtalhoDoNode, Servidor } from './lib/servidor.
 import { conferirServidor, lerEndereco } from './lib/servidores.mjs';
 
 const AQUI = import.meta.dirname;
-const NOME = 'Night';
+const NOME = 'EcliBot';
 const PROGRAMA = app.isPackaged ? path.join(process.resourcesPath, 'night') : path.join(AQUI, 'build', 'night');
+// O nome da pasta não acompanha o nome do app: trocar o nome não pode esconder os dados de ninguém.
 const PASTA = process.env.NIGHT_PASTA ?? path.join(homedir(), 'Night');
 const ICONE = path.join(AQUI, 'recursos', 'icone.png');
 
 let janela = null; let bandeja = null; let servidor = null; let origem = null; let saindo = false;
 
 app.setName(NOME);
+app.setPath('userData', path.join(app.getPath('appData'), 'Night'));
 if (process.platform === 'win32') app.setAppUserModelId('com.joelsantos.night');
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
@@ -31,11 +33,11 @@ else {
 }
 
 async function comecar() {
-  // Microfone só para o Night aberto (a conversa por voz); nada mais pede permissão.
+  // Microfone só para o EcliBot aberto (a conversa por voz); nada mais pede permissão.
   const pode = (permissao, url) => (permissao === 'media' || permissao === 'display-capture') && origem !== null && destino(url, origem) === 'app';
   session.defaultSession.setPermissionRequestHandler((wc, permissao, responder, d) => responder(pode(permissao, d.requestingUrl ?? wc.getURL())));
   session.defaultSession.setPermissionCheckHandler((_wc, permissao, de) => pode(permissao, de));
-  // "Mostrar a minha tela": o Windows não tem janela própria para escolher, então o Night mostra a lista. Fechar a
+  // "Mostrar a minha tela": o Windows não tem janela própria para escolher, então o EcliBot mostra a lista. Fechar a
   // lista sem escolher não captura nada.
   session.defaultSession.setDisplayMediaRequestHandler(async (req, responder) => {
     if (origem === null || destino(req.frame?.url ?? '', origem) !== 'app') return responder({});
@@ -131,7 +133,7 @@ async function prepararAqui(avisar) {
 const importar = (rel) => import(pathToFileURL(path.join(PROGRAMA, rel)).href);
 
 // ---------- O que a tela de montagem pode pedir ----------
-// Só ela: a página do Night (ainda mais a de um servidor de fora) não fala com o computador por aqui.
+// Só ela: a página do EcliBot (ainda mais a de um servidor de fora) não fala com o computador por aqui.
 function daMontagem(nome, fn) {
   ipcMain.handle(nome, async (e, ...args) => {
     if (!e.senderFrame?.url.startsWith(pathToFileURL(path.join(AQUI, 'telas')).href)) return { ok: false, motivo: 'não permitido' };
@@ -147,13 +149,13 @@ daMontagem('entrar', async (agente) => {
   return abrirEntrar(agente, bin);
 });
 daMontagem('instalar', async (agente) => { if (INSTALAR[agente]) await shell.openExternal(INSTALAR[agente]); return {}; });
-daMontagem('abrir', async () => { if (!servidor?.painelUrl) throw new Error('O Night ainda não ligou.'); await abrirNight(servidor.painelUrl); menuDaBandeja(); procurarVersao(); return {}; });
+daMontagem('abrir', async () => { if (!servidor?.painelUrl) throw new Error('O EcliBot ainda não ligou.'); await abrirNight(servidor.painelUrl); menuDaBandeja(); procurarVersao(); return {}; });
 daMontagem('servidor', async (texto) => {
   const e = lerEndereco(texto);
   if (e.erro) throw new Error(e.erro);
   const r = await conferirServidor(e.origem);
   if (!r.ok) throw new Error(r.motivo);
-  if (!r.entrar) throw new Error('Esse Night não pede senha. Ligue o modo servidor nele antes de usar de fora.');
+  if (!r.entrar) throw new Error('Esse EcliBot não pede senha. Ligue o modo servidor nele antes de usar de fora.');
   gravarAjustes(PASTA, { modo: 'servidor', servidor: e.origem });
   await abrirNight(`${e.origem}/painel`);
   return {};
@@ -175,7 +177,7 @@ async function procurarVersao() {
     if (await perguntar(`Saiu a versão ${i.version} do ${NOME}`, 'O download acontece enquanto você usa.', 'Baixar')) void autoUpdater.downloadUpdate().catch(() => { avisada = null; });
   });
   autoUpdater.on('update-downloaded', async (i) => {
-    if (!(await perguntar(`A versão ${i.version} está pronta`, 'O Night fecha, guarda uma cópia do banco e abre atualizado. Bots trabalhando agora param.', 'Atualizar agora'))) return;
+    if (!(await perguntar(`A versão ${i.version} está pronta`, 'O EcliBot fecha, guarda uma cópia do banco e abre atualizado. Bots trabalhando agora param.', 'Atualizar agora'))) return;
     await servidor?.parar();
     copiarBanco(PASTA, { forcar: true });
     saindo = true;

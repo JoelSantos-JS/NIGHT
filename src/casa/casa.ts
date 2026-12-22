@@ -1,4 +1,4 @@
-// A casa do Night montada: junta conversas, equipe, habilidades, ferramentas conectadas, navegador, documentos,
+// A casa do EcliBot montada: junta conversas, equipe, habilidades, ferramentas conectadas, navegador, documentos,
 // arquivos, avisos, gatilhos e links num objeto só, que o servidor (src/casa/http.ts) mostra na tela.
 
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
@@ -20,7 +20,7 @@ import type { Celular } from './celular.ts';
 import { Cofre } from './cofre.ts';
 import { Comeco } from './comeco.ts';
 import { Conectores } from './conectores.ts';
-import { Conversas, NIGHT, VOCE } from './conversas.ts';
+import { Conversas, CANAL_NIGHT, VOCE } from './conversas.ts';
 import { Equipe, escreverBot, type FichaDoBot } from './equipe.ts';
 import { Correio } from './correio.ts';
 import { Eventos } from './eventos.ts';
@@ -44,14 +44,14 @@ export interface OpcoesDaCasa {
   regras: RegrasDoDono;
   /** NIGHT_DATA. */
   data: string;
-  /** Pastas do time: bots/ e as habilidades que vêm com o NIGHT. */
+  /** Pastas do time: bots/ e as habilidades que vêm com o EcliBot. */
   pastaBots: string;
   habilidadesProntas: string[];
   recarregar: () => void;
   erros: () => string[];
   pastaDoBot: (b: Bot) => string;
   night: (texto: string) => Promise<{ texto: string; depois?: Promise<string> }>;
-  /** Escreve um bot a partir da descrição (vai ao painel como proposta do Dr. Night). */
+  /** Escreve um bot a partir da descrição (vai ao painel como proposta do Dr. Eclipse). */
   criarBot?: (descricao: string) => Promise<string>;
   /** Modelo pequeno para escolher quem responde no grupo. */
   perguntar?: (prompt: string) => Promise<string>;
@@ -301,7 +301,7 @@ Responda só com uma lista JSON de 1 a 3 nomes, do mais indicado para o menos. U
     if (!c || !m || c.lidoSeq >= m.seq) return;
     const status = m.meta.status;
     await this.avisar({ id: `resposta:${canal}`, tipo: status === 'perguntar' ? 'pergunta' : m.estado === 'falhou' ? 'falha' : 'resposta',
-      titulo: status === 'perguntar' ? `${m.autor === NIGHT ? 'NIGHT' : m.autor} tem uma pergunta` : c.tipo === 'grupo' ? `${m.autor} respondeu em ${nome}` : `${nome} respondeu`,
+      titulo: status === 'perguntar' ? `${m.autor === CANAL_NIGHT ? 'EcliBot' : m.autor} tem uma pergunta` : c.tipo === 'grupo' ? `${m.autor} respondeu em ${nome}` : `${nome} respondeu`,
       texto: m.texto.replace(/[*_`#>]/g, '').slice(0, 280), onde: canal }).catch(() => undefined);
   }
 

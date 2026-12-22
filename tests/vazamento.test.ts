@@ -1,4 +1,4 @@
-// Teste de vazamento (lista do DougBot, item 16): os bots e as skills prontas vão junto quando o Night for vendido.
+// Teste de vazamento (lista do DougBot, item 16): os bots e as skills prontas vão junto quando o EcliBot for vendido.
 // Nenhum BOT.md, SKILL.md ou arquivo de skill pode levar e-mail, telefone, CPF, CNPJ, cartão ou chave de API de
 // verdade. Endereço de exemplo (exemplo.com, example.com) passa.
 
@@ -49,6 +49,6 @@ describe('teste de vazamento nos bots e skills prontos', () => {
         for (const a of achados(readFileSync(arq, 'utf8'))) problemas.push(`${relative(RAIZ, arq)}: ${a}`);
       }
     }
-    assert.deepEqual(problemas, [], `tire estes dados antes de vender o Night com os bots:\n${problemas.join('\n')}`);
+    assert.deepEqual(problemas, [], `tire estes dados antes de vender o EcliBot com os bots:\n${problemas.join('\n')}`);
   });
 });

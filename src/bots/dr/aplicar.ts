@@ -1,5 +1,5 @@
-// Aplicador das propostas do Dr. Night (fase 4 do guia). As travas ficam aqui, no código, e não no texto do bot:
-// - só texto: BOT.md, SKILL.md e bots/agenda.json; nunca script, código do NIGHT, chave ou permissão;
+// Aplicador das propostas do Dr. Eclipse (fase 4 do guia). As travas ficam aqui, no código, e não no texto do bot:
+// - só texto: BOT.md, SKILL.md e bots/agenda.json; nunca script, código do EcliBot, chave ou permissão;
 // - mudança que apaga mais de 25% de um arquivo é recusada; SKILL.md até 15 KB; BOT.md cresce no máximo 20%;
 // - texto com cara de instrução injetada, link, dinheiro ou segredo é recusado (texto de página nunca vira regra);
 // - BOT.md novo ou mudado tem que passar no registro (lerBot), e bot novo não nasce com autonomia "piloto";
@@ -18,7 +18,7 @@ export const LIMITE_SKILL_BYTES = 15 * 1024;
 
 /** Tipos que viram arquivo. Regra dura vira tarefa de código (com revisão); rotina muda a agenda. */
 export const TIPOS_QUE_APLICAM: ReadonlySet<TipoProposta> = new Set(['regra_bot', 'skill_muda', 'skill_nova', 'bot_novo', 'rotina']);
-/** O que é só texto e reversível: os únicos tipos que o Dr. Night pode aprovar sozinho. */
+/** O que é só texto e reversível: os únicos tipos que o Dr. Eclipse pode aprovar sozinho. */
 export const TIPOS_REVERSIVEIS: ReadonlySet<TipoProposta> = new Set(['regra_bot', 'skill_muda', 'skill_nova']);
 
 const ARQUIVO_OK = /^(bots\/[a-z][a-z0-9-]{1,30}\/BOT\.md|skills\/[a-z][a-z0-9-]{1,40}\/SKILL\.md|bots\/agenda\.json)$/;
@@ -135,7 +135,7 @@ export function simular(raiz: string, tipo: TipoProposta, m: Mudanca | null): Si
   return { ok: true, motivo: null, arquivo, antes, depois };
 }
 
-/** A agenda é uma lista de { rotina, dias: [0-6], hora: "HH:MM" }; só as rotinas do Dr. Night. */
+/** A agenda é uma lista de { rotina, dias: [0-6], hora: "HH:MM" }; só as rotinas do Dr. Eclipse. */
 export function validarAgenda(v: unknown): void {
   if (!Array.isArray(v)) throw new Error('tem que ser uma lista');
   for (const r of v) {
@@ -164,7 +164,7 @@ export function aplicar(raiz: string, p: Pick<Proposta, 'tipo' | 'proposta'>): A
   return { arquivo: s.arquivo, conteudoAntes: s.antes, conteudoDepois: s.depois, versaoAntes: s.antes === null ? null : sha(s.antes), versaoDepois: sha(s.depois) };
 }
 
-/** Volta a versão anterior, só se o arquivo ainda é o que o Dr. Night gravou. Arquivo criado por ele é removido. */
+/** Volta a versão anterior, só se o arquivo ainda é o que o Dr. Eclipse gravou. Arquivo criado por ele é removido. */
 export function desfazer(raiz: string, p: Pick<Proposta, 'arquivo' | 'conteudoAntes' | 'versaoDepois'>): void {
   if (!p.arquivo || !p.versaoDepois) throw new Error('essa proposta não foi aplicada');
   const caminho = path.join(raiz, p.arquivo);

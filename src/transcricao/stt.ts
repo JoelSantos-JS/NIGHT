@@ -1,5 +1,5 @@
 // Fase 7 completa: ouvir o áudio quando o vídeo não tem legenda. Chama o serviço de voz em Python
-// (services/speech, faster-whisper local; Groq só se ligado), que já está instalado no PC para a voz do NIGHT.
+// (services/speech, faster-whisper local; Groq só se ligado), que já está instalado no PC para a voz do EcliBot.
 
 import path from 'node:path';
 import type { Executar } from '../bots/runner.ts';
@@ -41,7 +41,7 @@ export class WhisperDoNight implements Ouvinte {
     const s = await this.executar({
       bin: this.python, args: ['-m', 'night_speech.transcrever', wav, '--motor', this.motor], cwd: PASTA_SPEECH, env: process.env,
     }, sinal);
-    if (s.code === null && /ENOENT/.test(s.stderr)) throw new Error('o serviço de voz não está instalado (services/speech/README.md); sem ele o NIGHT não ouve o áudio');
+    if (s.code === null && /ENOENT/.test(s.stderr)) throw new Error('o serviço de voz não está instalado (services/speech/README.md); sem ele o EcliBot não ouve o áudio');
     if (s.code === 3) throw new Error(`falta biblioteca no serviço de voz: ${s.stderr.trim().slice(-200)}`);
     if (s.code !== 0) throw new Error(`a transcrição do áudio falhou: ${s.stderr.trim().slice(-200) || `código ${s.code}`}`);
     return lerSaidaStt(s.stdout);
