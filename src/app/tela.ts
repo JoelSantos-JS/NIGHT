@@ -6,7 +6,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
 const PASTA = path.join(import.meta.dirname, 'tela');
-const TIPOS: Record<string, string> = { '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
+const TIPOS: Record<string, string> = { '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json' };
 
 /** Ícone do NIGHT: quadrado preto de cantos suaves, lua crescente branca e uma estrela. Desenho próprio. */
 export const ICONE_NIGHT = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
@@ -29,7 +29,7 @@ export function paginaDoPainel(token: string, o: { sair?: boolean } = {}): strin
 
 export function arquivoDaTela(rota: string): { tipo: string; corpo: Buffer; extra: Record<string, string> } | null {
   // O service worker precisa morar na raiz para valer na página inteira.
-  const nome = rota === '/sw.js' || rota === '/night.webmanifest' ? rota.slice(1) : /^\/tela\/([a-z0-9-]+\.(?:js|css|png|svg))$/.exec(rota)?.[1];
+  const nome = rota === '/sw.js' || rota === '/night.webmanifest' ? rota.slice(1) : /^\/tela\/([a-z0-9-]+\.(?:js|css|png|svg|woff2))$/.exec(rota)?.[1];
   if (!nome) return null;
   const p = path.join(PASTA, nome);
   return existsSync(p) ? { tipo: TIPOS[path.extname(nome)]!, corpo: readFileSync(p), extra: { 'Cache-Control': 'no-cache' } } : null;

@@ -163,11 +163,12 @@ async function ler(casa: Casa, oque: string, q: URLSearchParams): Promise<unknow
   switch (oque) {
     case 'mudancas': return (await store.mudancas(60)).map(({ antes: _a, depois: _d, ...m }) => m);
     case 'resumo': {
+      const esperando = await store.aprovacoes('esperando');
       const canais = (await store.canais()).filter((c) => !c.arquivado && (c.tipo === 'grupo' || c.id === 'night' || bots.some((b) => `bot:${b.nome}` === c.id)));
       return {
         canais: canais.map((c) => ({ id: c.id, tipo: c.tipo, nome: c.nome, topico: c.topico, bots: c.bots, novas: c.novas, ultima: c.ultima ? { texto: c.ultima.texto.slice(0, 120), autor: c.ultima.autor, em: c.ultima.criadoEm, estado: c.ultima.estado } : null })),
         bots: bots.map((b) => ({ nome: b.nome, titulo: b.titulo, cor: b.cor, icone: b.icone, voz: b.voz, motor: b.motor, ...(b.comanda ? { comanda: true } : {}) })), quebrados: o.erros().map((e) => e.replace(/^.*[\\/]([\w-]+)[\\/]BOT\.md/, '$1')),
-        dono: casa.comeco.nome(), idioma: casa.comeco.idioma(), vivos: vivosDe(casa), avisosNovos: await store.avisosNovos(), aprovacoes: (await store.aprovacoes('esperando')).length,
+        dono: casa.comeco.nome(), idioma: casa.comeco.idioma(), vivos: vivosDe(casa), avisosNovos: await store.avisosNovos(), aprovacoes: esperando.length, pedindo: [...new Set(esperando.map((a) => a.bot))],
       };
     }
     case 'comeco': return casa.comeco.estado((await store.canais()).some((c) => c.ultima));

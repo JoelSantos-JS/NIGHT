@@ -47,7 +47,7 @@ const I = {
   ajustes: '<path d="M5 7h9M18 7h1M5 12h2M11 12h8M5 17h7M16 17h3"/><circle cx="16" cy="7" r="1.8"/><circle cx="9" cy="12" r="1.8"/><circle cx="14" cy="17" r="1.8"/>',
   sino: '<path d="M6.5 16V11a5.5 5.5 0 0 1 11 0v5l1.5 2H5zM10 20.5h4"/>',
   busca: '<circle cx="11" cy="11" r="6"/><path d="m15.5 15.5 4 4"/>',
-  mais: '<path d="M12 5v14M5 12h14"/>', x: '<path d="m6 6 12 12M18 6 6 18"/>', enviar: '<path d="M12 19V6M6.5 11 12 5.5 17.5 11"/>', parar: '<rect x="7" y="7" width="10" height="10" rx="1.5"/>',
+  mais: '<path d="M12 5v14M5 12h14"/>', ligar: '<path d="M6.2 4.5h2.6l1.5 4-1.9 1.4a11 11 0 0 0 5.7 5.7l1.4-1.9 4 1.5v2.6a1.8 1.8 0 0 1-2 1.8A14.6 14.6 0 0 1 4.4 6.5a1.8 1.8 0 0 1 1.8-2z"/>', baixo: '<path d="m6 9.5 6 6 6-6"/>', x: '<path d="m6 6 12 12M18 6 6 18"/>', enviar: '<path d="M12 19V6M6.5 11 12 5.5 17.5 11"/>', parar: '<rect x="7" y="7" width="10" height="10" rx="1.5"/>',
   clipe: '<path d="m19 11-7.5 7.5a4.5 4.5 0 0 1-6.4-6.4l8-8a3 3 0 0 1 4.3 4.3l-7.9 7.9a1.5 1.5 0 0 1-2.1-2.1l7-7"/>',
   mic: '<rect x="9.2" y="4" width="5.6" height="10" rx="2.8"/><path d="M6 11.5a6 6 0 0 0 12 0M12 17.5V21"/>', som: '<path d="M4 10v4h3l4 3.5v-11L7 10zM15 9a4 4 0 0 1 0 6M17.5 6.5a8 8 0 0 1 0 11"/>',
   fio: '<path d="M5 5h14v10H11l-4 4v-4H5z"/>', copiar: '<rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5v-3a1 1 0 0 0-1-1h-9a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h3"/>', baixar: '<path d="M12 4v11M7.5 11l4.5 4.5 4.5-4.5M5 19.5h14"/>',
@@ -92,11 +92,18 @@ export function acao(classe, texto, fn, props = {}) {
 }
 export const iconeBtn = (nome, rotulo, fn, classe = '') => { const b = acao(`ib${classe}`, icone(nome), fn, { title: rotulo, 'aria-label': rotulo }); return b; };
 
-const cores = ['#5b7cfa', '#1f9d80', '#c2602f', '#b34774', '#7f5bd0', '#2a8bb5', '#8a7a2c', '#4f8f43'];
-export function avatar(b, tam = '') {
+const cores = ['#6d83ff', '#23b08f', '#e0713a', '#d4558d', '#9a74ec', '#33a3d1', '#d3ab2a', '#6bb257', '#e5615c', '#b9a58a', '#4fc3c0', '#c86be0'];
+const soma = (t) => { let n = 0; for (const c of t) n = (n * 31 + c.charCodeAt(0)) >>> 0; return n; };
+/** Como o nome do bot aparece para quem lê: "dr-night" vira "Dr. Night", "marketing" vira "Marketing". */
+const ACENTO = { video: 'Vídeo', trafego: 'Tráfego' };
+/** Cada bot do time com a sua cor: quem não escolheu ganha a primeira livre, para ninguém ficar igual ao vizinho. */
+export function pintarTime(bots) { const usadas = new Set(bots.map((b) => b.cor).filter(Boolean)); for (const b of bots) { if (b.cor) continue; const i = soma(b.nome); for (let k = 0; k < cores.length; k++) { const c = cores[(i + k) % cores.length]; if (!usadas.has(c) || usadas.size >= cores.length) { b.cor = c; usadas.add(c); break; } } } }
+export const nomeDe = (n) => ACENTO[n] || ( (n === 'night' || n === 'NIGHT' ? 'NIGHT' : n === 'dr-night' ? 'Dr. Night' : String(n || '').split('-').map((x, i) => (i ? x : x.charAt(0).toUpperCase() + x.slice(1))).join(' ')));
+/** A lua do bot. `fase`: 'anda' (trabalhando) ou 'pede' (esperando você); vazio = parado. */
+export function avatar(b, tam = '', fase = '') {
   if (b.nome === 'night' || b.nome === 'NIGHT') return h('span.av.night', { class: tam, 'aria-hidden': 'true' }, h('img', { src: '/icone.svg', alt: '' }));
-  let n = 0; for (const c of b.nome) n = (n * 31 + c.charCodeAt(0)) >>> 0;
-  return h('span.av', { class: tam, style: { '--c': b.cor || cores[n % cores.length] }, 'aria-hidden': 'true' }, b.icone || b.nome.slice(0, 1).toUpperCase());
+  const n = soma(b.nome);
+  return h('span.av', { class: `${tam} ${b.comanda ? 'eclipse' : `r${(n >>> 3) % 5}`} ${fase}`, style: { '--c': b.cor || cores[n % cores.length] }, 'aria-hidden': 'true' }, b.icone && !b.comanda ? h('span', b.icone) : null);
 }
 
 const doisD = (n) => String(n).padStart(2, '0');

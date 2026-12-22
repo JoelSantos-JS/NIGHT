@@ -17,7 +17,7 @@ test('a lista em inglês: nada vazio, nada repetido do português que mudou, par
   for (const [pt, en] of Object.entries(FRASES)) { assert.ok(en.trim(), pt); assert.ok(fontes.includes(pt.replace(/'/g, "\\'")) || fontes.includes(pt), `não existe mais na tela: ${pt}`); }
   for (const [pt, en] of MODELOS) assert.equal(pt.split('¤').length, en.split(/¤|‹s?›/).length, pt);
   for (const t of TRILHAS) for (const x of [t.titulo, t.explica, ...t.perguntas.map((p) => p.rotulo), ...t.passos.flatMap((p) => [p.titulo, p.explica])]) assert.ok(Object.hasOwn(FRASES, x), x);
-  assert.equal(traduzir('Passo 2 de 6'), 'Step 2 of 6'); assert.equal(traduzir('3 passos'), '3 steps'); assert.equal(traduzir('1 passo'), '1 step'); assert.equal(traduzir('2 coisas esperam por você.'), '2 things are waiting for you.'); assert.equal(traduzir('Bom dia, Maria'), 'Good morning, Maria');
+  assert.equal(traduzir('Passo 2 de 6'), 'Step 2 of 6'); assert.equal(traduzir('3 passos'), '3 steps'); assert.equal(traduzir('1 passo'), '1 step'); assert.equal(traduzir('2 coisas precisam de você'), '2 things need you'); assert.equal(traduzir('Bom dia, Maria'), 'Good morning, Maria');
   assert.equal(traduzir('Fala do cliente'), 'Fala do cliente'); assert.equal(traduzir('x'.repeat(700)), 'x'.repeat(700));
 });
 test('o bot escreve em inglês, e as palavras que o programa lê ficam', () => {
