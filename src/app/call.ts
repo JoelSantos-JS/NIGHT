@@ -129,6 +129,7 @@ export class CallComBots {
     this.vozes.set(bot, voz);
     return voz.iniciar(sdp, { voz: b.voz, regra: regraDoFalante(b), quem: bot, ouvir: false });
   }
+  vozDaSessao(id: string): string | null { for (const v of this.vozes.values()) { const x = v.vozDaSessao(id); if (x) return x; } return null; }
   manterVivas(): void { for (const v of this.vozes.values()) v.manterViva(); }
 
   /** A pessoa saiu: as vozes fecham já, e o resto segue por escrito. Só vale uma vez. */

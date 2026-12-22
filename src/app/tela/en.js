@@ -1,5 +1,16 @@
 // A tela em inglês. Frase que não está aqui sai em português. ¤ = o que muda; ‹s› = plural quando o português tem.
 export const FRASES = {
+  "Vozes do time": "Team voices",
+  "Ouvir e conferir": "Listen and check",
+  "Uma voz para cada bot, e ele fala de si no gênero dela.": "One voice per bot, and the bot speaks of itself in that voice's gender.",
+  "voz padrão": "default voice",
+  "ainda não sei": "not known yet",
+  "feminina": "female",
+  "masculina": "male",
+  "Uma voz para cada bot no Codex novo": "One voice per bot on newer Codex versions",
+  "O Codex novo fala com a voz escolhida na sua conta do ChatGPT. Ligado, o DarkLune troca essa escolha por um instante quando a ligação abre e devolve a sua em seguida.": "Newer Codex versions speak with the voice picked in your ChatGPT account. When this is on, DarkLune changes that pick for a moment as the call opens, then puts yours back.",
+  "As amostras não vieram. Ligue para um bot uma vez: eu reconheço a voz dele pelo som.": "The samples did not arrive. Call a bot once: I can tell its voice from the sound.",
+  "Ele fala de si no gênero da voz.": "It speaks of itself in the voice's gender.",
   "Preto": "Black",
   "Contas e programas que eles podem usar": "Accounts and programs they can use",
   "Criar bot ou grupo": "Create a bot or group",
@@ -704,6 +715,12 @@ export const FRASES = {
   "Site": "Website",
 };
 export const MODELOS = [
+  ["voz ¤", "voice ¤"],
+  [", a mesma de ¤", ", shared with ¤"],
+  ["¤ (feminina)", "¤ (female)"],
+  ["¤ (masculina)", "¤ (male)"],
+  ["Ouvi ¤ vozes.", "Listened to ¤ voices."],
+  ["Voz de ¤", "Voice of ¤"],
   ["¤ já pode usar todos os apps.", "¤ can already use every app."],
   ["Quem usa ¤", "Who uses ¤"],
   ["Usa: ¤", "Used by: ¤"],

@@ -8,6 +8,7 @@ import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { ehConversa } from '../bots/orquestra.ts';
 import { ESTADOS_TAREFA, type EstadoTarefa } from '../bots/store.ts';
+import { generoPelaDescricao, generoPeloTom } from '../bots/genero.ts';
 import { AUTONOMIAS, MOTORES, vozesAceitas } from '../bots/registry.ts';
 import { TODOS } from '../bots/regras-do-dono.ts';
 import { MAX_ANEXO, tipoDe } from './arquivos.ts';
@@ -211,7 +212,7 @@ async function ler(casa: Casa, oque: string, q: URLSearchParams): Promise<unknow
       };
     }
     case 'opcoes': return {
-      motores: MOTORES, autonomias: AUTONOMIAS, vozes: vozesAceitas(), habilidades: casa.habilidades.listar(), bots: bots.map((b) => ({ nome: b.nome, titulo: b.titulo })),
+      motores: MOTORES, autonomias: AUTONOMIAS, vozes: vozesAceitas().map((v) => ({ voz: v, genero: casa.vozes.de(v)?.genero ?? null })), habilidades: casa.habilidades.listar(), bots: bots.map((b) => ({ nome: b.nome, titulo: b.titulo })),
       conectores: casa.conectores.listar().map((c) => ({ id: c.id, nome: c.nome, pronto: c.pronto })), ias: casa.provedores.listar(), navegador: casa.navegadores?.disponivel() ?? false,
     };
     case 'versao-do-bot': return casa.equipe.versoes(g('nome')).find((v) => v.id === g('id')) ?? null;
@@ -242,9 +243,18 @@ async function ler(casa: Casa, oque: string, q: URLSearchParams): Promise<unknow
     case 'celular': return casa.celular?.estado() ?? null;
     case 'gasto': return o.uso.porDia(Math.min(90, Math.max(1, Number(g('dias')) || 30)));
     case 'procurar': { const t = g('q').trim(); return t.length < 2 ? null : { ...(await store.procurar(t)), arquivos: casa.arquivos.listar(bots.map((b) => b.nome), 5000).filter((a) => a.caminho.toLowerCase().includes(t.toLowerCase())).slice(0, 12), bots: bots.filter((b) => `${b.nome} ${b.titulo}`.toLowerCase().includes(t.toLowerCase())).map((b) => ({ nome: b.nome, titulo: b.titulo })) }; }
+    case 'vozes': return {
+      trocar: casa.vozes.trocarNaConta, vozes: vozesAceitas().map((v) => ({ voz: v, ...(casa.vozes.de(v) ?? { genero: null }) })),
+      bots: bots.map((b) => ({ nome: b.nome, voz: b.voz, genero: casa.vozes.de(b.voz)?.genero ?? null, divide: b.voz ? bots.filter((x) => x.voz === b.voz && x.nome !== b.nome).map((x) => x.nome) : [] })),
+    };
     case 'navegadores': return casa.navegadores?.estados() ?? [];
     default: throw new Recusa(404, 'não encontrado');
   }
+}
+
+/** Só baixa som de endereço da OpenAI, que é de onde vêm as amostras das vozes. */
+function amostraDaOpenAI(url: string): boolean {
+  try { const u = new URL(url); return u.protocol === 'https:' && !u.port && /(^|\.)(openai\.com|chatgpt\.com|oaistatic\.com|oaiusercontent\.com)$/.test(u.hostname); } catch { return false; }
 }
 
 /** O que o Joel faz na tela. Cada ação devolve { texto } ou dados. */
@@ -261,6 +271,27 @@ async function fazer(casa: Casa, acao: string, d: D, endereco: string, local: bo
   switch (acao) {
     // Primeiro uso
     case 'comeco-nome': return { nome: casa.comeco.salvarNome(d.nome) };
+    case 'vozes-trocar': casa.vozes.trocarNaConta = d.sim === true; return ok;
+    case 'voz-genero': {
+      const v = s(d, 'voz', 32); if (!vozesAceitas().includes(v)) throw new Recusa(400, 'essa voz não existe');
+      casa.vozes.anotar(v, { genero: d.genero === 'feminino' || d.genero === 'masculino' ? d.genero : null, fonte: 'dono' }); mudou('bots'); return ok;
+    }
+    case 'vozes-da-conta': {
+      if (!casa.lerVozesDaConta) throw new Recusa(400, 'a voz não está ligada neste DarkLune');
+      const c = await casa.lerVozesDaConta().catch(() => { throw new Recusa(502, 'Este Codex não mostra as amostras. Ligue para um bot uma vez: eu reconheço a voz dele pelo som.'); });
+      for (const v of c.vozes) { const g = generoPelaDescricao(v.descricao); if (g) casa.vozes.anotar(v.voz, { genero: g, fonte: 'conta', descricao: v.descricao }); }
+      return { vozes: c.vozes.filter((v) => amostraDaOpenAI(v.amostra)).map((v) => ({ voz: v.voz, amostra: v.amostra })) };
+    }
+    case 'voz-amostra': {
+      const url = s(d, 'url', 1000); if (!amostraDaOpenAI(url)) throw new Recusa(400, 'essa amostra não é da OpenAI');
+      const r = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(15_000) }); const b = Buffer.from(await r.arrayBuffer());
+      if (!r.ok || b.length > 4_000_000) throw new Recusa(502, 'a amostra não veio');
+      return { som: b.toString('base64') };
+    }
+    case 'voz-tom': {
+      const v = s(d, 'voz', 32); const hz = Number(d.hz); if (!vozesAceitas().includes(v) || !(hz >= 60 && hz <= 400)) throw new Recusa(400, 'medida inválida');
+      casa.vozes.anotar(v, { genero: generoPeloTom(hz), fonte: 'som', hz: Math.round(hz) }); return ok;
+    }
     case 'idioma': casa.comeco.salvarIdioma(d.idioma); return ok;
     case 'comeco-pular': casa.comeco.pular(); return ok;
     case 'comecar': return casa.comeco.comecar(s(d, 'trilha', 30), d.respostas && typeof d.respostas === 'object' ? d.respostas as Record<string, unknown> : {});

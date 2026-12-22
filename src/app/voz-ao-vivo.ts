@@ -22,6 +22,8 @@ import readline from 'node:readline';
 import { agentEnv } from '../agents/env.ts';
 import { findCodexBin, redactKeyLike } from '../agents/research.ts';
 import { forSpeech } from './coordinator.ts';
+import { abrirComVozDaConta, lerDaConta, type VozDaConta } from './voz-da-conta.ts';
+import type { Vozes } from '../bots/genero.ts';
 
 /** O que a voz ao vivo pede ao DarkLune. `depois` = resposta que chega mais tarde (pesquisa). */
 export interface RespostaNight { texto: string; depois?: Promise<string> }
@@ -32,6 +34,8 @@ export interface VozAoVivoDeps {
   criarCliente?: () => RpcCliente;
   /** Voz da OpenAI (cove, marin, ember...). Vazio = a OpenAI escolhe. */
   voz?: string;
+  /** O que se sabe das vozes e a troca na conta (Codex 0.174+). Sem isto, os bots falam com a voz da conta. */
+  vozes?: Vozes;
   /** Quanto a ponte espera o DarkLune antes de dizer "ainda estou trabalhando". */
   esperaMs?: number;
   /** Quanto espera a OpenAI responder a oferta. */
@@ -152,6 +156,10 @@ export class CodexRpc extends EventEmitter implements RpcCliente {
 
 /** Primeira versão do Codex que ignora a voz pedida por sessão (testado versão a versão em 22/12/2026). */
 export const SEM_VOZ_POR_SESSAO = '0.174.0';
+const usaVozDaConta = (userAgent: string): boolean => {
+  const versao = userAgent.match(/\/(\d+\.\d+\.\d+)/)?.[1];
+  return versao !== undefined && compararVersao(versao, SEM_VOZ_POR_SESSAO) >= 0;
+};
 
 /**
  * Codex para a voz ao vivo: NIGHT_CODEX_LIVE_BIN; senão o mais novo que o OpenBot baixou (oficial da OpenAI,
@@ -228,6 +236,8 @@ interface Sessao {
   /** Última vez que o painel perguntou pelos eventos. */
   batida: number;
   opcoes: OpcoesDaSessao;
+  /** A voz com que a sessão abriu de verdade (null = não dá para saber). */
+  voz: string | null;
   /** Quem espera a fala atual acabar (dizer). */
   fimDaFala: (() => void) | null;
 }
@@ -243,6 +253,9 @@ export class VozAoVivo {
 
   /** Id da sessão aberta (ou null). */
   get sessaoId(): string | null { return this.sessao?.viva ? this.sessao.id : null; }
+
+  /** A voz que está soando na sessão aberta: quem mediu o tom no painel falou desta. */
+  vozDaSessao(sessionId: string): string | null { return this.sessao?.viva && this.sessao.id === sessionId ? this.sessao.voz : null; }
 
   /** O painel está vivo (pergunta pelos eventos de outra voz): esta não desliga por falta de batida. */
   manterViva(): void { if (this.sessao) this.sessao.batida = Date.now(); }
@@ -300,7 +313,7 @@ export class VozAoVivo {
       apagarPasta(pasta);
       throw err;
     }
-    const s: Sessao = { id: randomUUID(), rpc, pasta, threadId: null, viva: true, fila: Promise.resolve(), pedidos: [], batida: Date.now(), opcoes, fimDaFala: null };
+    const s: Sessao = { id: randomUUID(), rpc, pasta, threadId: null, viva: true, fila: Promise.resolve(), pedidos: [], batida: Date.now(), opcoes, voz: null, fimDaFala: null };
     this.sessao = s;
 
     let entregarSdp!: (sdp: string) => void;
@@ -360,16 +373,27 @@ export class VozAoVivo {
       const threadId = (thread.thread as { id?: string } | undefined)?.id;
       if (!threadId) throw new Error('o Codex não abriu a conversa da voz');
       s.threadId = threadId;
-      const voz = await this.vozQueVale(rpc, opcoes.voz ?? this.deps.voz, String(inicio.userAgent ?? ''));
-      await rpc.pedir('thread/realtime/start', {
-        threadId,
-        outputModality: 'audio',
-        transport: { type: 'webrtc', sdp: sdpOferta },
-        version: 'v3',
-        includeStartupContext: false,
-        ...(voz ? { voice: voz } : {}),
-      });
-      const resposta = await comPrazo(sdp, this.deps.esperaSdpMs ?? 20_000, 'a OpenAI não respondeu a tempo para abrir a voz');
+      const pedida = opcoes.voz ?? this.deps.voz ?? null;
+      const abrir = async (voz: string | null): Promise<string> => {
+        await rpc.pedir('thread/realtime/start', {
+          threadId,
+          outputModality: 'audio',
+          transport: { type: 'webrtc', sdp: sdpOferta },
+          version: 'v3',
+          includeStartupContext: false,
+          ...(voz ? { voice: voz } : {}),
+        });
+        return comPrazo(sdp, this.deps.esperaSdpMs ?? 20_000, 'a OpenAI não respondeu a tempo para abrir a voz');
+      };
+      let resposta: string;
+      if (this.deps.vozes && usaVozDaConta(String(inicio.userAgent ?? ''))) {
+        const r = await abrirComVozDaConta(rpc, this.deps.vozes, pedida, () => abrir(null));
+        resposta = r.saiu; s.voz = r.voz;
+        if (r.aviso) this.registrar({ tipo: 'aviso', texto: r.aviso });
+      } else {
+        s.voz = await this.vozQueVale(rpc, pedida, String(inicio.userAgent ?? ''));
+        resposta = await abrir(s.voz);
+      }
       await rpc.pedir('thread/realtime/appendText', { threadId, text: comONome(opcoes.regra ?? REGRA_VOZ), role: 'user' });
       s.batida = Date.now();
       this.vigiar(s);
@@ -388,9 +412,8 @@ export class VozAoVivo {
    */
   private async vozQueVale(rpc: RpcCliente, pedida: string | undefined | null, userAgent: string): Promise<string | null> {
     if (!pedida) return null;
-    const versao = userAgent.match(/\/(\d+\.\d+\.\d+)/)?.[1];
-    if (versao && compararVersao(versao, SEM_VOZ_POR_SESSAO) >= 0) {
-      this.registrar({ tipo: 'aviso', texto: `O Codex ${versao} usa uma voz só para todos os bots. Com o Codex 0.173 cada bot fala com a sua (NIGHT_CODEX_LIVE_BIN).` });
+    if (usaVozDaConta(userAgent)) {
+      this.registrar({ tipo: 'aviso', texto: `Este Codex usa uma voz só para todos os bots. Com o Codex 0.173 cada bot fala com a sua (NIGHT_CODEX_LIVE_BIN).` });
       return null;
     }
     const r = await rpc.pedir('thread/realtime/listVoices', {}).catch(() => ({}));
@@ -512,6 +535,21 @@ export class VozAoVivo {
     if (!bin) throw new Error('Codex não encontrado. Instale o Codex (ou o OpenBot) e faça login com a conta do ChatGPT.');
     return new CodexRpc(bin, pasta);
   }
+}
+
+/** As vozes que a conta do ChatGPT oferece, com a amostra de cada uma. Abre um Codex só para isso e fecha. */
+export async function vozesDaConta(criar?: () => RpcCliente): Promise<{ escolhida: string; vozes: VozDaConta[] }> {
+  const pasta = mkdtempSync(path.join(tmpdir(), 'night-vozes-'));
+  const bin = criar ? '' : findCodexLiveBin();
+  let rpc: RpcCliente | null = null;
+  try {
+    if (!criar && !bin) throw new Error('Codex não encontrado neste computador');
+    rpc = criar?.() ?? new CodexRpc(bin!, pasta);
+    rpc.iniciar();
+    await rpc.pedir('initialize', { clientInfo: { name: 'night-voz', title: 'DarkLune voz ao vivo', version: '0.1.0' }, capabilities: { experimentalApi: true } });
+    rpc.avisar('initialized');
+    return await lerDaConta(rpc);
+  } finally { rpc?.parar(); apagarPasta(pasta); }
 }
 
 // ---------- Ajudantes (exportados para os testes) ----------

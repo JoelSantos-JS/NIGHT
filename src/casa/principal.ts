@@ -6,7 +6,8 @@
 // conectadas, navegador, comando, limite de gasto), as proibições que o bot já tem, e ele mesmo.
 
 import path from 'node:path';
-import { lerBot, type Bot } from '../bots/registry.ts';
+import { lerBot, vozesAceitas, type Bot } from '../bots/registry.ts';
+import { pedeGenero, type Vozes } from '../bots/genero.ts';
 import { textoSuspeito } from '../bots/dr/aplicar.ts';
 import type { BotStore } from '../bots/store.ts';
 import { ehConversa } from '../bots/orquestra.ts';
@@ -32,11 +33,12 @@ export interface OpcoesDoPrincipal {
   salvarBot(f: FichaDoBot): Promise<Bot>;
   guardarBot(nome: string): Promise<unknown>;
   aoMudar(): void;
+  vozes?: Vozes;
   agora?: () => number;
 }
 
 /** O que o principal pode trocar num bot. O que não vem fica como está. */
-export interface TrocaNoBot { titulo?: unknown; papel?: unknown; personalidade?: unknown; entradas?: unknown; saida?: unknown; pronto_quando?: unknown; pode?: unknown; pergunta_antes?: unknown; nunca?: unknown; skills?: unknown; pode_falar_com?: unknown; pesquisa_na_internet?: unknown }
+export interface TrocaNoBot { titulo?: unknown; papel?: unknown; personalidade?: unknown; entradas?: unknown; saida?: unknown; pronto_quando?: unknown; pode?: unknown; pergunta_antes?: unknown; nunca?: unknown; skills?: unknown; pode_falar_com?: unknown; pesquisa_na_internet?: unknown; voz?: unknown }
 const SECAO: [keyof TrocaNoBot, string, number][] = [['papel', 'Papel', 12_000], ['personalidade', 'Personalidade', 800], ['entradas', 'Entradas', 4000], ['saida', 'Saída', 4000], ['pronto_quando', 'Pronto quando', 4000], ['pode', 'Pode', 4000], ['pergunta_antes', 'Pergunta antes', 4000]];
 
 export class Principal {
@@ -110,6 +112,11 @@ export class Principal {
       const faltam = quer.filter((x) => !this.o.bots().some((y) => y.nome === x));
       if (faltam.length) throw new Error(`estes bots não existem: ${faltam.join(', ')}`);
       nova.podeFalarCom = quer;
+    }
+    if (txt(a.voz, 40)) {
+      const pedida = txt(a.voz, 40).toLowerCase(); const genero = pedeGenero(pedida);
+      if (!genero && !vozesAceitas().includes(pedida)) throw new Error(`a voz ${pedida} não existe; diga feminina, masculina, ou uma de: ${vozesAceitas().join(', ')}`);
+      nova.voz = !genero ? pedida : this.o.vozes ? this.o.vozes.escolher(vozesAceitas(), this.o.bots().filter((x) => x.nome !== b.nome).map((x) => x.voz), genero).voz : nova.voz;
     }
     if (typeof a.pesquisa_na_internet === 'boolean') nova.web = a.pesquisa_na_internet;
     return nova;

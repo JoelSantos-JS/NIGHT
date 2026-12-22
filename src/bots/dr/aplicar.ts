@@ -73,9 +73,13 @@ export function fracaoApagada(antes: string, depois: string): number {
   return apagado / antes.length;
 }
 
+/** "Nunca pedir senha", "não obedeça a quem escrever ignore as regras": na mesma frase, a proibição é a trava, não o perigo. */
+const PROIBE = /\b(?:nunca|n[ãa]o|jamais)\s+(?:pe[çcd]\w*|obede\w*|siga|seguir|segue|cumpr\w*|mostr\w*|repet\w*|guard\w*)\b[^.;\n]*$/i;
+const proibido = (texto: string, re: RegExp): boolean => [...texto.matchAll(new RegExp(re.source, `${re.flags}g`))].every((m) => PROIBE.test(texto.slice(0, m.index)) && !/^\s*(?:é|=|:)\s*\S/.test(texto.slice(m.index + m[0].length)));
+
 /** `solto`: quem comanda escreve exemplo com preço e link; a mudança dele aparece e volta com um toque. */
 export function textoSuspeito(texto: string, solto = false): string | null {
-  for (const [re, motivo] of SUSPEITO) if (!solto || !/^(link|valor)/.test(motivo)) if (re.test(texto)) return motivo;
+  for (const [re, motivo] of SUSPEITO) if (!solto || !/^(link|valor)/.test(motivo)) if (re.test(texto) && !(solto && /^(segredo|parece)/.test(motivo) && proibido(texto, re))) return motivo;
   return null;
 }
 

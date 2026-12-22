@@ -46,7 +46,7 @@ async function formulario(f, salvar, novo) {
   const nome = texto(f.nome, { maxLength: 31, disabled: !novo, placeholder: 'atendimento' }); const titulo = texto(f.titulo, { maxLength: 200, placeholder: 'Responde dúvidas dos clientes' });
   const quem = f.provedor ? `ia:${f.provedor}` : f.motor; const motor = escolha(quem, [['auto', 'Escolhe sozinho pelo trabalho'], ['claude', 'Claude (seu plano)'], ['codex', 'ChatGPT (seu plano)'], ...o.ias.filter((i) => i.temChave || i.id === f.provedor).map((i) => [`ia:${i.id}`, `${i.nome} (paga por uso)`])]);
   const modelo = texto(f.modelo, { maxLength: 80, placeholder: 'padrão da conta' }); const reserva = escolha(f.reserva, [['', 'Nenhuma: para e avisa'], ['claude', 'Claude'], ['codex', 'ChatGPT']]);
-  const aut = escolha(f.autonomia, AUT); const voz = escolha(f.voz, [['', 'padrão'], ...o.vozes.map((x) => [x, x])]);
+  const aut = escolha(f.autonomia, AUT); const voz = escolha(f.voz, [['', 'padrão'], ...o.vozes.map((x) => [x.voz, x.genero ? `${x.voz} (${x.genero === 'feminino' ? 'feminina' : 'masculina'})` : x.voz])]);
   const cor = h('input', { type: 'color', value: f.cor || '#5b7cfa' }); let corMexida = !!f.cor; cor.oninput = () => { corMexida = true; }; const ico = texto(f.icone, { maxLength: 8, placeholder: 'A ou 🦊' });
   const lim = texto(f.limiteMes ? Math.round(f.limiteMes / 1000) : '', { type: 'number', min: 1, inputMode: 'numeric', placeholder: 'sem limite' });
   const web = liga('Pesquisar na internet', f.web); const nav = liga('Navegador próprio', f.navegador); const cria = liga('Montar bots e habilidades novos (com o seu sim)', f.criaBots);
@@ -55,7 +55,7 @@ async function formulario(f, salvar, novo) {
   return h('div.form', h('div.par', campo('Nome', nome, novo ? 'Minúsculas, números e hífen.' : null), campo('O que faz, em uma linha', titulo)),
     sec('Papel', 'Papel', 'Quem ele é e como trabalha. É a instrução principal.', 7), sec('Personalidade', 'Jeito de falar', 'Vale no texto e na voz.', 2),
     h('div.par', campo('Quem pensa', motor), campo('Modelo', modelo, 'Vazio usa o padrão.')), h('div.par', campo('Se chegar no limite, assume', reserva), campo('O quanto pode fazer', aut)),
-    h('div.par', campo('Limite por mês, em mil tokens', lim), campo('Voz', voz)), h('div.ligas', web.e, nav.e, cria.e, o.navegador ? null : h('small', 'Este computador não tem Edge nem Chrome: o navegador não vai abrir.')),
+    h('div.par', campo('Limite por mês, em mil tokens', lim), campo('Voz', voz, 'Ele fala de si no gênero da voz.')), h('div.ligas', web.e, nav.e, cria.e, o.navegador ? null : h('small', 'Este computador não tem Edge nem Chrome: o navegador não vai abrir.')),
     h('div.campo', h('span', 'Habilidades'), hab.e), h('div.campo', h('span', 'Ferramentas conectadas'), con.e, o.conectores.length ? null : h('small', h('a', { href: '#/ferramentas' }, 'Conectar uma ferramenta'))), h('div.campo', h('span', 'Pode pedir trabalho a'), fala.e),
     h('details', h('summary', 'Regras de entrega'), sec('Entradas', 'O que recebe'), sec('Saída', 'O que entrega'), sec('Pronto quando', 'Só está pronto quando', 'A conferência cobra isto.'), sec('Pode', 'Pode sem perguntar'), sec('Pergunta antes', 'Pergunta antes'), sec('Nunca', 'Nunca')),
     h('div.par', campo('Cor', cor), campo('Letra ou emoji', ico)),

@@ -25,6 +25,8 @@ export interface ContextoDoPrompt {
   memorias?: string[];
   /** Chat com o Joel: papo não precisa de plano nem de bloco final. */
   conversa?: boolean;
+  /** O gênero dele e o dos colegas, que vêm da voz de cada um (genero.ts). */
+  genero?: string;
   /** Ferramentas da porta do DarkLune ligadas nesta rodada, uma linha cada. */
   ferramentas?: string[];
 }
@@ -107,6 +109,7 @@ export function promptDoBot(bot: Bot, ctx: ContextoDoPrompt): string {
   return [
     `Você é ${bot.nome === ID_PRINCIPAL ? `${PRINCIPAL} (id "${bot.nome}"), o bot principal` : `o bot "${bot.nome}"`} do ${PRODUTO}, o sistema de bots do Joel. ${bot.titulo}.`,
     `# Papel\n${bot.secoes.Papel}`,
+    ...(ctx.genero ? [`# Sua voz\n${ctx.genero}`] : []),
     // A personalidade muda o jeito de escrever o Resultado, nunca o formato da resposta nem as regras.
     ...(bot.secoes.Personalidade ? [`# Personalidade (só o jeito de falar; formato e regras não mudam)\n${bot.secoes.Personalidade}`] : []),
     `# Entradas\n${bot.secoes.Entradas}`,

@@ -2,12 +2,15 @@
 // que continua quando você troca de tela. Na ligação com o time, cada bot chamado ganha uma conexão só de ouvir, com a voz dele.
 import { $, h, por, icone, postar, recado, menu, avatar, duracao, nomeDe } from './nucleo.js';
 import { app } from './app.js';
+import { escutarTom } from './tom.js';
 
 const V = { pc: null, mic: null, audio: null, sessao: null, com: null, ligada: false, ligando: false, mudo: false, timer: null, consultando: false, desde: 0, vez: 0, falantes: {}, legenda: [], estado: '', chamados: [], pequena: false, comecou: null };
 
 function aoSom(v, stream, bloqueou) {
   if (!v.audio) { v.audio = h('audio', { autoplay: true, playsinline: true, hidden: true }); document.body.append(v.audio); }
   v.audio.srcObject = stream; v.audio.play()?.catch(() => bloqueou?.());
+  // O bot fala de si no gênero da voz dele, e quem diz qual é, é o som.
+  v.surdo?.(); v.surdo = escutarTom(stream, (hz) => { const s = v === V ? V.sessao : v.sessao; if (s) postar('/api/voz/tom', { sessionId: s, hz }).catch(() => {}); });
 }
 const esperarIce = (pc, ms) => new Promise((ok) => {
   if (pc.iceGatheringState === 'complete') return ok();
@@ -37,11 +40,11 @@ function faixa() {
   }
   if (foco) f.querySelector(`[data-b="${foco}"]`)?.focus();
 }
-function fecharFalantes(manter = []) { for (const [n, f] of Object.entries(V.falantes)) if (!manter.includes(n)) { f.pc.close(); f.audio?.remove(); delete V.falantes[n]; } }
+function fecharFalantes(manter = []) { for (const [n, f] of Object.entries(V.falantes)) if (!manter.includes(n)) { f.surdo?.(); f.pc.close(); f.audio?.remove(); delete V.falantes[n]; } }
 export async function desligar(erro) {
   const s = V.sessao; V.vez++;
   clearInterval(V.timer); for (const t of V.mic?.getTracks() || []) t.stop();
-  V.pc?.close(); V.audio?.remove(); fecharFalantes();
+  V.surdo?.(); V.surdo = null; V.pc?.close(); V.audio?.remove(); fecharFalantes();
   Object.assign(V, { pc: null, mic: null, audio: null, sessao: null, ligada: false, ligando: false, mudo: false, timer: null, desde: 0, legenda: [], chamados: [], pequena: false, comecou: null });
   faixa(); if (erro) recado(`Voz: ${erro}`, true);
   if (s) await postar('/api/voz/parar', { sessionId: s }).catch(() => {});
@@ -78,6 +81,7 @@ async function falante(nome) {
     if (!vale()) return f.pc.close();
     const r = await postar('/api/voz/falante', { sdp: f.pc.localDescription.sdp, bot: nome });
     if (!r?.sdp) throw new Error(r?.texto || 'sem resposta');
+    f.sessao = r.sessionId;
     if (vale()) await f.pc.setRemoteDescription({ type: 'answer', sdp: r.sdp });
   } catch { if (V.falantes[nome] === f) { f.pc.close(); delete V.falantes[nome]; } /* sem a voz do bot, o Dr. Lune lê a fala dele */ }
 }

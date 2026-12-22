@@ -68,6 +68,8 @@ export interface CasaDoBot {
   antes?(bot: Bot): Promise<string | null>;
   /** O que o bot aprendeu e o que vale para todos. */
   memorias?(bot: string): Promise<string[]>;
+  /** Como ele fala de si e dos colegas, pela voz de cada um. */
+  genero?(bot: string): string;
   /** Porta de ferramentas (MCP) só desta rodada; null = sem ferramentas a mais. */
   porta?(bot: Bot, tarefaId: string): Promise<{ url: string; token: string; ferramentas: string[]; fechar(): void } | null>;
   provedor?(nome: string): EnderecoDeIA | null;
@@ -470,7 +472,7 @@ export class BotRunner {
       });
       const regrasDoDono = this.o.regrasDoDono?.(bot.nome) ?? [];
       const memorias = o.convidado ? [] : await casa?.memorias?.(bot.nome) ?? [];
-      const prompt = noIdioma(comONome(promptDoBot(bot, { pasta, skills, contatos, regrasDoDono, memorias, conversa: o.modo === 'conversa', ferramentas: porta?.ferramentas ?? [] })));
+      const prompt = noIdioma(comONome(promptDoBot(bot, { pasta, skills, contatos, regrasDoDono, memorias, genero: casa?.genero?.(bot.nome) ?? '', conversa: o.modo === 'conversa', ferramentas: porta?.ferramentas ?? [] })));
       const arquivoPrompt = path.join(temp, 'bot.md');
       const arquivoSaida = path.join(temp, 'ultima-mensagem.txt');
       writeFileSync(arquivoPrompt, prompt);

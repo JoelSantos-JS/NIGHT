@@ -15,6 +15,8 @@ import type { Contas, TipoDeTrabalho } from '../bots/quem-faz.ts';
 import { ehConversa } from '../bots/orquestra.ts';
 import type { Porta } from '../app/porta.ts';
 import { nomeDoBot } from '../core/nome.ts';
+import type { VozDaConta } from '../app/voz-da-conta.ts';
+import { linhaDoGenero, pedeGenero, Vozes } from '../bots/genero.ts';
 import { Aprovacoes } from './aprovacoes.ts';
 import { Arquivos } from './arquivos.ts';
 import type { Celular } from './celular.ts';
@@ -97,6 +99,10 @@ export class Casa {
   readonly acervo: Acervo;
   readonly vigias: Vigias;
   readonly ronda: Ronda;
+  /** Que voz é feminina ou masculina, e se cada bot fala com a sua neste Codex. */
+  readonly vozes: Vozes;
+  /** As vozes da conta do ChatGPT, com amostra (o servidor liga). */
+  lerVozesDaConta: (() => Promise<{ escolhida: string; vozes: VozDaConta[] }>) | null = null;
   readonly porta: PortaDeFerramentas;
   readonly comeco: Comeco;
   readonly correio: Correio;
@@ -135,7 +141,9 @@ export class Casa {
       bots: () => o.orquestra.botsCompletos().map((b) => b.nome), criarGrupo: (n, b, t) => this.conversas.criarGrupo(n, b, t),
       enviar: (canal, bot, texto) => this.conversas.enviar(canal, { texto, para: [bot] }),
     });
+    this.vozes = new Vozes(path.join(o.data, 'vozes.json'));
     this.principal = new Principal({
+      vozes: this.vozes,
       store: o.store, botStore: o.botStore, equipe: this.equipe, habilidades: this.habilidades, pastaBots: o.pastaBots,
       bots: () => o.orquestra.botsCompletos(), rodando: () => o.orquestra.aoVivo(), salvarBot: (f) => this.salvarBot(f), guardarBot: (n) => this.guardarBot(n),
       aoMudar: () => this.eventos.emitir({ tipo: 'mudou', o: 'bots' }),
@@ -254,6 +262,7 @@ export class Casa {
       return usado >= bot.limiteMes ? `o bot ${bot.nome} chegou no limite do mês (${usado.toLocaleString('pt-BR')} de ${bot.limiteMes.toLocaleString('pt-BR')} tokens). Aumente na página dele se quiser continuar` : null;
     };
     g.memorias = async (bot) => (await this.store.memoriasEmUso(bot, 40)).map((m) => m.texto);
+    g.genero = (bot) => { const l = this.o.orquestra.botsCompletos().map((b) => ({ nome: b.nome, genero: this.vozes.de(b.voz)?.genero ?? null })); return linhaDoGenero(l.find((x) => x.nome === bot) ?? { nome: bot, genero: null }, l); };
     g.porta = (bot, tarefa) => this.porta.abrir(bot, tarefa);
     g.provedor = (nome) => this.provedores.endereco(nome);
     g.esperando = (bot) => this.aprovacoes.esperandoDe(bot);
@@ -296,7 +305,7 @@ Responda só com uma lista JSON de 1 a 3 nomes, do mais indicado para o menos. U
           `Bots:\n${bots.map((b) => `- ${b.nome}: ${b.titulo}. Habilidades: ${b.skills.join(', ') || 'nenhuma'}`).join('\n')}`,
           `Habilidades instaladas:\n${this.habilidades.listar().map((h) => `- ${h.nome}: ${curto(h.descricao, 400)}`).join('\n') || '(nenhuma)'}`,
           `Ferramentas conectadas (quem liga num bot é o Joel): ${this.conectores.listar().map((c) => c.nome).join(', ') || 'nenhuma'}`,
-          `Vozes livres: ${vozesAceitas().filter((v) => !usadas.has(v)).join(', ') || 'nenhuma'}`,
+          `Vozes livres: ${vozesAceitas().filter((v) => !usadas.has(v)).map((v) => { const g = this.vozes.de(v)?.genero; return g ? `${v} (${g})` : v; }).join(', ') || 'nenhuma'}`,
         ].join('\n\n');
       },
       lerHabilidade: (nome) => this.habilidades.ler(nome)?.texto ?? null,
@@ -308,9 +317,9 @@ Responda só com uma lista JSON de 1 a 3 nomes, do mais indicado para o menos. U
         const fala = nomes(a.pode_falar_com); const semBot = fala.filter((x) => !this.bot(x));
         if (semBot.length) throw new Error(`estes bots não existem: ${semBot.join(', ')}`);
         if (a.autonomia !== 'investigar' && a.autonomia !== 'rascunho') throw new Error('autonomia: investigar ou rascunho');
-        const usadas = new Set(this.o.orquestra.botsCompletos().map((b) => b.voz));
+        const { voz } = this.vozes.escolher(vozesAceitas(), this.o.orquestra.botsCompletos().map((b) => b.voz), pedeGenero(a.voz));
         const f: FichaDoBot = {
-          nome, titulo: txt(a.titulo, 160), motor: 'auto', modelo: '', provedor: '', reserva: '', autonomia: a.autonomia, voz: vozesAceitas().find((v) => !usadas.has(v)) ?? '', skills, podeFalarCom: fala, conectores: [],
+          nome, titulo: txt(a.titulo, 160), motor: 'auto', modelo: '', provedor: '', reserva: '', autonomia: a.autonomia, voz, skills, podeFalarCom: fala, conectores: [],
           web: a.pesquisa_na_internet === true, navegador: a.navegador === true, criaBots: false, limiteMes: null, cor: '', icone: '',
           secoes: { Papel: txt(a.papel, 12_000), Personalidade: txt(a.personalidade, 800), Entradas: txt(a.entradas, 4000), 'Saída': txt(a.saida, 4000), 'Pronto quando': txt(a.pronto_quando, 4000), Pode: txt(a.pode, 4000), 'Pergunta antes': txt(a.pergunta_antes, 4000), Nunca: txt(a.nunca, 4000), Rotinas: txt(a.rotinas, 6000) },
         };
@@ -321,6 +330,10 @@ Responda só com uma lista JSON de 1 a 3 nomes, do mais indicado para o menos. U
         await this.salvarBot(f);
         const dono = this.equipe.ficha(criador);
         if (dono && !dono.comanda && !dono.podeFalarCom.includes(f.nome)) await this.salvarBot({ ...dono, podeFalarCom: [...dono.podeFalarCom, f.nome] });
+      },
+      sobreAVoz: (f) => {
+        const g = this.vozes.de(f.voz)?.genero; const juntos = this.o.orquestra.botsCompletos().filter((b) => b.voz === f.voz && b.nome !== f.nome).map((b) => nomeDoBot(b.nome));
+        return `${g ? ` A voz é ${g === 'feminino' ? 'feminina: fale dela no feminino' : 'masculina: fale dele no masculino'}.` : ''}${juntos.length ? ` Todas as vozes ${g ? (g === 'feminino' ? 'femininas ' : 'masculinas ') : ''}que já se conhece têm bot, então divide a voz ${f.voz} com ${juntos.join(', ')}: conte isso ao Joel em uma frase, e que dá para trocar em Ajustes, Vozes do time.` : ''}`;
       },
       salvarHabilidade: (nome, texto) => this.habilidades.escrever(nome, texto),
     };

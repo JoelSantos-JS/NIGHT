@@ -24,9 +24,10 @@ import type { Casa } from '../casa/casa.ts';
 import { Celular } from '../casa/celular.ts';
 import { rotaDoConvidado } from '../casa/convidado.ts';
 import { rotaDaCasa, rotaDeFora } from '../casa/http.ts';
-import { VozAoVivo, type OpcoesDaSessao, type RespostaNight, type RpcCliente } from './voz-ao-vivo.ts';
+import { VozAoVivo, vozesDaConta, type OpcoesDaSessao, type RespostaNight, type RpcCliente } from './voz-ao-vivo.ts';
 import type { TranscricoesLike } from '../transcricao/servico.ts';
 import { CallComBots } from './call.ts';
+import { generoPeloTom } from '../bots/genero.ts';
 import { REGRA_DA_CALL, regraDoBot, type BotComVoz } from './voz-bots.ts';
 import type { EstadoOpenBot } from '../openbot/tipos.ts';
 
@@ -693,11 +694,15 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
     const depois = r.followUp?.then((tarde) => { falar('night', { quem: 'night', texto: textoDe(tarde) }); return paraVoz(tarde); });
     return { texto: paraVoz(r), depois };
   }
-  const voz = new VozAoVivo({ pedir: pedirPorVoz, criarCliente: opts.criarClienteVoz, voz: process.env.NIGHT_VOZ_LIVE_VOICE });
+  const voz = new VozAoVivo({ pedir: pedirPorVoz, criarCliente: opts.criarClienteVoz, voz: process.env.NIGHT_VOZ_LIVE_VOICE, ...(deps.casa ? { vozes: deps.casa.vozes } : {}) });
+  if (deps.casa) deps.casa.lerVozesDaConta = () => vozesDaConta(opts.criarClienteVoz);
 
   // ---------- Voz por bot: chat de voz com um bot e reunião de voz com o Dr. Lune ----------
 
-  const botComVoz = (nome: string): BotComVoz | null => deps.bots?.comVoz?.().find((b) => b.nome === nome) ?? null;
+  const botComVoz = (nome: string): BotComVoz | null => {
+    const b = deps.bots?.comVoz?.().find((x) => x.nome === nome);
+    return b ? { ...b, genero: deps.casa?.vozes.de(b.voz)?.genero ?? null } : null;
+  };
   /** A ligação aberta agora (uma por vez). */
   const ligacao: { atual: CallComBots | null } = { atual: null };
 
@@ -714,7 +719,7 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
       const minha = new CallComBots({
         bot: botComVoz, bots: () => deps.bots?.comVoz?.() ?? [], principal: voz, lead, comecaCom: convidados,
         // A voz de quem foi chamado só fala: não tem para onde mandar pedido.
-        novaVoz: () => new VozAoVivo({ pedir: async () => ({ texto: '' }), criarCliente: opts.criarClienteVoz }),
+        novaVoz: () => new VozAoVivo({ pedir: async () => ({ texto: '' }), criarCliente: opts.criarClienteVoz, ...(casa ? { vozes: casa.vozes } : {}) }),
         abrir: (presentes) => casa.abrirCall(presentes, typeof dados.canal === 'string' ? dados.canal : null),
         responder: (canal, texto, quem, presentes, aoFalar) => casa.falarNaCall(canal, texto, quem, presentes, aoFalar),
         acabou: (canal, presentes, desde) => { void casa.acabouCall(canal, presentes, desde).catch((err: Error) => console.error(`[call] ${err.message}`)); },
@@ -756,6 +761,14 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
       const id = typeof dados.sessionId === 'string' ? dados.sessionId : '';
       await voz.parar(id);
       return { status: 200, corpo: { ok: true } };
+    }
+    // O painel ouviu a voz e mediu o tom: é o som que diz se ela é feminina ou masculina.
+    if (rota === '/api/voz/tom') {
+      const id = typeof dados.sessionId === 'string' ? dados.sessionId : '';
+      const qual = voz.vozDaSessao(id) ?? ligacao.atual?.vozDaSessao(id) ?? null;
+      const hz = typeof dados.hz === 'number' ? Math.round(dados.hz) : 0;
+      const anotou = qual && deps.casa && hz >= 60 && hz <= 400 ? deps.casa.vozes.anotar(qual, { genero: generoPeloTom(hz), fonte: 'som', hz }) : false;
+      return { status: 200, corpo: { ok: true, voz: qual, anotou } };
     }
     const desde = typeof dados.desde === 'number' ? dados.desde : 0;
     ligacao.atual?.manterVivas();
@@ -817,7 +830,7 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
     if (deps.casa && await rotaDaCasa(deps.casa, req, res, url, { tokenVale: (t) => tokenConfere(t, token), endereco: host.startsWith('localhost') ? `http://${host}` : endereco })) return;
     if (url.pathname === '/icone.svg' && req.method === 'GET') return enviar(res, 200, 'image/svg+xml', ICONE_NIGHT);
     if (url.pathname === '/api/estado' && req.method === 'GET') return enviar(res, 200, 'application/json', comONome(JSON.stringify(await estadoPainel())));
-    const rotasComToken = ['/api/pedir', '/api/decidir', '/api/voz/iniciar', '/api/voz/parar', '/api/voz/eventos', '/api/voz/falante', '/api/openbot/responder'];
+    const rotasComToken = ['/api/pedir', '/api/decidir', '/api/voz/iniciar', '/api/voz/parar', '/api/voz/eventos', '/api/voz/falante', '/api/voz/tom', '/api/openbot/responder'];
     if (rotasComToken.includes(url.pathname) && req.method === 'POST') {
       // Só do próprio painel (Origin) e com o token deste início do servidor.
       if (origin === undefined) return enviarJson(res, 403, { texto: 'origem ausente' });

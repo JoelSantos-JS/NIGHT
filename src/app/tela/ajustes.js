@@ -1,8 +1,9 @@
 // Gasto, avisos e ajustes.
-import { h, ler, fazer, estado, acao, avatar, cabeca, campo, texto, escolha, varias, janela, quando, mil, vazio, confirmar, copiar, recado, trocar, nomeDe } from './nucleo.js';
+import { h, ler, fazer, estado, acao, liga, avatar, cabeca, campo, texto, escolha, varias, janela, quando, mil, vazio, confirmar, copiar, recado, trocar, nomeDe } from './nucleo.js';
 import { app, resumo } from './app.js';
 import { IDIOMAS, idioma } from './idioma.js';
 import { listaDeMemorias } from './equipe.js';
+import { tomDoSom } from './tom.js';
 
 const NOMES = { chat: 'Conversa com o DarkLune', pesquisa: 'Pesquisa', 'pesquisa-pc': 'Pesquisa no computador', juiz: 'Conferência das entregas', escolha: 'Escolher quem responde', transcricao: 'Vídeos', 'resumo-conversa': 'Resumo das conversas' };
 const novos = (l) => Math.max(0, l.entrada - l.cache) + l.saida;
@@ -65,9 +66,28 @@ function pessoas(g, pinta) {
     g.pessoas.map((p) => h('button.lin', { type: 'button', onclick: () => escolher(p) }, h('span.lin-t', h('strong', p.nome), h('span.sub', `${p.canais.map((c) => g.grupos.find((x) => x.id === c)?.nome).filter(Boolean).join(', ') || 'nenhum grupo'}${p.entrou ? '' : ', ainda não abriu o convite'}`)))));
 }
 
+const GENERO = [['', 'ainda não sei'], ['feminino', 'feminina'], ['masculino', 'masculina']];
+/** Baixa a amostra de cada voz da conta e mede o tom: é o som que diz se ela é feminina ou masculina. */
+async function conferirVozes() {
+  const { vozes } = await fazer('vozes-da-conta'); const ctx = new AudioContext(); let n = 0;
+  try {
+    for (const x of vozes) try {
+      const { som } = await fazer('voz-amostra', { url: x.amostra }); const a = await ctx.decodeAudioData(Uint8Array.from(atob(som), (c) => c.charCodeAt(0)).buffer);
+      const hz = tomDoSom(a.getChannelData(0), a.sampleRate); if (hz) { await fazer('voz-tom', { voz: x.voz, hz }); n++; }
+    } catch { /* uma amostra que falha não para as outras */ }
+  } finally { ctx.close().catch(() => {}); }
+  return { texto: n ? `Ouvi ${n} vozes.` : 'As amostras não vieram. Ligue para um bot uma vez: eu reconheço a voz dele pelo som.' };
+}
+function vozesDoTime(x, pinta) {
+  return h('section.quadro', h('div.quadro-t', h('h2', 'Vozes do time'), acao('b', 'Ouvir e conferir', async () => { const r = await conferirVozes(); await pinta(); return r; })), h('p.sub', 'Uma voz para cada bot, e ele fala de si no gênero dela.'),
+    x.bots.map((b) => h('div.lin', avatar(app.bot(b.nome), 'p'), h('span.lin-t', h('strong', nomeDe(b.nome)), h('span.sub', b.voz ? `voz ${b.voz}` : 'voz padrão', b.divide.length ? `, a mesma de ${b.divide.map(nomeDe).join(', ')}` : '')),
+      b.voz ? escolha(b.genero || '', GENERO, { 'aria-label': `Voz de ${nomeDe(b.nome)}`, onchange: async (e) => { await fazer('voz-genero', { voz: b.voz, genero: e.target.value }); await pinta(); } }) : null)),
+    liga('Uma voz para cada bot no Codex novo', x.trocar, { onchange: (e) => fazer('vozes-trocar', { sim: e.target.checked }).catch((er) => recado(er.message, true)) }).e,
+    h('p.sub', 'O Codex novo fala com a voz escolhida na sua conta do ChatGPT. Ligado, o DarkLune troca essa escolha por um instante quando a ligação abre e devolve a sua em seguida.'));
+}
 export async function ajustes(v) {
   const pinta = async () => {
-    const [d, e, mem, cel] = await Promise.all([ler('ajustes'), estado(), ler('memorias', { bot: '' }), ler('celular')]); const gente = await ler('pessoas');
+    const [d, e, mem, cel] = await Promise.all([ler('ajustes'), estado(), ler('memorias', { bot: '' }), ler('celular')]); const [gente, vozes] = await Promise.all([ler('pessoas'), ler('vozes')]);
     const tema = document.documentElement.dataset.tema || 'escuro'; const temIa = new Set(d.ias.map((i) => i.id));
     const ia = (p) => { const nome = texto(p.nome || '', { maxLength: 80 }); const url = texto(p.url || '', { type: 'url' }); const modelo = texto(p.modelo || '', { placeholder: 'nome do modelo no serviço' }); const chave = texto('', { type: 'password', autocomplete: 'off', placeholder: p.temChave ? 'já guardada' : '' });
       const j = janela(p.nome || 'Outra IA', [h('p.sub', `${p.dica || ''} O uso é cobrado na sua conta nesse serviço, fora dos seus planos do Claude e do ChatGPT.`), p.id ? null : campo('Nome', nome), p.id && p.id !== 'propria' ? null : campo('Endereço', url, 'Compatível com a API da Anthropic.'), campo('Modelo', modelo), campo('Chave', chave, 'Fica no cofre. Ninguém vê, nem o bot.'), h('div.acoes.fim', p.temChave !== undefined ? acao('b', 'Tirar', async () => { const r = await fazer('ia-tirar', { id: p.id }); j.fechar(); await pinta(); return r; }) : null, acao('b.forte', 'Salvar', async () => { const n = nome.value || p.nome; const r = await fazer('ia-salvar', { id: p.id || n.toLowerCase().normalize('NFD').replace(/[^a-z0-9]+/g, '-').replace(/^[^a-z]+|-+$/g, '').slice(0, 30), nome: n, url: url.value, modelo: modelo.value, chave: chave.value }); j.fechar(); await pinta(); return r; }))]); };
@@ -79,6 +99,7 @@ export async function ajustes(v) {
       h('section.quadro', h('h2', 'Aparência'), h('div.varias', [['escuro', 'Preto'], ['claro', 'Claro']].map(([id, n]) => h('label.ficha-op', h('input', { type: 'radio', name: 'tema', checked: tema === id, onchange: () => { document.documentElement.dataset.tema = id; localStorage.setItem('night-tema', id); } }), h('span', n))))),
       h('section.quadro', h('h2', 'Avisos neste aparelho'), h('p.sub', 'Quando um bot termina, pergunta algo ou precisa do seu sim.'), h('div.acoes', acao('b.forte', 'Ligar avisos aqui', () => ligarAvisos(d.push)), d.aparelhos ? h('span.sub', `${d.aparelhos} aparelho${d.aparelhos > 1 ? 's' : ''} recebendo`) : null)),
       h('section.quadro', h('h2', 'No celular'), location.protocol === 'https:' ? [h('p', 'Abra este endereço no navegador do celular, entre com a sua senha e escolha "Adicionar à tela de início".'), h('div.em-linha', h('pre', location.origin), h('button.b', { type: 'button', onclick: (x) => copiar(location.origin, x.currentTarget) }, 'Copiar'))] : cel ? noCelular(cel, pinta) : null),
+      vozesDoTime(vozes, pinta),
       pessoas(gente, pinta),
       h('section.quadro', h('h2', 'Quem pensa'), e.conexoes.filter((c) => /Claude|Codex/.test(c.nome)).map((c) => h('div.lin', h('span.estado', { class: c.ok ? 'ok' : 'falta' }), h('span.lin-t', h('strong', c.nome), h('span.sub', c.detalhe)))), d.ias.map((i) => h('button.lin', { type: 'button', onclick: () => ia({ ...i, dica: d.iasProntas.find((x) => x.id === i.id)?.dica }) }, h('span.estado', { class: i.temChave ? 'ok' : 'falta' }), h('span.lin-t', h('strong', i.nome), h('span.sub', i.temChave ? i.modelo : 'falta a chave')))),
         h('div.chips', d.iasProntas.filter((i) => !temIa.has(i.id)).map((i) => h('button.chip', { type: 'button', onclick: () => ia(i) }, i.nome.split(' (')[0])), h('button.chip', { type: 'button', onclick: () => ia({}) }, 'Outro endereço'))),

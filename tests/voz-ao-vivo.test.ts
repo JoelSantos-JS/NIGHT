@@ -449,7 +449,7 @@ describe('voz ao vivo: voz e personalidade por sessão', () => {
     const voz = new VozAoVivo({ pedir: async (t) => ({ texto: t }), criarCliente: () => falso });
     await voz.iniciar('v=0 oferta', { voz: 'ember' });
     assert.equal('voice' in paramsDe(falso, 'thread/realtime/start'), false);
-    assert.match(String((voz.eventosDesde(0).find((e) => e.tipo === 'aviso') as { texto?: string })?.texto), /0\.179\.0 usa uma voz só/);
+    assert.match(String((voz.eventosDesde(0).find((e) => e.tipo === 'aviso') as { texto?: string })?.texto), /usa uma voz só/);
     await voz.pararTudo();
   });
 

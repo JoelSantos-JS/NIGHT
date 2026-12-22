@@ -277,3 +277,4 @@ dialog { color: var(--tinta); } .janela { border: 1px solid var(--linha2); borde
 }
 @media (max-width: 760px) { .topo:not(.fina) > .topo-t { flex: 1 1 190px; } .t-bot > .topo > .topo-t { flex-basis: 150px; } .lin.rot > .lin-t { flex-basis: calc(100% - 60px); } .lin.rot > .acoes { margin-left: 42px; } .barras > div:nth-child(even) small { visibility: hidden; } }
 .lista.achados { margin-top: 12px; } .lista.achados:empty { display: none; } .lista.achados > * { padding-inline: 14px; }
+.lin>select{width:auto;flex:none;max-width:46%;min-height:36px;padding-block:6px}
