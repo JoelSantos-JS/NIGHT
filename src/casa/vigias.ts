@@ -21,8 +21,17 @@ const MAX_VIGIAS = 40; const MAX_LINHAS = 4000; const ERROS_PARA_AVISAR = 5;
 const marca = (l: string) => createHash('sha1').update(l).digest('base64url').slice(0, 14);
 const liso = (s: string) => s.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
 
+/** Resposta de API: "campo: valor", um por linha. */
+function linhasDoJson(v: unknown, onde = '', out: string[] = []): string[] {
+  if (out.length >= MAX_LINHAS || v === null || v === undefined) return out;
+  if (Array.isArray(v)) v.forEach((x) => linhasDoJson(x, onde, out));
+  else if (typeof v === 'object') for (const [k, x] of Object.entries(v)) linhasDoJson(x, onde ? `${onde}.${k}` : k, out);
+  else out.push(`${onde}: ${String(v).slice(0, 500)}`);
+  return out;
+}
 /** O texto de uma página, uma linha por pedaço. Relógio, contador e código ficam de fora: mudam sempre e não dizem nada. */
 export function linhasDaPagina(corpo: string, tipo = 'text/html'): string[] {
+  if (/json/.test(tipo) || /^\s*[[{]/.test(corpo)) { try { return [...new Set(linhasDoJson(JSON.parse(corpo)))].slice(0, MAX_LINHAS); } catch { /* não era JSON inteiro */ } }
   const t = /html|xml/.test(tipo) || /^\s*</.test(corpo)
     ? corpo.replace(/<(script|style|noscript|svg|template)\b[\s\S]*?<\/\1>/gi, ' ').replace(/<!--[\s\S]*?-->/g, ' ')
       .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').replace(/<\/?(p|div|li|tr|h\d|br|section|article|td|th|item|entry|title|link|description|pubDate)\b[^>]*>/gi, '\n').replace(/<[^>]+>/g, ' ')

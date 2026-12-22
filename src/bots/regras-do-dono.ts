@@ -7,6 +7,7 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { termos } from '../casa/busca.ts';
 
 export interface RegraDoDono {
   texto: string; em: string;
@@ -24,6 +25,8 @@ export interface Confere {
   /** Só quando o pedido fala disto. Vazio = sempre. */
   quando?: string[];
   naoPode?: string[]; temQueTer?: string[]; maxPalavras?: number;
+  /** Cada linha com texto, para listas de ganchos e títulos. */
+  maxPorLinha?: number;
 }
 export interface Entregue { resposta: string; arquivos: { nome: string; texto: string }[] }
 
@@ -31,11 +34,13 @@ const liso = (s: string) => s.normalize('NFD').replace(/\p{Diacritic}/gu, '').to
 const palavras = (s: string) => liso(s).replace(/[^\p{L}\p{N}$%]+/gu, ' ').trim().split(' ').filter(Boolean);
 /** Palavra ou frase inteira ("arte" não acha "parte"); sinal, como "!!" ou "—", acha onde estiver. */
 const tem = (texto: string, x: string) => { const p = liso(x).trim(); if (!p) return false; if (!/^[\p{L}\p{N}]/u.test(p) || !/[\p{L}\p{N}]$/u.test(p)) return liso(texto).includes(p); return new RegExp(`(^|[^\\p{L}\\p{N}])${p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'u').test(liso(texto)); };
+/** "ganchos" fala de "gancho". */
+const falaDe = (pedido: string, x: string) => { const p = new Set(termos(pedido)); const q = termos(x); return q.length > 0 && q.every((y) => p.has(y)); };
 const semMarca = (nome: string, t: string) => (/\.html?$/i.test(nome) ? t.replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]+>/g, ' ') : t);
 
 /** O que a conferência achou, em palavras; null = passou (ou não se aplica). */
 export function conferirRegra(c: Confere, pedido: string, e: Entregue): string | null {
-  if (c.quando?.length && !c.quando.some((x) => tem(pedido, x))) return null;
+  if (c.quando?.length && !c.quando.some((x) => tem(pedido, x) || falaDe(pedido, x))) return null;
   const alvos = [
     ...(c.onde !== 'arquivo' ? [{ nome: 'a resposta', texto: e.resposta }] : []),
     ...(c.onde !== 'resposta' ? e.arquivos.filter((a) => !c.final || a.nome.toLowerCase().endsWith(c.final.toLowerCase())).map((a) => ({ nome: a.nome, texto: semMarca(a.nome, a.texto) })) : []),
@@ -45,6 +50,8 @@ export function conferirRegra(c: Confere, pedido: string, e: Entregue): string |
     if (achou) return `${a.nome} tem "${achou}"`;
     const n = palavras(a.texto).length;
     if (c.maxPalavras && n > c.maxPalavras) return `${a.nome} tem ${n} palavras, e o máximo é ${c.maxPalavras}`;
+    const longa = c.maxPorLinha ? a.texto.split('\n').find((l) => palavras(l).length > c.maxPorLinha!) : undefined;
+    if (longa) return `em ${a.nome}, a linha "${longa.trim().slice(0, 60)}" tem ${palavras(longa).length} palavras, e o máximo por linha é ${c.maxPorLinha}`;
     const falta = c.temQueTer?.find((x) => !tem(a.texto, x));
     if (falta) return `falta "${falta}" em ${a.nome}`;
   }

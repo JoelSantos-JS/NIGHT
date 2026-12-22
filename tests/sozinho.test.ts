@@ -34,6 +34,7 @@ describe('vigia: olha de graça e só acorda com novidade', () => {
     await assert.rejects(buscarPagina('https://casa.com', { achar }), /rede daqui/);
     await assert.rejects(buscarPagina('https://fora.com', { achar, pedir: (async () => new Response(null, { status: 302, headers: { location: 'https://casa.com/x' } })) as any }), /rede daqui/);
     assert.deepEqual(linhasDaPagina('<rss><item><title><![CDATA[Novo & bom]]></title></item></rss>', 'text/xml'), ['Novo & bom']);
+    assert.deepEqual(linhasDaPagina('{"version":"0.179.0","itens":[{"p":1},{"p":2}]}', 'application/json'), ['version: 0.179.0', 'itens.p: 1', 'itens.p: 2']);
     assert.deepEqual(linhasDaPagina('<div>R$ <span>37,90</span></div><p>1.299,00</p><p>10:45</p><p>512</p>'), ['R$ 37,90', '1.299,00'], 'preço conta; relógio e contador não');
   });
 });

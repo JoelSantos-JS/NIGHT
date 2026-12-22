@@ -12,6 +12,7 @@ describe('conferência de uma correção', () => {
     assert.equal(conferirRegra({ onde: 'tudo', naoPode: ['arte'] }, '', e), null, '"arte" não é "parte"');
     assert.equal(conferirRegra({ onde: 'arquivo', final: '.html', naoPode: ['roxo'] }, '', e), null, 'estilo não é texto');
     assert.match(conferirRegra({ onde: 'resposta', maxPalavras: 3 }, '', e)!, /6 palavras/);
+    assert.match(conferirRegra({ onde: 'resposta', maxPorLinha: 4, quando: ['gancho'] }, '3 ganchos', { resposta: 'Dois dedos só\nEste acorde usa só dois dedos hoje', arquivos: [] })!, /tem 7 palavras/);
     assert.match(conferirRegra({ onde: 'arquivo', temQueTer: ['R$'] }, '', e)!, /falta "R\$"/);
     assert.equal(conferirRegra({ onde: 'tudo', naoPode: ['garantida'], quando: ['anúncio'] }, 'faz um e-mail', e), null);
   });

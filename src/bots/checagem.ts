@@ -50,6 +50,8 @@ export interface EntradaDaConferencia {
   modo?: 'entrega' | 'opiniao' | 'conversa';
   /** Na mesma conversa, uma volta anterior já trabalhou: esta não precisa fazer tudo de novo para valer. */
   jaFez?: boolean;
+  /** Conversa que continua: as habilidades foram abertas nas mensagens de antes. */
+  continua?: boolean;
   /** O DarkLune já mandou seguir uma vez neste pedido: a segunda resposta vale como está. */
   cobrado?: boolean;
   /** Regras que o Joel deu ao bot na conversa: o juiz confere se a entrega as seguiu. */
@@ -134,7 +136,7 @@ export function conferirPorRegras(e: EntradaDaConferencia): Conferencia {
   const leuAlguma = e.bot.skills.some((s) => t.skillsLidas.includes(s));
   const skillIgnorada = e.bot.skills.length && !leuAlguma ? e.bot.skills[0]! : null;
   // Quem comanda faz também o que está fora das skills dele. Bot que escreve tem que abrir a skill antes; o que só lê (Chefe) fica gravado para o Dr. Lune, sem voltar.
-  if (skillIgnorada && !e.bot.comanda && e.bot.autonomia !== 'investigar' && (e.modo !== 'conversa' || t.arquivosEscritos.length)) falta.push(`abra o SKILL.md das suas skills (${e.bot.skills.join(', ')}) e siga a que servir`);
+  if (skillIgnorada && !e.continua && !e.jaFez && !e.bot.comanda && e.bot.autonomia !== 'investigar' && (e.modo !== 'conversa' || t.arquivosEscritos.length)) falta.push(`abra o SKILL.md das suas skills (${e.bot.skills.join(', ')}) e siga a que servir`);
   const usou = t.ferramentas.filter((f) => f.nome !== 'Skill');
   const escreve = e.bot.autonomia !== 'investigar';
   // Quem só lê fez algo se leu um arquivo ou abriu uma skill; quem escreve, se criou, rodou ou pesquisou algo.

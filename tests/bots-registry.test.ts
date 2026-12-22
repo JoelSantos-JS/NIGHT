@@ -85,7 +85,7 @@ describe('registro dos bots (BOT.md)', () => {
     const raiz = join(import.meta.dirname, '..');
     const r = carregarBots(join(raiz, 'bots'), [join(raiz, 'skills'), join(raiz, 'openbot', 'skills')]);
     assert.deepEqual(r.erros, []);
-    assert.deepEqual([...r.bots.keys()].sort(), ['campanha', 'chefe', 'design', 'dr-night', 'marketing', 'produto', 'radar', 'revisor', 'trafego', 'video']);
+    assert.deepEqual([...r.bots.keys()].sort(), ['campanha', 'chefe', 'design', 'dr-night', 'marketing', 'olheiro', 'produto', 'radar', 'revisor', 'trafego', 'video']);
     assert.equal(r.bots.get('radar')!.secoes.Pode, '- Pedir ao Produto que transforme uma oferta boa em proposta de produto.');
     assert.equal(r.bots.get('chefe')!.autonomia, 'investigar', 'o Chefe não executa');
   });
