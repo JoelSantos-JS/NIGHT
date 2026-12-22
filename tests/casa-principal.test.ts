@@ -159,11 +159,11 @@ describe('o principal no comando', () => {
     await falar(dr, 'pessoal, todo mundo, a gente publica anúncio com erro toda semana, o que falta implementar aqui?');
     await c.ate(() => ordem.filter((x) => x.startsWith('call:')).length === 6);
     await voz('parar', { sessionId: ab.corpo.sessionId });
-    await c.ate(() => ordem.includes('combinado:radar') && !c.orquestra.rodando().length, 15_000);
+    await c.ate(() => ordem.includes('combinado:radar') && ordem.includes('fecha') && !c.orquestra.rodando().length, 15_000);
     assert.equal(perguntas.length, 1, 'uma pergunta pequena decide se tem assunto');
     const depois = ordem.slice(ordem.lastIndexOf('call:video') + 1).filter((x) => !x.startsWith('call:'));
     assert.deepEqual(depois.slice(0, 3), ['reunião:marketing', 'reunião:design', 'decide'], 'só quem tem a ver, e o principal decide');
-    assert.deepEqual(depois.slice(3, 5).sort(), ['trabalho:design', 'trabalho:marketing']); assert.deepEqual(depois.slice(5), ['fecha', 'combinado:radar']);
+    assert.deepEqual(depois.slice(3).sort(), ['combinado:radar', 'fecha', 'trabalho:design', 'trabalho:marketing']); assert.ok(depois.indexOf('fecha') > depois.indexOf('trabalho:design'));
     const canais = (await c.ler('resumo')).canais; const reuniao = canais.find((x: any) => x.nome.startsWith('Reunião')); assert.deepEqual(reuniao.bots, ['dr-night', 'marketing', 'design']);
     const ms = (await c.ler('mensagens', { canal: reuniao.id })).mensagens; assert.match(ms.map((x: any) => x.texto).join('\n'), /Vamos decidir: ter um checklist[\s\S]*design entregou\.[\s\S]*/); assert.match(ms.map((x: any) => x.texto).join('\n'), /Ficou decidido/);
     assert.match(readFileSync(join(c.pastaBots, 'marketing', 'BOT.md'), 'utf8'), /Preço e link conferidos/);
@@ -200,5 +200,36 @@ describe('o principal no comando', () => {
     assert.doesNotMatch(a, /só com/); assert.match(b, /^Mudado/); const d = await c.ler('bot', { nome: 'radar' });
     assert.equal(d.rotinas[0].situacao, 'ligada'); assert.equal(d.ficha.secoes.Personalidade, 'Seco e curto.'); assert.equal(m.meta.mudancas.length, 1);
     const l = await c.conversar('bot:marketing', 'oi'); assert.ok(l); assert.ok(!(await (async () => { let x: string[] = []; roteiro = async ({ porta }) => { x = (await porta.pedir('tools/list')).result.tools.map((t: any) => t.name); return fim('ok'); }; await c.conversar('bot:marketing', 'e aí'); return x; })()).includes('bot_mudar'), 'só quem comanda mexe nos outros');
+  });
+
+  test('passa o trabalho e continua livre: responde no meio, a resposta volta sozinha, segue para o próximo e fecha', async () => {
+    const soltar: Record<string, () => void> = {}; const visto: string[] = [];
+    const espera = (n: string) => new Promise<void>((ok) => { soltar[n] = ok; });
+    roteiro = async ({ pedido, sistema }) => {
+      const eu = quemE(sistema);
+      if (eu === 'radar') { await espera('radar'); return `${usou('WebSearch', { query: 'ofertas inglês' })}\n${pronto('Achei boas ofertas de inglês.')}`; }
+      if (eu === 'marketing') return `${usou('Write', { file_path: 'oferta.md' })}\n${pronto('Oferta modelada com garantia.')}`;
+      visto.push(pedido);
+      if (/modela uma oferta/.test(pedido) && !/Respostas dos bots/.test(pedido)) return fim(`Passei a pesquisa para o radar. Enquanto isso: qual o público?\n\nStatus: perguntar\nResultado: pesquisa com o radar.\nProva: nenhuma\nDesbloqueia: o público${mandar([{ para: 'radar', objetivo: 'levanta 3 ofertas de inglês' }])}`);
+      if (/Achei boas ofertas/.test(pedido)) return pronto('O radar achou boas ofertas. Passei a modelagem para o marketing.', mandar([{ para: 'marketing', objetivo: 'modela a melhor' }]));
+      if (/Oferta modelada/.test(pedido)) return pronto('Fechado: a oferta sai por R$ 47.');
+      return pronto('Tudo certo, o radar ainda está pesquisando.');
+    };
+    const [m] = await c.conversar('bot:dr-night', 'modela uma oferta para mim');
+    assert.match(m.texto, /Passei a pesquisa para o radar/); assert.equal(m.meta.ajuda[0].estado, 'trabalhando'); assert.equal(m.meta.recusados, undefined, 'a pergunta não segura o que não depende dela');
+    const [n] = await c.conversar('bot:dr-night', 'e aí, como está?'); assert.match(n.texto, /ainda está pesquisando/); assert.match(visto.at(-1)!, /ainda não voltou[\s\S]*radar/, 'ele sabe com quem está, sem perguntar ao radar');
+    soltar.radar!();
+    const msgs = async () => (await c.ler('mensagens', { canal: 'bot:dr-night' })).mensagens;
+    await c.ate(async () => /Fechado: a oferta sai/.test((await msgs()).at(-1).texto));
+    const l = await msgs(); const primeira = l.find((x: any) => x.id === m.id); assert.equal(primeira.meta.ajuda[0].estado, 'feito'); assert.match(primeira.meta.filhos[0].texto, /Achei boas/); assert.match(l.at(-2).texto, /O radar achou boas/);
+  });
+
+  test('"para" depois de passar o trabalho: para quem está com ele, não fecha à toa e dá para continuar', async () => {
+    roteiro = async ({ sistema, sinal }) => { if (quemE(sistema) === 'radar') { await new Promise<void>((ok) => sinal.addEventListener('abort', () => ok())); return ''; } return pronto('Passei para o radar.', mandar([{ para: 'radar', objetivo: 'pesquisa longa' }, { para: 'radar', objetivo: 'outra depois' }])); };
+    const [m] = await c.conversar('bot:dr-night', 'pesquisa isso com calma'); await c.ate(() => c.orquestra.rodando().includes('radar'));
+    const antes = c.chamadas.length;
+    await c.fazer('enviar', { canal: 'bot:dr-night', texto: 'para' }); await c.ate(() => !c.orquestra.rodando().length); await new Promise((ok) => setTimeout(ok, 200));
+    const l = (await c.ler('mensagens', { canal: 'bot:dr-night' })).mensagens; const x = l.find((y: any) => y.id === m.id);
+    assert.equal(x.meta.status, 'continuar'); assert.ok(x.meta.ajuda.every((a: any) => a.estado === 'parou')); assert.match(l.at(-1).texto, /Parei todo mundo/); assert.equal(c.chamadas.length, antes, 'ninguém mais rodou');
   });
 });

@@ -140,6 +140,8 @@ export function lerJsonCodex(saida: string): Transcricao {
       const tipo = String(item.type ?? item.item_type ?? '');
       if (tipo === 'agent_message' || tipo === 'assistant_message') {
         if (typeof item.text === 'string' && item.text.trim()) t.mensagens.push(corta(item.text.trim(), LIMITE_MENSAGEM));
+      } else if (tipo === 'web_search') {
+        ferramenta(t, 'web_search', String(item.query ?? ''));
       } else if (tipo === 'command_execution') {
         const cmd = String(item.command ?? '');
         skillsEm(cmd, t);

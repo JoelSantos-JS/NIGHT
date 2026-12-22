@@ -61,6 +61,8 @@ export interface Juiz {
 }
 
 const VERIFICACAO = /\b(verificar-[a-z0-9-]+)\b/g;
+/** Pesquisa entregue na resposta também é trabalho feito: não precisa de arquivo só para provar. */
+const PESQUISA = /^(WebSearch|WebFetch|web_search)$/;
 /** Ferramentas que contam como "fez algo" para o bot que escreve. */
 const FAZ = new Set(['Write', 'Edit', 'MultiEdit', 'Bash', 'NotebookEdit', 'comando', 'arquivo']);
 
@@ -90,8 +92,8 @@ export function conferirPorRegras(e: EntradaDaConferencia): Conferencia {
   if (skillIgnorada && e.bot.autonomia !== 'investigar' && (e.modo !== 'conversa' || t.arquivosEscritos.length)) falta.push(`abra o SKILL.md das suas skills (${e.bot.skills.join(', ')}) e siga a que servir`);
   const usou = t.ferramentas.filter((f) => f.nome !== 'Skill');
   const escreve = e.bot.autonomia !== 'investigar';
-  // Quem só lê fez algo se leu um arquivo ou abriu uma skill; quem escreve, se criou ou rodou algo.
-  const fezAlgo = e.modo === 'conversa' ? usou.length > 0 || t.skillsLidas.length > 0 : escreve ? usou.some((f) => FAZ.has(f.nome)) : usou.length > 0 || t.skillsLidas.length > 0 || e.bot.skills.length === 0;
+  // Quem só lê fez algo se leu um arquivo ou abriu uma skill; quem escreve, se criou, rodou ou pesquisou algo.
+  const fezAlgo = e.modo === 'conversa' ? usou.length > 0 || t.skillsLidas.length > 0 : escreve ? usou.some((f) => FAZ.has(f.nome) || PESQUISA.test(f.nome)) : usou.length > 0 || t.skillsLidas.length > 0 || e.bot.skills.length === 0;
   const semProva = bloco.status === 'pronto' && !fezAlgo;
   if (semProva) falta.push(escreve ? 'você disse pronto sem criar ou rodar nada: faça a entrega de verdade' : 'você disse pronto sem ler nada: confira antes de responder');
   // "Pronto quando" que cita uma verificação (verificar-design...): o comando dela tem que aparecer na transcrição.

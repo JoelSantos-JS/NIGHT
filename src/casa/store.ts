@@ -105,6 +105,8 @@ export class CasaStore {
   async pegarDaFila(id: string): Promise<boolean> { return (await this.q(`UPDATE casa_mensagens SET estado='trabalhando', mudou_em=now() WHERE id=$1 AND estado='fila' RETURNING id`, [id])).length === 1; }
   /** Mais uma mensagem para a mesma resposta, só enquanto ela ainda espera na fila. */
   async juntarNaFila(id: string, mensagem: string): Promise<boolean> { return (await this.q(`UPDATE casa_mensagens SET meta=jsonb_set(meta, '{juntos}', COALESCE(meta->'juntos','[]'::jsonb) || to_jsonb($2::text)), mudou_em=now() WHERE id=$1 AND estado='fila' RETURNING id`, [id, mensagem])).length === 1; }
+  /** Respostas com trabalho passado a outros bots que ainda não voltou. */
+  async comAjudaAberta(): Promise<MensagemCasa[]> { return (await this.q(`SELECT * FROM casa_mensagens WHERE meta->'ajuda' @> '[{"estado":"trabalhando"}]' ORDER BY seq`)).map(mensagem); }
   async emEstado(estado: EstadoMensagem, autor?: string): Promise<MensagemCasa[]> { return (await this.q('SELECT * FROM casa_mensagens WHERE estado=$1 AND ($2::text IS NULL OR autor=$2) ORDER BY seq', [estado, autor ?? null])).map(mensagem); }
 
   // ---------- Avisos ----------

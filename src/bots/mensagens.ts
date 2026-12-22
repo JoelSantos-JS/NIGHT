@@ -24,6 +24,8 @@ export interface LeituraDoBloco {
 
 /** Máximo de pedidos que um bot faz numa resposta. */
 export const MAX_PEDIDOS_POR_RESPOSTA = 3;
+/** Quem comanda divide um trabalho grande entre mais gente. */
+export const MAX_PEDIDOS_DE_QUEM_COMANDA = 6;
 
 const BLOCO = new RegExp('```' + BLOCO_MANDAR + '\\s*\\n([\\s\\S]*?)```', 'g');
 const textos = (v: unknown, max = 10): string[] =>
@@ -33,6 +35,7 @@ const textos = (v: unknown, max = 10): string[] =>
 export function lerPedidos(resposta: string, de: Bot, existe: (nome: string) => boolean): LeituraDoBloco {
   const pedidos: PedidoEntreBots[] = [];
   const recusados: string[] = [];
+  const teto = de.comanda ? MAX_PEDIDOS_DE_QUEM_COMANDA : MAX_PEDIDOS_POR_RESPOSTA;
   for (const m of resposta.matchAll(BLOCO)) {
     let lista: unknown;
     try {
@@ -49,7 +52,7 @@ export function lerPedidos(resposta: string, de: Bot, existe: (nome: string) => 
       if (para === de.nome) { recusados.push(`${de.nome} não manda pedido para si mesmo`); continue; }
       if (!existe(para)) { recusados.push(`não existe bot "${para}"`); continue; }
       if (!de.podeFalarCom.includes(para)) { recusados.push(`${de.nome} não fala com ${para} (fora do pode_falar_com)`); continue; }
-      if (pedidos.length >= MAX_PEDIDOS_POR_RESPOSTA) { recusados.push(`mais de ${MAX_PEDIDOS_POR_RESPOSTA} pedidos numa resposta: ${para} ficou de fora`); continue; }
+      if (pedidos.length >= teto) { recusados.push(`mais de ${teto} pedidos numa resposta: ${para} ficou de fora`); continue; }
       pedidos.push({
         para, objetivo: objetivo.slice(0, 3000), arquivos: textos(v.arquivos), decisoes: textos(v.decisoes), duvidas: textos(v.duvidas),
         proximoPortao: typeof v.proximo_portao === 'string' ? v.proximo_portao.trim().slice(0, 500) : '',

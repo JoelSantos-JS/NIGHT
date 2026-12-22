@@ -9,7 +9,7 @@
 import path from 'node:path';
 import type { AoVivo } from '../bots/runner.ts';
 import type { Bot } from '../bots/registry.ts';
-import type { DaConversa, RelatorioDoPedido, Trabalho } from '../bots/orquestra.ts';
+import { PARADO_PELO_JOEL, type DaConversa, type RelatorioDoPedido, type Trabalho, type TrabalhoSolto } from '../bots/orquestra.ts';
 import { semBlocos } from '../bots/mensagens.ts';
 import { CHEGOU_NO_LIMITE, type SessaoDoBot } from '../bots/runner.ts';
 import type { Aprovacoes } from './aprovacoes.ts';
@@ -56,7 +56,10 @@ export interface OpcoesDasConversas {
 export interface Pergunta { pergunta: string; opcoes: { texto: string; detalhe?: string }[] }
 
 /** O que está acontecendo na resposta que um bot escreve agora. */
-interface EmCurso { canal: string; id: string; fio: string | null; pessoaId: string | null; falas: string[]; usou: boolean; ajuda: Ajuda[]; guardou: { id: string; texto: string }[]; perguntas: Pergunta[]; mudancas: { id: string; texto: string }[]; partes: { motor: string; tipo: string }[]; parar?: boolean }
+interface EmCurso { canal: string; id: string; fio: string | null; pessoaId: string | null; falas: string[]; usou: boolean; ajuda: Ajuda[]; guardou: { id: string; texto: string }[]; perguntas: Pergunta[]; mudancas: { id: string; texto: string }[]; partes: { motor: string; tipo: string }[]; parar?: boolean; solto?: TrabalhoSolto; entregue?: boolean }
+
+/** Quantas vezes seguidas o trabalho pode voltar, seguir para outro bot e voltar de novo num pedido só. */
+const MAX_ELOS = 4;
 
 const PARE = /^(por favor,? )?(para|pare|parar|stop|cancela|cancelar|chega|deixa pra la|esquece)( (ai|tudo|agora|ja|isso|com isso|por favor))*[.! ]*$/;
 const SIM = /^(sim|pode|pode sim|pode ir|pode mandar|pode fazer|pode enviar|pode rodar|pode criar|ok|okay|beleza|blz|manda|manda ver|manda bala|vai|vai la|bora|isso|isso ai|aprovo|aprovado|aprovada|aprova|ta aprovado|autorizo|autorizado|confirmo|confirmado|fechado|yes|go|approved)([,! .]+(pode|sim|mandar|manda|ir|ver|tudo|enviar|fazer|rodar|criar|todos|todas))*[.! ]*$/;
@@ -130,6 +133,8 @@ const filhosDe = (t: Trabalho): { bot: string; status: string | null; texto: str
 export class Conversas {
   /** Mensagem que cada bot está respondendo agora. */
   private readonly agora = new Map<string, EmCurso>();
+  /** Respostas já entregues cujo trabalho passado a outros bots ainda anda, pelo id da mensagem. */
+  private readonly soltos = new Map<string, { bot: string; curso: EmCurso }>();
   private readonly processando = new Set<string>();
   /** Chegou mensagem enquanto a fila daquele bot fechava: olha de novo antes de ir embora. */
   private readonly chegou = new Set<string>();
@@ -142,6 +147,8 @@ export class Conversas {
   async abrir(): Promise<void> {
     await this.o.store.garantirCanal({ id: NIGHT, tipo: 'direto', nome: 'NIGHT', bots: [] });
     await this.conversasDosBots();
+    // O que foi passado a outros bots parou junto: dá para tocar em Continuar.
+    for (const m of await this.o.store.comAjudaAberta()) await this.o.store.mudarMensagem(m.id, { meta: { status: 'continuar', ajuda: (m.meta.ajuda as Ajuda[]).map((a) => (a.estado === 'trabalhando' ? { ...a, estado: 'parou', texto: 'o NIGHT fechou antes de terminar' } : a)) } });
     for (const m of await this.o.store.emEstado('trabalhando')) await this.o.store.mudarMensagem(m.id, { estado: 'parada', meta: { motivo: 'o NIGHT fechou antes de terminar' } });
     // O que só esperava a vez não tinha começado: segue na ordem. Pedido velho espera a pessoa dizer que ainda quer.
     for (const m of await this.o.store.emEstado('fila')) {
@@ -213,8 +220,16 @@ export class Conversas {
       }
       if (this.o.time.rodando().includes(bot)) { await nele(); this.o.time.mudarRota(bot, this.pedidoComAnexos(m)); return; }
     }
+    // Ele já respondeu, mas o que passou adiante ainda anda: "para" vale para isso também.
+    const andando = !m.anexos.length && !pessoaId && PARE.test(simples(m.texto).trim()) ? [...this.soltos].filter(([, x]) => x.bot === bot && x.curso.canal === m.canal && x.curso.fio === m.fio) : [];
+    if (andando.length) {
+      await this.o.store.mudarMensagem(m.id, { meta: { mudanca: andando[0]![0] } });
+      for (const [, x] of andando) x.curso.solto!.parar();
+      await this.dizer(m.canal, bot, 'Parei todo mundo. O que já estava pronto continua guardado.', {}, m.fio);
+      return;
+    }
     for (const f of await this.o.store.emEstado('fila', bot)) {
-      if (f.canal !== m.canal || f.fio !== m.fio || f.meta.continuar || f.meta.instrucao) continue;
+      if (f.canal !== m.canal || f.fio !== m.fio || f.meta.continuar || f.meta.instrucao || f.meta.fecho) continue;
       const p = await this.o.store.mensagem(String(f.meta.pedido));
       if (((p?.meta.pessoaId as string | undefined) ?? null) === pessoaId && await this.o.store.juntarNaFila(f.id, m.id)) return;
     }
@@ -259,8 +274,8 @@ export class Conversas {
     return fim;
   }
   /** Fala de um bot (ou do NIGHT) na conversa, sem rodar ninguém. */
-  async dizer(canal: string, autor: string, texto: string, meta: Record<string, unknown> = {}): Promise<MensagemCasa> {
-    const m = await this.o.store.criarMensagem({ canal, autor, texto, meta });
+  async dizer(canal: string, autor: string, texto: string, meta: Record<string, unknown> = {}, fio: string | null = null): Promise<MensagemCasa> {
+    const m = await this.o.store.criarMensagem({ canal, autor, texto, meta, fio });
     this.contar(m);
     return m;
   }
@@ -290,7 +305,7 @@ export class Conversas {
         }
         // Quem escreve em pedaços ("oi", "preciso de uma coisa") manda um pedido só: espera um instante pela próxima.
         const falta = Date.parse(m.mudouEm) + (this.o.juntarMs ?? 700) - Date.now();
-        if (falta > 0 && !m.meta.continuar && !m.meta.instrucao) {
+        if (falta > 0 && !m.meta.continuar && !m.meta.instrucao && !m.meta.fecho) {
           await new Promise<void>((ok) => { const t = setTimeout(() => { this.timers.delete(t); ok(); }, falta); this.timers.add(t); });
           continue;
         }
@@ -318,24 +333,29 @@ export class Conversas {
       curso.pessoaId = (pedido.meta.pessoaId as string | undefined) ?? null;
       const canal = (await this.o.store.canal(m.canal))!;
       const todos = [pedido, ...juntos];
+      // O que ele passou a outros bots voltou: ele fecha com isso, na mesma conversa.
+      const fecho = typeof m.meta.fecho === 'string' ? m.meta.fecho : '';
+      const elo = Number(m.meta.elo ?? 0);
+      const ate = fecho ? { ...pedido, seq: m.seq } : pedido;
       const antes = convidado ? null : await this.sessaoDe(canal, m, nome);
       const instrucao = typeof m.meta.instrucao === 'string' ? m.meta.instrucao : '';
       const com = (x: string | undefined) => [x, instrucao].filter(Boolean).join('\n\n') || undefined;
-      const completo = com(await this.contexto(canal, pedido, nome));
-      const novidades = antes ? com(await this.contexto(canal, pedido, nome, antes)) : completo;
+      const completo = com(await this.contexto(canal, ate, nome));
+      const novidades = antes ? com(await this.contexto(canal, ate, nome, antes)) : completo;
       const em = new Date().toISOString();
-      const texto = m.meta.continuar && antes ? 'Continue de onde você parou, até terminar o que eu pedi.' : todos.map((x) => `${x.autor === VOCE ? '' : `(Quem escreveu isto foi o ${x.autor === NIGHT ? 'NIGHT' : `bot ${x.autor}`}, não o Joel.) `}${this.pedidoComAnexos(x)}`).join('\n\n');
-      const anexos = todos.flatMap((x) => x.anexos);
+      const texto = fecho ? `(Do NIGHT, não do Joel.) ${fecho}${canal.tipo === 'grupo' ? ' O Joel já leu o que cada um respondeu: não repita, junte e decida.' : ' O Joel não leu essas respostas: conte o resultado com as suas palavras, sem repetir o que você já tinha dito.'}${elo < MAX_ELOS ? ' Se o próximo passo é de outro bot, passe agora; se acabou, só feche.' : ' Não passe trabalho novo agora.'}` : m.meta.continuar && antes ? 'Continue de onde você parou, até terminar o que eu pedi.' : todos.map((x) => `${x.autor === VOCE ? '' : `(Quem escreveu isto foi o ${x.autor === NIGHT ? 'NIGHT' : `bot ${x.autor}`}, não o Joel.) `}${this.pedidoComAnexos(x)}`).join('\n\n');
+      const anexos = fecho ? [] : todos.flatMap((x) => x.anexos);
       const sessao: SessaoDoBot = { id: antes?.id ?? null, ...(antes ? { motor: antes.motor } : {}), completo: completo ?? '' };
       if (curso.parar) throw new Error(PARADO);
       const r = await this.o.time.executar(nome, texto, undefined, undefined, undefined, {
-        modo: 'conversa', ...(convidado ? { convidado: true } : { sessao }), contexto: novidades, imagens: todos.flatMap((x) => this.imagens(x)),
+        modo: 'conversa', ...(convidado ? { convidado: true } : { sessao }), contexto: novidades, imagens: fecho ? [] : todos.flatMap((x) => this.imagens(x)),
         ...(this.o.caminhoDoAnexo && anexos.length ? { pastas: [...new Set(anexos.map((a) => path.dirname(this.o.caminhoDoAnexo!(a))))] } : {}),
-        aoPassar: (p) => this.aoPassar(nome, p),
+        aoPassar: (p) => this.aoPassar(nome, curso, p),
+        ...(convidado ? {} : elo < MAX_ELOS ? { soltar: (s: TrabalhoSolto) => { curso.solto = s; } } : { semPedidos: true }),
       });
       const raiz = r.raiz;
       const rod = raiz.rodada;
-      const parado = raiz.tarefa.motivo === 'parado pelo Joel';
+      const parado = raiz.tarefa.motivo === PARADO_PELO_JOEL;
       const falhou = !rod || rod.rodada.estado === 'falhou';
       const filhos = filhosDe(raiz);
       const limpo = (rod ? textoDaConversa(rod.transcricao.resultado) : raiz.resultado) || raiz.resultado;
@@ -356,7 +376,7 @@ export class Conversas {
           ...(curso.partes.length ? { partes: curso.partes } : {}),
           ...(combinado ? { combinado } : {}),
           ...(falhou && !parado ? { erro: cru.slice(0, 600) } : {}),
-          ...(rod?.sessao ? { sessao: { ...rod.sessao, em, seq: todos.at(-1)!.seq } } : {}),
+          ...(rod?.sessao ? { sessao: { ...rod.sessao, em, seq: Math.max(antes?.seq ?? 0, todos.at(-1)!.seq) } } : {}),
           ...(raiz.prova ? { prova: raiz.prova } : {}),
           ...(raiz.desbloqueia ? { desbloqueia: raiz.desbloqueia } : {}),
           ...(rod?.conferencia.prova?.length ? { gravado: rod.conferencia.prova } : {}),
@@ -366,6 +386,7 @@ export class Conversas {
           ...(rod?.transcricao.tokens ? { tokens: rod.transcricao.tokens.entrada + rod.transcricao.tokens.saida } : {}),
           ...(rod ? { motor: rod.rodada.motor, rodada: rod.rodada.id, segundos: Math.round((Date.now() - Date.parse(em)) / 1000) } : {}),
           ...(filhos.length ? { filhos } : {}),
+          ...(curso.solto ? { ajuda: curso.ajuda } : {}),
           ...(raiz.recusados.length ? { recusados: raiz.recusados } : {}),
         },
       };
@@ -378,8 +399,33 @@ export class Conversas {
     const pronta = await this.o.store.mudarMensagem(m.id, fim!);
     this.contar(m);
     this.fecharVez(pronta);
+    if (curso.solto) this.acompanhar(nome, m, curso);
     const canal = await this.o.store.canal(m.canal);
     if (pronta && canal) this.o.aoResponder?.(canal, pronta);
+  }
+
+  /** O bot já respondeu e está livre; quando o que ele passou voltar, ele fecha com o resultado numa mensagem nova. */
+  private acompanhar(nome: string, m: MensagemCasa, curso: EmCurso): void {
+    curso.entregue = true;
+    this.soltos.set(m.id, { bot: nome, curso });
+    void this.salvarAjuda(curso);
+    void curso.solto!.fim.then(async ({ fecho, parado, filhos }) => {
+      this.soltos.delete(m.id);
+      if (this.fechado) return;
+      for (const a of curso.ajuda) if (a.estado === 'trabalhando') a.estado = 'parou';
+      const deles = filhos.flatMap((f) => [{ bot: f.bot, status: f.status, texto: f.resultado.slice(0, 600) }, ...filhosDe(f)]);
+      await this.salvarAjuda(curso, { ...(deles.length ? { filhos: deles } : {}), ...(parado ? { status: 'continuar' } : {}) });
+      if (!fecho || !this.bot(nome)) return;
+      const r = await this.o.store.criarMensagem({ canal: m.canal, autor: nome, texto: '', fio: m.fio, estado: 'fila', meta: { pedido: m.meta.pedido, fecho, elo: Number(m.meta.elo ?? 0) + 1 } });
+      this.contar(r);
+      void this.andarFila(nome);
+    }).catch((err: Error) => { this.soltos.delete(m.id); if (!this.fechado) console.error(`[conversas] volta do ${nome}: ${err.message}`); });
+  }
+  /** Uma gravação por vez: a última é sempre a mais nova. */
+  private gravando: Promise<unknown> = Promise.resolve();
+  private salvarAjuda(c: EmCurso, meta: Record<string, unknown> = {}): Promise<unknown> {
+    this.gravando = this.gravando.then(async () => { if (this.fechado) return; await this.o.store.mudarMensagem(c.id, { meta: { ...meta, ajuda: c.ajuda } }); this.contar(c); }).catch((err: Error) => { if (!this.fechado) console.error(`[conversas] ajuda: ${err.message}`); });
+    return this.gravando;
   }
 
   private fecharVez(m: MensagemCasa | null): void { if (!m) return; this.aoFechar.get(m.id)?.(m); this.aoFechar.delete(m.id); }
@@ -393,15 +439,13 @@ export class Conversas {
   }
 
   /** Um bot passou trabalho a outro no meio da resposta: quem conversa vê com quem está. */
-  private aoPassar(raiz: string, p: { id: string; de: string; para: string; objetivo: string; fim?: { status: string | null; texto: string } }): void {
-    const c = this.agora.get(raiz);
-    if (!c) return;
+  private aoPassar(raiz: string, c: EmCurso, p: { id: string; de: string; para: string; objetivo: string; fim?: { status: string | null; texto: string } }): void {
     const antes = c.ajuda.find((a) => a.id === p.id);
     const a: Ajuda = antes ?? { id: p.id, de: p.de, bot: p.para, objetivo: p.objetivo.slice(0, 300), estado: 'trabalhando', desde: new Date().toISOString() };
     if (!antes) c.ajuda.push(a);
-    if (p.fim && c.canal.startsWith('grupo:') && p.fim.texto.trim()) void this.dizer(c.canal, p.para, p.fim.texto.trim(), { status: p.fim.status, trabalhoDe: p.de, objetivo: p.objetivo.slice(0, 300) }).catch(() => undefined);
+    if (p.fim && c.canal.startsWith('grupo:') && p.fim.texto.trim() && p.fim.texto !== PARADO_PELO_JOEL) void this.dizer(c.canal, p.para, p.fim.texto.trim(), { status: p.fim.status, trabalhoDe: p.de, objetivo: p.objetivo.slice(0, 300) }, c.fio).catch(() => undefined);
     if (p.fim) { a.estado = p.fim.status === 'pronto' ? 'feito' : 'parou'; a.texto = p.fim.texto.slice(0, 600); a.ferramenta = null; }
-    this.contarVivo(raiz, c, { ferramenta: null, texto: null, desde: a.desde, chamadas: 0 });
+    if (c.entregue) void this.salvarAjuda(c); else this.contarVivo(raiz, c, { ferramenta: null, texto: null, desde: a.desde, chamadas: 0 });
   }
   private contarVivo(bot: string, c: EmCurso, v: { ferramenta: string | null; texto: string | null; desde: string; chamadas: number }): void {
     this.o.eventos.emitir({ tipo: 'vivo', canal: c.canal, id: c.id, bot, ...v, falas: c.falas, ajuda: c.ajuda });
@@ -468,7 +512,7 @@ export class Conversas {
   /** As últimas mensagens antes do pedido, da mais velha para a mais nova, até caber. */
   private async contexto(canal: Canal, pedido: MensagemCasa, bot: string, desde?: { em: string; seq: number; dela: string }): Promise<string | undefined> {
     const todas = (await this.o.store.mensagens(canal.id, { ...(pedido.fio ? { fio: pedido.fio } : {}), limite: 40 }))
-      .filter((m) => m.seq < pedido.seq && m.texto && m.estado !== 'fila' && m.estado !== 'trabalhando')
+      .filter((m) => m.seq < pedido.seq && m.texto && m.meta.trabalhoDe !== bot && m.estado !== 'fila' && m.estado !== 'trabalhando')
       // Na mesma sessão ele já sabe o que veio antes: vai só o que apareceu depois e não foi para ele.
       .filter((m) => !desde || (m.autor !== bot && m.meta.mudanca !== desde.dela && (m.seq > desde.seq || (m.autor !== VOCE && m.mudouEm > desde.em))));
     const linhas: string[] = [];
@@ -481,8 +525,10 @@ export class Conversas {
       linhas.unshift(l);
     }
     const convidado = typeof pedido.meta.pessoa === 'string' ? `Quem escreveu este pedido foi ${pedido.meta.pessoa}, que o Joel convidou para este grupo. Responda a essa pessoa pelo nome dela, só com o que está nesta conversa e na sua pasta. Se ela pedir algo que só o Joel decide (dinheiro, publicar, mudar um bot), diga que é com ele.\n` : '';
-    const cabeca = convidado + (canal.tipo === 'grupo' ? `Grupo "${canal.nome}"${canal.topico ? ` (${canal.topico})` : ''}, com ${canal.bots.join(', ')}.\n` : '');
-    if (desde) return linhas.length ? `O que apareceu na conversa desde a sua última resposta:\n${linhas.join('\n')}` : undefined;
+    const fora = [...this.soltos.values()].filter((x) => x.bot === bot && x.curso.canal === canal.id).flatMap((x) => x.curso.ajuda.filter((a) => a.estado === 'trabalhando'));
+    const andando = fora.length ? `Trabalho que você passou e ainda não voltou (volta sozinho: não refaça nem peça de novo):\n${fora.map((a) => `- ${a.bot}: ${a.objetivo.slice(0, 200)}`).join('\n')}\n` : '';
+    const cabeca = andando + convidado + (canal.tipo === 'grupo' ? `Grupo "${canal.nome}"${canal.topico ? ` (${canal.topico})` : ''}, com ${canal.bots.join(', ')}.\n` : '');
+    if (desde) return linhas.length || andando ? `${andando}${linhas.length ? `O que apareceu na conversa desde a sua última resposta:\n${linhas.join('\n')}` : ''}` : undefined;
     return cabeca || linhas.length ? `${cabeca}Conversa até aqui:\n${linhas.join('\n') || '(começou agora)'}` : undefined;
   }
 
@@ -514,6 +560,8 @@ export class Conversas {
       this.contar(m);
       return 'Tirei da fila.';
     }
+    const solto = this.soltos.get(id);
+    if (solto) { solto.curso.solto!.parar(); return 'Parei quem estava com o trabalho.'; }
     if (m.estado === 'trabalhando' && this.agora.get(m.autor)?.id === id) return this.pararResposta(m.autor, this.agora.get(m.autor)!);
     return 'Essa resposta já terminou.';
   }
