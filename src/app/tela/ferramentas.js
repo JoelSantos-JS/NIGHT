@@ -1,5 +1,5 @@
 // Ferramentas conectadas (cada bot só usa as que você ligar nele) e o navegador dos bots, ao vivo.
-import { h, ler, fazer, acao, avatar, cabeca, campo, texto, escolha, janela, confirmar, quando, vazio, recado, trocar, juntar } from './nucleo.js';
+import { h, ler, fazer, acao, avatar, cabeca, campo, texto, escolha, varias, janela, confirmar, quando, vazio, recado, trocar, juntar } from './nucleo.js';
 import { app } from './app.js';
 
 function editor(c, refaz, catalogo) {
@@ -16,13 +16,30 @@ function editor(c, refaz, catalogo) {
 /** Abre a página do serviço numa aba; a volta avisa a tela. */
 async function entrar(id) { const aba = window.open('about:blank', '_blank'); try { const { abrir } = await fazer('conector-entrar', { id }); if (aba) { aba.opener = null; aba.location.href = abrir; } else janela('Entrar na conta', h('p', h('a', { href: abrir, target: '_blank', rel: 'noopener' }, 'Abrir a página do serviço'))); } catch (e) { aba?.close(); throw e; } }
 
+/** A caixa de e-mail que os bots usam. */
+function correio(d, refaz) {
+  const c = d.caixa;
+  const abrir = () => {
+    const end = texto(c?.endereco || '', { type: 'email', placeholder: 'loja@gmail.com' }); const nome = texto(c?.nome || app.resumo.dono || '', { maxLength: 80 }); const senha = texto('', { type: 'password', autocomplete: 'off', placeholder: c ? 'já guardada' : '' });
+    const imap = texto(c?.imap || '', { placeholder: 'imap.exemplo.com:993' }); const smtp = texto(c?.smtp || '', { placeholder: 'smtp.exemplo.com:465' }); const q = varias(c?.bots || [], d.bots.map((b) => [b.nome, b.nome, b.titulo]));
+    const j = janela('E-mail dos bots', [h('p.sub', 'O bot lê a caixa de entrada inteira desta conta. Melhor criar um endereço só para isso. Para mandar, ele sempre mostra o texto e espera o seu sim.'), campo('Endereço', end), campo('Nome de quem manda', nome),
+      campo('Senha de app', senha, 'No Gmail: Conta Google, Segurança, verificação em duas etapas, Senhas de app. Não use a senha normal. Fica no cofre e o bot nunca vê.'),
+      h('details', h('summary', 'Outro serviço de e-mail'), h('p.sub', 'Gmail, Yahoo e Zoho já vêm prontos. Para os outros, copie os dois servidores da ajuda do serviço.'), campo('Servidor de receber (IMAP)', imap), campo('Servidor de enviar (SMTP)', smtp)),
+      h('div.campo', h('span', 'Quais bots usam'), q.e),
+      h('div.acoes.fim', c ? acao('b.perigo', 'Desconectar', async () => { if (!(await confirmar('Desconectar o e-mail?', 'A senha guardada é apagada. Os e-mails continuam na sua conta.', 'Desconectar', true))) return null; const r = await fazer('correio-tirar'); j.fechar(); refaz(); return r; }) : null,
+        acao('b.forte', c ? 'Salvar' : 'Conectar', async () => { const r = await fazer('correio-salvar', { endereco: end.value, nome: nome.value, senha: senha.value, imap: imap.value, smtp: smtp.value, bots: q.valores() }); j.fechar(); refaz(); return r; }))]);
+  };
+  return h('section.quadro', h('div.quadro-t', h('h2', 'E-mail dos bots'), acao('b', c ? 'Mudar' : 'Conectar', () => { abrir(); })), h('p.sub', c ? `${c.endereco}. ${c.bots.length ? `Usam: ${c.bots.join(', ')}.` : 'Nenhum bot usa ainda.'}` : 'O bot lê a caixa de entrada e escreve a resposta. Nada sai sem o seu sim.'));
+}
+
 export async function ferramentas(v) {
   const pinta = async () => {
-    const [d, navs] = await Promise.all([ler('conectores'), ler('navegadores')]); const tem = new Set(d.conectores.map((c) => c.id));
+    const [d, navs, cor] = await Promise.all([ler('conectores'), ler('navegadores'), ler('correio')]); const tem = new Set(d.conectores.map((c) => c.id));
     trocar(v, cabeca('Ferramentas', 'Conecte uma vez, e cada bot usa só o que você ligar nele.', acao('b.forte', 'Conectar outra', () => { editor({}, pinta, false); })),
       d.conectores.length ? h('section.quadro', h('h2', 'Conectadas'), d.conectores.map((c) => h('div.lin.rot', h('span.estado', { class: c.pronto ? 'ok' : 'falta' }), h('div.lin-t', h('strong', c.nome), h('span.sub', c.pronto ? `${c.ferramentas !== null ? `${c.ferramentas} ferramentas. ` : ''}${d.usos[c.id].length ? `Usam: ${d.usos[c.id].join(', ')}` : 'Nenhum bot usa ainda: ligue na página do bot'}` : c.falta), c.sempre.length ? h('details', h('summary', `${c.sempre.length} liberada${c.sempre.length > 1 ? 's' : ''} sem perguntar`), c.sempre.map((s) => h('div.lin', h('span.lin-t', s.replace('/', ': ')), acao('b.p', 'Voltar a perguntar', async () => { const r = await fazer('conector-perguntar', { id: c.id, chave: s }); await pinta(); return r; })))) : null),
         h('div.acoes', c.entrada === 'conta' && !c.pronto ? acao('b.p.forte', 'Entrar', () => entrar(c.id)) : acao('b.p', 'Ver o que faz', async () => { const f = await ler('ferramentas', { id: c.id }); await pinta(); janela(c.nome, h('div.lista', f.map((x) => h('div.lin', h('span.lin-t', h('strong', x.nome), h('span.sub', x.para)), h('span.selo', x.leitura ? 'só lê' : 'pergunta antes')))), { larga: true }); }), c.entrada === 'token' ? acao('b.p', 'Trocar token', () => { editor(c, pinta, true); }) : null, acao('b.p', 'Desconectar', async () => { if (!(await confirmar(`Desconectar ${c.nome}?`, 'O acesso guardado é apagado e os bots deixam de usar.', 'Desconectar', true))) return; const r = await fazer('conector-tirar', { id: c.id }); await pinta(); return r; }))))) : null,
       h('section.quadro', h('h2', 'Conectar em um passo'), h('div.grade.p', d.catalogo.filter((c) => !tem.has(c.id)).map((c) => h('button.cartao', { type: 'button', onclick: () => editor(c, pinta, true) }, h('strong', c.nome), h('span.sub', c.para))))),
+      correio(cor, pinta),
       h('section.quadro', h('h2', 'Navegadores dos bots'), navs.length ? navs.map((n) => h('a.lin', { href: `#/navegador/${n.bot}` }, avatar(app.bot(n.bot)), h('span.lin-t', h('strong', n.bot), h('span.sub.uma', n.url)), n.assumido ? h('span.selo.perguntar', 'com você') : null)) : h('p.sub', 'Nenhum aberto. Ligue "Navegador próprio" na página de um bot e ele abre um quando precisar.')),
       d.aprovacoes.length ? h('details.quadro', h('summary', 'Últimos pedidos de aprovação'), d.aprovacoes.map((a) => h('div.lin', h('span.lin-t', h('strong', a.resumo), h('span.sub', `${a.bot}, ${quando(a.criadoEm)}`)), h('span.selo', { sim: 'aprovado', nao: 'recusado', venceu: 'venceu', esperando: 'esperando' }[a.estado])))) : null);
   };

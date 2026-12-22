@@ -21,6 +21,7 @@ import { Comeco } from './comeco.ts';
 import { Conectores } from './conectores.ts';
 import { Conversas, NIGHT } from './conversas.ts';
 import { Equipe, escreverBot, type FichaDoBot } from './equipe.ts';
+import { Correio } from './correio.ts';
 import { Eventos } from './eventos.ts';
 import { Gatilhos } from './gatilhos.ts';
 import { Habilidades } from './habilidades.ts';
@@ -52,6 +53,8 @@ export interface OpcoesDaCasa {
   /** Modelo pequeno para escolher quem responde no grupo. */
   perguntar?: (prompt: string) => Promise<string>;
   teto?: () => Promise<string | null>;
+  /** Só nos testes: o certificado do servidor de e-mail falso. */
+  correioCa?: string;
   navegador?: false | { binario?: string };
   /** Contato que vai no push (o padrão pede um endereço): o do servidor, quando há. */
   contato?: string;
@@ -71,6 +74,7 @@ export class Casa {
   readonly gatilhos: Gatilhos;
   readonly porta: PortaDeFerramentas;
   readonly comeco: Comeco;
+  readonly correio: Correio;
   readonly store: CasaStore;
   /** Entrada pelo celular; só existe no computador do dono (o servidor já tem endereço próprio). */
   celular: Celular | null = null;
@@ -82,6 +86,7 @@ export class Casa {
   constructor(readonly o: OpcoesDaCasa) {
     this.store = o.store;
     this.cofre = new Cofre(o.data);
+    this.correio = new Correio(o.data, this.cofre, o.correioCa);
     this.conectores = new Conectores(o.data, this.cofre);
     this.provedores = new Provedores(o.data, this.cofre);
     this.equipe = new Equipe({ pastaBots: o.pastaBots, pastaDados: o.data, bots: () => o.orquestra.botsCompletos(), erros: o.erros, recarregar: o.recarregar });
@@ -104,7 +109,7 @@ export class Casa {
     });
     this.porta = new PortaDeFerramentas({
       store: o.store, conectores: this.conectores, aprovacoes: this.aprovacoes, navegadores: this.navegadores, eventos: this.eventos,
-      oficina: this.oficina(), arquivos: this.arquivos, bots: () => o.orquestra.botsCompletos().map((b) => b.nome), base: () => this.base, pastaDoBot: o.pastaDoBot, avisar: (a) => this.avisar(a),
+      oficina: this.oficina(), correio: this.correio, arquivos: this.arquivos, bots: () => o.orquestra.botsCompletos().map((b) => b.nome), base: () => this.base, pastaDoBot: o.pastaDoBot, avisar: (a) => this.avisar(a),
       criarTarefa: async (dono, titulo) => {
         if (!this.bot(dono)) return `não existe o bot ${dono}`;
         await o.botStore.criarTarefa({ dono, titulo });

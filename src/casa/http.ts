@@ -217,6 +217,7 @@ async function ler(casa: Casa, oque: string, q: URLSearchParams): Promise<unknow
     case 'versao-do-doc': return (await store.versoesDoDoc(g('id'))).find((v) => v.versao === Number(g('versao'))) ?? null;
     case 'habilidades': return { habilidades: casa.habilidades.listar(), usos: Object.fromEntries(bots.flatMap((b) => b.skills.map((x) => [x, b.nome] as const)).reduce((m, [k, v]) => m.set(k, [...(m.get(k) ?? []), v]), new Map<string, string[]>())) };
     case 'habilidade': return casa.habilidades.ler(g('nome'));
+    case 'correio': { const x = casa.correio.caixa(); return { caixa: x, bots: bots.map((b) => ({ nome: b.nome, titulo: b.titulo })) }; }
     case 'conectores': return { conectores: casa.conectores.listar(), catalogo: CATALOGO, usos: Object.fromEntries(casa.conectores.ids().map((id) => [id, bots.filter((b) => b.conectores.includes(id)).map((b) => b.nome)])), aprovacoes: await store.aprovacoes(undefined, 30) };
     case 'ferramentas': return (await casa.conectores.ferramentas(g('id'), true)).map((f) => ({ nome: f.name, para: f.description?.slice(0, 200) ?? '', leitura: f.annotations?.readOnlyHint === true }));
     case 'ajustes': return { ias: casa.provedores.listar(), iasProntas: IAS, cofre: casa.cofre.listar(), aparelhos: (await store.aparelhos()).length, push: chaveDoServidor(casa.cofre).publica, bots: bots.map((b) => b.nome), navegador: casa.navegadores?.disponivel() ?? false };
@@ -429,6 +430,8 @@ async function fazer(casa: Casa, acao: string, d: D, endereco: string, local: bo
     case 'cofre-tirar': { const nome = s(d, 'nome', 80); if (nome.includes(':')) throw new Recusa(400, 'esse item é do Night'); casa.cofre.tirar(nome); return ok; }
     case 'push-ligar': { if (!inscricaoValida(d.inscricao)) throw new Recusa(400, 'este navegador não mandou uma inscrição válida'); await store.guardarAparelho(d.inscricao); return { texto: 'Avisos ligados neste aparelho.' }; }
     case 'push-testar': await casa.avisar({ id: 'teste', tipo: 'teste', titulo: 'Os avisos funcionam', texto: 'É assim que o Night vai te chamar.' }); return ok;
+    case 'correio-salvar': await casa.correio.salvar({ endereco: s(d, 'endereco', 320), nome: s(d, 'nome', 80), senha: s(d, 'senha', 500), imap: s(d, 'imap', 260), smtp: s(d, 'smtp', 260), bots: (Array.isArray(d.bots) ? d.bots.map(String) : []).filter((b: string) => casa.bot(b)) }); mudou('conectores'); return { texto: 'E-mail conectado.' };
+    case 'correio-tirar': casa.correio.tirar(); mudou('conectores'); return { texto: 'E-mail desconectado e senha apagada.' };
     // Pessoas convidadas: entram só nos grupos escolhidos
     case 'pessoa-convidar': case 'pessoa-link': case 'pessoa-mudar': case 'pessoa-tirar': {
       const e = casa.entrada?.();
