@@ -1,6 +1,6 @@
 // Night para computador. Três jeitos de usar: neste PC (servidor, banco e bots aqui dentro), entrando num servidor
 // pelo endereço, ou uma conta na nuvem (ainda não existe). Janela, bandeja, início com o Windows e atualização.
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, session, shell, Tray } from 'electron';
+import { app, BrowserWindow, desktopCapturer, dialog, ipcMain, Menu, nativeImage, session, shell, Tray } from 'electron';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
@@ -32,9 +32,18 @@ else {
 
 async function comecar() {
   // Microfone só para o Night aberto (a conversa por voz); nada mais pede permissão.
-  const pode = (permissao, url) => permissao === 'media' && origem !== null && destino(url, origem) === 'app';
+  const pode = (permissao, url) => (permissao === 'media' || permissao === 'display-capture') && origem !== null && destino(url, origem) === 'app';
   session.defaultSession.setPermissionRequestHandler((wc, permissao, responder, d) => responder(pode(permissao, d.requestingUrl ?? wc.getURL())));
   session.defaultSession.setPermissionCheckHandler((_wc, permissao, de) => pode(permissao, de));
+  // "Mostrar a minha tela": o Windows não tem janela própria para escolher, então o Night mostra a lista. Fechar a
+  // lista sem escolher não captura nada.
+  session.defaultSession.setDisplayMediaRequestHandler(async (req, responder) => {
+    if (origem === null || destino(req.frame?.url ?? '', origem) !== 'app') return responder({});
+    const fontes = (await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 0, height: 0 } })).filter((f) => f.name && f.name !== NOME);
+    let escolhida = null;
+    Menu.buildFromTemplate(fontes.map((f) => ({ label: f.name.slice(0, 70), click: () => { escolhida = f; } })))
+      .popup({ window: janela, callback: () => setTimeout(() => responder(escolhida ? { video: escolhida } : {}), 50) });
+  }, { useSystemPicker: true });
   criarJanela();
   criarBandeja();
   const a = lerAjustes(PASTA);

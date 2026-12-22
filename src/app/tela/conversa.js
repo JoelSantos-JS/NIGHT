@@ -153,11 +153,24 @@ function compositor(canal, fio, enviar, mensagens) {
     if (f.dataset.indo) return; const t = ta.value.trim(); if (!t && !arqs.length) return;
     f.dataset.indo = '1';
     try { await Promise.all(arqs.map((a) => a.espera)); if (arqs.some((a) => a.erro)) throw new Error('Tire o arquivo que não subiu e envie de novo.'); const a = arqs.map((x) => x.anexo); ta.value = ''; const antes = arqs; arqs = []; pintaArqs(); try { await enviar({ texto: t, anexos: a }); } catch (er) { ta.value = t; arqs = antes; pintaArqs(); throw er; } } catch (er) { recado(er.message, true); } finally { delete f.dataset.indo; altura(); ta.focus(); }
-  } }, sug, chips, h('div.escreve-l', h('button.ib', { type: 'button', title: 'Mandar arquivo', 'aria-label': 'Mandar arquivo', onclick: () => input.click() }, icone('clipe')), input, ta, ditado(ta, altura), mandar));
+  } }, sug, chips, h('div.escreve-l', h('button.ib', { type: 'button', title: 'Mandar arquivo', 'aria-label': 'Mandar arquivo', onclick: () => input.click() }, icone('clipe')), input, fotoDaTela(por), ta, ditado(ta, altura), mandar));
   const solta = (e) => { if (!e.dataTransfer?.types.includes('Files')) return; e.preventDefault(); if (e.type === 'drop') por([...e.dataTransfer.files]); };
   const v = $('#vista'); if (!fio) { v.addEventListener('dragover', solta); v.addEventListener('drop', solta); }
   requestAnimationFrame(altura);
   return { e: f, foco: () => { if (!matchMedia('(pointer:coarse)').matches) ta.focus(); }, sair: () => { v.removeEventListener('dragover', solta); v.removeEventListener('drop', solta); }, mensagens };
+}
+/** Uma foto da tela ou da janela que a pessoa escolher, para perguntar sobre ela. A captura para assim que a foto sai. */
+function fotoDaTela(por) {
+  if (!navigator.mediaDevices?.getDisplayMedia) return null;
+  return iconeBtn('tela', 'Mostrar a minha tela', async () => {
+    let s; try { s = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false }); } catch (e) { if (e.name === 'NotAllowedError' || e.name === 'AbortError') return; throw new Error('este navegador não deixou mostrar a tela'); }
+    try {
+      const v = h('video', { muted: true, playsInline: true }); v.srcObject = s; await v.play();
+      if (!v.videoWidth) await new Promise((ok, no) => { v.onresize = ok; setTimeout(() => no(new Error('a tela não apareceu; tente de novo')), 5000); });
+      const lado = Math.min(1, 2000 / Math.max(v.videoWidth, v.videoHeight)); const c = h('canvas'); c.width = Math.round(v.videoWidth * lado); c.height = Math.round(v.videoHeight * lado); c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+      const b = await new Promise((ok) => { c.toBlob(ok, 'image/png'); }); por([new File([b], `tela-${new Date().toTimeString().slice(0, 5).replace(':', 'h')}.png`, { type: 'image/png' })]);
+    } finally { for (const t of s.getTracks()) t.stop(); }
+  });
 }
 /** Ditar com o reconhecimento de fala do próprio navegador, quando ele tem. */
 function ditado(ta, altura) {
