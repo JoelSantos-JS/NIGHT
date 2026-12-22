@@ -15,7 +15,7 @@ Bots	Um bot pede trabalho a outro	3	1	1	1	1	1	1	testado
 Bots	Memória por bot que aprende e dá para editar	3	1	1	1	1	0.5	1	testado; os programas Claude Code e Codex usaram a ferramenta, com respostas simuladas
 Bots	Instalar habilidade por zip, link do GitHub ou editor	3	1	1	1	1	0.5	1	testado
 Bots	Limite de gasto por bot	2	0	1	1		0.5	1	testado
-Bots	Aprender com o erro e propor conserto	2	0	1	1	1	1	0.5	Dr. Night testado com respostas simuladas; falta ver um conserto com o login de verdade
+Bots	Aprender com o erro e propor conserto	2	0	1	1	1	1	1	com o Claude: a correção vale nos trabalhos seguintes, e ele achou e consertou dois erros no próprio programa
 Bots	Provar o que fez e ser conferido antes de dizer pronto	2	0	0	1		1	1	testado
 Bots	Parar sozinho quando anda em círculo	2	0	0	1		1	1	testado
 Bots	Time pronto ao instalar	1	1	0	1	1	1	1	11 bots
@@ -43,7 +43,7 @@ Ferramentas	IA de reserva quando uma chega no limite	2	0	0	1		0	1	testado
 Ferramentas	Bot pesquisa na internet	2	1	1	1	1	0.5	0.5	testado com um Claude ligado por ponte, 5 preços conferidos; falta com o login de verdade
 Ferramentas	MCP do próprio programa, para outros usarem	1	1	1	1		1	1	testado
 Ferramentas	Falar por Telegram, WhatsApp, Slack ou Discord	2	1	0	1	1	0	0	
-Ferramentas	Caixa de e-mail do bot	1	1	1	0	1	0	0	
+Ferramentas	Caixa de e-mail do bot	1	1	1	0	1	0	0.5	lê, responde e envia com o seu sim, testado com um servidor de e-mail de mentira; falta uma caixa de verdade
 Ferramentas	Perguntar sobre a tela e usar o computador	1	1	0	0	1	0	0	
 App	App de Windows com instalador e preparo	3	1	1	1		1	1	instalado e aberto num Windows
 App	App de Mac e Linux	1	1	1	1		0.5	0.5	Linux abre; Mac nunca testado
@@ -56,7 +56,7 @@ App	Senhas guardadas para os bots	1	0	0	1	1	0	1	testado: o bot não vê o valor
 App	Tema claro e escuro	1	1	1	1		0.5	1	testado
 App	Atalhos e busca rápida pelo teclado	1	1	1	1		0	1	testado
 App	Vários idiomas	1	1	1	1		0	1	testado: português e inglês
-Trabalho	Vigiar uma página ou app e só acordar o bot quando mudou	2	1			1	0	0	não tem
+Trabalho	Vigiar uma página ou app e só acordar o bot quando mudou	2	1			1	0	1	olhou uma API de verdade, sem gastar, e só acordou o bot com a mudança
 Trabalho	Relatório ou painel que o bot mantém no mesmo endereço	2				1	0	0.5	o arquivo fica no mesmo lugar, com versões e notas; não atualiza sozinho com dado novo
 Trabalho	Ensinar uma tarefa mostrando na tela	1				1	0	0	não tem
 Ferramentas	Entrar numa reunião (Meet) e anotar	1	1			1	0	0	não tem

@@ -469,3 +469,11 @@ Pedido do Joel: o Ollama pesa no PC e o NIGHT já tem o Claude e o Codex. Muda D
 - O primeiro uso é um caminho com passos prontos (`src/casa/comeco.ts`); passo nenhum roda sozinho.
 - Nota da comparação: só conta 1 o que foi visto funcionando. O que depende de login de verdade fica em 0,5.
 
+
+## D-036: vozes, código próprio e vídeo (22/12/2026)
+
+- O gênero de um bot vem da voz dele: som medido no painel, descrição da conta ou o dono; nunca o nome da voz.
+- Do Codex 0.174 em diante a voz é a da conta. O DarkLune só troca essa escolha com a permissão ligada em Ajustes, por uma abertura, e devolve.
+- O Dr. Lune muda o próprio código numa cópia (`src/casa/melhorias.ts`). Testes antigos, o sim do dono e as permissões não mudam por ali. Se o programa não abrir, `src/app/melhoria-guarda.mjs` volta sozinho.
+- Quem muda algo num app de fora lê de volta antes de dizer que fez. Trabalho cortado pelo fechamento continua uma vez, sozinho.
+- Vídeo por link: `video_estudar`. O que não abriu é dito, e nada do conteúdo se deduz do título.

@@ -5,16 +5,16 @@ Só ideias: nenhum código deles entra aqui. Para refazer: `node scripts/compara
 
 | Parte | Nota |
 | --- | --- |
-| Comportamento | 62% |
-| Recursos | 83% |
-| **Geral** | **73%** |
+| Comportamento | 90% |
+| Recursos | 86% |
+| **Geral** | **88%** |
 
 | Só os recursos que cada um tem | Nota do DarkLune |
 | --- | --- |
-| Grok Bot | 80% |
-| OpenBot | 83% |
-| agentes.chat | 90% |
-| DougBot | 89% |
+| Grok Bot | 84% |
+| OpenBot | 85% |
+| agentes.chat | 91% |
+| DougBot | 90% |
 
 Nota geral = média das duas partes. 1 = visto funcionando, 0,5 = pela metade ou só simulado, 0 = não tem.
 
@@ -22,23 +22,21 @@ Nota geral = média das duas partes. 1 = visto funcionando, 0,5 = pela metade ou
 
 | O que falta | Itens | Pontos na nota geral |
 | --- | --- | --- |
-| Comportamento pronto, falta provar com o Claude | 3 | 2,7 |
-| Comportamento a construir | 10 | 13,5 |
-| Comportamento que só prova com o login do Codex no PC | 3 | 2,7 |
+| Comportamento pronto, falta provar com o Claude | 1 | 0,8 |
+| Comportamento a construir | 0 | 0,0 |
+| Comportamento que só prova com o login do Codex no PC | 5 | 4,2 |
 | Voz: falar com o bot | 1 | 0,4 |
-| Aprender com o erro e propor conserto | 1 | 0,4 |
 | Claude Code e Codex pela assinatura | 1 | 0,6 |
 | Conectar apps com um clique (Notion, GitHub, Gmail...) | 1 | 0,4 |
 | Bot pesquisa na internet | 1 | 0,4 |
 | Falar por Telegram, WhatsApp, Slack ou Discord | 1 | 0,8 |
-| Caixa de e-mail do bot | 1 | 0,4 |
+| Caixa de e-mail do bot | 1 | 0,2 |
 | Perguntar sobre a tela e usar o computador | 1 | 0,4 |
 | App de Mac e Linux | 1 | 0,2 |
 | Usar pelo celular | 1 | 0,6 |
 | Rodar no próprio servidor com um comando | 1 | 0,4 |
 | Atualizar sozinho | 1 | 0,4 |
 | Entrar com senha; time com mais pessoas | 1 | 0,4 |
-| Vigiar uma página ou app e só acordar o bot quando mudou | 1 | 0,8 |
 | Relatório ou painel que o bot mantém no mesmo endereço | 1 | 0,4 |
 | Ensinar uma tarefa mostrando na tela | 1 | 0,4 |
 | Entrar numa reunião (Meet) e anotar | 1 | 0,4 |
@@ -54,27 +52,27 @@ Nota geral = média das duas partes. 1 = visto funcionando, 0,5 = pela metade ou
 | Mostra algo cedo e dá notícia no meio | 3 | sim | 1 | provado | jogo Ouvi Dizer: jogável em 5 minutos, 3 avisos |
 | Ouve no meio do trabalho, muda o rumo e para na hora | 3 | sim | 1 | provado | testado na conversa |
 | Segue a mesma conversa e lembra do que foi dito | 3 | sim | 1 | provado | testado com o programa do Claude |
-| Não para quando já sabe o próximo passo | 3 | sim | 0,5 | simulado | regra pronta e testada com respostas prontas; falta ver com o Claude |
+| Não para quando já sabe o próximo passo | 3 | sim | 1 | provado | com o Claude: seguiu até o fim; e o trabalho cortado pelo fechamento continuou sozinho ao abrir |
 | Pede o sim só para gastar, publicar, mandar para fora, apagar e instalar | 3 | sim | 1 | provado | testado |
-| Aprende com a correção e não repete o erro | 3 | sim | 0,5 | falta | guarda a regra e a memória; falta virar conferência e provar que não volta |
+| Aprende com a correção e não repete o erro | 3 | sim | 1 | provado | com o Claude: a correção virou regra e valeu nos trabalhos seguintes |
 | O principal melhora os bots e as habilidades sozinho | 3 | sim | 1 | provado | material do Franklim, com desfazer |
-| Procura trabalho sem ninguém pedir e oferece pronto (ronda) | 3 | sim | 0 | falta | não tem |
+| Procura trabalho sem ninguém pedir e oferece pronto (ronda) | 3 | sim | 1 | provado | com o Claude: a ronda achou um pedido que falhou e terminou sozinha |
 | Conversa por voz com um bot | 3 | sim | 0,5 | login | só com voz simulada |
 | Ligação com vários bots; ele sai, eles resolvem e vão trabalhar | 2 |  | 0,5 | login | trabalho depois da ligação provado; as vozes, só simuladas |
-| Cada bot com uma voz diferente, e o gênero segue a voz | 2 | sim | 0 | falta | voz por bot só no Codex antigo; gênero não tem |
+| Cada bot com uma voz diferente, e o gênero segue a voz | 2 | sim | 0,5 | login | vozes diferentes e gênero provados por escrito; falta ouvir com o login do ChatGPT |
 | Escolhe sozinho a IA de cada trabalho | 2 |  | 0,5 | login | escolhe certo; o Codex só foi testado simulado |
 | Entrevista um bot e troca o cargo de quem não passa | 2 | sim | 1 | provado | Design reprovado, vaga para o Marketing |
 | Cria o bot certo sozinho, de um material ou de uma necessidade | 2 | sim | 1 | provado | bot de copy pelas 5 imagens; Fases e Testador no jogo |
 | Reunião só quando há o que decidir | 2 |  | 1 | provado | sem assunto, ninguém gastou nada |
-| Destrava quem travou e decide quando dois discordam | 2 | sim | 0,5 | simulado | regra pronta; falta ver com o Claude |
-| Em grupo, responde só quem tem a ver | 2 | sim | 0,5 | simulado | chamada com @ provada; escolha por assunto só simulada |
-| Consulta arquivos, conversas e trabalhos antigos e diz de onde tirou | 2 | sim | 0,5 | falta | acha só a palavra exata, e não lê os arquivos |
-| A memória se arruma sozinha e não perde a preferência dele | 2 | sim | 0,5 | falta | guarda sozinho; não junta repetido nem tira o velho |
-| Só acorda quando algo mudou, sem gastar à toa | 2 | sim | 0 | falta | não tem |
-| Percebe um hábito e sugere a rotina | 2 | sim | 0 | falta | só cria quando ele pede |
-| Confere se a ação aconteceu de verdade no destino | 2 | sim | 0,5 | falta | confere o que fez aqui; não lê de volta lá fora |
-| Melhora o próprio código, com teste e volta | 2 |  | 0 | falta | não tem |
-| Busca ideias no X sozinho | 2 | sim | 0 | falta | não tem |
+| Destrava quem travou e decide quando dois discordam | 2 | sim | 1 | provado | com o Claude: Produto e Marketing discordaram do bônus em vídeo e ele decidiu; o pedido travado ele terminou |
+| Em grupo, responde só quem tem a ver | 2 | sim | 1 | provado | com o Claude: num grupo de 4, sem chamar ninguém, só o Design respondeu sobre o botão |
+| Consulta arquivos, conversas e trabalhos antigos e diz de onde tirou | 2 | sim | 1 | provado | com o Claude: achou trabalho antigo com a fonte |
+| A memória se arruma sozinha e não perde a preferência dele | 2 | sim | 1 | provado | junta repetidas e guarda o que tirou, com volta; testado no programa |
+| Só acorda quando algo mudou, sem gastar à toa | 2 | sim | 1 | provado | olhou uma API de verdade sem gastar e só acordou com a mudança |
+| Percebe um hábito e sugere a rotina | 2 | sim | 0,5 | simulado | sugere pelo que ele repete; falta ver com dias de uso de verdade |
+| Confere se a ação aconteceu de verdade no destino | 2 | sim | 1 | provado | com o Claude: a agenda respondeu ok, ele olhou, viu a hora errada e corrigiu |
+| Melhora o próprio código, com teste e volta | 2 |  | 1 | provado | com o Claude: achou dois erros nele mesmo, consertou numa cópia, testou, e entrou com o sim |
+| Busca ideias no X sozinho | 2 | sim | 0,5 | login | criou o Olheiro e trouxe ideias com link pela busca; ler o feed depende do login do X |
 | Fala como colega, sem jargão | 2 | sim | 1 | provado | visto nas conversas com o Claude |
 
 ## Recursos
@@ -97,7 +95,7 @@ Nota geral = média das duas partes. 1 = visto funcionando, 0,5 = pela metade ou
 | Bots | Memória por bot que aprende e dá para editar | 3 | sim | sim | sim | sim | 1 | testado; os programas Claude Code e Codex usaram a ferramenta, com respostas simuladas |
 | Bots | Instalar habilidade por zip, link do GitHub ou editor | 3 | sim | sim | sim | sim | 1 | testado |
 | Bots | Limite de gasto por bot | 2 |  |  | sim | sim | 1 | testado |
-| Bots | Aprender com o erro e propor conserto | 2 | sim |  | sim | sim | 0,5 | Dr. Night testado com respostas simuladas; falta ver um conserto com o login de verdade |
+| Bots | Aprender com o erro e propor conserto | 2 | sim |  | sim | sim | 1 | com o Claude: a correção vale nos trabalhos seguintes, e ele achou e consertou dois erros no próprio programa |
 | Bots | Provar o que fez e ser conferido antes de dizer pronto | 2 |  |  |  | sim | 1 | testado |
 | Bots | Parar sozinho quando anda em círculo | 2 |  |  |  | sim | 1 | testado |
 | Bots | Time pronto ao instalar | 1 | sim | sim |  | sim | 1 | 11 bots |
@@ -125,7 +123,7 @@ Nota geral = média das duas partes. 1 = visto funcionando, 0,5 = pela metade ou
 | Ferramentas | Bot pesquisa na internet | 2 | sim | sim | sim | sim | 0,5 | testado com um Claude ligado por ponte, 5 preços conferidos; falta com o login de verdade |
 | Ferramentas | MCP do próprio programa, para outros usarem | 1 |  | sim | sim | sim | 1 | testado |
 | Ferramentas | Falar por Telegram, WhatsApp, Slack ou Discord | 2 | sim | sim |  | sim | 0 |  |
-| Ferramentas | Caixa de e-mail do bot | 1 | sim | sim | sim |  | 0 |  |
+| Ferramentas | Caixa de e-mail do bot | 1 | sim | sim | sim |  | 0,5 | lê, responde e envia com o seu sim, testado com um servidor de e-mail de mentira; falta uma caixa de verdade |
 | Ferramentas | Perguntar sobre a tela e usar o computador | 1 | sim | sim |  |  | 0 |  |
 | App | App de Windows com instalador e preparo | 3 |  | sim | sim | sim | 1 | instalado e aberto num Windows |
 | App | App de Mac e Linux | 1 |  | sim | sim | sim | 0,5 | Linux abre; Mac nunca testado |
@@ -138,7 +136,7 @@ Nota geral = média das duas partes. 1 = visto funcionando, 0,5 = pela metade ou
 | App | Tema claro e escuro | 1 |  | sim | sim | sim | 1 | testado |
 | App | Atalhos e busca rápida pelo teclado | 1 |  | sim | sim | sim | 1 | testado |
 | App | Vários idiomas | 1 |  | sim | sim | sim | 1 | testado: português e inglês |
-| Trabalho | Vigiar uma página ou app e só acordar o bot quando mudou | 2 | sim | sim |  |  | 0 | não tem |
+| Trabalho | Vigiar uma página ou app e só acordar o bot quando mudou | 2 | sim | sim |  |  | 1 | olhou uma API de verdade, sem gastar, e só acordou o bot com a mudança |
 | Trabalho | Relatório ou painel que o bot mantém no mesmo endereço | 2 | sim |  |  |  | 0,5 | o arquivo fica no mesmo lugar, com versões e notas; não atualiza sozinho com dado novo |
 | Trabalho | Ensinar uma tarefa mostrando na tela | 1 | sim |  |  |  | 0 | não tem |
 | Ferramentas | Entrar numa reunião (Meet) e anotar | 1 | sim | sim |  |  | 0 | não tem |
