@@ -1,0 +1,28 @@
+comportamento	peso	grok	nota	estado	prova
+Pega qualquer pedido, mesmo fora das habilidades, e decide sozinho	3	1	1	provado	dois jogos, oferta inteira e narração pedidos em uma frase
+Divide um trabalho grande entre os bots, em paralelo, e junta	3	1	1	provado	jogo Ouvi Dizer: 4 bots, 20 minutos
+Mostra algo cedo e dá notícia no meio	3	1	1	provado	jogo Ouvi Dizer: jogável em 5 minutos, 3 avisos
+Ouve no meio do trabalho, muda o rumo e para na hora	3	1	1	provado	testado na conversa
+Segue a mesma conversa e lembra do que foi dito	3	1	1	provado	testado com o programa do Claude
+Não para quando já sabe o próximo passo	3	1	0.5	simulado	regra pronta e testada com respostas prontas; falta ver com o Claude
+Pede o sim só para gastar, publicar, mandar para fora, apagar e instalar	3	1	1	provado	testado
+Aprende com a correção e não repete o erro	3	1	0.5	falta	guarda a regra e a memória; falta virar conferência e provar que não volta
+O principal melhora os bots e as habilidades sozinho	3	1	1	provado	material do Franklim, com desfazer
+Procura trabalho sem ninguém pedir e oferece pronto (ronda)	3	1	0	falta	não tem
+Conversa por voz com um bot	3	1	0.5	login	só com voz simulada
+Ligação com vários bots; ele sai, eles resolvem e vão trabalhar	2	0	0.5	login	trabalho depois da ligação provado; as vozes, só simuladas
+Cada bot com uma voz diferente, e o gênero segue a voz	2	1	0	falta	voz por bot só no Codex antigo; gênero não tem
+Escolhe sozinho a IA de cada trabalho	2	0	0.5	login	escolhe certo; o Codex só foi testado simulado
+Entrevista um bot e troca o cargo de quem não passa	2	1	1	provado	Design reprovado, vaga para o Marketing
+Cria o bot certo sozinho, de um material ou de uma necessidade	2	1	1	provado	bot de copy pelas 5 imagens; Fases e Testador no jogo
+Reunião só quando há o que decidir	2	0	1	provado	sem assunto, ninguém gastou nada
+Destrava quem travou e decide quando dois discordam	2	1	0.5	simulado	regra pronta; falta ver com o Claude
+Em grupo, responde só quem tem a ver	2	1	0.5	simulado	chamada com @ provada; escolha por assunto só simulada
+Consulta arquivos, conversas e trabalhos antigos e diz de onde tirou	2	1	0.5	falta	acha só a palavra exata, e não lê os arquivos
+A memória se arruma sozinha e não perde a preferência dele	2	1	0.5	falta	guarda sozinho; não junta repetido nem tira o velho
+Só acorda quando algo mudou, sem gastar à toa	2	1	0	falta	não tem
+Percebe um hábito e sugere a rotina	2	1	0	falta	só cria quando ele pede
+Confere se a ação aconteceu de verdade no destino	2	1	0.5	falta	confere o que fez aqui; não lê de volta lá fora
+Melhora o próprio código, com teste e volta	2	0	0	falta	não tem
+Busca ideias no X sozinho	2	1	0	falta	não tem
+Fala como colega, sem jargão	2	1	1	provado	visto nas conversas com o Claude
