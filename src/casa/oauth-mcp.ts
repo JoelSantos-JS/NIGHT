@@ -20,13 +20,16 @@ const seguro = (url: unknown, oque: string): string => {
   return u.href;
 };
 
+/** Alguns serviços só aceitam quem se apresenta por um endereço público (CIMD). Quando o DarkLune tiver um, vai aqui. */
+const CLIENTE_PUBLICO = (): string | null => { const u = process.env.NIGHT_CLIENTE_MCP?.trim(); return u?.startsWith('https://') ? u : null; };
+
 export class OAuthMcp {
   private readonly pendentes = new Map<string, Pendente>();
   constructor(private readonly cofre: Cofre, private readonly agora: () => number = Date.now) {}
   private chave(conector: string) { return `conector:${conector}:oauth`; }
 
   /** Os dois lugares em que um servidor diz como se entra nele, na ordem do padrão. */
-  private async descobrir(url: string, www: string): Promise<{ autorizar: string; token: string; registrar?: string; recurso: string; escopo?: string }> {
+  private async descobrir(url: string, www: string): Promise<{ autorizar: string; token: string; registrar?: string; recurso: string; escopo?: string; porEndereco?: boolean }> {
     const u = new URL(url);
     const dica = /resource_metadata="([^"]+)"/.exec(www)?.[1];
     const caminho = u.pathname === '/' ? '' : u.pathname;
@@ -49,7 +52,7 @@ export class OAuthMcp {
       try {
         const m = await json(tenta);
         if (!m.authorization_endpoint || !m.token_endpoint) continue;
-        return { autorizar: seguro(m.authorization_endpoint, 'entrada'), token: seguro(m.token_endpoint, 'acesso'), ...(m.registration_endpoint ? { registrar: seguro(m.registration_endpoint, 'cadastro') } : {}), recurso, ...(escopo ? { escopo } : {}) };
+        return { autorizar: seguro(m.authorization_endpoint, 'entrada'), token: seguro(m.token_endpoint, 'acesso'), ...(m.registration_endpoint ? { registrar: seguro(m.registration_endpoint, 'cadastro') } : {}), recurso, ...(escopo ? { escopo } : {}), ...(m.client_id_metadata_document_supported === true ? { porEndereco: true } : {}) };
       } catch { /* tenta o próximo */ }
     }
     throw new Error('esse serviço não diz como entrar com a conta; use um token');
@@ -58,8 +61,9 @@ export class OAuthMcp {
   /** Devolve o endereço para o Joel abrir. `volta` é a página do DarkLune que recebe o código. */
   async comecar(conector: string, url: string, volta: string, www = ''): Promise<string> {
     const d = await this.descobrir(url, www);
-    if (!d.registrar) throw new Error('esse serviço não deixa entrar por aqui sem cadastro prévio; use um token');
-    const c = await json(d.registrar, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ client_name: 'DarkLune', redirect_uris: [volta], grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: 'none' }) });
+    const publico = d.porEndereco ? CLIENTE_PUBLICO() : null;
+    if (!d.registrar && !publico) throw new Error('esse serviço ainda não deixa o DarkLune entrar pela conta; conecte com a chave');
+    const c = publico ? { client_id: publico } as any : await json(d.registrar!, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ client_name: 'DarkLune', redirect_uris: [volta], grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: 'none' }) });
     if (typeof c.client_id !== 'string') throw new Error('o serviço não aceitou o cadastro do DarkLune');
     const estado = b64(randomBytes(24));
     const verificador = b64(randomBytes(48));

@@ -10,7 +10,7 @@ export interface FerramentaMcp {
   inputSchema?: Record<string, unknown>;
   annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean; title?: string };
 }
-export interface RespostaMcp { content?: { type: string; text?: string; data?: string; mimeType?: string }[]; isError?: boolean; structuredContent?: unknown }
+export interface RespostaMcp { content?: { type: string; text?: string; data?: string; mimeType?: string; uri?: string; name?: string; resource?: { uri?: string; text?: string; blob?: string; mimeType?: string } }[]; isError?: boolean; structuredContent?: unknown }
 export interface ClienteMcp {
   listar(): Promise<FerramentaMcp[]>;
   chamar(nome: string, args: Record<string, unknown>, tempoMs?: number): Promise<RespostaMcp>;
@@ -56,7 +56,7 @@ abstract class Base implements ClienteMcp {
     }
     return out;
   }
-  async chamar(nome: string, args: Record<string, unknown>, tempoMs = 180_000): Promise<RespostaMcp> {
+  async chamar(nome: string, args: Record<string, unknown>, tempoMs = 600_000): Promise<RespostaMcp> {
     await this.iniciar();
     return await this.pedir('tools/call', { name: nome, arguments: args }, tempoMs) as RespostaMcp;
   }

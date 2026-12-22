@@ -19,6 +19,8 @@ export interface Conector {
   entrada: 'nenhuma' | 'token' | 'conta';
   /** Onde o token vai: cabeçalho (endereço) ou variável de ambiente (programa). */
   campo?: string;
+  /** Outros campos com segredo (variável do programa ou cabeçalho); o valor fica no cofre. */
+  campos?: string[];
   /** Ferramentas que o Joel liberou de vez, sem perguntar (por bot: "bot/ferramenta"). */
   sempre: string[];
 }
@@ -27,6 +29,10 @@ export interface DoCatalogo { id: string; nome: string; para: string; url?: stri
 
 /** Servidores oficiais mais usados. Só o endereço público de cada um; nada é ligado sem o Joel. */
 export const CATALOGO: DoCatalogo[] = [
+  { id: 'elevenlabs', nome: 'ElevenLabs', para: 'voz, efeitos, música e vídeo', url: 'https://api.elevenlabs.io/v1/mcp', entrada: 'conta', dica: 'Entre com a sua conta do ElevenLabs. Cada geração gasta créditos da sua conta, por isso o bot mostra antes e espera o seu sim.' },
+  { id: 'elevenlabs-chave', nome: 'ElevenLabs com chave', para: 'o mesmo, pela chave, se a entrada com conta não abrir', comando: 'uvx', args: ['elevenlabs-mcp'], entrada: 'token', campo: 'ELEVENLABS_API_KEY', dica: 'Precisa do programa uv instalado neste computador. A chave fica em elevenlabs.io, no seu perfil, em API Keys. Gerar gasta créditos.' },
+  { id: 'higgsfield', nome: 'Higgsfield', para: 'imagem e vídeo com vários modelos', url: 'https://mcp.higgsfield.ai/mcp', entrada: 'conta', dica: 'Entre com a sua conta do Higgsfield (precisa de plano pago). Toda geração por aqui gasta créditos, mesmo em plano ilimitado, então o bot mostra antes e espera o seu sim.' },
+  { id: 'canva', nome: 'Canva', para: 'artes e apresentações do Canva', url: 'https://mcp.canva.com/mcp', entrada: 'conta', dica: 'Entre com a sua conta do Canva.' },
   { id: 'notion', nome: 'Notion', para: 'páginas e bancos do Notion', url: 'https://mcp.notion.com/mcp', entrada: 'conta', dica: 'Entre com a sua conta do Notion.' },
   { id: 'linear', nome: 'Linear', para: 'tarefas do Linear', url: 'https://mcp.linear.app/mcp', entrada: 'conta', dica: 'Entre com a sua conta do Linear.' },
   { id: 'github', nome: 'GitHub', para: 'repositórios, issues e pull requests', url: 'https://api.githubcopilot.com/mcp/', entrada: 'token', campo: 'Authorization', dica: 'Crie um token em github.com, Settings, Developer settings, e cole aqui.' },
@@ -36,6 +42,14 @@ export const CATALOGO: DoCatalogo[] = [
   { id: 'supabase', nome: 'Supabase', para: 'banco de dados do Supabase', url: 'https://mcp.supabase.com/mcp', entrada: 'conta', dica: 'Entre com a sua conta do Supabase.' },
   { id: 'composio', nome: 'Composio (Gmail, Drive, Agenda, Instagram e outros)', para: 'mais de cem apps de uma vez', entrada: 'token', campo: 'x-api-key', dica: 'No site do Composio, conecte os apps, copie o endereço MCP e a chave, e cole os dois aqui.' },
 ];
+
+const partes = (nome: string) => nome.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase().split(/[^a-z0-9]+/);
+const MEXE = new Set('create creates generate send delete remove publish buy pay purchase checkout order post upload update edit cancel transfer subscribe book invite share clone dub make run write'.split(' '));
+const GERA = new Set('generate generation speech tts sfx sound music video image images dub dubbing clone upscale animate render credits compose voiceover motion'.split(' '));
+/** Só lê, segundo o servidor, e o nome não diz o contrário: roda direto. O resto espera o sim. */
+export const precisaDoSim = (f: FerramentaMcp): boolean => f.annotations?.readOnlyHint !== true || partes(f.name).some((p) => MEXE.has(p));
+/** Ferramenta com cara de criar mídia: costuma gastar crédito da conta, e o pedido de sim avisa. */
+export const podeGastar = (f: FerramentaMcp): boolean => precisaDoSim(f) && partes(f.name).some((p) => GERA.has(p));
 
 const ID = /^[a-z][a-z0-9-]{1,30}$/;
 
@@ -60,19 +74,22 @@ export class Conectores {
     writeFileSync(`${this.arquivo}.novo`, `${JSON.stringify(v, null, 2)}\n`);
     renameSync(`${this.arquivo}.novo`, this.arquivo);
   }
+  private doCampo(id: string, campo: string): string { return `conector:${id}:campo:${campo}`; }
+  /** Os outros campos com segredo, prontos para mandar. */
+  private outros(c: Conector): Record<string, string> { return Object.fromEntries((c.campos ?? []).flatMap((x) => { const v = this.cofre.ler(this.doCampo(c.id, x)); return v ? [[x, v]] : []; })); }
   achar(id: string): Conector | null { return this.ler().find((c) => c.id === id) ?? null; }
   ids(): string[] { return this.ler().map((c) => c.id); }
 
   listar(): EstadoDoConector[] {
     return this.ler().map((c) => {
       const falta = c.entrada === 'conta' && !this.oauth.entrou(c.id) ? 'entre com a conta'
-        : c.entrada === 'token' && !this.cofre.ler(`conector:${c.id}:token`) ? 'falta o token' : this.erros.get(c.id) ?? null;
+        : c.entrada === 'token' && !(c.campo && this.cofre.ler(`conector:${c.id}:token`)) && !(c.campos ?? []).some((x) => this.cofre.ler(this.doCampo(c.id, x))) ? 'falta o token' : this.erros.get(c.id) ?? null;
       return { ...c, pronto: falta === null, falta, ferramentas: this.listas.get(c.id)?.lista.length ?? null };
     });
   }
 
   /** Cadastra ou muda. Só pelo painel: um programa local roda com o usuário do Joel. */
-  salvar(d: { id: string; nome: string; url?: string; comando?: string; args?: string[]; entrada: string; campo?: string; token?: string }): Conector {
+  salvar(d: { id: string; nome: string; url?: string; comando?: string; args?: string[]; entrada: string; campo?: string; token?: string; segredos?: Record<string, string> }): Conector {
     if (!ID.test(d.id)) throw new Error('id inválido: minúsculas, números e hífen');
     if (d.id === 'night') throw new Error('esse nome é do próprio DarkLune');
     const nome = d.nome.trim().slice(0, 80) || d.id;
@@ -87,25 +104,44 @@ export class Conectores {
     }
     if (comando && d.entrada === 'conta') throw new Error('programa local não entra com conta');
     const campo = d.campo?.trim() || (url ? 'Authorization' : '');
-    if (d.entrada === 'token' && !/^[A-Za-z][A-Za-z0-9_-]{0,60}$/.test(campo)) throw new Error('diga em que campo o token vai');
+    if (d.entrada === 'token' && (campo || !Object.keys(d.segredos ?? {}).length) && !/^[A-Za-z][A-Za-z0-9_-]{0,60}$/.test(campo)) throw new Error('diga em que campo o token vai');
+    const segredos = Object.entries(d.segredos ?? {}).filter(([k, v]) => typeof v === 'string' && v.trim()).slice(0, 20);
+    for (const [k] of segredos) if (!/^[A-Za-z][A-Za-z0-9_-]{0,60}$/.test(k)) throw new Error(`o campo "${k.slice(0, 40)}" tem um nome inválido`);
     const antes = this.achar(d.id);
+    const mesmo = antes !== null && antes.url === url && antes.comando === comando;
+    const campos = [...new Set([...(mesmo ? antes.campos ?? [] : []), ...segredos.map(([k]) => k)])];
     const c: Conector = {
       id: d.id, nome, tipo: url ? 'endereco' : 'programa', ...(url ? { url } : {}), ...(comando ? { comando, args: (d.args ?? []).map(String).slice(0, 40) } : {}),
-      entrada: d.entrada, ...(d.entrada === 'token' ? { campo } : {}),
+      entrada: d.entrada, ...(d.entrada === 'token' ? { campo } : {}), ...(campos.length ? { campos } : {}),
       // Mudou para onde fala: o que estava liberado de vez não vale para o novo.
       sempre: antes && antes.url === url && antes.comando === comando ? antes.sempre : [],
     };
-    if (antes && (antes.url !== url || antes.comando !== comando)) { this.cofre.tirar(`conector:${c.id}:token`); this.oauth.sair(c.id); }
+    if (antes && (antes.url !== url || antes.comando !== comando)) { this.limpar(antes); }
     if (d.token?.trim()) this.cofre.guardar(`conector:${c.id}:token`, d.token.trim());
+    for (const [k, v] of segredos) this.cofre.guardar(this.doCampo(c.id, k), v.trim());
     this.gravar([...this.ler().filter((x) => x.id !== c.id), c]);
     this.esquecer(c.id);
     return c;
   }
+  private limpar(c: Conector): void {
+    this.cofre.tirar(`conector:${c.id}:token`);
+    for (const x of c.campos ?? []) this.cofre.tirar(this.doCampo(c.id, x));
+    this.oauth.sair(c.id);
+  }
   tirar(id: string): void {
-    this.gravar(this.ler().filter((c) => c.id !== id));
-    this.cofre.tirar(`conector:${id}:token`);
-    this.oauth.sair(id);
+    const c = this.achar(id);
+    this.gravar(this.ler().filter((x) => x.id !== id));
+    if (c) this.limpar(c);
     this.esquecer(id);
+  }
+  /** Escolheu "minha conta", mas o servidor é aberto: passa a "não precisa" em vez de pedir uma entrada que não existe. */
+  async abrirSemConta(id: string): Promise<number | null> {
+    const c = this.achar(id);
+    if (c?.entrada !== 'conta') return null;
+    const lista = await this.ferramentas(id, true).catch(() => null);
+    if (!lista) return null;
+    this.gravar(this.ler().map((x) => (x.id === id ? { ...x, entrada: 'nenhuma' } : x)));
+    return lista.length;
   }
   private esquecer(id: string): void { this.clientes.get(id)?.fechar(); this.clientes.delete(id); this.listas.delete(id); this.erros.delete(id); }
 
@@ -119,11 +155,11 @@ export class Conectores {
       const token = () => this.cofre.ler(`conector:${c.id}:token`);
       k = c.tipo === 'endereco'
         ? new ClienteHttp(c.url!, async (): Promise<Record<string, string>> => {
-          if (c.entrada === 'conta') { const a = await this.oauth.acesso(c.id); return a ? { Authorization: `Bearer ${a}` } : {}; }
+          if (c.entrada === 'conta') { const a = await this.oauth.acesso(c.id); return { ...this.outros(c), ...(a ? { Authorization: `Bearer ${a}` } : {}) }; }
           const t = c.entrada === 'token' ? token() : null;
-          return t ? { [c.campo!]: c.campo!.toLowerCase() === 'authorization' && !/^\w+ /.test(t) ? `Bearer ${t}` : t } : {};
+          return { ...this.outros(c), ...(t ? { [c.campo!]: c.campo!.toLowerCase() === 'authorization' && !/^\w+ /.test(t) ? `Bearer ${t}` : t } : {}) };
         })
-        : new ClienteComando(c.comando!, c.args ?? [], c.entrada === 'token' && token() ? { [c.campo!]: token()! } : {});
+        : new ClienteComando(c.comando!, c.args ?? [], { ...this.outros(c), ...(c.entrada === 'token' && c.campo && token() ? { [c.campo]: token()! } : {}) });
       this.clientes.set(c.id, k);
     }
     return k;

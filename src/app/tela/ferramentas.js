@@ -1,17 +1,46 @@
 // Ferramentas conectadas (cada bot só usa as que você ligar nele) e o navegador dos bots, ao vivo.
-import { h, ler, fazer, acao, avatar, cabeca, campo, texto, escolha, varias, janela, confirmar, quando, vazio, recado, trocar, juntar } from './nucleo.js';
+import { h, ler, fazer, acao, avatar, cabeca, campo, texto, escolha, varias, janela, confirmar, quando, vazio, recado, trocar, juntar, nomeDe } from './nucleo.js';
+import { lerConfig } from './config-mcp.js';
 import { app } from './app.js';
+
+/** Quem pode usar. Quem comanda usa todos, por isso não aparece na lista. */
+const escolheBots = (marcados) => varias(marcados, app.resumo.bots.filter((b) => !b.comanda).map((b) => [b.nome, nomeDe(b.nome), b.titulo]));
+const comandante = () => nomeDe(app.resumo.bots.find((b) => b.comanda)?.nome || 'dr-night');
 
 function editor(c, refaz, catalogo) {
   const nome = texto(c.nome || '', { maxLength: 80, placeholder: 'Meu sistema' }); const url = texto(c.url || '', { type: 'url', placeholder: 'https://.../mcp' }); const cmd = texto(c.comando || '', { placeholder: 'npx' }); const args = texto((c.args || []).join(' '), { placeholder: '-y nome-do-pacote' }); const campoT = texto(c.campo || 'Authorization'); const token = texto('', { type: 'password', autocomplete: 'off', placeholder: c.falta === null ? 'já guardado' : '' });
   const tipo = escolha(c.comando ? 'programa' : 'endereco', [['endereco', 'Endereço na internet'], ['programa', 'Programa neste computador']], { onchange: () => ve() }); const entrada = escolha(c.entrada || 'conta', [['conta', 'Entrar com a minha conta'], ['token', 'Token ou chave'], ['nenhuma', 'Não precisa']], { onchange: () => ve() });
-  const cu = campo('Endereço', url); const cc = h('div.par', campo('Programa', cmd), campo('Argumentos', args)); const ct = h('div.par', campo('Token', token, 'Fica no cofre. O bot nunca vê.'), campo('Vai no campo', campoT));
-  const ve = () => { const e = tipo.value === 'endereco'; cu.hidden = !e; cc.hidden = e; if (!e && entrada.value === 'conta') entrada.value = 'nenhuma'; ct.hidden = entrada.value !== 'token'; }; ve();
-  const j = janela(c.id ? c.nome : 'Conectar ferramenta', [c.dica ? h('p.sub', c.dica) : null, catalogo ? null : campo('Nome', nome), catalogo && c.url ? null : [catalogo ? null : campo('Onde fica', tipo), cu, cc], catalogo ? null : campo('Como entra', entrada), ct, tipo.value === 'programa' ? h('p.sub', 'Um programa roda com o seu usuário neste computador. Conecte só o que você conhece.') : null,
+  // App da busca ou colado: cada campo que ele pede, com a explicação dele.
+  const pedidos = (c.campos || []).map((x) => (typeof x === 'string' ? { nome: x, segredo: true, guardado: true } : x)).map((x) => ({ ...x, e: texto(x.valor || '', { type: x.segredo ? 'password' : 'text', autocomplete: 'off', placeholder: x.guardado ? 'já guardado' : x.obrigatorio ? '' : 'opcional' }) }));
+  const cu = campo('Endereço', url); const cc = h('div.par', campo('Programa', cmd), campo('Argumentos', args)); const ct = h('div.par', campo('Token', token, 'Fica no cofre. O bot nunca vê.'), campo('Vai no campo', campoT)); const bots = escolheBots(c.usos || []);
+  const ve = () => { const e = tipo.value === 'endereco'; cu.hidden = !e; cc.hidden = e; if (!e && entrada.value === 'conta') entrada.value = 'nenhuma'; ct.hidden = entrada.value !== 'token' || pedidos.length > 0; }; ve();
+  const j = janela(c.id ? c.nome : 'Conectar app', [c.quem ? h('p.sub', `Publicado por ${c.quem}. ${c.para || ''}`) : null, c.dica ? h('p.sub', c.dica) : null, catalogo ? null : campo('Nome', nome), catalogo && c.url && !c.quem ? null : [catalogo ? null : campo('Onde fica', tipo), cu, cc], catalogo ? null : campo('Como entra', entrada), ct,
+    pedidos.length ? h('div', pedidos.map((x) => campo(x.nome, x.e, x.para || (x.segredo ? 'Fica no cofre. O bot nunca vê.' : undefined)))) : null,
+    tipo.value === 'programa' ? h('p.sub', 'Um programa roda com o seu usuário neste computador. Conecte só o que você conhece.') : null,
+    h('div.campo', h('span', 'Quem mais usa'), bots.e, h('small', `${comandante()} já pode usar todos os apps.`)),
     h('div.acoes.fim', acao('b.forte', entrada.value === 'conta' ? 'Continuar' : 'Conectar', async () => {
+      const falta = pedidos.find((x) => x.obrigatorio && !x.guardado && !x.e.value.trim()); if (falta) throw new Error(`Preencha ${falta.nome}.`);
       const n = nome.value || c.nome; const id = c.id || n.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^[^a-z]+|-+$/g, '').slice(0, 30);
-      const e = tipo.value === 'endereco'; const r = await fazer('conector-salvar', { id, nome: n, entrada: entrada.value, campo: campoT.value, token: token.value, ...(e ? { url: url.value } : { comando: cmd.value, args: args.value.match(/"[^"]*"|\S+/g)?.map((a) => a.replace(/^"|"$/g, '')) || [] }) });
-      j.fechar(); await refaz(); if (entrada.value === 'conta') await entrar(id); return entrada.value === 'conta' ? null : r; }))]);
+      const e = tipo.value === 'endereco'; const r = await fazer('conector-salvar', { id, nome: n, entrada: entrada.value, campo: pedidos.length ? '' : campoT.value, token: token.value, segredos: Object.fromEntries(pedidos.filter((x) => x.e.value.trim()).map((x) => [x.nome, x.e.value.trim()])), bots: bots.valores(), ...(e ? { url: url.value } : { comando: cmd.value, args: args.value.match(/"[^"]*"|\S+/g)?.map((a) => a.replace(/^"|"$/g, '')) || [] }) });
+      j.fechar(); await refaz(); if (r.falta) { await entrar(id); return null; } return r; }))]);
+}
+/** Cola o trecho que o site do app mostra; um app de cada vez vai para a conferência. */
+function colar(refaz) {
+  const t = h('textarea', { rows: 9, spellcheck: false, placeholder: 'https://mcp.exemplo.com/mcp\n\nou\n\n{ "mcpServers": { "exemplo": { "command": "npx", "args": ["-y", "pacote"] } } }' });
+  const j = janela('Colar configuração', [h('p.sub', 'Abra a ajuda do app, procure por MCP e cole aqui o endereço ou o trecho que ele mostra.'), campo('Endereço ou trecho', t), h('div.acoes.fim', acao('b.forte', 'Continuar', async () => { const l = lerConfig(t.value); j.fechar(); for (const x of l.slice(0, 5).reverse()) editor(x, refaz, true); return null; }))]);
+}
+/** Procura na lista oficial de servidores MCP. */
+function busca(refaz) {
+  const q = texto('', { type: 'search', placeholder: 'ElevenLabs, Canva, Shopify, planilhas...', 'aria-label': 'Procurar um app' }); const saida = h('div.lista', { 'aria-live': 'polite' });
+  const f = h('form.em-linha', q, h('button.b.forte', 'Procurar'));
+  f.onsubmit = async (e) => {
+    e.preventDefault(); if (q.value.trim().length < 2) return; trocar(saida, h('p.sub', 'Procurando...'));
+    try {
+      const l = await ler('apps-buscar', { q: q.value });
+      trocar(saida, l.length ? l.map((a) => h('div.lin.rot', h('div.lin-t', h('strong', a.nome), h('span.sub', a.para), h('span.sub', `Publicado por ${a.quem}. ${a.url ? `Roda em ${new URL(a.url).host}` : 'Roda neste computador'}.`)), h('div.acoes', a.site ? h('a.b.p', { href: a.site, target: '_blank', rel: 'noopener noreferrer' }, 'Site') : null, h('button.b.p', { type: 'button', onclick: () => editor(a, refaz, true) }, 'Conectar')))) : h('p.sub', 'Nada com esse nome. Tente em inglês, ou cole a configuração que o site do app mostra.'));
+    } catch (err) { trocar(saida, h('p.sub', err.message)); }
+  };
+  return h('section.quadro', h('div.quadro-t', h('h2', 'Qual app você quer conectar?'), h('button.b', { type: 'button', onclick: () => colar(refaz) }, 'Colar configuração')), h('p.sub', 'A busca usa a lista oficial de apps com MCP. Confira quem publicou: o melhor é o próprio dono do app.'), f, saida);
 }
 /** Abre a página do serviço numa aba; a volta avisa a tela. */
 async function entrar(id) { const aba = window.open('about:blank', '_blank'); try { const { abrir } = await fazer('conector-entrar', { id }); if (aba) { aba.opener = null; aba.location.href = abrir; } else janela('Entrar na conta', h('p', h('a', { href: abrir, target: '_blank', rel: 'noopener' }, 'Abrir a página do serviço'))); } catch (e) { aba?.close(); throw e; } }
@@ -33,11 +62,14 @@ function correio(d, refaz) {
 }
 
 export async function ferramentas(v) {
+  let procura = null;
   const pinta = async () => {
     const [d, navs, cor] = await Promise.all([ler('conectores'), ler('navegadores'), ler('correio')]); const tem = new Set(d.conectores.map((c) => c.id));
-    trocar(v, cabeca('Ferramentas', 'Conecte uma vez, e cada bot usa só o que você ligar nele.', acao('b.forte', 'Conectar outra', () => { editor({}, pinta, false); })),
-      d.conectores.length ? h('section.quadro', h('h2', 'Conectadas'), d.conectores.map((c) => h('div.lin.rot', h('span.estado', { class: c.pronto ? 'ok' : 'falta' }), h('div.lin-t', h('strong', c.nome), h('span.sub', c.pronto ? `${c.ferramentas !== null ? `${c.ferramentas} ferramentas. ` : ''}${d.usos[c.id].length ? `Usam: ${d.usos[c.id].join(', ')}` : 'Nenhum bot usa ainda: ligue na página do bot'}` : c.falta), c.sempre.length ? h('details', h('summary', `${c.sempre.length} liberada${c.sempre.length > 1 ? 's' : ''} sem perguntar`), c.sempre.map((s) => h('div.lin', h('span.lin-t', s.replace('/', ': ')), acao('b.p', 'Voltar a perguntar', async () => { const r = await fazer('conector-perguntar', { id: c.id, chave: s }); await pinta(); return r; })))) : null),
-        h('div.acoes', c.entrada === 'conta' && !c.pronto ? acao('b.p.forte', 'Entrar', () => entrar(c.id)) : acao('b.p', 'Ver o que faz', async () => { const f = await ler('ferramentas', { id: c.id }); await pinta(); janela(c.nome, h('div.lista', f.map((x) => h('div.lin', h('span.lin-t', h('strong', x.nome), h('span.sub', x.para)), h('span.selo', x.leitura ? 'só lê' : 'pergunta antes')))), { larga: true }); }), c.entrada === 'token' ? acao('b.p', 'Trocar token', () => { editor(c, pinta, true); }) : null, acao('b.p', 'Desconectar', async () => { if (!(await confirmar(`Desconectar ${c.nome}?`, 'O acesso guardado é apagado e os bots deixam de usar.', 'Desconectar', true))) return; const r = await fazer('conector-tirar', { id: c.id }); await pinta(); return r; }))))) : null,
+    procura ??= busca(() => pinta());
+    trocar(v, cabeca('Ferramentas', 'Conecte um app uma vez e escolha quem usa. O que gasta, publica ou apaga sempre espera o seu sim.', acao('b.forte', 'Conectar à mão', () => { editor({}, pinta, false); })),
+      procura,
+      d.conectores.length ? h('section.quadro', h('h2', 'Conectados'), d.conectores.map((c) => h('div.lin.rot', h('span.estado', { class: c.pronto ? 'ok' : 'falta' }), h('div.lin-t', h('strong', c.nome), h('span.sub', c.pronto ? `${c.ferramentas !== null ? `${c.ferramentas} ferramentas. ` : ''}${d.usos[c.id].length ? `Usam: ${[comandante(), ...d.usos[c.id].filter((b) => !app.bot(b).comanda).map(nomeDe)].join(', ')}` : `Usa: ${comandante()}`}` : c.falta), c.sempre.length ? h('details', h('summary', `${c.sempre.length} liberada${c.sempre.length > 1 ? 's' : ''} sem perguntar`), c.sempre.map((s) => h('div.lin', h('span.lin-t', s.replace('/', ': ')), acao('b.p', 'Voltar a perguntar', async () => { const r = await fazer('conector-perguntar', { id: c.id, chave: s }); await pinta(); return r; })))) : null),
+        h('div.acoes', c.entrada === 'conta' && !c.pronto ? acao('b.p.forte', 'Entrar', () => entrar(c.id)) : acao('b.p', 'Ver o que faz', async () => { const f = await ler('ferramentas', { id: c.id }); await pinta(); janela(c.nome, h('div.lista', f.map((x) => h('div.lin', h('span.lin-t', h('strong', x.nome), h('span.sub', x.para)), h('span.selo', x.leitura ? 'só lê' : 'pergunta antes')))), { larga: true }); }), acao('b.p', 'Quem usa', () => { const q = escolheBots(d.usos[c.id]); const j = janela(`Quem usa ${c.nome}`, [q.e, h('p.sub', `${comandante()} já pode usar todos os apps.`), h('div.acoes.fim', acao('b.forte', 'Salvar', async () => { const r = await fazer('conector-bots', { id: c.id, bots: q.valores() }); j.fechar(); await pinta(); return r; }))]); }), c.entrada === 'token' ? acao('b.p', 'Trocar chave', () => { editor({ ...c, usos: d.usos[c.id] }, pinta, true); }) : null, acao('b.p', 'Desconectar', async () => { if (!(await confirmar(`Desconectar ${c.nome}?`, 'O acesso guardado é apagado e os bots deixam de usar.', 'Desconectar', true))) return; const r = await fazer('conector-tirar', { id: c.id }); await pinta(); return r; }))))) : null,
       h('section.quadro', h('h2', 'Conectar em um passo'), h('div.grade.p', d.catalogo.filter((c) => !tem.has(c.id)).map((c) => h('button.cartao', { type: 'button', onclick: () => editor(c, pinta, true) }, h('strong', c.nome), h('span.sub', c.para))))),
       correio(cor, pinta),
       h('section.quadro', h('h2', 'Navegadores dos bots'), navs.length ? navs.map((n) => h('a.lin', { href: `#/navegador/${n.bot}` }, avatar(app.bot(n.bot)), h('span.lin-t', h('strong', n.bot), h('span.sub.uma', n.url)), n.assumido ? h('span.selo.perguntar', 'com você') : null)) : h('p.sub', 'Nenhum aberto. Ligue "Navegador próprio" na página de um bot e ele abre um quando precisar.')),

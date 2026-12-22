@@ -12,7 +12,8 @@ import { AUTONOMIAS, MOTORES, vozesAceitas } from '../bots/registry.ts';
 import { TODOS } from '../bots/regras-do-dono.ts';
 import { MAX_ANEXO, tipoDe } from './arquivos.ts';
 import type { Casa } from './casa.ts';
-import { CATALOGO } from './conectores.ts';
+import { buscarApps } from './apps.ts';
+import { CATALOGO, precisaDoSim } from './conectores.ts';
 import { docEmPdf, docEmWord } from './exportar.ts';
 import type { FichaDoBot } from './equipe.ts';
 import { fichaDe } from './equipe.ts';
@@ -222,7 +223,8 @@ async function ler(casa: Casa, oque: string, q: URLSearchParams): Promise<unknow
     case 'habilidade': return casa.habilidades.ler(g('nome'));
     case 'correio': { const x = casa.correio.caixa(); return { caixa: x, bots: bots.map((b) => ({ nome: b.nome, titulo: b.titulo })) }; }
     case 'conectores': return { conectores: casa.conectores.listar(), catalogo: CATALOGO, usos: Object.fromEntries(casa.conectores.ids().map((id) => [id, bots.filter((b) => b.conectores.includes(id)).map((b) => b.nome)])), aprovacoes: await store.aprovacoes(undefined, 30) };
-    case 'ferramentas': return (await casa.conectores.ferramentas(g('id'), true)).map((f) => ({ nome: f.name, para: f.description?.slice(0, 200) ?? '', leitura: f.annotations?.readOnlyHint === true }));
+    case 'ferramentas': return (await casa.conectores.ferramentas(g('id'), true)).map((f) => ({ nome: f.name, para: f.description?.slice(0, 200) ?? '', leitura: !precisaDoSim(f) }));
+    case 'apps-buscar': return (casa.o.buscarApps ?? buscarApps)(g('q'));
     case 'ajustes': return { ias: casa.provedores.listar(), iasProntas: IAS, cofre: casa.cofre.listar(), aparelhos: (await store.aparelhos()).length, push: chaveDoServidor(casa.cofre).publica, bots: bots.map((b) => b.nome), navegador: casa.navegadores?.disponivel() ?? false };
     case 'pessoas': { const e = casa.entrada?.() ?? null; return { pode: e !== null && e.porta.temDono(), pessoas: e?.porta.pessoas() ?? [], grupos: (await store.canais()).filter((c) => c.tipo === 'grupo' && !c.arquivado).map((c) => ({ id: c.id, nome: c.nome, bots: c.bots })) }; }
     case 'celular': return casa.celular?.estado() ?? null;
@@ -239,6 +241,11 @@ async function fazer(casa: Casa, acao: string, d: D, endereco: string, local: bo
   const mudou = (x: 'canais' | 'avisos' | 'tarefas' | 'bots' | 'docs' | 'arquivos' | 'conectores' | 'rotinas' | 'memorias') => eventos.emitir({ tipo: 'mudou', o: x });
   const bot = (k = 'bot') => { const n = s(d, k, 40); if (!casa.bot(n)) throw new Recusa(400, 'esse bot não existe'); return n; };
   const ok = { texto: 'Pronto.' };
+  /** Deixa a ferramenta ligada só nestes bots. */
+  const ligarEm = async (id: string, quem: string[]) => {
+    if (!casa.conectores.achar(id)) throw new Recusa(400, 'essa ferramenta não está cadastrada');
+    for (const b of o.orquestra.botsCompletos()) if (b.conectores.includes(id) !== quem.includes(b.nome)) await casa.salvarBot({ ...fichaDe(b), conectores: quem.includes(b.nome) ? [...b.conectores, id] : b.conectores.filter((x) => x !== id) });
+  };
   switch (acao) {
     // Primeiro uso
     case 'comeco-nome': return { nome: casa.comeco.salvarNome(d.nome) };
@@ -413,11 +420,13 @@ async function fazer(casa: Casa, acao: string, d: D, endereco: string, local: bo
     case 'pacote-ler': return casa.lerPacote(s(d, 'nome', 200), readFileSync(casa.arquivos.caminhoDoAnexo(s(d, 'arquivo', 300))));
     // Ferramentas conectadas
     case 'conector-salvar': {
-      const c = casa.conectores.salvar({ id: s(d, 'id', 31), nome: s(d, 'nome', 80), url: s(d, 'url', 500), comando: s(d, 'comando', 300), args: Array.isArray(d.args) ? d.args.map(String) : [], entrada: s(d, 'entrada', 10), campo: s(d, 'campo', 60), token: s(d, 'token', 5000) });
-      let recado = 'Falta entrar com a conta.';
+      const c = casa.conectores.salvar({ id: s(d, 'id', 31), nome: s(d, 'nome', 80), url: s(d, 'url', 500), comando: s(d, 'comando', 300), args: Array.isArray(d.args) ? d.args.map(String) : [], entrada: s(d, 'entrada', 10), campo: s(d, 'campo', 60), token: s(d, 'token', 5000), ...(d.segredos && typeof d.segredos === 'object' ? { segredos: Object.fromEntries(Object.entries(d.segredos as object).filter(([, v]) => typeof v === 'string' && v.length <= 5000)) as Record<string, string> } : {}) });
+      if (Array.isArray(d.bots)) await ligarEm(c.id, d.bots.map(String));
+      const aberto = c.entrada === 'conta' ? await casa.conectores.abrirSemConta(c.id) : null;
+      let recado = aberto !== null ? `Conectou sem precisar de conta: ${aberto} ferramenta${aberto === 1 ? '' : 's'}.` : 'Falta entrar com a conta.';
       if (c.entrada !== 'conta') recado = await casa.conectores.ferramentas(c.id, true).then((f) => `Conectou: ${f.length} ferramenta${f.length === 1 ? '' : 's'}.`, (e: Error) => `Cadastrada, mas não respondeu: ${e.message.slice(0, 200)}`);
       mudou('conectores');
-      return { texto: recado, id: c.id };
+      return { texto: recado, id: c.id, falta: aberto === null && c.entrada === 'conta' };
     }
     case 'conector-entrar': return { abrir: await casa.conectores.entrar(s(d, 'id', 31), `${endereco}/conector/volta`) };
     case 'conector-tirar': {
@@ -427,6 +436,7 @@ async function fazer(casa: Casa, acao: string, d: D, endereco: string, local: bo
       mudou('conectores');
       return { texto: 'Desconectada. O acesso guardado foi apagado.' };
     }
+    case 'conector-bots': await ligarEm(s(d, 'id', 31), Array.isArray(d.bots) ? d.bots.map(String) : []); mudou('conectores'); return { texto: 'Pronto.' };
     case 'conector-perguntar': casa.conectores.liberar(s(d, 'id', 31), s(d, 'chave', 200), false); mudou('conectores'); return { texto: 'Volta a perguntar.' };
     // Ajustes
     case 'ia-salvar': casa.provedores.salvar({ id: s(d, 'id', 31), nome: s(d, 'nome', 80), url: s(d, 'url', 300), modelo: s(d, 'modelo', 80), chave: s(d, 'chave', 500) }); return { texto: 'IA salva. Escolha ela na página do bot.' };

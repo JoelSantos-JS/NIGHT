@@ -19,6 +19,7 @@ import { Arquivos } from './arquivos.ts';
 import type { Celular } from './celular.ts';
 import { Cofre } from './cofre.ts';
 import { Comeco } from './comeco.ts';
+import { buscarApps } from './apps.ts';
 import { Conectores } from './conectores.ts';
 import { Conversas, CANAL_NIGHT, VOCE } from './conversas.ts';
 import { Equipe, escreverBot, type FichaDoBot } from './equipe.ts';
@@ -55,6 +56,8 @@ export interface OpcoesDaCasa {
   criarBot?: (descricao: string) => Promise<string>;
   /** Modelo pequeno para escolher quem responde no grupo. */
   perguntar?: (prompt: string) => Promise<string>;
+  /** A busca na lista oficial de apps (o teste troca por uma falsa). */
+  buscarApps?: typeof buscarApps;
   /** Quem lê a primeira tela de uma página sem saber nada dela. */
   leitor?: (prompt: string) => Promise<string>;
   teto?: () => Promise<string | null>;
@@ -138,6 +141,22 @@ export class Casa {
         rotina: async (b, r) => { if (!this.equipe.ficha(b)) throw new Error(`não existe o bot ${b}`); const f = this.equipe.ficha(b); const ja = (f?.secoes.Rotinas ?? '').split('\n').some((l) => l.trim().startsWith(`- ${r.nome}:`)); await this.salvarRotina(b, r, ja ? r.nome : undefined); return `${await o.agenda.decidir(`${b}/${r.nome}`, 'ligar')} Ele pode mudar ou pausar em Rotinas.`; },
         aoMudarTime: (b, m) => { if (!this.conversas.mudou(b, { id: m.id, texto: m.resumo })) void this.avisar({ tipo: 'mudou', titulo: `${b} ${m.resumo}`, texto: 'Se não era isso, dá para desfazer em Equipe.', onde: 'equipe' }); },
       },
+      apps: {
+        conectar: async (a) => {
+          if (this.conectores.achar(a.id)) return `${a.nome} já está conectado.`;
+          this.conectores.salvar({ id: a.id, nome: a.nome, ...(a.url ? { url: a.url } : { comando: a.comando, args: a.args }), entrada: a.entrada, ...(a.entrada === 'token' ? { campo: a.campos.find((c) => c.obrigatorio || c.segredo)?.nome } : {}) });
+          const n = a.entrada === 'conta' ? await this.conectores.abrirSemConta(a.id) : a.entrada === 'nenhuma' ? (await this.conectores.ferramentas(a.id, true).catch(() => null))?.length ?? null : null;
+          this.eventos.emitir({ tipo: 'mudou', o: 'conectores' });
+          if (n !== null) return `Conectado: ${n} ferramentas, prontas no próximo pedido.`;
+          return a.entrada === 'token' ? `Cadastrado. Falta a chave: peça ao Joel para abrir Ferramentas e colar em ${a.nome}. Nunca peça a chave na conversa.` : `Cadastrado. Falta ele entrar na conta: peça ao Joel para abrir Ferramentas e tocar em Entrar, em ${a.nome}.`;
+        },
+        ligar: async (app, bot) => {
+          const f = this.equipe.ficha(bot)!;
+          await this.salvarBot({ ...f, conectores: [...new Set([...f.conectores, app])] });
+          return `O ${bot} já pode usar.`;
+        },
+      },
+      ...(o.buscarApps ? { buscarApps: o.buscarApps } : {}),
       ...(o.parte ? { parte: o.parte } : {}),
       ...(o.leitor ? { perguntar: o.leitor } : {}),
       aoGuardar: (bot, m) => this.conversas.guardou(bot, m), aoPerguntar: (bot, ps) => this.conversas.perguntou(bot, ps),
