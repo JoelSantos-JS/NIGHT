@@ -199,7 +199,7 @@ describe('sala de ideia', () => {
     assert.equal(visoesEReplicas.length, 8, '4 visões + 4 chances de réplica');
     for (const c of visoesEReplicas) {
       assert.doesNotMatch(c.pedido, /night_mandar/);
-      if (c.args.includes('--tools')) assert.equal(c.args[c.args.indexOf('--tools') + 1], 'Read,Glob,Grep,Skill', 'Claude só lê na sala');
+      if (c.args.includes('--tools')) assert.match(c.args[c.args.indexOf('--tools') + 1]!, /^Read,Glob,Grep,Skill(,WebSearch,WebFetch)?$/, 'Claude só lê na sala');
       else assert.equal(c.args[c.args.indexOf('--sandbox') + 1], 'read-only', 'Codex só lê na sala');
     }
     assert.equal(chamadas.filter((c) => c.bot === 'chefe').length, 1);

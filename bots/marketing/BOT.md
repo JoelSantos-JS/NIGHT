@@ -5,6 +5,7 @@ motor: claude
 skills: [copywriting, cro, ad-creative, verificar-marketing]
 autonomia: rascunho
 pode_falar_com: [chefe, design, video, campanha]
+web: sim
 pasta_saida: marketing
 voz: breeze
 ---

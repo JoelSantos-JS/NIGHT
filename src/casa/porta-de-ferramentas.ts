@@ -3,11 +3,14 @@
 // e as conectadas que o BOT.md do bot libera. O que muda algo fora daqui espera o sim do Joel no painel.
 
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Bot } from '../bots/registry.ts';
+import { comONome } from '../core/dono.ts';
 import type { Aprovacoes } from './aprovacoes.ts';
+import type { Arquivos } from './arquivos.ts';
 import { rodarComando } from './comando.ts';
+import { escreverBot, type FichaDoBot } from './equipe.ts';
 import type { Conectores } from './conectores.ts';
 import type { Eventos } from './eventos.ts';
 import type { FerramentaMcp, RespostaMcp } from './mcp-cliente.ts';
@@ -27,6 +30,10 @@ export interface OpcoesDaPorta {
   base: () => string | null;
   pastaDoBot: (bot: Bot) => string;
   criarTarefa: (dono: string, titulo: string) => Promise<string>;
+  /** Montar bots e habilidades (só para quem tem cria_bots). */
+  oficina?: { ver(): string; lerHabilidade(nome: string): string | null; conferirBot(a: Record<string, unknown>): FichaDoBot; salvarBot(f: FichaDoBot, criador: string): Promise<unknown>; salvarHabilidade(nome: string, texto: string): void };
+  arquivos?: Pick<Arquivos, 'listar' | 'doBot'>;
+  bots?: () => string[];
   avisar: (a: { tipo: string; titulo: string; texto: string; onde: string }) => Promise<void>;
 }
 
@@ -42,10 +49,23 @@ const DO_NIGHT: FerramentaMcp[] = [
   { name: 'documentos', description: 'Lista os documentos do Night (título e id).', inputSchema: obj({}), annotations: so },
   { name: 'documento_ler', description: 'Lê um documento do Night pelo id ou pelo título.', inputSchema: obj({ documento: S('id ou título') }, ['documento']), annotations: so },
   { name: 'documento_escrever', description: 'Cria um documento novo, ou troca o texto de um que existe (a versão anterior fica guardada). Texto em Markdown.', inputSchema: obj({ titulo: S('Título'), texto: S('O documento inteiro, em Markdown.'), documento: S('id, só para trocar um que existe') }, ['titulo', 'texto']) },
+  { name: 'arquivos_da_equipe', description: 'Lista os arquivos que os bots da equipe entregaram, do mais novo para o mais velho.', inputSchema: obj({ bot: S('Só os deste bot; vazio = todos') }), annotations: so },
+  { name: 'arquivo_ler', description: 'Lê um arquivo de texto que outro bot entregou (Markdown, HTML, CSV, código). Use antes de continuar o trabalho dele.', inputSchema: obj({ bot: S('De quem é'), arquivo: S('Caminho, como aparece em arquivos_da_equipe') }, ['bot', 'arquivo']), annotations: so },
   { name: 'tarefa_criar', description: 'Põe uma tarefa no quadro, em "a fazer". Ninguém começa sem o Joel mandar.', inputSchema: obj({ titulo: S('O que deve existir no fim'), bot: S('Quem faz; vazio = você') }, ['titulo']) },
   { name: 'avisar', description: 'Manda um aviso para o Joel (aparece no sino e no celular). Só para o que ele precisa saber agora; no máximo 2 por pedido.', inputSchema: obj({ titulo: S('Uma linha'), texto: S('Detalhe curto') }, ['titulo']) },
 ];
 const COMANDO: FerramentaMcp = { name: 'rodar_comando', description: 'Roda um comando no computador do Joel, na sua pasta, e devolve a saída. Cada comando espera o sim dele, que vê exatamente o texto. Use só quando o que você já pode fazer sozinho não basta. Até 10 minutos, sem perguntas no meio.', inputSchema: obj({ comando: S('O comando inteiro.'), para: S('Para quê, em uma frase simples que ele entenda.') }, ['comando', 'para']) };
+const lista = (description: string) => ({ type: 'array', items: { type: 'string' }, description });
+const CRIAR: FerramentaMcp[] = [
+  { name: 'equipe_ver', description: 'Mostra os bots que existem (nome, o que fazem, habilidades), todas as habilidades instaladas com a descrição, as ferramentas conectadas e as vozes livres. Veja antes de montar um bot.', inputSchema: obj({}), annotations: so },
+  { name: 'habilidade_ler', description: 'Lê uma habilidade inteira (SKILL.md), para saber o que ela faz de verdade antes de ligar num bot.', inputSchema: obj({ nome: S('Nome da habilidade') }, ['nome']), annotations: so },
+  { name: 'habilidade_criar', description: 'Cria uma habilidade nova quando nenhuma das instaladas ensina o que o bot precisa. O Joel lê e aprova.', inputSchema: obj({ nome: S('minúsculas, números e hífen'), descricao: S('O que faz e quando usar, em uma frase.'), texto: S('O passo a passo em Markdown, sem o cabeçalho.') }, ['nome', 'descricao', 'texto']) },
+  { name: 'bot_criar', description: 'Cria um bot. O Joel vê a ficha inteira e aprova; só então ele existe. Erro na ficha volta para você corrigir.', inputSchema: obj({
+    nome: S('minúsculas, números e hífen'), titulo: S('O que ele faz, em uma linha simples.'), papel: S('Quem ele é, o que faz e como trabalha.'), personalidade: S('Uma ou duas frases sobre o jeito de falar.'), entradas: S('O que ele recebe, em lista.'), saida: S('O que ele entrega, em lista, com formato e nome do arquivo.'), pronto_quando: S('O que dá para conferir antes de dizer pronto, em lista.'),
+    pode: S('O que faz sem perguntar.'), pergunta_antes: S('O que pergunta ao Joel antes.'), nunca: S('O que nunca faz, em lista. Inclua dinheiro, publicação e envio.'), skills: lista('Só habilidades que existem.'), autonomia: { type: 'string', enum: ['investigar', 'rascunho'], description: 'investigar = só lê e responde; rascunho = cria arquivos na pasta dele.' },
+    pesquisa_na_internet: { type: 'boolean' }, navegador: { type: 'boolean' }, pode_falar_com: lista('Bots a quem ele pode pedir trabalho.'), rotinas: S('Opcional. Uma por linha: "- nome: seg-sex 08:00 | pedido". Nascem pausadas.'),
+  }, ['nome', 'titulo', 'papel', 'entradas', 'saida', 'pronto_quando', 'nunca', 'autonomia']) },
+];
 const DO_NAVEGADOR: FerramentaMcp[] = [
   { name: 'navegador_abrir', description: 'Abre uma página no seu navegador e devolve o texto e a lista numerada do que dá para usar.', inputSchema: obj({ endereco: S('https://...') }, ['endereco']) },
   { name: 'navegador_ver', description: 'Mostra a página aberta agora, com a lista numerada nova.', inputSchema: obj({}), annotations: so },
@@ -65,10 +85,11 @@ export class PortaDeFerramentas {
   async abrir(bot: Bot, tarefaId: string): Promise<{ url: string; token: string; ferramentas: string[]; fechar(): void } | null> {
     const base = this.o.base();
     if (!base) return null;
-    const s: Sessao = { bot, tarefaId, avisos: 0, fim: new AbortController(), mapa: new Map(), lista: [...DO_NIGHT.filter((f) => bot.autonomia !== 'investigar' || f.name !== 'documento_escrever'), ...(bot.autonomia !== 'investigar' ? [COMANDO] : []), ...(bot.navegador && this.o.navegadores?.disponivel() ? DO_NAVEGADOR : [])] };
+    const s: Sessao = { bot, tarefaId, avisos: 0, fim: new AbortController(), mapa: new Map(), lista: [...DO_NIGHT.filter((f) => bot.autonomia !== 'investigar' || f.name !== 'documento_escrever'), ...(bot.autonomia !== 'investigar' ? [COMANDO] : []), ...(bot.criaBots && this.o.oficina ? CRIAR : []), ...(bot.navegador && this.o.navegadores?.disponivel() ? DO_NAVEGADOR : [])] };
     const linhas = [
-      'memória (lembrar), documentos do Joel (documentos, documento_ler, documento_escrever), procurar, tarefa_criar e avisar',
+      'memória (lembrar), documentos do Joel (documentos, documento_ler, documento_escrever), procurar, os arquivos dos outros bots (arquivos_da_equipe, arquivo_ler), tarefa_criar e avisar',
       ...(bot.autonomia !== 'investigar' ? ['rodar_comando: qualquer comando no computador, um por vez, com o sim do Joel (instalar algo, converter um arquivo, rodar um programa)'] : []),
+      ...(bot.criaBots && this.o.oficina ? ['montar bots: equipe_ver, habilidade_ler, habilidade_criar e bot_criar. Quando o Joel pedir um bot, crie com bot_criar em vez de só descrever'] : []),
       ...(bot.navegador ? [this.o.navegadores?.disponivel() ? 'navegador próprio (navegador_abrir, navegador_clicar e outras): o Joel vê a tela e pode assumir. Precisa entrar numa conta? Peça a ele para assumir' : 'você teria um navegador, mas este computador não tem Edge nem Chrome'] : []),
     ];
     for (const id of bot.conectores) {
@@ -99,10 +120,10 @@ export class PortaDeFerramentas {
     if (m.id === undefined) return undefined;
     if (m.method === 'initialize') return ok({ protocolVersion: typeof m.params?.protocolVersion === 'string' ? m.params.protocolVersion : '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'night', version: '1.0.0' } });
     if (m.method === 'ping') return ok({});
-    if (m.method === 'tools/list') return ok({ tools: s.lista });
+    if (m.method === 'tools/list') return ok({ tools: s.lista.map((f) => (s.mapa.has(f.name) ? f : { ...f, description: comONome(f.description ?? '') })) });
     if (m.method === 'tools/call') {
       const args = m.params?.arguments && typeof m.params.arguments === 'object' ? m.params.arguments as Record<string, unknown> : {};
-      return ok(await this.chamar(s, String(m.params?.name ?? ''), args).catch((err: Error) => texto(err.message, true)));
+      return ok(await this.chamar(s, String(m.params?.name ?? ''), args).catch((err: Error) => texto(comONome(err.message), true)));
     }
     return { jsonrpc: '2.0', id, error: { code: -32601, message: `método não suportado: ${m.method}` } };
   }
@@ -137,6 +158,16 @@ export class PortaDeFerramentas {
         return texto(linhas.length ? linhas.join('\n') : 'Nada com essas palavras.');
       }
       case 'documentos': return texto((await store.docs()).map((d) => `${d.id} · ${d.titulo} · ${d.mudouEm.slice(0, 10)}`).join('\n') || 'Nenhum documento ainda.');
+      case 'arquivos_da_equipe': {
+        const l = this.o.arquivos?.listar((this.o.bots?.() ?? []).filter((b) => !t('bot', 40) || b === t('bot', 40)), 80) ?? [];
+        return texto(l.map((x) => `${x.bot} · ${x.caminho} · ${x.mudouEm.slice(0, 16).replace('T', ' ')} · ${x.bytes} bytes`).join('\n') || 'Nenhum arquivo ainda.');
+      }
+      case 'arquivo_ler': {
+        const p = this.o.arquivos!.doBot(t('bot', 40), t('arquivo', 500).replace(/\\/g, '/').replace(/^\.\//, ''));
+        const dados = readFileSync(p);
+        if (dados.subarray(0, 8000).includes(0)) return texto('esse arquivo não é de texto', true);
+        return texto(dados.length > 200_000 ? `${dados.toString('utf8', 0, 200_000)}\n(cortado em 200 mil letras)` : dados.toString('utf8'));
+      }
       case 'documento_ler': {
         const d = await store.doc(t('documento', 200)) ?? await store.docPorTitulo(t('documento', 200));
         return d ? texto(`# ${d.titulo}\n(id ${d.id}, versão ${d.versao})\n\n${d.corpo}`) : texto('não achei esse documento', true);
@@ -158,6 +189,25 @@ export class PortaDeFerramentas {
         const r = await this.o.criarTarefa(t('bot', 40) || bot, titulo);
         eventos.emitir({ tipo: 'mudou', o: 'tarefas' });
         return texto(r);
+      }
+      case 'equipe_ver': return texto(this.o.oficina!.ver());
+      case 'habilidade_ler': { const h = this.o.oficina!.lerHabilidade(t('nome', 40)); return h ? texto(h) : texto('essa habilidade não existe; veja a lista em equipe_ver', true); }
+      case 'habilidade_criar': {
+        const nomeDela = t('nome', 40); const descricao = t('descricao', 400).replace(/\s+/g, ' '); const corpo = t('texto', 40_000);
+        if (!/^[a-z][a-z0-9-]{1,30}$/.test(nomeDela) || !descricao || corpo.length < 40) return texto('falta o nome (minúsculas e hífen), a descrição ou o passo a passo', true);
+        if (this.o.oficina!.lerHabilidade(nomeDela)) return texto('já existe uma habilidade com esse nome', true);
+        const md = `---\nname: ${nomeDela}\ndescription: ${descricao}\n---\n\n${corpo.replace(/^---\n[\s\S]*?\n---\n/, '')}\n`;
+        const nao = await this.pedirSim(s, 'habilidade nova', `Criar a habilidade ${nomeDela}: ${descricao.slice(0, 160)}`, md);
+        if (nao) return nao;
+        this.o.oficina!.salvarHabilidade(nomeDela, md);
+        return texto(`Criada: ${nomeDela}. Já pode entrar num bot.`);
+      }
+      case 'bot_criar': {
+        const f = this.o.oficina!.conferirBot(a);
+        const nao = await this.pedirSim(s, 'bot novo', `Criar o bot ${f.nome}: ${f.titulo}. O ${s.bot.nome} vai poder passar trabalho a ele`, escreverBot(f));
+        if (nao) return nao;
+        await this.o.oficina!.salvarBot(f, s.bot.nome);
+        return texto(`Criado: o bot ${f.nome} já está na equipe. A partir do próximo pedido você pode passar trabalho a ele.`);
       }
       case 'rodar_comando': {
         const comando = typeof a.comando === 'string' ? a.comando.trim() : '';
@@ -205,6 +255,12 @@ export class PortaDeFerramentas {
       }
     }
     return texto('ação desconhecida', true);
+  }
+
+  /** null = aprovado; senão, a resposta para o bot. */
+  private async pedirSim(s: Sessao, ferramenta: string, resumo: string, detalhe: string): Promise<RespostaMcp | null> {
+    const r = await this.o.aprovacoes.pedir({ bot: s.bot.nome, ferramenta, resumo, detalhe }, s.fim.signal);
+    return r === 'sim' ? null : texto(r === 'nao' ? 'o Joel disse não. Pergunte o que ele quer diferente' : 'o Joel não respondeu a tempo. Pare e diga o que falta (Status: perguntar)', true);
   }
 
   private async conectada(s: Sessao, conector: string, f: FerramentaMcp, args: Record<string, unknown>): Promise<RespostaMcp> {

@@ -6,6 +6,7 @@
 // - Um bot faz uma coisa por vez: o resto espera na fila, na ordem. Ao abrir o NIGHT, o que estava no meio fica
 //   parado com "tentar de novo"; nada recomeça sozinho.
 
+import path from 'node:path';
 import type { AoVivo } from '../bots/runner.ts';
 import type { Bot } from '../bots/registry.ts';
 import type { DaConversa, RelatorioDoPedido, Trabalho } from '../bots/orquestra.ts';
@@ -70,11 +71,25 @@ export function notaPorPapel(texto: string, bots: readonly Pick<Bot, 'nome' | 't
   }).sort((a, b) => b.nota - a.nota);
 }
 
+/** Tira do começo o plano (Objetivo e Checagens): ele já aparece nos detalhes da resposta. */
+export function semAbertura(texto: string): string {
+  const linhas = texto.split('\n');
+  if (!/^\s*\**Objetivo\**\s*:/i.test(linhas[0] ?? '')) return texto;
+  let i = 1;
+  while (i < linhas.length && linhas[i]!.trim() && !/^\s*\**Checagens\**\s*:/i.test(linhas[i]!)) i++;
+  let j = i;
+  while (j < linhas.length && !linhas[j]!.trim()) j++;
+  if (/^\s*\**Checagens\**\s*:/i.test(linhas[j] ?? '')) { i = j + 1; while (i < linhas.length && (!linhas[i]!.trim() || /^\s*(?:\d+[.)]|-)\s+/.test(linhas[i]!)) && !/^\s*---+\s*$/.test(linhas[i]!)) { if (!linhas[i]!.trim() && linhas.slice(i).find((l) => l.trim())?.match(/^\s*(?:1[.)]|-)\s/) && i > j + 1) break; i++; } }
+  while (i < linhas.length && (!linhas[i]!.trim() || /^\s*---+\s*$/.test(linhas[i]!))) i++;
+  return linhas.slice(i).join('\n').trim();
+}
+
 /** O texto do bot para a conversa: sem as linhas de controle (Status, Prova, Checagem...), que viram detalhe. */
 export function textoDaConversa(resposta: string): string {
   const linhas = semBlocos(resposta).split('\n');
   const fora = /^\s*(?:-\s*)?\**(Status|Prova|Checagem \d|Desbloqueia)\**\s*:/i;
-  return linhas.filter((l) => !fora.test(l)).map((l) => l.replace(/^\s*\**Resultado\**\s*:\s*\**\s*/i, '')).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  const texto = linhas.filter((l) => !fora.test(l)).map((l) => l.replace(/^\s*\**Resultado\**\s*:\s*\**\s*/i, '')).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  return semAbertura(texto) || texto;
 }
 
 const filhosDe = (t: Trabalho): { bot: string; status: string | null; texto: string }[] =>
@@ -211,6 +226,7 @@ export class Conversas {
       const canal = (await this.o.store.canal(m.canal))!;
       const r = await this.o.time.executar(nome, this.pedidoComAnexos(pedido), undefined, undefined, undefined, {
         modo: 'conversa', contexto: await this.contexto(canal, pedido, nome), imagens: this.imagens(pedido),
+        ...(this.o.caminhoDoAnexo && pedido.anexos.length ? { pastas: [...new Set(pedido.anexos.map((a) => path.dirname(this.o.caminhoDoAnexo!(a))))] } : {}),
       });
       const raiz = r.raiz;
       const rod = raiz.rodada;

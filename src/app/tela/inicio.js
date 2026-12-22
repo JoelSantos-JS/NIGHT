@@ -28,7 +28,9 @@ export async function inicio(v) {
   let relogio = null;
   const pinta = async () => {
     if (v.contains(document.activeElement) && /TEXTAREA|INPUT/.test(document.activeElement.tagName)) return;
-    const [i, e] = await Promise.all([ler('inicio'), estado()]);
+    const [i, e, c] = await Promise.all([ler('inicio'), estado(), ler('comeco')]);
+    if (c.mostrar) { location.replace('#/comeco'); return; }
+    const nome = c.nome ? `, ${c.nome}` : '';
     const de = (depois) => async () => { await new Promise((ok) => setTimeout(ok, 250)); await Promise.all([pinta(), resumo()]); depois?.(); };
     const rotinasNovas = e.decisoes.filter((d) => d.acoes.some((a) => a.campos.tipo === 'rotina' || a.campos.tipo === 'rotinas-pausa'));
     const decisoes = e.decisoes.filter((d) => !rotinasNovas.includes(d) && !d.acoes.some((a) => a.campos.tipo === 'parar-bot'));
@@ -36,7 +38,7 @@ export async function inicio(v) {
     const pendOb = e.openbot?.pendentes || [];
     const prox = i.rotinas.map((r) => ({ ...r, d: proxima(r) })).filter((r) => r.d).sort((a, b) => a.d - b.d).slice(0, 5);
     const horaDoDia = new Date().getHours();
-    trocar(v, cabeca(horaDoDia < 5 || horaDoDia >= 18 ? 'Boa noite, Joel' : horaDoDia < 12 ? 'Bom dia, Joel' : 'Boa tarde, Joel', n + pendOb.length ? `${n + pendOb.length} ${n + pendOb.length > 1 ? 'coisas esperam' : 'coisa espera'} por você.` : 'Nada espera por você agora.', acao('b.forte', 'Falar com o NIGHT', () => { app.ir('#/conversa/night'); })),
+    trocar(v, cabeca(horaDoDia < 5 || horaDoDia >= 18 ? `Boa noite${nome}` : horaDoDia < 12 ? `Bom dia${nome}` : `Boa tarde${nome}`, n + pendOb.length ? `${n + pendOb.length} ${n + pendOb.length > 1 ? 'coisas esperam' : 'coisa espera'} por você.` : 'Nada espera por você agora.', h('a.b', { href: '#/comeco' }, 'Começar um projeto'), acao('b.forte', 'Falar com o NIGHT', () => { app.ir('#/conversa/night'); })),
       h('div.duas', h('div',
         i.aprovacoes.map((a) => cartaoDeAprovacao(a, de())), decisoes.map((d) => cartaoDeDecisao(d, de())),
         pendOb.map((p) => h('article.pede', h('span.olho', 'OpenBot'), h('h3', p.agente), h('p.sub', p.texto), p.tipo === 'aprovacao' ? h('div.acoes', ...[['Aceitar', 'accept', 'b.forte'], ['Recusar', 'decline', 'b']].map(([t, d, c]) => acao(c, t, async () => { const r = await postar('/api/openbot/responder', { agenteId: p.agenteId, pedidoId: p.id, decisao: d }); pinta(); return r; }))) : h('p.sub', 'Responda no OpenBot.'))),

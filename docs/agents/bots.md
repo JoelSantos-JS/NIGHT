@@ -120,3 +120,19 @@ Para trocar o motor de um bot, mude `motor:` no BOT.md dele.
 - "regra pro bot marketing: nunca prometa prazo" vale a partir do próximo pedido. "quais regras o bot marketing tem?"
   lista com número; "tira a regra 1 do bot marketing" tira.
 - Com o bot trabalhando: "muda o pedido do design: usa fundo claro" ou "para o bot design".
+
+## Tela nova e primeiro uso (22/12)
+
+- Tela: `src/app/tela/` (JS puro, sem build). Dados e ações: `src/casa/http.ts`. Tudo junto em `src/casa/casa.ts`.
+- Primeiro uso: `src/casa/comeco.ts` tem os caminhos (produto barato, canal sem aparecer, vender mais, um bot para mim).
+  Cada passo é um pedido pronto para um bot; o próximo só vai quando a pessoa aperta "Fazer este passo".
+- Bot que cria bot: `cria_bots: sim` no BOT.md (só o chefe). Skill e bot novos esperam o sim, com a ficha inteira na tela.
+  Quem criou passa a poder pedir trabalho ao novo.
+- Um bot lê o que outro entregou com `arquivos_da_equipe` e `arquivo_ler`. Só leitura, só dentro das pastas dos bots.
+- `web: sim` liga a pesquisa na internet no Claude e no Codex.
+- Comparação com OpenBot, agentes.chat e DougBot: `docs/agents/COMPARACAO.md`.
+
+Para testar no PC, com o login de verdade:
+1. Mande as imagens ao chefe com "vê se vale a pena ter um bot para isso; se valer, cria ele".
+2. Peça ao radar 5 produtos com preço e link, e abra os links.
+3. Faça um caminho inteiro em "Começar um projeto".

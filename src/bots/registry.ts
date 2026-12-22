@@ -62,6 +62,8 @@ export interface Bot {
   /** Pode pesquisar na internet; tem navegador próprio. Os dois nascem desligados. */
   web: boolean;
   navegador: boolean;
+  /** Pode montar bots e habilidades novos (cada um só existe depois do sim do Joel). */
+  criaBots: boolean;
   /** Ferramentas conectadas (src/casa/conectores.ts) que este bot pode usar. */
   conectores: string[];
   /** Tokens novos por mês; null = sem limite. */
@@ -167,7 +169,7 @@ function lista(campos: Record<string, Valor>, chave: string, arquivo: string): s
 }
 
 const CAMPOS = new Set(['nome', 'titulo', 'motor', 'skills', 'autonomia', 'pode_falar_com', 'pasta_saida', 'voz',
-  'modelo', 'provedor', 'reserva', 'web', 'navegador', 'conectores', 'limite_mes', 'cor', 'icone']);
+  'modelo', 'provedor', 'reserva', 'web', 'navegador', 'cria_bots', 'conectores', 'limite_mes', 'cor', 'icone']);
 
 function simOuNao(campos: Record<string, Valor>, chave: string, arquivo: string): boolean {
   const v = texto(campos, chave, arquivo, false)?.toLowerCase() ?? 'nao';
@@ -238,6 +240,7 @@ export function lerBot(arquivo: string, conteudo = readFileSync(arquivo, 'utf8')
     reserva: reserva as Motor | null,
     web: simOuNao(campos, 'web', arquivo),
     navegador: simOuNao(campos, 'navegador', arquivo),
+    criaBots: simOuNao(campos, 'cria_bots', arquivo),
     conectores,
     limiteMes: limite ? Number(limite) : null,
     cor: cor ? `#${cor.toLowerCase()}` : null,

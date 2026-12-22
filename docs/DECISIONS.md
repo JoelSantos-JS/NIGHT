@@ -461,3 +461,11 @@ Pedido do Joel: o Ollama pesa no PC e o NIGHT já tem o Claude e o Codex. Muda D
   hash no disco, https obrigatório fora do Tailscale, MCP só com `NIGHT_MCP_TOKEN`. Sem ele, só 127.0.0.1, como antes.
 - `deploy/` tem o Docker do modo servidor, ainda sem uso: nada foi para servidor nenhum.
 
+## D-038 — Tela própria, bots que criam bots e primeiro uso guiado (22/12/2026)
+
+- O Night tem a própria tela (`src/app/tela/`, `src/casa/`), sem depender das telas do OpenBot. As antigas seguem pelo MCP.
+- Cada rodada de bot abre uma porta de ferramentas com token só dela. O que muda algo fora do Night espera o sim do dono.
+- Só bot com `cria_bots: sim` monta bot e skill, e cada criação espera o sim com a ficha inteira à vista.
+- O primeiro uso é um caminho com passos prontos (`src/casa/comeco.ts`); passo nenhum roda sozinho.
+- Nota da comparação: só conta 1 o que foi visto funcionando. O que depende de login de verdade fica em 0,5.
+

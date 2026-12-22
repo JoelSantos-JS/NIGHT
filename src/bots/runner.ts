@@ -18,6 +18,7 @@ import { DetectorDeCirculo } from './circulo.ts';
 import { acharArquivos } from './arquivos.ts';
 import { comProva, conferir, juizPara, pedidoDeVolta, type Conferencia, type Juiz } from './checagem.ts';
 import { pedidoDoBot, promptDoBot } from './prompt.ts';
+import { comONome } from '../core/dono.ts';
 import { comandosDePublicacao, lerSaida, validarEntrega } from './regras.ts';
 import { carregarBots, type Bot, type Motor, type Registro } from './registry.ts';
 import { resumoDasSkills, sincronizarSkills, type OrigemSkills } from './skills.ts';
@@ -123,6 +124,8 @@ export interface OpcoesDaRodada {
   modo?: ModoDaRodada;
   /** Imagens que o Joel mandou (caminho no disco): o Codex recebe junto; o Claude abre pelo caminho. */
   imagens?: string[];
+  /** Pastas de fora que o bot pode ler neste pedido (o que o Joel mandou junto). */
+  pastas?: string[];
 }
 
 export type ModoDaRodada = 'entrega' | 'opiniao' | 'conversa';
@@ -198,7 +201,7 @@ export function comandoDoBot(bot: Bot, o: {
   pedido: string; arquivoPrompt: string; prompt: string; pasta: string; arquivoSaida: string;
   claudeBin: string; codexBin: string | null; claudeModelo?: string; codexModelo?: string; mcpConfig?: string | null;
   /** Porta de ferramentas do NIGHT: no Claude o endereço vai no mcpConfig; no Codex, aqui (o token vai no ambiente). */
-  porta?: { url: string } | null; imagens?: string[];
+  porta?: { url: string } | null; imagens?: string[]; pastas?: string[];
 }): { bin: string; args: string[] } {
   // O modelo do BOT.md vale para o motor do BOT.md; o da reserva é o padrão dela.
   if (bot.motor === 'claude') {
@@ -215,6 +218,7 @@ export function comandoDoBot(bot: Bot, o: {
         '--setting-sources', 'project',
         '--strict-mcp-config', ...(o.mcpConfig ? ['--mcp-config', o.mcpConfig] : []),
         '--tools', f.tools,
+        ...(o.pastas?.length ? ['--add-dir', ...o.pastas] : []),
         '--permission-mode', bot.autonomia === 'investigar' ? 'default' : 'acceptEdits',
         '--allowedTools', ...f.permitidas,
         '--disallowedTools', ...f.proibidas,
@@ -335,7 +339,7 @@ export class BotRunner {
       let texto = pedido;
       let circulos = 0;
       for (let volta = 0; ; volta++) {
-        const pedir = () => this.umaRodada(atual, texto, { tarefaId, volta, dados: opts.dados, ultima: volta >= maxVoltas || circulos > 0, juiz: juizDe(atual.motor), modo: opts.modo ?? 'entrega', imagens: opts.imagens }, controle.signal);
+        const pedir = () => this.umaRodada(atual, texto, { tarefaId, volta, dados: opts.dados, ultima: volta >= maxVoltas || circulos > 0, juiz: juizDe(atual.motor), modo: opts.modo ?? 'entrega', imagens: opts.imagens, pastas: opts.pastas }, controle.signal);
         let r = await pedir();
         // Chegou no limite: a reserva do BOT.md assume o mesmo pedido, e segue com ela até o fim dele.
         if (r.rodada.estado === 'falhou' && !controle.signal.aborted && bot.reserva && atual === bot && (bot.reserva !== bot.motor || bot.provedor)
@@ -357,7 +361,7 @@ export class BotRunner {
   }
 
   private async umaRodada(
-    bot: Bot, pedido: string, o: { tarefaId: string; volta: number; dados?: string; ultima: boolean; juiz: Juiz | null; modo: ModoDaRodada; imagens?: string[] }, sinal: AbortSignal,
+    bot: Bot, pedido: string, o: { tarefaId: string; volta: number; dados?: string; ultima: boolean; juiz: Juiz | null; modo: ModoDaRodada; imagens?: string[]; pastas?: string[] }, sinal: AbortSignal,
   ): Promise<Omit<ResultadoDaRodada, 'rodadas'>> {
     const temp = mkdtempSync(path.join(tmpdir(), `night-bot-${bot.nome}-`));
     const casa = this.o.casa;
@@ -374,7 +378,7 @@ export class BotRunner {
       });
       const regrasDoDono = this.o.regrasDoDono?.(bot.nome) ?? [];
       const memorias = await casa?.memorias?.(bot.nome) ?? [];
-      const prompt = promptDoBot(bot, { pasta, skills, contatos, regrasDoDono, memorias, conversa: o.modo === 'conversa', ferramentas: porta?.ferramentas ?? [] });
+      const prompt = comONome(promptDoBot(bot, { pasta, skills, contatos, regrasDoDono, memorias, conversa: o.modo === 'conversa', ferramentas: porta?.ferramentas ?? [] }));
       const arquivoPrompt = path.join(temp, 'bot.md');
       const arquivoSaida = path.join(temp, 'ultima-mensagem.txt');
       writeFileSync(arquivoPrompt, prompt);
@@ -390,7 +394,7 @@ export class BotRunner {
         pedido: textoPedido, arquivoPrompt, prompt, pasta, arquivoSaida,
         claudeBin: this.o.claudeBin ?? findClaudeBin(),
         codexBin: this.o.codexBin === undefined ? findCodexBin() : this.o.codexBin,
-        claudeModelo: this.o.claudeModelo, codexModelo: this.o.codexModelo, mcpConfig, porta, imagens: o.imagens,
+        claudeModelo: this.o.claudeModelo, codexModelo: this.o.codexModelo, mcpConfig, porta, imagens: o.imagens, pastas: o.pastas,
       });
       await this.o.store.registrar(bot);
       const rodada = await this.o.store.iniciarRodada({ bot, pedido, tarefaId: o.tarefaId, volta: o.volta });

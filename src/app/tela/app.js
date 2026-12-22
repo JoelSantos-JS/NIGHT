@@ -2,6 +2,7 @@
 import { $, h, por, ler, fazer, icone, avatar, quando, recado, janela, texto, campo, varias, acao, confirmar, menu, trocar } from './nucleo.js';
 import { conversa, abrirFio } from './conversa.js';
 import { inicio } from './inicio.js';
+import { comeco } from './comeco.js';
 import { equipe, paginaDoBot, novoBot } from './equipe.js';
 import { tarefas } from './tarefas.js';
 import { rotinas } from './rotinas.js';
@@ -13,7 +14,7 @@ import { gasto, ajustes, avisos } from './ajustes.js';
 
 export const app = { resumo: { canais: [], bots: [], vivos: [], avisosNovos: 0, aprovacoes: 0 }, bot: (n) => app.resumo.bots.find((b) => b.nome === n) || { nome: n }, ir: (r) => { location.hash = r; }, ouvintes: new Set() };
 
-const TELAS = { inicio, conversa: (v, a) => conversa(v, a[0], a[1]), conversas: telaDeConversas, equipe, bot: (v, a) => paginaDoBot(v, a[0], a[1]), 'novo-bot': novoBot, tarefas, rotinas, arquivos, arquivo: (v, a) => arquivo(v, a[0], a.slice(1).join('/')), docs, doc: (v, a) => doc(v, a[0]), ferramentas, navegador: (v, a) => navegador(v, a[0]), habilidades, gasto, ajustes, avisos, mais: telaMais };
+const TELAS = { inicio, comeco, conversa: (v, a) => conversa(v, a[0], a[1]), conversas: telaDeConversas, equipe, bot: (v, a) => paginaDoBot(v, a[0], a[1]), 'novo-bot': novoBot, tarefas, rotinas, arquivos, arquivo: (v, a) => arquivo(v, a[0], a.slice(1).join('/')), docs, doc: (v, a) => doc(v, a[0]), ferramentas, navegador: (v, a) => navegador(v, a[0]), habilidades, gasto, ajustes, avisos, mais: telaMais };
 const MENU = [['inicio', 'Início'], ['tarefas', 'Tarefas'], ['rotinas', 'Rotinas'], ['arquivos', 'Arquivos'], ['docs', 'Documentos']];
 const MAIS = [['equipe', 'Equipe'], ['habilidades', 'Habilidades'], ['ferramentas', 'Ferramentas'], ['gasto', 'Gasto'], ['ajustes', 'Ajustes']];
 
@@ -27,7 +28,7 @@ export async function desenhar() {
   const fn = TELAS[nome] || inicio;
   atual?.sair?.();
   $('#fio').hidden = true; $('#fio').replaceChildren(); $('#app').classList.remove('com-fio');
-  document.querySelector('.menu')?.remove();
+  document.querySelectorAll('.menu, .recado').forEach((e) => e.remove());
   const v = $('#vista');
   const minha = { ouvir: null, sair: null };
   atual = minha;

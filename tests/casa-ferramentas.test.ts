@@ -55,6 +55,30 @@ describe('porta de ferramentas do bot', () => {
   /** Roda uma conversa em que o bot faz `f` com a porta. */
   const comPorta = async (bot: string, f: (p: Parameters<Roteiro>[0]) => Promise<unknown>) => { let saiu: any; roteiro = async (x) => { saiu = await f(x); return fim('feito'); }; const [m] = await c.conversar(`bot:${bot}`, 'vai'); assert.equal(m.estado, 'feita', m.texto); return saiu; };
 
+  test('montar bot: só com cria_bots; cada criação espera o sim, erro volta, e o criador já pode pedir trabalho ao novo', async () => {
+    const novo = { nome: 'copy', titulo: 'Copy longa', papel: 'Você escreve páginas.', entradas: '- A oferta.', saida: '- copy.md', pronto_quando: '- Lido.', nunca: '- Inventar prova.', autonomia: 'rascunho', skills: ['blocos'], pesquisa_na_internet: true };
+    assert.ok((await comPorta('escritor', ({ porta }) => porta.pedir('tools/list'))).result.tools.every((t: any) => t.name !== 'bot_criar'));
+    assert.ok((await comPorta('escritor', ({ porta }) => porta.usar('bot_criar', novo))).erro);
+    await c.fazer('bot-salvar', { ficha: ficha('montador', { autonomia: 'investigar', criaBots: true, podeFalarCom: ['leitor'] }) });
+    const responder = async (sim: boolean) => { const p = await c.ate(async () => (await c.ler('inicio')).aprovacoes.find((x: any) => x.bot === 'montador')); await c.fazer('aprovar', { id: p.id, sim }); return p; };
+    const r = await comPorta('montador', async ({ porta }) => {
+      const semSkill = await porta.usar('bot_criar', novo);
+      const [hab] = await Promise.all([porta.usar('habilidade_criar', { nome: 'blocos', descricao: 'Escreve página em blocos', texto: '1. Abra na dor.\n2. Mostre a conta.\n3. Faça a oferta com preço.' }), responder(true)]);
+      const equipe = await porta.usar('equipe_ver'); const lida = await porta.usar('habilidade_ler', { nome: 'blocos' });
+      const [nao] = await Promise.all([porta.usar('bot_criar', novo), responder(false)]);
+      const existia = c.orquestra.botsCompletos().some((b) => b.nome === 'copy');
+      const [sim, pedido] = await Promise.all([porta.usar('bot_criar', novo), responder(true)]);
+      return { semSkill, hab, equipe, lida, nao, existia, sim, pedido, repetido: await porta.usar('bot_criar', novo) };
+    });
+    assert.ok(r.semSkill.erro); assert.match(r.semSkill.texto, /não existem: blocos/);
+    assert.match(r.hab.texto, /Criada: blocos/); assert.match(r.equipe.texto, /- escritor: .*\n[\s\S]*- blocos: Escreve página/); assert.match(r.lida.texto, /Mostre a conta/);
+    assert.ok(r.nao.erro); assert.equal(r.existia, false);
+    assert.match(r.sim.texto, /Criado: o bot copy/); assert.match(r.pedido.resumo, /montador vai poder passar trabalho/); assert.ok(r.repetido.erro);
+    const f = (await c.ler('bot', { nome: 'copy' })).ficha; assert.deepEqual([f.skills, f.web, f.criaBots, f.autonomia], [['blocos'], true, false, 'rascunho']);
+    assert.deepEqual((await c.ler('bot', { nome: 'montador' })).ficha.podeFalarCom, ['leitor', 'copy']);
+    assert.equal(await comPorta('copy', async () => 'vivo'), 'vivo', 'dá para conversar com o bot novo na hora');
+  });
+
   test('memória: o bot guarda, vai no próximo pedido, outro bot não vê; senha não entra', async () => {
     const r = await comPorta('escritor', async ({ porta }) => [await porta.usar('lembrar', { texto: 'O Joel não gosta da palavra garantido.' }), await porta.usar('lembrar', { texto: 'a senha é abc123' }), await porta.usar('lembrar', { texto: 'O Joel não gosta da palavra garantido.' })]);
     assert.equal(r[0].texto, 'Guardado.'); assert.ok(r[1].erro); assert.match(r[2].texto, /já sabia/);

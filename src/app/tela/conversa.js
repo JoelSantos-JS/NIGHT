@@ -1,7 +1,9 @@
 // A conversa: mensagens, bot trabalhando ao vivo, arquivos, fila, fio, reações e voz.
 import { $, h, ler, fazer, subir, icone, iconeBtn, acao, avatar, markdown, hora, dia, duracao, tamanho, copiar, recado, menu, janela, mil, trocar, juntar } from './nucleo.js';
 import { app, mudarGrupo } from './app.js';
+import { cartaoDeAprovacao } from './inicio.js';
 import { botaoDeVoz } from './voz.js';
+import { barraDoProjeto } from './comeco.js';
 
 const EMOJIS = ['👍', '❤️', '🎉', '👀', '✅', '👎'];
 const rascunhos = new Map();
@@ -48,7 +50,7 @@ function linhaDeMensagem(m, ctx, junto) {
   if (m.meta.desbloqueia && m.meta.status !== 'pronto') acoes.unshift(h('p.desbloqueia', h('strong', 'Para continuar: '), m.meta.desbloqueia));
   const pronto = m.estado === 'feita' || m.estado === 'falhou';
   return h('article.msg', { id: `m-${m.id}`, class: `${meu ? 'minha' : ''} ${junto ? 'junto' : ''} ${m.meta.mudanca ? 'mudanca' : ''}` },
-    junto ? h('span.av-esp', h('time', hora(m.criadoEm))) : meu ? h('span.av.eu', { 'aria-hidden': 'true' }, 'J') : avatar(b),
+    junto ? h('span.av-esp', h('time', hora(m.criadoEm))) : meu ? h('span.av.eu', { 'aria-hidden': 'true' }, (app.resumo.dono || 'Você')[0].toUpperCase()) : avatar(b),
     h('div.msg-c', junto ? null : h('div.msg-q', h('strong', meu ? 'Você' : m.autor === 'night' ? 'NIGHT' : m.autor), h('time', { title: new Date(m.criadoEm).toLocaleString('pt-BR') }, hora(m.criadoEm)), m.meta.rotina ? h('span.selo', 'rotina') : null), st,
       corpo, acoes.length ? h('div.acoes', acoes) : null,
       m.reacoes.length ? h('div.reacoes', m.reacoes.map((r) => acao('reacao', r.emoji, () => fazer('reagir', { id: m.id, emoji: r.emoji }).then(() => null), { 'aria-label': `Tirar ${r.emoji}` }))) : null,
@@ -95,11 +97,17 @@ function painel(raiz, canal, fio) {
   const relogio = setInterval(() => { for (const t of lista.querySelectorAll('.tempo')) t.textContent = duracao(t.dataset.desde); }, 1000);
   document.addEventListener('visibilitychange', li);
   const caixa = compositor(canal, fio, async (d) => { await fazer('enviar', { canal: canal.id, fio, ...d }); await carregar(true); }, () => msgs);
-  juntar(raiz, rola, caixa.e);
+  const pedidos = h('div.pedidos'); const projeto = h('div.projeto-c'); juntar(raiz, rola, pedidos, projeto, caixa.e);
+  const barra = () => { if (!fio && canal.tipo === 'grupo') { const fim = noFim(); barraDoProjeto(projeto, canal, () => { barra(); carregar(true); }).then(() => { if (fim) rola.scrollTop = rola.scrollHeight; }, () => {}); } }; barra();
+  // O bot parado esperando o seu sim mostra o pedido aqui mesmo.
+  const aprovacoes = async () => { const l = (await ler('inicio')).aprovacoes.filter((a) => canal.bots.includes(a.bot)); const fim = noFim(); trocar(pedidos, l.map((a) => cartaoDeAprovacao(a))); if (fim) rola.scrollTop = rola.scrollHeight; };
+  if (!fio) aprovacoes().catch(() => {});
   return {
     carregar, foco: caixa.foco,
     ouvir: (e) => {
+      if (!fio && e.tipo === 'mudou' && e.o === 'aprovacoes') aprovacoes().catch(() => {});
       if (e.tipo === 'mensagem' && e.canal === canal.id) carregar().catch(() => {});
+      if (e.tipo === 'resumo') barra();
       if (e.tipo === 'vivo' && e.canal === canal.id) {
         ctx.vivos.set(e.id, e); const m = msgs.find((x) => x.id === e.id); const el = document.getElementById(`m-${e.id}`)?.querySelector('.vivo');
         if (m && el) { const fim = noFim(); el.replaceWith(vivo(m, e)); if (fim) rola.scrollTop = rola.scrollHeight; } else carregar().catch(() => {});

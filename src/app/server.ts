@@ -7,6 +7,7 @@
 // - Decisão só pelo painel (formulário com token deste início do servidor) ou pela voz/terminal.
 // - Sem dependência nova: MCP "Streamable HTTP" respondendo JSON simples, à mão.
 
+import { comONome } from '../core/dono.ts';
 import { cookieDaSessao, sessaoDoCookie, type Porta } from './porta.ts';
 import type { ProblemaDeBot } from '../bots/orquestra.ts';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
@@ -815,7 +816,7 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
     if (daTela) return enviar(res, 200, daTela.tipo, daTela.corpo, daTela.extra);
     if (deps.casa && await rotaDaCasa(deps.casa, req, res, url, { tokenVale: (t) => tokenConfere(t, token), endereco: host.startsWith('localhost') ? `http://${host}` : endereco })) return;
     if (url.pathname === '/icone.svg' && req.method === 'GET') return enviar(res, 200, 'image/svg+xml', ICONE_NIGHT);
-    if (url.pathname === '/api/estado' && req.method === 'GET') return enviar(res, 200, 'application/json', JSON.stringify(await estadoPainel()));
+    if (url.pathname === '/api/estado' && req.method === 'GET') return enviar(res, 200, 'application/json', comONome(JSON.stringify(await estadoPainel())));
     const rotasComToken = ['/api/pedir', '/api/decidir', '/api/voz/iniciar', '/api/voz/parar', '/api/voz/eventos', '/api/voz/falante', '/api/openbot/responder'];
     if (rotasComToken.includes(url.pathname) && req.method === 'POST') {
       // Só do próprio painel (Origin) e com o token deste início do servidor.

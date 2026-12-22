@@ -1,6 +1,7 @@
 // As rotas da casa: leitura (GET), ações do Joel na tela (POST com o token do painel) e o que chega de fora com a
 // própria chave (gatilho, link de cliente, peça assinada, volta de login de ferramenta e a porta dos bots).
 
+import { comONome } from '../core/dono.ts';
 import { createReadStream, readFileSync, statSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
@@ -156,9 +157,11 @@ async function ler(casa: Casa, oque: string, q: URLSearchParams): Promise<unknow
       return {
         canais: canais.map((c) => ({ id: c.id, tipo: c.tipo, nome: c.nome, topico: c.topico, bots: c.bots, novas: c.novas, ultima: c.ultima ? { texto: c.ultima.texto.slice(0, 120), autor: c.ultima.autor, em: c.ultima.criadoEm, estado: c.ultima.estado } : null })),
         bots: bots.map((b) => ({ nome: b.nome, titulo: b.titulo, cor: b.cor, icone: b.icone, voz: b.voz, motor: b.motor })), quebrados: o.erros().map((e) => e.replace(/^.*[\\/]([\w-]+)[\\/]BOT\.md/, '$1')),
-        vivos: vivosDe(casa), avisosNovos: await store.avisosNovos(), aprovacoes: (await store.aprovacoes('esperando')).length,
+        dono: casa.comeco.nome(), vivos: vivosDe(casa), avisosNovos: await store.avisosNovos(), aprovacoes: (await store.aprovacoes('esperando')).length,
       };
     }
+    case 'comeco': return casa.comeco.estado((await store.canais()).some((c) => c.ultima));
+    case 'projeto': return casa.comeco.projeto(g('canal'));
     case 'inicio': {
       const tarefas = (await o.botStore.tarefas({ estados: ['todo', 'working', 'blocked', 'review'], limite: 200 })).filter((t) => !ehConversa(t.id) && !t.pai);
       return { vivos: vivosDe(casa), aprovacoes: await store.aprovacoes('esperando'), problemas: await o.orquestra.problemas(), avisos: (await store.avisos(12)).filter((a) => !a.lidoEm),
@@ -223,6 +226,12 @@ async function fazer(casa: Casa, acao: string, d: D, endereco: string, local: bo
   const bot = (k = 'bot') => { const n = s(d, k, 40); if (!casa.bot(n)) throw new Recusa(400, 'esse bot não existe'); return n; };
   const ok = { texto: 'Pronto.' };
   switch (acao) {
+    // Primeiro uso
+    case 'comeco-nome': return { nome: casa.comeco.salvarNome(d.nome) };
+    case 'comeco-pular': casa.comeco.pular(); return ok;
+    case 'comecar': return casa.comeco.comecar(s(d, 'trilha', 30), d.respostas && typeof d.respostas === 'object' ? d.respostas as Record<string, unknown> : {});
+    case 'projeto-proximo': await casa.comeco.proximo(s(d, 'canal'), d.pular === true); return ok;
+    case 'projeto-fechar': casa.comeco.fechar(s(d, 'canal')); return ok;
     // Conversas
     case 'enviar': {
       const anexos = (Array.isArray(d.anexos) ? d.anexos : []).slice(0, 10).map((a: D): Anexo => {
@@ -470,7 +479,7 @@ export async function rotaDaCasa(casa: Casa, req: IncomingMessage, res: ServerRe
   } catch (err) {
     if (res.headersSent) { res.destroy(); return true; }
     // Erro de regra (Error simples) é recado para o Joel; o resto também aparece, sem pilha.
-    json(res, err instanceof Recusa ? err.status : 400, { texto: (err as Error).message });
+    json(res, err instanceof Recusa ? err.status : 400, { texto: comONome((err as Error).message) });
   }
   return true;
 }

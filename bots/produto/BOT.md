@@ -5,6 +5,7 @@ motor: claude
 skills: []
 autonomia: rascunho
 pode_falar_com: [chefe, design, marketing]
+web: sim
 pasta_saida: produto
 voz: vale
 ---

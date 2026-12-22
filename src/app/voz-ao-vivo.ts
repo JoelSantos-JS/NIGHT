@@ -11,6 +11,7 @@
 //   numa pasta temporária vazia, só leitura, sem aprovações.
 // - Tudo o que vai para a OpenAI passa por redactKeyLike antes.
 
+import { comONome } from '../core/dono.ts';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
@@ -367,7 +368,7 @@ export class VozAoVivo {
         ...(voz ? { voice: voz } : {}),
       });
       const resposta = await comPrazo(sdp, this.deps.esperaSdpMs ?? 20_000, 'a OpenAI não respondeu a tempo para abrir a voz');
-      await rpc.pedir('thread/realtime/appendText', { threadId, text: opcoes.regra ?? REGRA_VOZ, role: 'user' });
+      await rpc.pedir('thread/realtime/appendText', { threadId, text: comONome(opcoes.regra ?? REGRA_VOZ), role: 'user' });
       s.batida = Date.now();
       this.vigiar(s);
       return { sessionId: s.id, sdp: resposta };

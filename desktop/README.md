@@ -37,5 +37,5 @@ fechado: `pnpm night:levar-banco C:\Users\<você>\Night`. O banco antigo só é 
 - O nome do produto: `NOME` em `main.mjs`, `productName` e `appId` em `package.json`, telas e ícone.
 - Onde publicar as versões (`build.publish`). Sem isso o app não procura atualização.
 - Assinatura do instalador: sem ela o Windows mostra o aviso do SmartScreen.
-- Os prompts e as mensagens ainda chamam o dono de "Joel".
+- Os textos falam com quem usa pelo nome dado na primeira tela (`src/core/dono.ts`); sem nome, ainda dizem "Joel".
 - Voz sem ChatGPT (serviço Python) e render de vídeo (Remotion) não vão no pacote.

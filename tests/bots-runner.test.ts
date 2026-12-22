@@ -72,12 +72,12 @@ describe('runtime dos bots', () => {
     assert.ok(c.includes('--verbose') && c.includes('--no-session-persistence'));
     assert.ok(c.includes('WebFetch') && c.includes('Bash(git push:*)'));
     const chefe = comandoDoBot(r.bots.get('chefe')!, { ...base, mcpConfig: '/n/mcp.json' }).args;
-    assert.equal(chefe[chefe.indexOf('--tools') + 1], 'Read,Glob,Grep,Skill', 'investigar: só leitura');
+    assert.equal(chefe[chefe.indexOf('--tools') + 1], 'Read,Glob,Grep,Skill,WebSearch,WebFetch', 'investigar: só leitura, com pesquisa');
     assert.equal(chefe[chefe.indexOf('--permission-mode') + 1], 'default');
     assert.equal(chefe[chefe.indexOf('--mcp-config') + 1], '/n/mcp.json');
     const codex = comandoDoBot({ ...r.bots.get('marketing')!, motor: 'codex' }, base).args;
     assert.deepEqual(codex.slice(0, 2), ['exec', '--json']);
-    assert.equal(codex[codex.indexOf('-c') + 1], 'developer_instructions="P \\"x\\""');
+    assert.ok(codex.includes('developer_instructions="P \\"x\\""') && codex.includes('web_search="live"'));
     assert.equal(codex[codex.indexOf('--sandbox') + 1], 'workspace-write');
     assert.equal(codex[codex.indexOf('-C') + 1], '/d');
     assert.equal(codex.at(-1), 'faz');

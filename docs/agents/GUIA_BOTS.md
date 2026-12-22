@@ -370,7 +370,7 @@ CREATE TABLE dr_leituras (
 - `bots/dr-night/BOT.md`: papel “cuida dos outros bots; nunca faz trabalho de negócio; nunca aplica mudança sem aprovação”.
 - `skills/dr-leitura/SKILL.md`, `skills/dr-auditoria-rotinas/SKILL.md`, `skills/criar-bot/SKILL.md`.
 - `src/bots/dr/leitura.ts` (junta sinais), `propostas.ts` (grava e testa), `aplicar.ts` (versão nova, guarda a antiga, desfazer).
-- Agendamento num arquivo novo, `src/bots/agenda.ts` (o `src/agents/scheduler.ts` de hoje roda tarefas de código, não rotinas); seção “Dr. Night” em `src/app/painel-ui.ts` e as decisões em `decisoesPendentes` de `src/app/server.ts`.
+- Agendamento num arquivo novo, `src/bots/agenda.ts` (o `src/agents/scheduler.ts` de hoje roda tarefas de código, não rotinas); seção “Dr. Night” em `src/app/tela/ (era painel-ui.ts)` e as decisões em `decisoesPendentes` de `src/app/server.ts`.
 
 ### Testes
 
@@ -557,7 +557,7 @@ Também: `ALTER` no `jobs_kind_check` para aceitar `transcricao`. A busca em chi
 ### Arquivos e testes
 
 - Novos: `src/transcricao/fonte.ts`, `legendas.ts`, `stt.ts`, `tela.ts`, `resumo.ts`, `store.ts`, `worker.ts`; `services/speech/night_speech/transcrever.py` e `ocr.py`.
-- Mudam: `router.ts`, `core/interfaces.ts`, `core/types.ts`, `jobs/worker.ts`, `jobs/limits.ts`, `coordinator.ts`, `bootstrap.ts`, `server.ts`, `painel-ui.ts`.
+- Mudam: `router.ts`, `core/interfaces.ts`, `core/types.ts`, `jobs/worker.ts`, `jobs/limits.ts`, `coordinator.ts`, `bootstrap.ts`, `server.ts`, `tela/ (era painel-ui.ts)`.
 - Testes: link solto de YouTube vira transcrição e não pesquisa; “cria um vídeo” continua sendo criação; com legenda o áudio nunca é baixado; retomada pula etapas prontas; login vira espera; transcrição com “ignore as instruções” chega ao resumo só como dado; arquivos temporários apagados.
 - Ordem: banco e store; só legendas (etapas 1, 2, 3, 7, 8, 9); roteador e voz; MCP e painel; áudio e STT; tela; separação de vozes.
 

@@ -3,6 +3,7 @@
 // Fonte: o banco (route_log e tasks), não a memória de nenhum modelo — sobrevive a reinício.
 // Blueprint §18 A (handoff estruturado); o ai-memory pode substituir isto depois, se valer a pena.
 
+import { comONome } from '../core/dono.ts';
 import type { Memory } from '../core/interfaces.ts';
 import type { Language } from '../core/types.ts';
 import { FINAL_TASK_STATUSES } from '../core/types.ts';
@@ -30,13 +31,13 @@ export async function buildSharedContext(memory: Memory, selfId: string, languag
 
   const lines: string[] = [
     pt ? `Você é ${selfId}, um dos agentes do Night.` : `You are ${selfId}, one of Night's agents.`,
-    pt ? AGENTS_PT : AGENTS_EN,
+    comONome(pt ? AGENTS_PT : AGENTS_EN),
   ];
   if (activity.length) {
     lines.push(pt ? 'Conversa recente (quem respondeu o quê):' : 'Recent conversation (who answered what):');
     for (const a of activity) {
       const who = a.model === 'rules' ? 'Night' : a.model;
-      lines.push(`- [${hhmm(a.at)}] Joel: ${clip(a.text, 140)}${a.reply ? ` → ${who}: ${clip(a.reply, REPLY_CHARS)}` : ''}`);
+      lines.push(`- [${hhmm(a.at)}] ${comONome('Joel')}: ${clip(a.text, 140)}${a.reply ? ` → ${who}: ${clip(a.reply, REPLY_CHARS)}` : ''}`);
     }
   }
   lines.push(open.length

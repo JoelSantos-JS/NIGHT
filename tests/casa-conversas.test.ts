@@ -18,6 +18,9 @@ describe('conversas: o que decide', () => {
   });
   test('as linhas de controle não aparecem no texto', () => {
     assert.equal(textoDaConversa('Fiz a página.\n\nStatus: pronto\nResultado: ficou curta\nProva: abri o arquivo\nChecagem 1: ok'), 'Fiz a página.\n\nficou curta');
+    assert.equal(textoDaConversa('**Objetivo:** a página.\n\n**Checagens:**\n1. Tem preço?\n2. Tem link?\n\n---\n\n1. Primeira opção\n2. Segunda'), '1. Primeira opção\n2. Segunda');
+    assert.equal(textoDaConversa('Objetivo: x.\nChecagens:\n1. a?\n\nNão vale a pena.\nStatus: pronto'), 'Não vale a pena.');
+    assert.equal(textoDaConversa('O Objetivo: é vender'), 'O Objetivo: é vender');
   });
 });
 

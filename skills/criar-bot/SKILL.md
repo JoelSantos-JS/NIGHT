@@ -27,10 +27,10 @@ Tarefa nova é skill; domínio novo é bot.
 - Nenhuma senha, chave, conta ou permissão nova: isso é do Joel.
 
 ## Formato da saída
-Depois do bloco Status/Resultado/Prova (Resultado com o que você assumiu), o BOT.md inteiro num bloco ```bot_md.
+Se você tem a ferramenta bot_criar, crie por ela e não escreva o bloco. Senão, depois do bloco Status/Resultado/Prova (Resultado com o que você assumiu), o BOT.md inteiro num bloco ```bot_md.
 
 ## Aprovação
-O BOT.md vai para o painel como proposta "bot_novo". Só existe depois do "aprovo" do Joel.
+Por bot_criar ou pela proposta no painel, o bot só existe depois do sim do Joel.
 
 ## Se falhar
 Pedido que mexe com dinheiro, publicação ou conta: Status: perguntar, dizendo o que é do Joel.

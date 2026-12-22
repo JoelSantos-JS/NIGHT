@@ -2,6 +2,7 @@
 // 04/11). Sem ferramenta nenhuma: só conversam.
 // Mesmo cuidado da pesquisa: CLIs oficiais, ambiente mínimo (env.ts), nunca API paga.
 
+import { comONome } from '../core/dono.ts';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -64,16 +65,16 @@ export function janelaAncorada<T>(historico: T[], total: number, passo = 8, mini
  * histórico com âncora e, no fim, o contexto do NIGHT (muda a cada mensagem: hora, tarefas) e a mensagem nova.
  */
 export function chatPrompt(history: ChatTurn[], text: string, language: Language, context: string, resumo = ''): string {
-  const who = (r: ChatTurn['role']) => (r === 'owner' ? 'Joel' : 'Night');
+  const who = (r: ChatTurn['role']) => (r === 'owner' ? comONome('Joel') : 'Night');
   const curta = (t: string) => (t.length > MAX_FALA_NO_HISTORICO ? `${t.slice(0, MAX_FALA_NO_HISTORICO)}… (cortado; o texto todo está no painel)` : t);
   const convo = history.slice(-15).map((t) => `${who(t.role)}: ${curta(t.text)}`).join('\n');
-  return `${PERSONA[language]}
+  return `${comONome(PERSONA[language])}
 ${resumo ? `\n<resumo_da_conversa>\n${resumo}\n</resumo_da_conversa>\n` : ''}${convo ? `\nConversa até agora:\n${convo}\n` : ''}
 <contexto_night>
 ${context}
 </contexto_night>
 
-Joel: ${text}
+${comONome('Joel')}: ${text}
 Night:`;
 }
 

@@ -16,6 +16,11 @@ regras próprias da CLI e com as skills do bot nas pastas que cada CLI lê.
 | `autonomia` | não | `investigar` (só lê), `rascunho` (escreve na pasta dele) ou `piloto`; padrão `rascunho` |
 | `pode_falar_com` | não | outros bots que ele pode chamar (usado a partir da fase 3) |
 | `pasta_saida` | não | subpasta em `NIGHT_DATA/bots/` onde ele escreve; padrão o próprio nome |
+| `web` | não | `sim` = pesquisa na internet |
+| `navegador` | não | `sim` = navegador próprio, que você vê e pode assumir |
+| `cria_bots` | não | `sim` = monta bots e habilidades novos, cada um com o seu sim |
+| `modelo`, `provedor`, `reserva` | não | modelo do motor; outra IA cadastrada em Ajustes; motor que assume no limite |
+| `conectores`, `limite_mes`, `cor`, `icone` | não | ferramentas conectadas; teto de tokens por mês; aparência |
 | `voz` | não | voz no chat de voz e na reunião: juniper, maple, spruce, ember, vale, breeze, arbor, sol, cove, marin e as outras de `VOZES` em `src/bots/registry.ts` (`NIGHT_VOZES_EXTRA` aceita novas; nome antigo, como coral, vira a voz nova); sem ela, a voz padrão do NIGHT |
 
 ## Corpo

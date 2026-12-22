@@ -5,17 +5,17 @@ Conversa	Ver o bot trabalhando na hora (o que faz, texto saindo)	3	1	1	1	0.5	1	t
 Conversa	Mandar arquivo e imagem na conversa	3	1	1	1	0	1	testado
 Conversa	Fios e responder a uma mensagem	2	1	1	1	0	1	testado
 Conversa	Fila enquanto o bot trabalha, mudar e parar no meio	2	1	1	1	0.5	1	testado
-Conversa	Escolher sozinho quem responde, e chamar com @	2	0	1	1	0.5	1	testado: @, fio, papel do bot e modelo pequeno
+Conversa	Escolher sozinho quem responde, e chamar com @	2	0	1	1	0.5	1	testado: @, fio e papel do bot; a escolha por modelo só com resposta simulada
 Conversa	Procurar em tudo	2	1	1	1	0	1	testado
-Conversa	Voz: falar com o bot	2	1	0	1	1	1	testado com o Codex real
+Conversa	Voz: falar com o bot	2	1	0	1	1	0.5	as vozes foram conferidas no programa Codex; falta falar com o login de verdade
 Conversa	Texto formatado, código com copiar, reações	1	1	1	1	0	1	testado
 Bots	Página do bot: ver e mudar nome, instruções, motor e modelo	3	1	1	1	0	1	testado, com versões
-Bots	Criar bot descrevendo o que ele faz	3	1	1	1	1	1	testado
+Bots	Criar bot descrevendo o que ele faz	3	1	1	1	1	1	testado: o chefe criou skill e bot a partir de 5 imagens, com um Claude ligado por ponte
 Bots	Um bot pede trabalho a outro	3	1	1	1	1	1	testado
-Bots	Memória por bot que aprende e dá para editar	3	1	1	1	0.5	1	testado; ferramenta provada no Claude e no Codex reais
+Bots	Memória por bot que aprende e dá para editar	3	1	1	1	0.5	1	testado; os programas Claude Code e Codex usaram a ferramenta, com respostas simuladas
 Bots	Instalar habilidade por zip, link do GitHub ou editor	3	1	1	1	0.5	1	testado
 Bots	Limite de gasto por bot	2	0	1	1	0.5	1	testado
-Bots	Aprender com o erro e propor conserto	2	0	1	1	1	1	Dr. Night, testado
+Bots	Aprender com o erro e propor conserto	2	0	1	1	1	0.5	Dr. Night testado com respostas simuladas; falta ver um conserto com o login de verdade
 Bots	Provar o que fez e ser conferido antes de dizer pronto	2	0	0	1	1	1	testado
 Bots	Parar sozinho quando anda em círculo	2	0	0	1	1	1	testado
 Bots	Time pronto ao instalar	1	1	0	1	1	1	11 bots
@@ -33,14 +33,14 @@ Trabalho	Revisar peça com nota no ponto da imagem ou no segundo do vídeo	2	0	0
 Trabalho	Link para o cliente aprovar sem conta	1	0	0	1	0	1	testado; o cliente só abre com o Night num servidor
 Trabalho	Painel de gasto por bot e por dia	2	1	1	1	0.5	1	testado
 Trabalho	Tarefa de código em pasta separada, com revisão	2	1	1	1	1	1	testado
-Ferramentas	Claude Code e Codex pela assinatura	3	1	1	1	1	1	testado
-Ferramentas	Conectar ferramentas (MCP), cada bot com o seu acesso	3	1	1	1	0	1	testado; porta provada no Claude e no Codex reais
+Ferramentas	Claude Code e Codex pela assinatura	3	1	1	1	1	0.5	os dois programas rodam pelo Night; falta entrar com a conta de verdade
+Ferramentas	Conectar ferramentas (MCP), cada bot com o seu acesso	3	1	1	1	0	1	testado; os programas Claude Code e Codex usaram a porta, com respostas simuladas
 Ferramentas	Conectar apps com um clique (Notion, GitHub, Gmail...)	2	1	1	1	0	0.5	o login passou com um serviço de teste; falta uma conta de verdade
 Ferramentas	Navegador do bot, ver ao vivo e assumir	3	1	1	1	0	1	testado num Chromium de verdade
 Ferramentas	Rodar comandos e código num computador	3	1	1	1	0.5	1	testado: qualquer comando, com o seu sim, vendo o texto exato
-Ferramentas	Outras IAs (Gemini, Grok, OpenRouter, endereço próprio)	2	1	1	1	0	1	provado com o Claude Code real falando com outro endereço
+Ferramentas	Outras IAs (Gemini, Grok, OpenRouter, endereço próprio)	2	1	1	1	0	1	o programa Claude Code falou com outro endereço, com respostas simuladas
 Ferramentas	IA de reserva quando uma chega no limite	2	0	0	1	0	1	testado
-Ferramentas	Bot pesquisa na internet	2	1	1	1	0.5	0.5	liga por bot; falta ver com o login de verdade
+Ferramentas	Bot pesquisa na internet	2	1	1	1	0.5	0.5	testado com um Claude ligado por ponte, 5 preços conferidos; falta com o login de verdade
 Ferramentas	MCP do próprio programa, para outros usarem	1	1	1	1	1	1	testado
 Ferramentas	Falar por Telegram, WhatsApp, Slack ou Discord	2	1	0	1	0	0	
 Ferramentas	Caixa de e-mail do bot	1	1	1	0	0	0	

@@ -5,6 +5,7 @@ motor: codex
 skills: [verificar-night]
 autonomia: investigar
 pode_falar_com: [chefe, produto]
+web: sim
 pasta_saida: radar
 voz: ember
 ---

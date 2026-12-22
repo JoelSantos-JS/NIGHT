@@ -21,7 +21,7 @@ export const usou = (name: string, input: object) => linha({ type: 'assistant', 
 export const fim = (result: string) => linha({ type: 'result', subtype: 'success', result, usage: { input_tokens: 100, output_tokens: 20, cache_read_input_tokens: 900 } });
 
 export const ficha = (nome: string, m: Partial<FichaDoBot> = {}): FichaDoBot => ({
-  nome, titulo: `Bot ${nome}`, motor: 'claude', modelo: '', provedor: '', reserva: '', autonomia: 'rascunho', voz: '', skills: [], podeFalarCom: [], conectores: [], web: false, navegador: false, limiteMes: null, cor: '', icone: '', ...m,
+  nome, titulo: `Bot ${nome}`, motor: 'claude', modelo: '', provedor: '', reserva: '', autonomia: 'rascunho', voz: '', skills: [], podeFalarCom: [], conectores: [], web: false, navegador: false, criaBots: false, limiteMes: null, cor: '', icone: '', ...m,
   secoes: { Papel: `Você é o ${nome}.`, Entradas: '- O pedido.', 'Saída': '- O que foi pedido.', 'Pronto quando': '- Conferido.', Nunca: '- Gastar dinheiro.', ...m.secoes },
 });
 
