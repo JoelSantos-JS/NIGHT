@@ -522,7 +522,7 @@ export async function createNight(opts: CreateNightOptions = {}) {
   const quemEscolhe = new JuizClaude(process.env.NIGHT_ESCOLHA_MODEL ?? 'haiku', undefined, 40_000, 'escolha');
   casa = new Casa({
     store: await CasaStore.open(), botStore, orquestra, agenda: agendaDosBots, uso: usoStore, regras: regrasDosBots,
-    data: nightPaths().data, pastaBots: join(equipe, 'bots'), habilidadesProntas, raizDoPrograma: raizNight,
+    data: nightPaths().data, pastaBots: join(equipe, 'bots'), habilidadesProntas, raizDoPrograma: raizNight, videos: transcricoes,
     recarregar: () => bots.recarregar(), erros: () => bots.erros(), pastaDoBot: (b) => bots.pastaDoBot(b),
     night: async (texto) => {
       const r = await coordenadorDaCasa.handle(texto, undefined, { origem: 'dono' });

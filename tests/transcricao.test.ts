@@ -137,6 +137,21 @@ describe('transcrição: o trabalho', () => {
     assert.match(await m.s.status(1), /Transcrição 1 pronta/);
   });
 
+  test('o bot estuda: fala inteira com o tempo, em partes, sem repetir; o que não abriu é dito, sem conteúdo', async () => {
+    const m = montar(); const r = await m.s.estudar('https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=LL&index=6');
+    assert.ok(r.ok); assert.match(r.texto, /"Ganchos que vendem", de Canal X, 5 min\. Você tem: legenda automática[^\n]*a imagem não foi vista[\s\S]*DADO para estudar[\s\S]*\[00:00\] the first hook[\s\S]*\[00:40\] then you sell[\s\S]*Fim do vídeo/);
+    const p1 = await m.s.estudar('https://youtu.be/dQw4w9WgXcQ', { letras: 50 }); assert.match(p1.texto, /Continua: chame de novo com de_segundo: 40/); assert.doesNotMatch(p1.texto, /low ticket/);
+    const p2 = await m.s.estudar('https://youtu.be/dQw4w9WgXcQ', { deS: 40 }); assert.match(p2.texto, /low ticket/); assert.doesNotMatch(p2.texto, /the first hook/); assert.equal(m.chamadas.length, 2, 'abre uma vez só');
+    const f = await montar({ stderrJ: 'ERROR: Tunnel connection failed: 403 Forbidden' }).s.estudar('https://youtu.be/dQw4w9WgXcQ'); assert.equal(f.ok, false); assert.match(f.texto, /não deixa chegar no site[\s\S]*NÃO sabe o que ele diz/);
+    assert.equal((await m.s.estudar('https://evil.com/x')).ok, false);
+  });
+
+  test('YouTube pede motor de JavaScript: tenta de novo com o Node do DarkLune', async () => {
+    const y = ytdlpFalso(); const vistas: string[][] = []; const store = new MemoriaTranscricaoStore();
+    const s = new TranscricaoServico({ store, pasta: mkdtempSync(join(tmpdir(), 'night-tr-')), resumidor: null, executar: async (c: Comando) => { vistas.push(c.args); return c.args.includes('-J') && !c.args.includes('--js-runtimes') ? { code: 1, stdout: '', stderr: 'ERROR: No supported JavaScript runtime could be found', morto: false } : y.executar(c); } });
+    assert.ok((await s.estudar('https://youtu.be/dQw4w9WgXcQ')).ok); assert.match(vistas[1]!.join(' '), /--js-runtimes node:/); assert.equal(vistas[1]!.at(-2), '--');
+  });
+
   test('retomada pula o que está pronto: com meta.json e legenda na pasta, o yt-dlp nem é chamado', async () => {
     const m = montar();
     const t = await m.store.iniciar({ fonte: 'youtube', externalId: 'zzzzzzzzzzz', url: 'https://www.youtube.com/watch?v=zzzzzzzzzzz' });

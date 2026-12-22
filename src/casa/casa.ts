@@ -48,6 +48,8 @@ import { escreverZip, lerZip, type ArquivoZip } from './zip.ts';
 export interface OpcoesDaCasa {
   /** A pasta do programa, para o Dr. Lune melhorar o próprio código. */
   raizDoPrograma?: string;
+  /** Quem abre vídeo por link (src/transcricao). */
+  videos?: OpcoesDaPorta['videos'];
   store: CasaStore;
   botStore: BotStore;
   orquestra: Orquestra;
@@ -201,6 +203,7 @@ export class Casa {
       aoMostrar: async (bot, t, arqs) => { const onde = await this.conversas.mostrar(bot, t, arqs); if (onde) await this.avisar({ id: `mostra:${onde}`, tipo: 'bot', titulo: `${nomeDoBot(bot)}: já dá para ver`, texto: t, onde }); return onde; },
       store: o.store, conectores: this.conectores, aprovacoes: this.aprovacoes, navegadores: this.navegadores, eventos: this.eventos,
       ...(this.melhorias ? { melhorias: this.melhorias } : {}),
+      ...(o.videos ? { videos: o.videos } : {}),
       oficina: this.oficina(), correio: this.correio, arquivos: this.arquivos, bots: () => o.orquestra.botsCompletos().map((b) => b.nome), base: () => this.base, pastaDoBot: o.pastaDoBot, avisar: (a) => this.avisar(a),
       criarTarefa: async (dono, titulo) => {
         if (!this.bot(dono)) return `não existe o bot ${dono}`;

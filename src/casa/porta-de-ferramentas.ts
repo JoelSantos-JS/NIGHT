@@ -47,6 +47,8 @@ export interface OpcoesDaPorta {
   oficina?: { ver(): string; lerHabilidade(nome: string): string | null; conferirBot(a: Record<string, unknown>): FichaDoBot; salvarBot(f: FichaDoBot, criador: string): Promise<unknown>; salvarHabilidade(nome: string, texto: string): void; sobreAVoz?(f: FichaDoBot): string };
   /** Melhorar o próprio código numa cópia (só quem comanda). */
   melhorias?: Melhorias;
+  /** Abrir e estudar um vídeo por link. */
+  videos?: { estudar(link: string, o: { ver?: boolean; deS?: number; sinal?: AbortSignal }): Promise<{ ok: boolean; texto: string }>; buscar(texto: string, limite?: number): Promise<string> };
   arquivos?: Pick<Arquivos, 'listar' | 'doBot'>;
   bots?: () => string[];
   correio?: Correio;
@@ -111,6 +113,7 @@ const CRIAR: FerramentaMcp[] = [
   }, ['nome', 'titulo', 'papel', 'entradas', 'saida', 'pronto_quando', 'nunca', 'autonomia']) },
 ];
 const CARGO = { titulo: S('O que ele faz, em uma linha simples.'), papel: S('Quem ele é, o que faz e como trabalha. Troca a seção inteira.'), personalidade: S('Uma ou duas frases.'), entradas: S('Lista.'), saida: S('O que entrega, em lista.'), pronto_quando: S('O que dá para conferir, em lista.'), pode: S('O que faz sem perguntar.'), pergunta_antes: S('O que pergunta ao Joel antes.'), nunca: S('Proibições a somar; as que ele já tem ficam.'), skills: lista('A lista inteira de habilidades com que ele fica.'), pode_falar_com: lista('Bots a quem ele pode pedir trabalho.'), pesquisa_na_internet: { type: 'boolean' }, voz: S('feminina ou masculina (ele fala de si no gênero da voz), ou o nome exato de uma voz. Só quando ele pedir; sem isto, cada bot ganha uma voz livre.') };
+const VIDEO: FerramentaMcp = { name: 'video_estudar', description: 'Abre um vídeo do YouTube, X, Instagram ou TikTok pelo link e devolve a fala inteira com o tempo de cada parte, e o que aparece na tela quando você pede. É assim que você assiste: a página do vídeo na internet não traz a fala. Vídeo longo vem em partes: leia todas antes de concluir. Pode levar alguns minutos.', inputSchema: obj({ link: S('O link do vídeo'), ver: { type: 'boolean', description: 'true para olhar também a imagem (telas, código, gráficos). Demora mais.' }, de_segundo: N('Para continuar de onde a parte anterior parou') }, ['link']) };
 const NO_CODIGO: FerramentaMcp[] = [
   { name: 'codigo_copiar', description: 'Você achou um erro ou uma falta no próprio DarkLune, ou o Joel pediu uma melhoria nele? Faz uma cópia do programa na sua pasta para você mexer. O que está rodando não muda. Devolve onde ela está. Leia a habilidade melhorar-o-darklune antes.', inputSchema: obj({ pedido: S('O que está errado ou faltando, em uma frase') }, ['pedido']) },
   { name: 'codigo_conferir', description: 'Confere a cópia: tipos, todos os testes que tocam o que você mudou, e se o teste novo falha sem a mudança. Pode levar alguns minutos.', inputSchema: obj({ id: S('O id que codigo_copiar devolveu') }, ['id']) },
@@ -173,7 +176,7 @@ export class PortaDeFerramentas {
   async abrir(bot: Bot, tarefaId: string): Promise<{ url: string; token: string; ferramentas: string[]; fechar(): void; porConferir(): string | null } | null> {
     const base = this.o.base();
     if (!base) return null;
-    const s: Sessao = { bot, tarefaId, avisos: 0, fim: new AbortController(), mapa: new Map(), apps: null, achados: [], porConferir: new Map(), lista: [...(bot.comanda && this.o.melhorias && !this.o.melhorias.impede() ? NO_CODIGO : []), ...DO_NIGHT.filter((f) => bot.autonomia !== 'investigar' || f.name !== 'documento_escrever'), ...(this.o.comando && this.o.comando.falando(bot.nome) ? NA_CONVERSA.filter((f) => (!bot.comanda || f.name !== 'mudar_em_mim') && (this.o.licoes || f.name !== 'aprender') && (this.o.vigiar || f.name !== 'vigiar')) : []), ...(bot.autonomia !== 'investigar' ? [COMANDO, BAIXAR] : []), ...(bot.criaBots && this.o.oficina ? (bot.comanda ? CRIAR.filter((f) => f.name !== 'equipe_ver').map((f) => ({ ...f, description: (f.description ?? '').replace(/ O Joel (lê e aprova|vê a ficha inteira e aprova; só então ele existe)\./, ' Existe na hora; o Joel vê e pode desfazer.') })) : CRIAR) : []), ...(bot.comanda && this.o.comando ? NO_COMANDO : []), ...(bot.comanda && this.o.apps ? APPS : []), ...(bot.auto && this.o.parte ? [PARTE] : []), ...(this.o.aoMostrar ? [MOSTRAR] : []), ...(bot.comanda && this.o.sugerir ? [SUGERIR] : []), ...(this.o.perguntar && this.o.arquivos ? [LEITOR] : []), ...(this.o.correio?.pode(bot.nome) ? EMAIL : []), ...(bot.navegador && this.o.navegadores?.disponivel() ? DO_NAVEGADOR : [])] };
+    const s: Sessao = { bot, tarefaId, avisos: 0, fim: new AbortController(), mapa: new Map(), apps: null, achados: [], porConferir: new Map(), lista: [...(this.o.videos ? [VIDEO] : []), ...(bot.comanda && this.o.melhorias && !this.o.melhorias.impede() ? NO_CODIGO : []), ...DO_NIGHT.filter((f) => bot.autonomia !== 'investigar' || f.name !== 'documento_escrever'), ...(this.o.comando && this.o.comando.falando(bot.nome) ? NA_CONVERSA.filter((f) => (!bot.comanda || f.name !== 'mudar_em_mim') && (this.o.licoes || f.name !== 'aprender') && (this.o.vigiar || f.name !== 'vigiar')) : []), ...(bot.autonomia !== 'investigar' ? [COMANDO, BAIXAR] : []), ...(bot.criaBots && this.o.oficina ? (bot.comanda ? CRIAR.filter((f) => f.name !== 'equipe_ver').map((f) => ({ ...f, description: (f.description ?? '').replace(/ O Joel (lê e aprova|vê a ficha inteira e aprova; só então ele existe)\./, ' Existe na hora; o Joel vê e pode desfazer.') })) : CRIAR) : []), ...(bot.comanda && this.o.comando ? NO_COMANDO : []), ...(bot.comanda && this.o.apps ? APPS : []), ...(bot.auto && this.o.parte ? [PARTE] : []), ...(this.o.aoMostrar ? [MOSTRAR] : []), ...(bot.comanda && this.o.sugerir ? [SUGERIR] : []), ...(this.o.perguntar && this.o.arquivos ? [LEITOR] : []), ...(this.o.correio?.pode(bot.nome) ? EMAIL : []), ...(bot.navegador && this.o.navegadores?.disponivel() ? DO_NAVEGADOR : [])] };
     const linhas = [
       'perguntar: quando falta uma decisão dele, mostre as respostas prontas para tocar em vez de escrever um menu',
       ...(this.o.licoes && this.o.comando?.falando(bot.nome) ? ['aprender: ele corrigiu você ou disse como quer daqui para frente? Guarde a regra na hora, com conferência quando der. O mesmo erro duas vezes é o pior erro'] : []),
@@ -182,6 +185,7 @@ export class PortaDeFerramentas {
       ...(bot.autonomia !== 'investigar' ? ['rodar_comando: qualquer comando no computador, um por vez, com o sim do Joel (instalar algo, converter um arquivo, rodar um programa)'] : []),
       ...(bot.comanda && this.o.comando ? ['comandar o time, por conta própria: time_ver, bot_ler, bot_mudar, habilidade_mudar, habilidade_criar, bot_criar, entrevistar, entrevista_resultado e reuniao. Vale na hora, o Joel vê o que mudou e pode desfazer'] : []),
       ...(bot.comanda && this.o.melhorias && !this.o.melhorias.impede() ? ['melhorar o próprio DarkLune: viu um erro ou uma falta no programa? codigo_copiar, codigo_conferir e codigo_entregar, numa cópia, com teste. Só entra com o sim dele'] : []),
+      ...(this.o.videos ? ['video_estudar: veio o link de um vídeo? Assista por aqui, até o fim, antes de falar dele. Não abriu? Diga que não abriu; nunca conte um vídeo pelo título'] : []),
       ...(bot.auto && this.o.parte ? ['parte_com: página de vendas, imagem, PDF e produto pronto quem faz é o ChatGPT; pesquisa, oferta e copy, o Claude. Tem uma parte que é da outra IA? Peça por aqui sem perguntar, e junte no resultado'] : []),
       ...(this.o.aoMostrar ? ['mostrar: trabalho de mais de uns minutos? Mostre cedo algo que abre, e de novo a cada avanço. O Joel não fica no escuro'] : []),
       ...(this.o.perguntar && this.o.arquivos ? ['leitor_frio: fez página, anúncio ou copy? Alguém que nunca viu o produto lê a primeira tela e diz o que entendeu. Só entregue depois que passar'] : []),
@@ -329,6 +333,10 @@ export class PortaDeFerramentas {
         if (nao) return nao;
         this.o.oficina!.salvarHabilidade(nomeDela, md);
         return texto(`Criada: ${nomeDela}. Já pode entrar num bot.`);
+      }
+      case 'video_estudar': {
+        const r = await this.o.videos!.estudar(t('link', 500), { ver: a.ver === true, ...(typeof a.de_segundo === 'number' ? { deS: a.de_segundo } : {}), sinal: s.fim.signal });
+        return texto(r.texto, !r.ok);
       }
       case 'codigo_copiar': {
         if (t('pedido', 600).length < 10) return texto('diga em uma frase o que está errado ou faltando', true);

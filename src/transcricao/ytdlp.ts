@@ -26,11 +26,19 @@ export class FalhaDoYtDlp extends Error {
 
 export const binYtDlp = () => process.env.NIGHT_YTDLP || 'yt-dlp';
 
+/** O YouTube passou a exigir um motor de JavaScript. O yt-dlp só usa o Deno sozinho; o DarkLune já roda num Node, então empresta o dele. */
+async function chamar(executar: Executar, args: string[], cwd: string, sinal: AbortSignal) {
+  const s = await executar({ bin: binYtDlp(), args, cwd, env: process.env }, sinal);
+  if (s.code === 0 || !/javascript runtime|js runtime|challenge solving|nsig|n challenge/i.test(s.stderr)) return s;
+  return executar({ bin: binYtDlp(), args: ['--ignore-config', '--js-runtimes', `node:${process.execPath}`, ...args.filter((a) => a !== '--ignore-config')], cwd, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } }, sinal);
+}
+
 /** Erro do yt-dlp em português, com o que o Joel pode fazer. */
 export function explicar(stderr: string, codigo: number | null): FalhaDoYtDlp {
   if (/ENOENT|not found|não é reconhecido|is not recognized/i.test(stderr) && codigo === null) {
     return new FalhaDoYtDlp('sem-ytdlp', 'O yt-dlp não está instalado neste PC. Instale (pip install yt-dlp, ou winget install yt-dlp) ou aponte NIGHT_YTDLP para o yt-dlp.exe.');
   }
+  if (/tunnel connection failed|getaddrinfo|name resolution|network is unreachable|proxy/i.test(stderr)) return new FalhaDoYtDlp('outro', 'este computador não deixa chegar no site do vídeo (rede ou proxy bloqueando)');
   if (/sign in|log ?in|login required|private|cookies|age[- ]restricted|confirm your age|members[- ]only/i.test(stderr)) {
     return new FalhaDoYtDlp('login', 'O vídeo pede login (privado, idade ou só para membros). Não entro com a sua conta: baixe o vídeo e me mande o arquivo.');
   }
@@ -42,7 +50,7 @@ export function explicar(stderr: string, codigo: number | null): FalhaDoYtDlp {
 }
 
 export async function metadados(executar: Executar, url: string, cwd: string, sinal: AbortSignal): Promise<Metadados> {
-  const s = await executar({ bin: binYtDlp(), args: ['--ignore-config', '-J', '--no-playlist', '--skip-download', '--no-warnings', '--', url], cwd, env: process.env }, sinal);
+  const s = await chamar(executar, ['--ignore-config', '-J', '--no-playlist', '--skip-download', '--no-warnings', '--', url], cwd, sinal);
   if (s.code !== 0) throw explicar(s.stderr, s.code);
   let m: Metadados;
   try {
@@ -56,12 +64,8 @@ export async function metadados(executar: Executar, url: string, cwd: string, si
 
 /** Baixa só a legenda escolhida para a pasta; devolve o caminho do arquivo. */
 export async function baixarLegenda(executar: Executar, url: string, e: Escolha, pasta: string, sinal: AbortSignal): Promise<string> {
-  const s = await executar({
-    bin: binYtDlp(),
-    args: ['--ignore-config', '--skip-download', '--no-playlist', '--no-warnings', e.auto ? '--write-auto-subs' : '--write-subs',
-      '--sub-langs', e.idioma, '--sub-format', 'vtt/srt/best', '-o', path.join(pasta, 'legenda.%(ext)s'), '--', url],
-    cwd: pasta, env: process.env,
-  }, sinal);
+  const s = await chamar(executar, ['--ignore-config', '--skip-download', '--no-playlist', '--no-warnings', e.auto ? '--write-auto-subs' : '--write-subs',
+      '--sub-langs', e.idioma, '--sub-format', 'vtt/srt/best', '-o', path.join(pasta, 'legenda.%(ext)s'), '--', url], pasta, sinal);
   if (s.code !== 0) throw explicar(s.stderr, s.code);
   const arquivo = existsSync(pasta) ? readdirSync(pasta).find((f) => /^legenda\..+\.(vtt|srt)$/i.test(f)) : undefined;
   if (!arquivo) throw new FalhaDoYtDlp('outro', 'O yt-dlp terminou mas não gravou a legenda.');
@@ -82,11 +86,7 @@ export async function baixarVideo(executar: Executar, url: string, pasta: string
 async function baixarMidia(executar: Executar, url: string, pasta: string, sinal: AbortSignal, nome: string, formato: string[]): Promise<string> {
   const ja = existsSync(pasta) ? readdirSync(pasta).find((f) => new RegExp(`^${nome}\\.(?!part$|ytdl$)[a-z0-9]+$`, 'i').test(f)) : undefined;
   if (ja) return path.join(pasta, ja);
-  const s = await executar({
-    bin: binYtDlp(),
-    args: ['--ignore-config', '--no-playlist', '--no-warnings', '--max-filesize', '400M', ...formato, '-o', path.join(pasta, `${nome}.%(ext)s`), '--', url],
-    cwd: pasta, env: process.env,
-  }, sinal);
+  const s = await chamar(executar, ['--ignore-config', '--no-playlist', '--no-warnings', '--max-filesize', '400M', ...formato, '-o', path.join(pasta, `${nome}.%(ext)s`), '--', url], pasta, sinal);
   if (s.code !== 0) throw explicar(s.stderr, s.code);
   const arquivo = readdirSync(pasta).find((f) => new RegExp(`^${nome}\\.(?!part$|ytdl$)[a-z0-9]+$`, 'i').test(f));
   if (!arquivo) throw new FalhaDoYtDlp('outro', `O yt-dlp terminou mas não gravou o ${nome === 'video' ? 'vídeo' : 'áudio'}.`);
