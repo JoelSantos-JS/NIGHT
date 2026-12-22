@@ -177,7 +177,7 @@ describe('o principal no comando', () => {
     await falar(dr, 'chama todo mundo'); const antesDeFalar = c.chamadas.length;
     await falar(dr, 'oi pessoal'); await falar(dr, 'radar, tudo bem?'); await c.ate(() => c.chamadas.length === antesDeFalar + 2 && !c.orquestra.rodando().length);
     const antes = c.chamadas.length; const canais = (await c.ler('resumo')).canais.length;
-    await falar(dr, 'fechado, falo com vocês depois, tchau'); await voz('parar', { sessionId: ab.corpo.sessionId });
+    await falar(dr, 'era só pra ver se estava todo mundo aí, falo com vocês depois, tchau'); await c.ate(async () => (await voz('eventos', { desde: 0 })).corpo.ativa === false);
     await new Promise((ok) => setTimeout(ok, 400));
     assert.equal(c.chamadas.length, antes, 'nenhum bot rodou depois'); assert.equal(perguntas.length, 0, 'papo curto nem pergunta'); assert.equal((await c.ler('resumo')).canais.length, canais, 'nenhuma reunião aberta');
     // Conversa longa, mas já resolvida: uma pergunta pequena e fim.

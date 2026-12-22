@@ -16,6 +16,7 @@ const TIRAR = /\b(tira|tire|tirar|dispensar|liberar|dispensa|dispense|libera|lib
 const SAIR = /^\s*(tchau|encerra\w*|desliga\w*|pode desligar|acabou|fim)\b.{0,40}$|\b(encerra|desliga|termina|fecha)\w*\b.{0,20}\b(call|ligacao|chamada|reuniao)\b/;
 /** Despedida no fim da frase: ninguém trabalha para responder "tchau". O que ele combinou já está anotado. */
 const DESPEDIDA = /\b(tchau|ate mais|ate logo|falo com voces depois|valeu pessoal|boa noite pessoal)\b[\s,.!]*(pessoal|gente|galera|todos)?[\s,.!]*$/;
+const PEDE = /\b(faz|faca|facam|fazer|manda|mandem|mandar|escrev\w+|cri[ae]\w*|pesquis\w+|levant\w+|mud\w+|verific\w+|confer\w+|quero|preciso|pode\w*|peg\w+|mont\w+|termin\w+|corrig\w+|melhor\w+|prepar\w+)\b/;
 const VOCATIVO = (n: string) => new RegExp(`(^|[,.;!?]\\s*|\\be (ai )?|\\bfala,? |\\b(pergunta|fala|pede) (pro|pra|para o|para a|ao|a|com o|com a) )(o |a )?${n}\\b`);
 
 export interface DepsDaCall {
@@ -70,7 +71,12 @@ export class CallComBots {
   async pedir(texto: string): Promise<RespostaNight> {
     const t = semAcento(texto);
     if (!this.aberta) return { texto: 'A ligação já acabou.' };
-    if ((SAIR.test(t) && t.split(/\s+/).length <= 8) || (DESPEDIDA.test(t) && t.split(/\s+/).length <= 10 && !t.includes('?'))) { await this.encerrar(); return { texto: 'Até mais.' }; }
+    if ((SAIR.test(t) && t.split(/\s+/).length <= 8) || (DESPEDIDA.test(t) && !PEDE.test(t) && !t.includes('?'))) {
+      await this.encerrar();
+      // Dá tempo de dizer "até mais" e desliga a voz principal também: aberta, ela continua gastando a cota.
+      setTimeout(() => { void this.o.principal.pararTudo().catch(() => {}); }, 3500).unref();
+      return { texto: 'Até mais.' };
+    }
     const todosOsBots = this.o.bots().map((b) => b.nome).filter((n) => n !== this.o.lead);
     const citados = todosOsBots.filter((n) => new RegExp(`(^|[^a-z0-9-])${n.replace(/-/g, '[- ]')}([^a-z0-9-]|$)`).test(t)).sort((a, b) => t.indexOf(a) - t.indexOf(b));
     const todos = TODOS.test(t);
