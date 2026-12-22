@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
-import pg from 'pg';
 import { carregarBots } from '../src/bots/registry.ts';
 import { PgBotStore } from '../src/bots/store.ts';
 import { lerStreamClaude } from '../src/bots/transcricao.ts';
-import { resetTestDb, TEST_URL } from './helpers.ts';
+import { clienteDeTeste, resetTestDb, TEST_URL } from './helpers.ts';
 
 const RAIZ = join(import.meta.dirname, '..');
 
@@ -19,7 +18,7 @@ describe('bots no PostgreSQL (migração 014)', () => {
     const design = bots.get('design')!;
     await store.registrar(design);
     await store.registrar({ ...design, hash: 'outro' });
-    const c = new pg.Client({ connectionString: TEST_URL });
+    const c = clienteDeTeste();
     await c.connect();
     try {
       assert.equal((await c.query("SELECT hash FROM bots WHERE nome = 'design'")).rows[0].hash, 'outro', 'atualiza o hash');

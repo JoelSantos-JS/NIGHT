@@ -5,7 +5,8 @@
 // Rodam só na janela com a trava de execução, uma de cada vez, e nunca por cima de um pedido do mesmo bot.
 
 import { createHash } from 'node:crypto';
-import pg from 'pg';
+import type pg from 'pg';
+import { abrirPool } from '../memory/banco.ts';
 import { DEFAULT_DATABASE_URL, migrate } from '../memory/pg-memory.ts';
 import type { Bot } from './registry.ts';
 
@@ -135,7 +136,7 @@ export class MemoriaRotinaStore implements RotinaStore {
 export class PgRotinaStore implements RotinaStore {
   private constructor(private readonly pool: pg.Pool) {}
   static async open(connectionString = process.env.NIGHT_DATABASE_URL ?? DEFAULT_DATABASE_URL): Promise<PgRotinaStore> {
-    const pool = new pg.Pool({ connectionString, max: 2 });
+    const pool = abrirPool(connectionString, 2);
     await migrate(pool);
     return new PgRotinaStore(pool);
   }

@@ -4,7 +4,6 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, beforeEach, describe, test } from 'node:test';
-import pg from 'pg';
 import {
   consultasComDominioDaRodada, forSpeech, keywordsDoRadar, nightDataRoot, NightCoordinator,
   PALAVRAS_LOW_TICKET, PALAVRAS_PRECO_BAIXO, palavrasDaRodada, palavrasDoPedido,
@@ -22,7 +21,7 @@ import { ArtifactStore } from '../src/artifacts/store.ts';
 import { RELATORIO_RADAR } from '../src/radar/worker.ts';
 import type { RadarConversationStore } from '../src/radar/conversation.ts';
 import { NightRouter } from '../src/router/router.ts';
-import { FakeLlm, FakeResearcher, resetTestDb, TEST_URL, truncateAll } from './helpers.ts';
+import { clienteDeTeste, FakeLlm, FakeResearcher, resetTestDb, TEST_URL, truncateAll } from './helpers.ts';
 
 const project = (id: string, name: string): Project => ({
   id, name, description: '', repoPath: `C:/repos/${id}`, defaultBranch: 'main', allowedPaths: [], status: 'active',
@@ -144,7 +143,7 @@ describe('NightCoordinator', () => {
   test('toda decisão do roteador fica registrada, com quem respondeu', async () => {
     await night.handle('Bom dia');
     await night.handle('salva essa ideia: x');
-    const c = new pg.Client({ connectionString: TEST_URL });
+    const c = clienteDeTeste();
     await c.connect();
     const { rows } = await c.query('SELECT intent, model, used_premium FROM route_log ORDER BY at');
     await c.end();
@@ -665,7 +664,7 @@ describe('reservas DeepSeek (D11)', () => {
   });
 
   const routeLog = async () => {
-    const c = new pg.Client({ connectionString: TEST_URL });
+    const c = clienteDeTeste();
     await c.connect();
     const { rows } = await c.query('SELECT model, reason FROM route_log ORDER BY at');
     await c.end();

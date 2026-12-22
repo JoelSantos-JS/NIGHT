@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, describe, test } from 'node:test';
-import pg from 'pg';
 import { QuotaError, researchPrompt } from '../src/agents/research.ts';
 import { NightCoordinator } from '../src/app/coordinator.ts';
 import { PgMemory } from '../src/memory/pg-memory.ts';
 import { NightRouter, ruleIntent } from '../src/router/router.ts';
-import { FakeLlm, FakeResearcher, resetTestDb, TEST_URL, truncateAll } from './helpers.ts';
+import { clienteDeTeste, FakeLlm, FakeResearcher, resetTestDb, TEST_URL, truncateAll } from './helpers.ts';
 
 describe('o que é pesquisa', () => {
   const kind = (t: string) => ruleIntent(t, ['Soaken'])?.kind ?? null;
@@ -37,7 +36,7 @@ describe('pesquisa no coordenador', () => {
   const llm = new FakeLlm(() => 'conversa local');
   const night = (...r: FakeResearcher[]) => new NightCoordinator(mem, new NightRouter(llm, async () => []), { chatters: [llm], researchers: r });
   const routeLog = async () => {
-    const c = new pg.Client({ connectionString: TEST_URL });
+    const c = clienteDeTeste();
     await c.connect();
     const { rows } = await c.query('SELECT model, used_premium, reason FROM route_log ORDER BY at');
     await c.end();

@@ -5,7 +5,8 @@ import { randomUUID } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import pg from 'pg';
+import type pg from 'pg';
+import { abrirPool } from './banco.ts';
 import type {
   ActivityEntry, JobTransitionOptions, Memory, NewIdea, NewJob, NewTask, RouteDecision,
 } from '../core/interfaces.ts';
@@ -97,7 +98,7 @@ export class PgMemory implements Memory {
 
   /** Conecta e aplica as migrações pendentes. */
   static async open(connectionString = process.env.NIGHT_DATABASE_URL ?? DEFAULT_DATABASE_URL): Promise<PgMemory> {
-    const pool = new pg.Pool({ connectionString, max: 5 });
+    const pool = abrirPool(connectionString, 5);
     try {
       await migrate(pool);
     } catch (err) {

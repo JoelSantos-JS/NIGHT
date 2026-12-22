@@ -3,7 +3,6 @@
 
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, describe, test } from 'node:test';
-import pg from 'pg';
 import type { AdvisorFailureReason, AdvisorResult } from '../src/advisor/deepseek-client.ts';
 import { decide } from '../src/advisor/divergence.ts';
 import type { DivergenceInput } from '../src/advisor/divergence.ts';
@@ -12,7 +11,7 @@ import type { AdvisorJournalInput } from '../src/advisor/journal.ts';
 import { AdvisorService, inputHash } from '../src/advisor/service.ts';
 import type { OpinionAdvisor } from '../src/advisor/service.ts';
 import type { AdvisorInput, Opinion, Recomendacao } from '../src/advisor/opinion.ts';
-import { resetTestDb, TEST_URL, truncateAll } from './helpers.ts';
+import { clienteDeTeste, resetTestDb, TEST_URL, truncateAll } from './helpers.ts';
 
 const MODEL = 'fake-flash';
 
@@ -378,7 +377,7 @@ describe('PgAdvisorJournal no banco de teste', () => {
     if (primeira.kind !== 'reservado') return;
 
     // Envelhece a reserva direto no banco: 11 minutos passam do prazo de abandono.
-    const client = new pg.Client({ connectionString: TEST_URL });
+    const client = clienteDeTeste();
     await client.connect();
     try {
       await client.query(

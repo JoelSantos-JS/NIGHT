@@ -2,7 +2,8 @@
 // NIGHT sem banco; a do PostgreSQL é a de verdade.
 
 import { randomUUID } from 'node:crypto';
-import pg from 'pg';
+import type pg from 'pg';
+import { abrirPool } from '../memory/banco.ts';
 import { DEFAULT_DATABASE_URL, migrate } from '../memory/pg-memory.ts';
 import type { Conferencia } from './checagem.ts';
 import type { Bot } from './registry.ts';
@@ -227,7 +228,7 @@ export class PgBotStore implements BotStore {
   private constructor(private readonly pool: pg.Pool) {}
 
   static async open(connectionString = process.env.NIGHT_DATABASE_URL ?? DEFAULT_DATABASE_URL): Promise<PgBotStore> {
-    const pool = new pg.Pool({ connectionString, max: 2 });
+    const pool = abrirPool(connectionString, 2);
     await migrate(pool);
     return new PgBotStore(pool);
   }

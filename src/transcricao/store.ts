@@ -1,7 +1,8 @@
 // Onde ficam as transcrições (migração 018): a base de vídeos que o Joel e os bots consultam.
 
 import { randomUUID } from 'node:crypto';
-import pg from 'pg';
+import type pg from 'pg';
+import { abrirPool } from '../memory/banco.ts';
 import { DEFAULT_DATABASE_URL, migrate } from '../memory/pg-memory.ts';
 import type { Fonte } from './fonte.ts';
 import type { Trecho } from './legendas.ts';
@@ -122,7 +123,7 @@ export class PgTranscricaoStore implements TranscricaoStore {
   private constructor(private readonly pool: pg.Pool) {}
 
   static async open(connectionString = process.env.NIGHT_DATABASE_URL ?? DEFAULT_DATABASE_URL): Promise<PgTranscricaoStore> {
-    const pool = new pg.Pool({ connectionString, max: 2 });
+    const pool = abrirPool(connectionString, 2);
     await migrate(pool);
     return new PgTranscricaoStore(pool);
   }

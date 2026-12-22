@@ -1,15 +1,21 @@
-import pg from 'pg';
+import { abrirPool, ehEmbutido } from '../src/memory/banco.ts';
 import type { ChatAgent, ChatTurn } from '../src/agents/chat.ts';
 import type { Classificador } from '../src/core/interfaces.ts';
 import type { Language } from '../src/core/types.ts';
 
 export const TEST_URL = process.env.NIGHT_TEST_DATABASE_URL ?? 'postgres://night@localhost:5433/night_test';
 
+/** Consulta direta no banco de teste (PostgreSQL ou embutido), fora das classes do NIGHT. */
+export function clienteDeTeste(url: string = TEST_URL) {
+  const pool = abrirPool(url, 1);
+  return { connect: async () => {}, query: (q: string, v?: unknown[]) => pool.query(q, v), end: () => pool.end() };
+}
+
 /** Zera o schema do banco de teste. Recusa qualquer banco que não termine em _test. */
 export async function resetTestDb(url: string = TEST_URL): Promise<void> {
-  const db = new URL(url).pathname.slice(1);
+  const db = ehEmbutido(url) ? url : new URL(url).pathname.slice(1);
   if (!db.endsWith('_test')) throw new Error(`recusando zerar "${db}": não é banco de teste`);
-  const client = new pg.Client({ connectionString: url });
+  const client = clienteDeTeste(url);
   await client.connect();
   try {
     await client.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public;');
@@ -19,7 +25,7 @@ export async function resetTestDb(url: string = TEST_URL): Promise<void> {
 }
 
 export async function truncateAll(url: string = TEST_URL): Promise<void> {
-  const c = new pg.Client({ connectionString: url });
+  const c = clienteDeTeste(url);
   await c.connect();
   try {
     await c.query('TRUNCATE offer_links, radar_feedback, radar_offers, radar_candidates, radar_cursors, job_events, jobs, route_log, approvals, task_events, tasks, ideas, projects, advisor_opinions');

@@ -4,7 +4,8 @@
 // Oferta mantém todas as versões: cada revisão é uma linha nova com o mesmo número.
 
 import { randomUUID } from 'node:crypto';
-import pg from 'pg';
+import type pg from 'pg';
+import { abrirPool } from '../memory/banco.ts';
 import { DEFAULT_DATABASE_URL, migrate } from '../memory/pg-memory.ts';
 import { acimaDoCorte, type ScoreResultado } from './score.ts';
 
@@ -153,7 +154,7 @@ export class PgRadarStore {
 
   /** Conecta e aplica as migrações pendentes, como PgMemory.open. */
   static async open(connectionString = process.env.NIGHT_DATABASE_URL ?? DEFAULT_DATABASE_URL): Promise<PgRadarStore> {
-    const pool = new pg.Pool({ connectionString, max: 5 });
+    const pool = abrirPool(connectionString, 5);
     try {
       await migrate(pool);
     } catch (err) {

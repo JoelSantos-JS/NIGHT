@@ -1,7 +1,8 @@
 // Onde o Dr. Night guarda as propostas e as execuções das rotinas (migração 017).
 
 import { randomUUID } from 'node:crypto';
-import pg from 'pg';
+import type pg from 'pg';
+import { abrirPool } from '../../memory/banco.ts';
 import { DEFAULT_DATABASE_URL, migrate } from '../../memory/pg-memory.ts';
 
 export const TIPOS_PROPOSTA = ['regra_bot', 'skill_muda', 'skill_nova', 'regra_dura', 'bot_novo', 'rotina'] as const;
@@ -159,7 +160,7 @@ export class PgDrStore implements DrStore {
   private constructor(private readonly pool: pg.Pool) {}
 
   static async open(connectionString = process.env.NIGHT_DATABASE_URL ?? DEFAULT_DATABASE_URL): Promise<PgDrStore> {
-    const pool = new pg.Pool({ connectionString, max: 2 });
+    const pool = abrirPool(connectionString, 2);
     await migrate(pool);
     return new PgDrStore(pool);
   }

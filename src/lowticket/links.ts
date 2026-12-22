@@ -1,7 +1,8 @@
 // Links de uma oferta que só o Joel sabe: onde publicou a página, o checkout e as imagens dos criativos.
 // Ficam fora da proposta aprovada porque mudam sem mudar a oferta (tabela offer_links, migração 012).
 
-import pg from 'pg';
+import type pg from 'pg';
+import { abrirPool } from '../memory/banco.ts';
 import { DEFAULT_DATABASE_URL, migrate } from '../memory/pg-memory.ts';
 import type { CampaignSettings } from '../ads/campaign.ts';
 
@@ -39,7 +40,7 @@ export class PgOfferLinks implements OfferLinksStore {
   private constructor(private readonly pool: pg.Pool) {}
 
   static async open(connectionString = process.env.NIGHT_DATABASE_URL ?? DEFAULT_DATABASE_URL): Promise<PgOfferLinks> {
-    const pool = new pg.Pool({ connectionString, max: 2 });
+    const pool = abrirPool(connectionString, 2);
     await migrate(pool);
     return new PgOfferLinks(pool);
   }

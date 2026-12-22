@@ -208,6 +208,8 @@ describe('execução de tarefas de código', () => {
     const r = await s.cancel('t5');
     assert.deepEqual(r, { killed: true, detail: 'processo 4242 encerrado' });
     await until(async () => (await status('t5')) === 'cancelled');
+    // A pasta é descartada logo depois de marcar; com o banco embutido, o teste chegava antes.
+    await until(async () => wts.discarded.length > 0);
     assert.deepEqual(wts.discarded, ['agent/claude/t5']);
     const types = (await mem.listTaskEvents('t5')).map((e) => e.eventType);
     assert.ok(types.includes('cancel-requested') && types.includes('cancel-result'));

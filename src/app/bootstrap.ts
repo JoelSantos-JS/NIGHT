@@ -387,7 +387,7 @@ export async function createNight(opts: CreateNightOptions = {}) {
   }
   const tasks = new TaskScheduler(
     memory,
-    new GitWorktreeManager(process.env.NIGHT_WORKTREES ?? 'D:/NIGHT-data/worktrees'),
+    new GitWorktreeManager(process.env.NIGHT_WORKTREES ?? join(nightPaths().data, 'worktrees')),
     agents,
     reviewers,
     'pt-BR',

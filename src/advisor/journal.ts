@@ -3,7 +3,8 @@
 // job_id não tem FK: o diário atende job de código, radar ou vídeo.
 
 import { randomUUID } from 'node:crypto';
-import pg from 'pg';
+import type pg from 'pg';
+import { abrirPool } from '../memory/banco.ts';
 import { DEFAULT_DATABASE_URL, migrate } from '../memory/pg-memory.ts';
 import type { Opinion } from './opinion.ts';
 
@@ -93,7 +94,7 @@ export class PgAdvisorJournal implements AdvisorJournal {
 
   /** Conecta e aplica as migrações pendentes, como PgMemory.open. */
   static async open(connectionString = process.env.NIGHT_DATABASE_URL ?? DEFAULT_DATABASE_URL): Promise<PgAdvisorJournal> {
-    const pool = new pg.Pool({ connectionString, max: 5 });
+    const pool = abrirPool(connectionString, 5);
     try {
       await migrate(pool);
     } catch (err) {

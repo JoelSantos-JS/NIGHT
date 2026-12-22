@@ -1,6 +1,7 @@
 // Onde a medição de tokens fica (migração 019) e o resumo que o Joel pede ("quanto gastei de token essa semana?").
 
-import pg from 'pg';
+import type pg from 'pg';
+import { abrirPool } from '../memory/banco.ts';
 import { DEFAULT_DATABASE_URL, migrate } from '../memory/pg-memory.ts';
 import type { UsoDeTokens } from './uso.ts';
 
@@ -65,7 +66,7 @@ export class MemoriaUsoStore implements UsoStore {
 export class PgUsoStore implements UsoStore {
   private constructor(private readonly pool: pg.Pool) {}
   static async open(connectionString = process.env.NIGHT_DATABASE_URL ?? DEFAULT_DATABASE_URL): Promise<PgUsoStore> {
-    const pool = new pg.Pool({ connectionString, max: 2 });
+    const pool = abrirPool(connectionString, 2);
     await migrate(pool);
     return new PgUsoStore(pool);
   }

@@ -1,14 +1,13 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { after, before, beforeEach, describe, test } from 'node:test';
-import pg from 'pg';
 import {
   applyOfferEdit, approveOffer, buildOfferContext, buildProposalContext, parsePriceToNumber, rejectOffer,
 } from '../src/radar/conversation.ts';
 import { radarWeekly } from '../src/radar/metrics.ts';
 import { scoreCandidate } from '../src/radar/score.ts';
 import { PgRadarStore } from '../src/radar/store.ts';
-import { resetTestDb, TEST_URL, truncateAll } from './helpers.ts';
+import { clienteDeTeste, resetTestDb, TEST_URL, truncateAll } from './helpers.ts';
 
 /** Proposta completa e válida; a evidência aponta para o candidato de verdade. */
 function proposta(candidateId: string): Record<string, unknown> {
@@ -199,7 +198,7 @@ describe('métricas semanais do Radar (R08)', () => {
   beforeEach(async () => { await truncateAll(); });
 
   async function sql(query: string, params: unknown[] = []): Promise<void> {
-    const client = new pg.Client({ connectionString: TEST_URL });
+    const client = clienteDeTeste();
     await client.connect();
     try { await client.query(query, params); } finally { await client.end(); }
   }
