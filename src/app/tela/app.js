@@ -3,6 +3,7 @@ import { $, h, por, ler, fazer, icone, avatar, quando, recado, janela, texto, ca
 import { conversa, abrirFio } from './conversa.js';
 import { inicio } from './inicio.js';
 import { comeco } from './comeco.js';
+import { idioma } from './idioma.js';
 import { equipe, paginaDoBot, novoBot } from './equipe.js';
 import { tarefas } from './tarefas.js';
 import { rotinas } from './rotinas.js';
@@ -166,6 +167,6 @@ function ligarEventos() {
 addEventListener('hashchange', desenhar);
 addEventListener('night:fio', (e) => abrirFio(e.detail));
 app.menu = menu;
-resumo().catch((e) => recado(e.message, true)).finally(() => { avisou = Date.now(); desenhar(); ligarEventos(); });
+resumo().then(() => { if (!app.resumo.pessoa && app.resumo.idioma !== idioma()) return fazer('idioma', { idioma: idioma() }); }).catch((e) => recado(e.message, true)).finally(() => { avisou = Date.now(); desenhar(); ligarEventos(); });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 export { por };

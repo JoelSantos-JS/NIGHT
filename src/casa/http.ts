@@ -166,7 +166,7 @@ async function ler(casa: Casa, oque: string, q: URLSearchParams): Promise<unknow
       return {
         canais: canais.map((c) => ({ id: c.id, tipo: c.tipo, nome: c.nome, topico: c.topico, bots: c.bots, novas: c.novas, ultima: c.ultima ? { texto: c.ultima.texto.slice(0, 120), autor: c.ultima.autor, em: c.ultima.criadoEm, estado: c.ultima.estado } : null })),
         bots: bots.map((b) => ({ nome: b.nome, titulo: b.titulo, cor: b.cor, icone: b.icone, voz: b.voz, motor: b.motor })), quebrados: o.erros().map((e) => e.replace(/^.*[\\/]([\w-]+)[\\/]BOT\.md/, '$1')),
-        dono: casa.comeco.nome(), vivos: vivosDe(casa), avisosNovos: await store.avisosNovos(), aprovacoes: (await store.aprovacoes('esperando')).length,
+        dono: casa.comeco.nome(), idioma: casa.comeco.idioma(), vivos: vivosDe(casa), avisosNovos: await store.avisosNovos(), aprovacoes: (await store.aprovacoes('esperando')).length,
       };
     }
     case 'comeco': return casa.comeco.estado((await store.canais()).some((c) => c.ultima));
@@ -239,6 +239,7 @@ async function fazer(casa: Casa, acao: string, d: D, endereco: string, local: bo
   switch (acao) {
     // Primeiro uso
     case 'comeco-nome': return { nome: casa.comeco.salvarNome(d.nome) };
+    case 'idioma': casa.comeco.salvarIdioma(d.idioma); return ok;
     case 'comeco-pular': casa.comeco.pular(); return ok;
     case 'comecar': return casa.comeco.comecar(s(d, 'trilha', 30), d.respostas && typeof d.respostas === 'object' ? d.respostas as Record<string, unknown> : {});
     case 'projeto-proximo': await casa.comeco.proximo(s(d, 'canal'), d.pular === true); return ok;

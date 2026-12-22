@@ -53,7 +53,7 @@ export async function navegador(v, bot) {
   const age = (d) => fazer('navegador-agir', { bot, ...d }).then(pega, (e) => recado(e.message, true));
   const pinta = () => {
     tela.classList.toggle('minha', !!est?.assumido);
-    aviso.textContent = !est?.aberto ? 'Fechado. Assuma para abrir, ou espere o bot usar.' : est.assumido ? 'Com você: clique e digite na tela. O bot espera você devolver. O que você digita aqui não vai para o bot.' : 'Você está vendo o bot usar.';
+    trocar(aviso, !est?.aberto ? 'Fechado. Assuma para abrir, ou espere o bot usar.' : est.assumido ? 'Com você: clique e digite na tela. O bot espera você devolver. O que você digita aqui não vai para o bot.' : 'Você está vendo o bot usar.');
     trocar(topoA, acao(est?.assumido ? 'b.forte' : 'b', est?.assumido ? 'Devolver ao bot' : 'Assumir', async () => { const r = await fazer('navegador-assumir', { bot, sim: !est?.assumido }); await pega(); if (est?.assumido) tela.focus(); return r; }), est?.aberto ? acao('b', 'Fechar', async () => { const r = await fazer('navegador-fechar', { bot }); await pega(); return r; }) : '');
     barra.hidden = !est?.assumido; if (document.activeElement !== end) end.value = est?.url || '';
   };

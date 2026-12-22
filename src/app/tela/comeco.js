@@ -1,6 +1,7 @@
 // Primeiro uso: como te chamar, o que você quer fazer e poucas perguntas. O resto o Night monta.
 import { h, ler, fazer, acao, texto, campo, trocar, vazio, icone } from './nucleo.js';
 import { app, resumo } from './app.js';
+import { idioma } from './idioma.js';
 
 const DESENHO = { produto: 'docs', canal: 'arquivos', anuncios: 'gasto', bot: 'equipe' };
 
@@ -11,7 +12,7 @@ export async function comeco(v, a) {
     const i = texto(nome, { maxLength: 40, autocomplete: 'given-name' });
     const ir = async () => { nome = (await fazer('comeco-nome', { nome: i.value })).nome; await resumo(); telaEscolha(); };
     trocar(v, h('div.comeco', topo('Como você quer ser chamado?', 'O Night e os bots vão usar esse nome com você.'),
-      h('form', { onsubmit: (x) => { x.preventDefault(); x.currentTarget.querySelector('.forte').click(); } }, campo('Seu nome', i), h('div.acoes', acao('b.forte', 'Continuar', ir))))); i.focus();
+      h('form', { onsubmit: (x) => { x.preventDefault(); x.currentTarget.querySelector('.forte').click(); } }, campo('Seu nome', i), h('div.acoes', acao('b.forte', 'Continuar', ir), acao('b.lk', idioma() === 'en' ? 'Português' : 'English', async () => { const n = idioma() === 'en' ? 'pt' : 'en'; localStorage.setItem('night-idioma', n); await fazer('idioma', { idioma: n }); location.reload(); }))))); i.focus();
   };
   const telaEscolha = () => {
     trocar(v, h('div.comeco', topo(nome ? `${nome}, o que você quer fazer?` : 'O que você quer fazer?', 'Escolha um. Você responde poucas perguntas e os bots começam. Dá para fazer os outros depois.'),

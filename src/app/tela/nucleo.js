@@ -1,6 +1,14 @@
 // Peças que toda tela usa: criar elementos (texto sempre como texto), falar com o servidor, Markdown seguro e datas.
+import { traduzir } from './idioma.js';
 export const TOKEN = document.querySelector('meta[name=night-token]').content;
 export const $ = (s, em = document) => em.querySelector(s);
+
+/** Maior que zero = o texto é de gente ou de bot: não traduz. */
+let cru = 0;
+const dizer = (t) => (cru ? t : traduzir(t));
+/** Monta uma parte com texto que não é da tela (mensagem, nome, arquivo). */
+export const semTraduzir = (f) => { cru++; try { return f(); } finally { cru--; } };
+const DITOS = new Set(['title', 'placeholder', 'alt', 'aria-label']);
 
 /** h('button.sim', { onclick }, 'Texto', filho...). Nunca recebe HTML. */
 export function h(tag, props, ...filhos) {
@@ -8,8 +16,9 @@ export function h(tag, props, ...filhos) {
   const e = document.createElement(nome || 'div');
   if (classes.length) e.className = classes.join(' ');
   if (props && (typeof props !== 'object' || props instanceof Node || Array.isArray(props))) { filhos.unshift(props); props = null; }
-  for (const [k, v] of Object.entries(props || {})) {
-    if (v === undefined || v === null || v === false) continue;
+  for (const [k, v0] of Object.entries(props || {})) {
+    if (v0 === undefined || v0 === null || v0 === false) continue;
+    const v = DITOS.has(k) ? dizer(v0) : v0;
     if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
     else if (k === 'class') e.className += ` ${v}`;
     else if (k === 'dados') Object.assign(e.dataset, v);
@@ -23,7 +32,7 @@ export function h(tag, props, ...filhos) {
 /** Troca ou soma os filhos, pulando null e listas dentro de listas. */
 export const trocar = (e, ...filhos) => { e.replaceChildren(); return por(e, filhos); };
 export const juntar = (e, ...filhos) => por(e, filhos);
-export function por(e, filhos) { for (const f of filhos.flat(9)) if (f !== null && f !== undefined && f !== false && f !== '') e.append(f instanceof Node ? f : String(f)); return e; }
+export function por(e, filhos) { for (const f of filhos.flat(9)) if (f !== null && f !== undefined && f !== false && f !== '') e.append(f instanceof Node ? f : dizer(String(f))); return e; }
 
 const I = {
   inicio: '<path d="M4 11.5 12 5l8 6.5V19a1 1 0 0 1-1 1h-4v-5H9v5H5a1 1 0 0 1-1-1z"/>',
@@ -127,7 +136,8 @@ export function linha(t) {
   if (i < t.length) out.push(t.slice(i));
   return out;
 }
-export function markdown(texto) {
+export function markdown(texto) { return semTraduzir(() => montarMarkdown(texto)); }
+function montarMarkdown(texto) {
   const raiz = h('div.md');
   const L = String(texto || '').replace(/\r\n?/g, '\n').split('\n');
   const blocos = (ls, onde) => {

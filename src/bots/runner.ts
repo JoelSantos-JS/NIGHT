@@ -18,7 +18,7 @@ import { DetectorDeCirculo } from './circulo.ts';
 import { acharArquivos } from './arquivos.ts';
 import { comProva, conferir, juizPara, pedidoDeVolta, type Conferencia, type Juiz } from './checagem.ts';
 import { pedidoDoBot, promptDoBot } from './prompt.ts';
-import { comONome } from '../core/dono.ts';
+import { comONome, noIdioma } from '../core/dono.ts';
 import { comandosDePublicacao, lerSaida, validarEntrega } from './regras.ts';
 import { carregarBots, type Bot, type Motor, type Registro } from './registry.ts';
 import { resumoDasSkills, sincronizarSkills, type OrigemSkills } from './skills.ts';
@@ -388,7 +388,7 @@ export class BotRunner {
       });
       const regrasDoDono = this.o.regrasDoDono?.(bot.nome) ?? [];
       const memorias = o.convidado ? [] : await casa?.memorias?.(bot.nome) ?? [];
-      const prompt = comONome(promptDoBot(bot, { pasta, skills, contatos, regrasDoDono, memorias, conversa: o.modo === 'conversa', ferramentas: porta?.ferramentas ?? [] }));
+      const prompt = noIdioma(comONome(promptDoBot(bot, { pasta, skills, contatos, regrasDoDono, memorias, conversa: o.modo === 'conversa', ferramentas: porta?.ferramentas ?? [] })));
       const arquivoPrompt = path.join(temp, 'bot.md');
       const arquivoSaida = path.join(temp, 'ultima-mensagem.txt');
       writeFileSync(arquivoPrompt, prompt);

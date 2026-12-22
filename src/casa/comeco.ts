@@ -3,7 +3,7 @@
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { definirDono } from '../core/dono.ts';
+import { definirDono, definirIdioma } from '../core/dono.ts';
 
 export interface Pergunta { id: string; rotulo: string; exemplo: string; opcional?: boolean }
 export interface Passo { titulo: string; explica: string; bot: string; pedido: string }
@@ -73,17 +73,19 @@ export const TRILHAS: Trilha[] = [
 ];
 
 export interface Projeto { canal: string; trilha: string; respostas: string; passos: Passo[]; /** Quantos já foram pedidos. */ feitos: number; fechado?: boolean }
-interface Guardado { nome?: string; pulou?: boolean; projetos: Projeto[] }
+interface Guardado { nome?: string; idioma?: string; pulou?: boolean; projetos: Projeto[] }
 
 const limpo = (v: unknown, n: number) => (typeof v === 'string' ? v.replace(/[\u0000-\u0008\u000b-\u001f]/g, ' ').trim().slice(0, n) : '');
 
 export class Comeco {
   private readonly arquivo: string;
-  constructor(pasta: string, private readonly o: { bots: () => string[]; criarGrupo: (nome: string, bots: string[], topico: string) => Promise<{ id: string }>; enviar: (canal: string, bot: string, texto: string) => Promise<unknown> }) { this.arquivo = path.join(pasta, 'comeco.json'); definirDono(this.nome()); }
+  constructor(pasta: string, private readonly o: { bots: () => string[]; criarGrupo: (nome: string, bots: string[], topico: string) => Promise<{ id: string }>; enviar: (canal: string, bot: string, texto: string) => Promise<unknown> }) { this.arquivo = path.join(pasta, 'comeco.json'); definirDono(this.nome()); definirIdioma(this.idioma()); }
 
   private ler(): Guardado { try { return { projetos: [], ...(JSON.parse(readFileSync(this.arquivo, 'utf8')) as object) }; } catch (e) { if (existsSync(this.arquivo)) throw e; return { projetos: [] }; } }
   private gravar(g: Guardado): void { mkdirSync(path.dirname(this.arquivo), { recursive: true }); writeFileSync(this.arquivo, `${JSON.stringify(g, null, 2)}\n`); }
 
+  idioma(): string { return this.ler().idioma ?? 'pt'; }
+  salvarIdioma(v: unknown): void { if (v !== 'pt' && v !== 'en') throw new Error('idioma que o Night ainda não tem'); this.gravar({ ...this.ler(), idioma: v }); definirIdioma(v); }
   nome(): string { return this.ler().nome ?? ''; }
   salvarNome(v: unknown): string {
     const nome = limpo(v, 40).replace(/[^\p{L}\p{M}\p{N} .'-]/gu, '').replace(/\s+/g, ' ').trim();

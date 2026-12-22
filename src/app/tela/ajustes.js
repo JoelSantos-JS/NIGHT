@@ -1,6 +1,7 @@
 // Gasto, avisos e ajustes.
 import { h, ler, fazer, estado, acao, avatar, cabeca, campo, texto, escolha, varias, janela, quando, mil, vazio, confirmar, copiar, recado, trocar } from './nucleo.js';
 import { app, resumo } from './app.js';
+import { IDIOMAS, idioma } from './idioma.js';
 import { listaDeMemorias } from './equipe.js';
 
 const NOMES = { chat: 'Conversa com o NIGHT', pesquisa: 'Pesquisa', 'pesquisa-pc': 'Pesquisa no computador', juiz: 'Conferência das entregas', escolha: 'Escolher quem responde', transcricao: 'Vídeos', 'resumo-conversa': 'Resumo das conversas' };
@@ -74,6 +75,7 @@ export async function ajustes(v) {
     const meuNome = texto(app.resumo.dono || '', { maxLength: 40, autocomplete: 'given-name' });
     trocar(v, cabeca('Ajustes'), h('div.estreita',
       h('section.quadro', h('h2', 'Seu nome'), h('div.em-linha', meuNome, acao('b', 'Salvar', async () => { await fazer('comeco-nome', { nome: meuNome.value }); await resumo(); return { texto: 'Os bots vão usar esse nome.' }; })), h('p.sub', 'É como o Night e os bots chamam você.')),
+      h('section.quadro', h('h2', 'Idioma'), h('div.varias', IDIOMAS.map(([id, n]) => h('label.ficha-op', h('input', { type: 'radio', name: 'idioma', checked: idioma() === id, onchange: async () => { localStorage.setItem('night-idioma', id); await fazer('idioma', { idioma: id }); location.reload(); } }), h('span', n)))), h('p.sub', 'A tela e as respostas dos bots.')),
       h('section.quadro', h('h2', 'Aparência'), h('div.varias', [['sistema', 'Igual ao aparelho'], ['claro', 'Claro'], ['escuro', 'Escuro']].map(([id, n]) => h('label.ficha-op', h('input', { type: 'radio', name: 'tema', checked: tema === id, onchange: () => { if (id === 'sistema') { delete document.documentElement.dataset.tema; localStorage.removeItem('night-tema'); } else { document.documentElement.dataset.tema = id; localStorage.setItem('night-tema', id); } } }), h('span', n))))),
       h('section.quadro', h('h2', 'Avisos neste aparelho'), h('p.sub', 'Quando um bot termina, pergunta algo ou precisa do seu sim.'), h('div.acoes', acao('b.forte', 'Ligar avisos aqui', () => ligarAvisos(d.push)), d.aparelhos ? h('span.sub', `${d.aparelhos} aparelho${d.aparelhos > 1 ? 's' : ''} recebendo`) : null)),
       h('section.quadro', h('h2', 'No celular'), location.protocol === 'https:' ? [h('p', 'Abra este endereço no navegador do celular, entre com a sua senha e escolha "Adicionar à tela de início".'), h('div.em-linha', h('pre', location.origin), h('button.b', { type: 'button', onclick: (x) => copiar(location.origin, x.currentTarget) }, 'Copiar'))] : cel ? noCelular(cel, pinta) : null),
