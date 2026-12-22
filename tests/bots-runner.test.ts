@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { describe, test } from 'node:test';
 import { promptDoBot, pedidoDoBot } from '../src/bots/prompt.ts';
 import { carregarBots } from '../src/bots/registry.ts';
@@ -35,6 +35,12 @@ function montar(executar: (cmd: Comando) => Promise<Saida>, codexBin: string | n
     claudeBin: 'claude-falso', codexBin, executar, juiz: () => juiz, raizNight: RAIZ,
   });
   return { runner, store, trabalho };
+}
+
+/** O bot falso grava o arquivo que diz ter entregue. */
+function criar(cmd: Comando, rel: string) {
+  mkdirSync(join(cmd.cwd, dirname(rel)), { recursive: true });
+  writeFileSync(join(cmd.cwd, rel), 'x');
 }
 
 describe('runtime dos bots', () => {
@@ -80,7 +86,7 @@ describe('runtime dos bots', () => {
 
   test('rodada inteira: skills copiadas, prompt com o BOT.md, ambiente limpo e conversa gravada', async () => {
     process.env.NIGHT_TESTE_SEGREDO_API_KEY = 'sk-nao-pode-vazar';
-    const { executar, chamadas } = falso(() => ({
+    const { executar, chamadas } = falso((cmd) => (criar(cmd, 'oferta-3/index.html'), {
       stdout: [
         linha({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Skill', input: { skill: 'frontend-design' } }] } }),
         linha({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Write', input: { file_path: 'oferta-3/index.html' } }] } }),
@@ -115,6 +121,7 @@ describe('runtime dos bots', () => {
 
   test('Codex: lê a última mensagem do arquivo -o e grava a rodada', async () => {
     const { executar } = falso((cmd) => {
+      criar(cmd, 'briefing.md');
       writeFileSync(cmd.args[cmd.args.indexOf('-o') + 1]!, 'Status: pronto\nResultado: briefing.md\nProva: conferi as 3 partes');
       return {
         stdout: [
@@ -177,8 +184,9 @@ describe('conferência no runner (fase 2)', () => {
 
   test('entrega incompleta volta sozinha com o que falta; na segunda volta passa', async () => {
     let n = 0;
-    const { executar, chamadas } = falso(() => {
+    const { executar, chamadas } = falso((cmd) => {
       n += 1;
+      if (n === 2) criar(cmd, 'briefing.md');
       if (n === 1) return { stdout: pronto() }; // disse pronto sem fazer nada
       return {
         stdout: pronto([
@@ -223,14 +231,14 @@ describe('conferência no runner (fase 2)', () => {
       id: 'juiz:falso', motor: 'codex',
       perguntar: async (p) => { perguntas.push(p); return perguntas.length === 1 ? '{"veredito":"continuar","falta":["faltou o bônus na página"],"skill_ignorada":null,"sem_prova":false}' : '{"veredito":"pronto","falta":[]}'; },
     };
-    const { executar, chamadas } = falso(() => ({ stdout: certo }));
+    const { executar, chamadas } = falso((cmd) => (criar(cmd, 'briefing.md'), { stdout: certo }));
     const r = await montar(executar, 'codex-falso', juiz).runner.rodar('design', 'faz a landing com o bônus');
     assert.equal(r.status, 'pronto');
     assert.equal(chamadas.length, 2);
     assert.match(chamadas[1]!.cmd.args[1]!, /faltou o bônus na página/);
     assert.match(perguntas[0]!, /<resposta_final>[\s\S]*Status: pronto/);
     const mesmo: Juiz = { id: 'juiz:mesmo', motor: 'claude', perguntar: async () => { throw new Error('não podia ser chamado'); } };
-    const r2 = await montar(falso(() => ({ stdout: certo })).executar, 'codex-falso', mesmo).runner.rodar('design', 'faz a landing');
+    const r2 = await montar(falso((cmd) => (criar(cmd, 'briefing.md'), { stdout: certo })).executar, 'codex-falso', mesmo).runner.rodar('design', 'faz a landing');
     assert.equal(r2.status, 'pronto');
   });
 });

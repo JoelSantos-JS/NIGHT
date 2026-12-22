@@ -612,6 +612,27 @@ function botAddressIntent(text: string, n: string, botNames: string[]): Intent |
   return { kind: 'bot-task', bot: botNames.find((b) => normalize(b) === bot) ?? bot, task };
 }
 
+/** Mandar no bot pela conversa (itens 14 e 15 da lista do DougBot): regra, mudança no meio e parar. */
+function botControlIntent(text: string, n: string, botNames: string[]): Intent | null {
+  if (!botNames.length || /\bopen ?bot\b/.test(n)) return null;
+  const nomes = botNames.map((b) => escapeRe(normalize(b))).join('|');
+  const alvo = `(?:bot\\s+)?(${nomes})|(todos(?: os bots)?)`;
+  const nome = (a?: string) => (a ? botNames.find((b) => normalize(b) === a) ?? a : 'todos');
+  const regra = new RegExp(`^(?:nova\\s+|anota (?:essa|esta|a) |guarda (?:essa|esta|a) )?regra\\s+(?:nova\\s+)?(?:pro|pra|para o|para a|para|do|da|ao|de)\\s+(?:${alvo})\\s*[:,]\\s*(.+)$`).exec(n);
+  if (regra) return { kind: 'bot-rule', bot: nome(regra[1]), texto: original(text, n, regra[3]!) };
+  const tira = new RegExp(`^(?:tira|tire|remove|remova|apaga|apague|esquece|esqueca)\\s+a\\s+regra\\s+(\\d{1,3})\\s+(?:do|da|de)\\s+(?:${alvo})[.!]*$`).exec(n);
+  if (tira) return { kind: 'bot-rule-remove', bot: nome(tira[2]), numero: Number(tira[1]) };
+  if (/\b(quais|que|mostra|mostre|lista|liste)\b.{0,20}\bregras\b/.test(n)) {
+    const doBot = new RegExp(`\\bbot\\s+(${nomes})\\b|\\b(?:do|da|pro|pra|para o)\\s+(${nomes})\\b`).exec(n);
+    if (doBot || /\bbots\b/.test(n)) return { kind: 'bot-rules', bot: doBot ? nome(doBot[1] ?? doBot[2]) : null };
+  }
+  const muda = new RegExp(`^(?:muda|mude|troca|troque|corrige|corrija)\\s+o\\s+pedido\\s+(?:do|da)\\s+(?:bot\\s+)?(${nomes})\\s*[:,]\\s*(.+)$|^(?:bot\\s+)?(${nomes})\\s*[:,]\\s*muda\\s*[:,]\\s*(.+)$`).exec(n);
+  if (muda) return { kind: 'bot-change', bot: nome(muda[1] ?? muda[3]), nota: original(text, n, (muda[2] ?? muda[4])!) };
+  const para = new RegExp(`^(?:para|pare|cancela|cancele|interrompe|interrompa)\\s+o\\s+bot\\s+(${nomes})[.!]*$`).exec(n);
+  if (para) return { kind: 'bot-stop', bot: nome(para[1]) };
+  return null;
+}
+
 /** "abre uma sala sobre a ideia de um app de receitas", "reunião dos bots: curso de inglês @design @marketing". */
 function botRoomIntent(text: string, n: string, botNames: string[]): Intent | null {
   if (!botNames.length || !SALA.test(n)) return null;
@@ -671,6 +692,9 @@ export function ruleIntent(rawText: string, projectNames: string[], botNames: st
   const project = projectIn(n, projectNames);
 
   if (STOP_SPEAKING.test(n)) return { kind: 'stop-speaking' };
+  // Regra do Joel pode dizer "nunca" e "não": vem antes de tudo que olha negação.
+  const controle = botControlIntent(text, n, botNames);
+  if (controle) return controle;
   // OpenBot antes de oferta, código e pesquisa: "manda pro Radar do OpenBot pesquisar X" não pode
   // virar coding-task nem research, e "status do openbot" não pode virar o status genérico.
   const openbotStatus = openbotStatusIntent(n);

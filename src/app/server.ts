@@ -7,6 +7,7 @@
 // - Decisão só pelo painel (formulário com token deste início do servidor) ou pela voz/terminal.
 // - Sem dependência nova: MCP "Streamable HTTP" respondendo JSON simples, à mão.
 
+import type { ProblemaDeBot } from '../bots/orquestra.ts';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
@@ -111,10 +112,14 @@ export interface ServerDeps {
     mudarRota?(bot: string, nota: string): string;
     arquivos?(bot: string): string;
     lerArquivo?(bot: string, caminho: string): string;
+    /** Pedidos parados, com "tentar de novo" e "dispensar" só pelo painel (lista do DougBot, item 10). */
+    problemas?(): Promise<ProblemaDeBot[]>;
+    tentarDeNovo?(id: string, nota?: string): Promise<RespostaNight>;
+    dispensar?(id: string): Promise<string>;
   };
   /** Rotinas por bot: nascem pausadas; ligar e pausar só pelo painel. `ouvir` recebe o fim de cada rotina. */
   rotinas?: {
-    listar(): Promise<{ id: string; bot: string; nome: string; quando: string; hora: string; pedido: string; situacao: 'ligada' | 'pausada' | 'nova' | 'mudou'; ultimaExecucao: string | null }[]>;
+    listar(): Promise<{ id: string; bot: string; nome: string; quando: string; hora: string; pedido: string; situacao: 'ligada' | 'pausada' | 'nova' | 'mudou'; ultimaExecucao: string | null; problema?: string | null }[]>;
     decidir(id: string, acao: 'ligar' | 'pausar'): Promise<string>;
     ouvir?(fn: (texto: string) => void): void;
     /** Pausa geral (botão do painel). */
@@ -450,7 +455,7 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
   const textoDe = (r: Reply) => (r.detail ? `${r.text}\n\n${r.detail}` : r.text);
 
   type Acao = { rotulo: string; estilo: 'ok' | 'perigo' | 'neutro'; campos: Record<string, string> };
-  interface DecisaoPainel { grupo: string; titulo: string; texto: string; pedeValor?: boolean; acoes: Acao[] }
+  interface DecisaoPainel { grupo: string; titulo: string; texto: string; pedeValor?: boolean; pedeNota?: string; acoes: Acao[] }
   const aprovarRejeitar = (campos: Record<string, string>): Acao[] => [
     { rotulo: 'Aprovar', estilo: 'ok', campos: { ...campos, decisao: 'approve' } },
     { rotulo: 'Rejeitar', estilo: 'perigo', campos: { ...campos, decisao: 'reject' } },
@@ -509,6 +514,17 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
           acoes: [{ rotulo: 'Desfazer', estilo: 'perigo', campos: { tipo: 'proposta', numero: String(p.numero), acao: 'desfazer' } }] });
       }
     }
+    if (deps.bots?.problemas) {
+      const TIPO = { pergunta: 'Bot com pergunta para você', travado: 'Bot travado', interrompido: 'Bot interrompido' } as const;
+      for (const p of (await deps.bots.problemas().catch(() => [])).slice(0, 15)) {
+        lista.push({ grupo: TIPO[p.tipo], titulo: `${p.bot}: ${p.titulo.slice(0, 160)}`, texto: `${p.motivo} (${new Date(p.em).toLocaleString('pt-BR')})`,
+          pedeNota: p.tipo === 'pergunta' ? 'Sua resposta' : 'O que mudou (opcional)',
+          acoes: [
+            { rotulo: p.tipo === 'pergunta' ? 'Responder e continuar' : 'Tentar de novo', estilo: 'ok', campos: { tipo: 'bot-tarefa', id: p.id, acao: 'tentar' } },
+            { rotulo: 'Dispensar', estilo: 'neutro', campos: { tipo: 'bot-tarefa', id: p.id, acao: 'dispensar' } },
+          ] });
+      }
+    }
     if (deps.bots?.cancelar) {
       const estado = await deps.bots.painel().catch(() => null);
       for (const bot of estado?.rodando ?? []) {
@@ -530,8 +546,8 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
       for (const r of todas) {
         const ligada = r.situacao === 'ligada';
         const ultima = r.ultimaExecucao ? ` Última vez: ${new Date(r.ultimaExecucao).toLocaleString('pt-BR')}.` : '';
-        lista.push({ grupo: ligada ? 'Rotinas ligadas' : 'Rotina esperando o seu sim', titulo: `${r.bot}: ${r.nome} (${r.quando} ${r.hora})`,
-          texto: `${r.pedido.slice(0, 300)} (${SITUACAO[r.situacao]}).${ultima} Roda sem você olhando: não gasta, não publica, não manda nada para fora.`,
+        lista.push({ grupo: ligada && r.problema ? 'Rotina com problema' : ligada ? 'Rotinas ligadas' : 'Rotina esperando o seu sim', titulo: `${r.bot}: ${r.nome} (${r.quando} ${r.hora})`,
+          texto: `${ligada && r.problema ? `${r.problema.slice(0, 400)} Some daqui quando ela rodar bem. ` : ''}${r.pedido.slice(0, 300)} (${SITUACAO[r.situacao]}).${ultima} Roda sem você olhando: não gasta, não publica, não manda nada para fora.`,
           acoes: [ligada
             ? { rotulo: 'Pausar', estilo: 'perigo', campos: { tipo: 'rotina', id: r.id, acao: 'pausar' } }
             : { rotulo: 'Ligar', estilo: 'ok', campos: { tipo: 'rotina', id: r.id, acao: 'ligar' } }] });
@@ -600,6 +616,20 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
       const bot = campos.get('bot') ?? '';
       if (!NOME_BOT_RE.test(bot) || !deps.bots?.cancelar) return 'pedido de parar incompleto';
       return deps.bots.cancelar(bot);
+    }
+    // Pedido parado: repetir gasta cota, então só o Joel pelo painel (token), nunca frase, voz ou texto de bot.
+    if (campos.get('tipo') === 'bot-tarefa') {
+      const id = campos.get('id') ?? '';
+      const nota = (campos.get('nota') ?? '').trim();
+      if (!id || id.length > 100 || nota.length > 2000 || !deps.bots?.tentarDeNovo || !deps.bots.dispensar) return 'pedido incompleto';
+      if (campos.get('acao') === 'dispensar') return deps.bots.dispensar(id);
+      if (campos.get('acao') !== 'tentar') return 'pedido incompleto';
+      const r = await deps.bots.tentarDeNovo(id, nota);
+      r.depois?.then(
+        (t) => { falar('night', { quem: 'night', texto: t }); avisar('night', t); },
+        (err: Error) => falar('night', { quem: 'aviso', texto: `Falhou: ${err.message}` }),
+      );
+      return r.texto;
     }
     if (campos.get('tipo') === 'rotinas-pausa') {
       const acao = campos.get('acao');

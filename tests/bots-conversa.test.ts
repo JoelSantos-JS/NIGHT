@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { describe, test } from 'node:test';
 import { idDoPedido, lerPedidos, semBlocos, textoParaQuemRecebe } from '../src/bots/mensagens.ts';
 import { mensagemDoPedido, Orquestra } from '../src/bots/orquestra.ts';
@@ -51,6 +51,8 @@ function montar(roteiro: (bot: string, pedido: string, n: number) => string, max
     const pedido = cmd.args.includes('-p') ? cmd.args[cmd.args.indexOf('-p') + 1]! : cmd.args.at(-1)!;
     chamadas.push({ bot, pedido, args: cmd.args });
     const saida = roteiro(bot, pedido, chamadas.filter((c) => c.bot === bot).length);
+    // Grava o que o roteiro escreve e o que ele cita no Resultado, como o bot de verdade (com data antiga: o esquema de entrega não é o assunto aqui).
+    for (const m of saida.matchAll(/(?:[\w-]+\/)?[\w-]+\.(?:html|json|md)/g)) { mkdirSync(join(cmd.cwd, dirname(m[0])), { recursive: true }); writeFileSync(join(cmd.cwd, m[0]), 'x'); utimesSync(join(cmd.cwd, m[0]), 1, 1); }
     return { code: 0, stdout: cmd.args[0] === 'exec' ? comoCodex(saida, cmd.args[cmd.args.indexOf('-o') + 1]!) : saida, stderr: '', morto: false };
   };
   const store = new MemoriaBotStore();

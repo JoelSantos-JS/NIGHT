@@ -73,6 +73,13 @@ export type Intent =
   | { kind: 'bot-task'; bot: string; task: string }
   /** "Quais bots eu tenho?", "status dos bots": lista os bots, o que está rodando e os BOT.md recusados. */
   | { kind: 'bot-list' }
+  /** "Muda o pedido do design: ..." e "para o bot design", com o bot trabalhando. */
+  | { kind: 'bot-change'; bot: string; nota: string }
+  | { kind: 'bot-stop'; bot: string }
+  /** "Regra pro bot design: nunca use roxo", "tira a regra 2 do bot design" (bot 'todos' = todos). Só o Joel. */
+  | { kind: 'bot-rule'; bot: string; texto: string }
+  | { kind: 'bot-rule-remove'; bot: string; numero: number }
+  | { kind: 'bot-rules'; bot: string | null }
   /** "Abre uma sala sobre a ideia X" (fase 3): os bots dão a visão do seu papel e o Chefe junta o plano. */
   | { kind: 'bot-room'; ideia: string; convidados: string[] }
   /** "Cria um bot que ..." (fase 4): o Dr. Night escreve o BOT.md e ele vai ao painel como proposta. */

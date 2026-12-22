@@ -11,6 +11,11 @@ export interface BotsLike {
   sala?(ideia: string, convidados?: string[], aoFalar?: (bot: string, texto: string) => void): Promise<{ texto: string; depois?: Promise<string> }>;
   /** Resumo das tarefas abertas no quadro. */
   quadro?(): Promise<string>;
+  /** Para o bot; muda o pedido no meio, sem perder os arquivos. */
+  cancelar?(nome: string): string;
+  mudarRota?(nome: string, nota: string): string;
+  /** Regras que o Joel dá na conversa (regras-do-dono.ts). */
+  regras?: { adicionar(bot: string, texto: string): string; tirar(bot: string, numero: number): string; listar(bot?: string): string };
 }
 
 /** O que o coordenador usa do Dr. Night (fase 4). */

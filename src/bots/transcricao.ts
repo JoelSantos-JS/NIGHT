@@ -2,10 +2,16 @@
 // duas saídas viram o mesmo resumo: mensagens, ferramentas usadas, arquivos lidos e escritos, skills lidas e
 // tokens. É isso que vai para bots_rodadas e que o Dr. Night lê depois.
 
+import { textoDoResultado } from './circulo.ts';
+
 export interface UsoDeFerramenta {
   nome: string;
   /** Arquivo, comando ou skill que a ferramenta usou (cortado em 300 letras). */
   alvo: string;
+  /** Só quando a ferramenta devolveu erro. */
+  erro?: true;
+  /** Código de saída do comando que falhou, quando a CLI diz. */
+  codigo?: number;
 }
 
 export interface Tokens {
@@ -47,8 +53,16 @@ function skillsEm(texto: string, t: Transcricao) {
   for (const m of texto.matchAll(SKILL_NO_CAMINHO)) addUnico(t.skillsLidas, m[1]!.toLowerCase());
 }
 
-function ferramenta(t: Transcricao, nome: string, alvo: string) {
-  if (t.ferramentas.length < LIMITE_FERRAMENTAS) t.ferramentas.push({ nome, alvo: corta(alvo, 300) });
+function ferramenta(t: Transcricao, nome: string, alvo: string): UsoDeFerramenta {
+  const uso: UsoDeFerramenta = { nome, alvo: corta(alvo, 300) };
+  if (t.ferramentas.length < LIMITE_FERRAMENTAS) t.ferramentas.push(uso);
+  return uso;
+}
+
+function falhou(uso: UsoDeFerramenta | undefined, codigo: number | null) {
+  if (!uso) return;
+  uso.erro = true;
+  if (codigo !== null) uso.codigo = codigo;
 }
 
 function linhasJson(saida: string, t: Transcricao): Record<string, any>[] {
@@ -70,6 +84,7 @@ function linhasJson(saida: string, t: Transcricao): Record<string, any>[] {
 /** Saída do `claude -p --output-format stream-json --verbose`. */
 export function lerStreamClaude(saida: string): Transcricao {
   const t = nova();
+  const porId = new Map<string, UsoDeFerramenta>();
   for (const ev of linhasJson(saida, t)) {
     if (ev.type === 'assistant' && Array.isArray(ev.message?.content)) {
       for (const parte of ev.message.content) {
@@ -82,15 +97,21 @@ export function lerStreamClaude(saida: string): Transcricao {
           if (nome === 'Skill') {
             const skill = String(input.skill ?? input.command ?? input.name ?? '').replace(/^\//, '').toLowerCase();
             addUnico(t.skillsLidas, skill);
-            ferramenta(t, nome, skill);
+            porId.set(String(parte.id), ferramenta(t, nome, skill));
             continue;
           }
           if (nome === 'Read' || nome === 'NotebookRead') addUnico(t.arquivosLidos, caminho);
           if (nome === 'Write' || nome === 'Edit' || nome === 'MultiEdit' || nome === 'NotebookEdit') addUnico(t.arquivosEscritos, caminho);
           const alvo = caminho || (typeof input.command === 'string' ? input.command : typeof input.pattern === 'string' ? input.pattern : JSON.stringify(input));
           skillsEm(alvo, t);
-          ferramenta(t, nome, alvo);
+          porId.set(String(parte.id), ferramenta(t, nome, alvo));
         }
+      }
+    } else if (ev.type === 'user' && Array.isArray(ev.message?.content)) {
+      for (const parte of ev.message.content) {
+        if (parte?.type !== 'tool_result' || parte.is_error !== true) continue;
+        const codigo = /exit code (\d+)/i.exec(textoDoResultado(parte.content))?.[1];
+        falhou(porId.get(String(parte.tool_use_id)), codigo ? Number(codigo) : null);
       }
     } else if (ev.type === 'result') {
       if (typeof ev.result === 'string') t.resultado = ev.result.trim();
@@ -122,7 +143,8 @@ export function lerJsonCodex(saida: string): Transcricao {
         const cmd = String(item.command ?? '');
         skillsEm(cmd, t);
         for (const m of cmd.matchAll(/(?:^|\s)(?:cat|type|Get-Content|sed -n \S+|head(?: -n? ?\d+)?|less)\s+["']?([^\s"';|&]+)/g)) addUnico(t.arquivosLidos, m[1]!);
-        ferramenta(t, 'comando', cmd);
+        const uso = ferramenta(t, 'comando', cmd);
+        if (typeof item.exit_code === 'number' && item.exit_code !== 0) falhou(uso, item.exit_code);
       } else if (tipo === 'file_change') {
         for (const c of Array.isArray(item.changes) ? item.changes : []) {
           if (typeof c?.path === 'string') addUnico(t.arquivosEscritos, c.path);
@@ -161,4 +183,45 @@ export function lerBlocoFinal(resposta: string): { status: 'pronto' | 'continuar
   const s = pega('Status').toLowerCase().replace(/[^a-z]/g, '');
   const status = s === 'pronto' || s === 'continuar' || s === 'perguntar' || s === 'bloqueado' ? s : null;
   return { status, resultado: pega('Resultado'), prova: pega('Prova'), desbloqueia: pega('Desbloqueia') };
+}
+
+/** O que o bot disse que ia fazer, antes de começar, e a resposta dele a cada checagem no fim (item 5). */
+export interface Plano {
+  objetivo: string;
+  checagens: { texto: string; passou: boolean | null; como: string }[];
+}
+
+/** Lê Objetivo e Checagens da primeira mensagem que os traz, e as linhas "Checagem N: sim|não" do fim. */
+export function lerPlano(t: Pick<Transcricao, 'mensagens' | 'resultado'>): Plano | null {
+  const abertura = t.mensagens.find((m) => /^\s*\**Objetivo\**\s*:/im.test(m)) ?? '';
+  const objetivo = /^\s*\**Objetivo\**\s*:\**\s*(.+)$/im.exec(abertura)?.[1]?.trim() ?? '';
+  if (!objetivo) return null;
+  const depois = abertura.split(/^\s*\**Checagens\**\s*:.*$/im)[1] ?? '';
+  const textos: string[] = [];
+  for (const l of depois.split('\n')) {
+    const m = /^\s*(?:\d+[.)]|-)\s+(.+)$/.exec(l);
+    if (m) textos.push(corta(m[1]!.trim(), 200));
+    else if (l.trim() && textos.length) break;
+  }
+  const checagens = textos.slice(0, 3).map((texto, i) => {
+    const r = new RegExp(`^\\s*(?:-\\s*)?\\**Checagem ${i + 1}\\**\\s*:\\**\\s*(sim|n[aã]o)\\b[\\s,:;.-]*(.*)$`, 'im').exec(t.resultado);
+    return { texto, passou: r ? r[1]!.toLowerCase() === 'sim' : null, como: r ? corta(r[2]!.trim(), 200) : '' };
+  });
+  return { objetivo: corta(objetivo, 300), checagens };
+}
+
+/** Prova que o NIGHT tira da gravação, sem depender do que o bot diz: arquivos escritos e comandos rodados (item 6). */
+export function provaDaGravacao(t: Pick<Transcricao, 'ferramentas' | 'arquivosEscritos'>, limite = 6): string[] {
+  const nome = (p: string) => p.replace(/\\/g, '/').split('/').slice(-2).join('/');
+  const arquivos = t.arquivosEscritos.map((a) => `escreveu ${nome(a)}`);
+  const vistos = new Map<string, UsoDeFerramenta>();
+  for (const f of t.ferramentas) if (f.nome === 'Bash' || f.nome === 'comando') { vistos.delete(f.alvo); vistos.set(f.alvo, f); }
+  const comandos = [...vistos.values()].filter((f) => !/SKILL\.md/.test(f.alvo)).reverse()
+    .map((f) => `${f.erro ? `falhou${f.codigo !== undefined ? ` (código ${f.codigo})` : ''}` : 'rodou'}: ${corta(f.alvo.replace(/\s+/g, ' '), 100)}`);
+  // Metade para cada um, para muitos arquivos não esconderem a verificação.
+  const meio = Math.ceil(limite / 2);
+  const nArquivos = Math.min(arquivos.length, Math.max(meio, limite - comandos.length));
+  const lista = [...arquivos.slice(-nArquivos), ...comandos.slice(0, limite - nArquivos)];
+  const resto = arquivos.length + comandos.length - lista.length;
+  return resto > 0 ? [...lista, `e mais ${resto}`] : lista;
 }

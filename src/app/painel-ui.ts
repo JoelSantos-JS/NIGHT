@@ -146,6 +146,7 @@ button{font:inherit;color:inherit;cursor:pointer;border:0;background:none}
 .voz-quem{color:var(--txt);font-weight:600}
 .decisao{display:grid;gap:8px;min-width:0;max-width:100%}.decisao h3{margin:0;font-size:15px;overflow-wrap:anywhere}.decisao p{margin:0;color:var(--sub)}
 .acoes{display:flex;flex-wrap:wrap;gap:8px;align-items:center;min-width:0;max-width:100%}
+.nota{width:100%;box-sizing:border-box;margin:4px 0 10px;padding:8px 10px;border-radius:9px;border:1px solid var(--borda);background:var(--fundo);color:var(--txt);font:inherit;resize:vertical}
 .campo{display:flex;flex-wrap:wrap;align-items:center;gap:8px;color:var(--sub);min-width:0;max-width:100%}
 .campo input[type=number]{width:96px;max-width:100%;height:34px;padding:0 10px;border-radius:9px;border:1px solid var(--borda);background:var(--fundo);color:var(--txt);font:inherit}
 .conexao{display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-bottom:1px solid var(--borda);min-width:0;max-width:100%}.conexao:last-child{border:0}
@@ -628,7 +629,10 @@ function desenharAgente() {
   vista.append(rol, comp);
 }
 
+const notas = {};
 function desenharDecisoes(retorno) {
+  const foco = document.activeElement && document.activeElement.classList.contains('nota') ? document.activeElement : null;
+  const onde = foco ? { chave: foco.dataset.chave, de: foco.selectionStart, ate: foco.selectionEnd } : null;
   cabeca('Decisões', null, estado.decisoes.length ? estado.decisoes.length + ' esperando' : '');
   const vista = $('#vista'); vista.replaceChildren();
   const rol = el('div', 'rolagem'); const miolo = el('div', 'miolo'); rol.append(miolo);
@@ -638,7 +642,15 @@ function desenharDecisoes(retorno) {
     const c = el('div', 'bloco decisao');
     c.append(el('h2', null, d.grupo), el('h3', null, d.titulo), el('p', null, d.texto));
     const acoes = el('div', 'acoes');
-    let valor = null, confirmo = null;
+    let valor = null, confirmo = null, nota = null;
+    if (d.pedeNota) {
+      nota = el('textarea', 'nota'); nota.rows = 2; nota.maxLength = 2000; nota.placeholder = d.pedeNota; nota.setAttribute('aria-label', d.pedeNota);
+      // O painel se redesenha a cada 5 s: o que está sendo escrito e o cursor voltam para o lugar.
+      const chave = d.acoes[0].campos.id;
+      nota.dataset.chave = chave; nota.value = notas[chave] || '';
+      nota.oninput = () => { notas[chave] = nota.value; };
+      c.append(nota);
+    }
     if (d.pedeValor) {
       const campo = el('label', 'campo', 'R$ por dia');
       valor = el('input'); valor.type = 'number'; valor.min = '1'; valor.max = '200'; valor.step = '1'; valor.inputMode = 'numeric';
@@ -651,8 +663,9 @@ function desenharDecisoes(retorno) {
       const b = el('button', 'btn' + (a.estilo === 'perigo' ? ' btn-perigo' : a.estilo === 'neutro' ? '' : ' btn-ok'), a.rotulo);
       b.onclick = async () => {
         b.disabled = true;
-        const extra = d.pedeValor ? { valor: valor.value, confirmo: confirmo.checked ? 'sim' : '' } : {};
+        const extra = d.pedeValor ? { valor: valor.value, confirmo: confirmo.checked ? 'sim' : '' } : d.pedeNota ? { nota: nota.value } : {};
         const r = await postar('/api/decidir', { ...a.campos, ...extra });
+        if (nota) delete notas[nota.dataset.chave];
         await carregar();
         if (secao === 'decisoes') desenharDecisoes(r.texto);
       };
@@ -661,6 +674,10 @@ function desenharDecisoes(retorno) {
     c.append(acoes); miolo.append(c);
   }
   vista.append(rol);
+  if (onde) {
+    const volta = [...vista.querySelectorAll('.nota')].find((x) => x.dataset.chave === onde.chave);
+    if (volta) { volta.focus(); volta.setSelectionRange(onde.de, onde.ate); }
+  }
 }
 
 /** Bots do NIGHT (fase 3): o quadro e a conversa entre eles. Só leitura: quem manda é o Joel, pela conversa. */

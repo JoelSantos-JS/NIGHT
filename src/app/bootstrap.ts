@@ -52,6 +52,7 @@ import { TranscricaoServico } from '../transcricao/servico.ts';
 import { WhisperDoNight } from '../transcricao/stt.ts';
 import { OlhoClaude } from '../transcricao/visao.ts';
 import { Orquestra } from '../bots/orquestra.ts';
+import { RegrasDoDono } from '../bots/regras-do-dono.ts';
 import { Agenda } from '../bots/agenda.ts';
 import { AgendaDosBots, PgRotinaStore } from '../bots/rotinas.ts';
 import { LeituraDoTrafego } from '../ads/leitura-trafego.ts';
@@ -247,6 +248,7 @@ export async function createNight(opts: CreateNightOptions = {}) {
   const botStore = await PgBotStore.open();
   // Skills do NIGHT (skills/) antes das de terceiros (openbot/skills, cada uma com a licença dela).
   const pastasSkills = [join(raizNight, 'skills'), join(raizNight, 'openbot', 'skills')];
+  const regrasDosBots = new RegrasDoDono(join(nightPaths().data, 'bots-regras.json'));
   const bots = new BotRunner({
     registro: carregarBots(join(raizNight, 'bots'), pastasSkills),
     pastaBots: join(raizNight, 'bots'),
@@ -254,6 +256,7 @@ export async function createNight(opts: CreateNightOptions = {}) {
     pastaSkills: pastasSkills,
     raizNight,
     pastaTrabalho: join(nightPaths().data, 'bots'),
+    regrasDoDono: (bot) => regrasDosBots.doBot(bot),
     claudeModelo: process.env.NIGHT_BOTS_CLAUDE_MODEL ?? '',
     codexModelo: process.env.NIGHT_BOTS_CODEX_MODEL ?? '',
   });
@@ -262,6 +265,7 @@ export async function createNight(opts: CreateNightOptions = {}) {
   // Lista do DougBot, item 2: antes do bot Tráfego trabalhar, o NIGHT lê a conta (só leitura) e entrega a tabela pronta.
   let leituraTrafego: LeituraDoTrafego | null = null;
   const orquestra = new Orquestra(bots, botStore, {
+    regras: regrasDosBots,
     dados: async (bot, pedido, rotina) => (bot === 'trafego' && leituraTrafego ? leituraTrafego.dados(pedido, rotina) : null),
   });
   // Fase 4: o Dr. Night lê as rodadas e propõe consertos. Autoaprovação desligada (NIGHT_DR_AUTO liga por tipo).

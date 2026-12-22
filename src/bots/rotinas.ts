@@ -168,6 +168,8 @@ export interface RotinaNoPainel extends Rotina {
   situacao: SituacaoDaRotina;
   ultimaExecucao: string | null;
   ultimoResultado: string | null;
+  /** A última vez não deu certo: o motivo (item 11). Some sozinho quando a rotina volta a rodar bem. */
+  problema: string | null;
 }
 
 /** O que a agenda usa para rodar: a orquestra implementa. */
@@ -177,6 +179,15 @@ export interface QuemRodaRotina {
   /** Roda o pedido e devolve a mensagem do fim (com o que os outros bots fizeram). */
   rodarRotina(bot: string, pedido: string, rotina?: string): Promise<string>;
 }
+
+/** O resultado gravado conta um problema? Devolve o texto dele; senão null. */
+export function problemaDaRotina(resultado: string | null): string | null {
+  if (!resultado) return null;
+  return /^não rodou: |^A rotina \S+ do bot \S+ falhou: |^O bot \S+ (não terminou|ficou bloqueado|não conseguiu)/.test(resultado) ? resultado : null;
+}
+
+/** Mesmo problema = mesmo texto sem os números (hora, tokens, linha). */
+const chaveDoProblema = (p: string | null) => p && p.replace(/\d+/g, '#').slice(0, 200);
 
 const corta = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 3)}...` : s);
 
@@ -234,7 +245,7 @@ export class AgendaDosBots {
     return this.rotinas().map((r) => {
       const g = guardadas.get(r.id);
       const situacao: SituacaoDaRotina = !g ? 'nova' : g.hash !== r.hash ? 'mudou' : g.estado;
-      return { ...r, situacao, ultimaExecucao: g?.ultimaExecucao ?? null, ultimoResultado: g?.ultimoResultado ?? null };
+      return { ...r, situacao, ultimaExecucao: g?.ultimaExecucao ?? null, ultimoResultado: g?.ultimoResultado ?? null, problema: problemaDaRotina(g?.ultimoResultado ?? null) };
     });
   }
 
@@ -277,8 +288,7 @@ export class AgendaDosBots {
         const motivo = this.o.teto ? await this.o.teto().catch(() => null) : null;
         if (motivo) {
           const aviso = `não rodou: ${motivo}`;
-          await this.store.guardarResultado(r.id, aviso).catch(() => undefined);
-          try { this.o.aoTerminar?.(r, `Rotina ${r.nome} (${r.bot}) ${aviso}`); } catch { /* idem */ }
+          await this.terminar(r, aviso, `Rotina ${r.nome} (${r.bot}) ${aviso}`);
           feitas.push(r.id);
           continue;
         }
@@ -288,14 +298,22 @@ export class AgendaDosBots {
         } catch (err) {
           texto = `A rotina ${r.nome} do bot ${r.bot} falhou: ${(err as Error).message}`;
         }
-        await this.store.guardarResultado(r.id, corta(texto, 2000)).catch(() => undefined);
-        try { this.o.aoTerminar?.(r, `Rotina ${r.nome} (${r.bot}): ${texto}`); } catch { /* quem ouve não derruba a agenda */ }
+        await this.terminar(r, corta(texto, 2000), `Rotina ${r.nome} (${r.bot}): ${texto}`);
         feitas.push(r.id);
       }
     } finally {
       this.rodandoAgora = false;
     }
     return feitas;
+  }
+
+  /** Guarda o resultado e avisa. O mesmo problema de novo não avisa outra vez: fica no painel até passar. */
+  private async terminar(r: Rotina, resultado: string, aviso: string): Promise<void> {
+    const antes = problemaDaRotina((await this.store.todos().catch(() => [])).find((g) => g.id === r.id)?.ultimoResultado ?? null);
+    const agora = problemaDaRotina(resultado);
+    await this.store.guardarResultado(r.id, resultado).catch(() => undefined);
+    if (agora && chaveDoProblema(agora) === chaveDoProblema(antes)) return;
+    try { this.o.aoTerminar?.(r, antes && !agora ? `${aviso} (o problema da vez anterior passou)` : aviso); } catch { /* quem ouve não derruba a agenda */ }
   }
 
   iniciar(intervaloMs = 60_000): void {

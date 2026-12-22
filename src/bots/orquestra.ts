@@ -12,6 +12,7 @@ import { idDoPedido, lerPedidos, semBlocos, textoParaQuemRecebe, type PedidoEntr
 import type { Bot } from './registry.ts';
 import { mensagemDoFim, type BotRunner, type ResultadoDaRodada } from './runner.ts';
 import type { BotStore, TarefaBot, Veredito } from './store.ts';
+import type { RegrasDoDono } from './regras-do-dono.ts';
 import type { BotsLike } from './tipos.ts';
 
 export interface OrquestraOptions {
@@ -26,6 +27,19 @@ export interface OrquestraOptions {
    * instrução, só para o bot do pedido. null = nada a juntar.
    */
   dados?: (bot: string, pedido: string, rotina?: string) => Promise<string | null>;
+  /** Regras que o Joel dá na conversa (item 14). */
+  regras?: RegrasDoDono;
+}
+
+/** Pedido de bot que parou e espera o Joel (lista do DougBot, item 10). */
+export interface ProblemaDeBot {
+  id: string;
+  bot: string;
+  titulo: string;
+  /** 'pergunta' = o bot quer uma resposta; 'travado' = não passou na conferência; 'interrompido' = o NIGHT fechou no meio. */
+  tipo: 'pergunta' | 'travado' | 'interrompido';
+  motivo: string;
+  em: string;
 }
 
 export interface Trabalho {
@@ -55,6 +69,8 @@ interface Trecho {
   freio: string | null;
 }
 
+const PARADO = 'parado pelo Joel';
+
 const corta = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 3)}...` : s);
 
 /** Aviso de cada fala da sala (visão, réplica, plano do Chefe), assim que sai. */
@@ -63,10 +79,12 @@ export type AoFalar = (bot: string, texto: string) => void;
 export class Orquestra implements BotsLike {
   private readonly maxRodadas: number;
   private readonly maxProfundidade: number;
+  readonly regras?: RegrasDoDono;
 
   constructor(private readonly runner: BotRunner, private readonly store: BotStore, private readonly o: OrquestraOptions = {}) {
     this.maxRodadas = o.maxRodadas ?? 50;
     this.maxProfundidade = o.maxProfundidade ?? 3;
+    if (o.regras) this.regras = o.regras;
   }
 
   bots() { return this.runner.bots().map((b) => ({ nome: b.nome, titulo: b.titulo })); }
@@ -78,12 +96,16 @@ export class Orquestra implements BotsLike {
 
   /** Nota de mudança de rota por bot: a rodada atual para e recomeça com ela. */
   private readonly notas = new Map<string, string>();
+  /** Bots que o Joel mandou parar: a tarefa fecha com esse motivo e não vira problema para resolver. */
+  private readonly paradosPeloJoel = new Set<string>();
 
   /** Para a rodada do bot. O que ele já gravou na pasta fica; a tarefa vai para bloqueada com o motivo. */
   cancelar(nome: string): string {
     if (!this.runner.bot(nome)) return `Não tenho o bot ${nome}.`;
     this.notas.delete(nome);
-    return this.runner.cancelar(nome) ? `Parei o bot ${nome}. O que ele já gravou continua na pasta dele.` : `O bot ${nome} não está trabalhando agora.`;
+    const parou = this.runner.cancelar(nome);
+    if (parou) this.paradosPeloJoel.add(nome);
+    return parou ? `Parei o bot ${nome}. O que ele já gravou continua na pasta dele.` : `O bot ${nome} não está trabalhando agora.`;
   }
 
   /** Muda o pedido no meio: para a rodada de agora e recomeça com a nota, sem perder os arquivos. */
@@ -172,12 +194,78 @@ export class Orquestra implements BotsLike {
   async pedir(nome: string, pedido: string): Promise<{ texto: string; depois?: Promise<string> }> {
     const bot = this.runner.bot(nome);
     if (!bot) return { texto: `Não tenho o bot ${nome}. Bots: ${this.bots().map((b) => b.nome).join(', ') || 'nenhum'}.` };
-    if (this.rodando().includes(nome)) return { texto: `O bot ${nome} já está trabalhando em outro pedido. Espere ele terminar, mude a rota (night_mudar_rota) ou cancele (night_cancelar).` };
+    if (this.rodando().includes(nome)) return { texto: `O bot ${nome} já está trabalhando em outro pedido. Espere ele terminar, ou diga "muda o pedido do ${nome}: ..." ou "para o bot ${nome}".` };
     const depois = this.executar(nome, pedido).then(
       (r) => mensagemDoPedido(r, (n) => this.runner.bot(n)),
       (err: Error) => `O bot ${nome} não conseguiu rodar: ${err.message}`,
     );
-    return { texto: `O bot ${nome} começou: ${bot.titulo.toLowerCase()}. Te aviso quando terminar.`, depois };
+    return { texto: `O bot ${nome} começou: ${bot.titulo.toLowerCase()}.${await this.estimativa(nome)} Te aviso quando terminar.`, depois };
+  }
+
+  /** Quanto os últimos pedidos deste bot levaram (mediana, com as voltas). Com menos de 3, não chuta. */
+  private async estimativa(nome: string): Promise<string> {
+    const porPedido = new Map<string, number>();
+    for (const r of await this.store.rodadas({ bot: nome, limite: 60 }).catch(() => [])) {
+      if (r.estado !== 'terminou' || !r.fim) continue;
+      const k = r.tarefaId ?? r.id;
+      porPedido.set(k, (porPedido.get(k) ?? 0) + Date.parse(r.fim) - Date.parse(r.inicio));
+    }
+    const tempos = [...porPedido.values()].slice(0, 10).sort((a, b) => a - b);
+    if (tempos.length < 3) return '';
+    const min = Math.round(tempos[Math.floor((tempos.length - 1) / 2)]! / 60_000);
+    return ` Costuma levar ${min < 1 ? 'menos de 1 minuto' : `uns ${min} min`} (pelos últimos ${tempos.length} pedidos).`;
+  }
+
+  // ---------- Problemas para resolver (lista do DougBot, item 10) ----------
+
+  /** Pedidos do Joel que pararam nos últimos 7 dias. O que um bot pediu a outro aparece no pedido de cima. */
+  async problemas(agora = Date.now()): Promise<ProblemaDeBot[]> {
+    const recentes = (await this.store.tarefas({ estados: ['blocked', 'working'], limite: 100 }))
+      .filter((t) => !t.pai && t.motivo !== PARADO && agora - Date.parse(t.atualizadoEm) < 7 * 86_400_000
+        // Rotina tem o próprio aviso (um por rotina); sala não é um pedido que dê para repetir.
+        && !/^Rotina "|^Sala: /.test(t.titulo));
+    const parados = this.rodando().length === 0;
+    return recentes.flatMap((t): ProblemaDeBot[] => {
+      const base = { id: t.id, bot: t.dono, titulo: t.titulo, em: t.atualizadoEm };
+      if (t.estado === 'working') {
+        // Ninguém rodando e a tarefa segue "trabalhando": o NIGHT fechou no meio dela.
+        return parados && agora - Date.parse(t.atualizadoEm) > 120_000 ? [{ ...base, tipo: 'interrompido', motivo: 'o NIGHT fechou no meio deste pedido' }] : [];
+      }
+      const motivo = t.motivo ?? 'sem motivo gravado';
+      return [motivo.startsWith('pergunta: ') ? { ...base, tipo: 'pergunta', motivo: motivo.slice(10) } : { ...base, tipo: 'travado', motivo }];
+    });
+  }
+
+  /** Só pelo painel (token): repete o pedido na mesma tarefa, com a resposta do Joel junto, sem perder os arquivos. */
+  async tentarDeNovo(id: string, nota = ''): Promise<{ texto: string; depois?: Promise<string> }> {
+    const p = (await this.problemas()).find((x) => x.id === id);
+    if (!p) return { texto: 'Esse pedido não está mais parado.' };
+    if (!this.runner.bot(p.bot)) return { texto: `Não tenho o bot ${p.bot}.` };
+    if (this.rodando().includes(p.bot)) return { texto: `O bot ${p.bot} está em outro pedido. Tente de novo quando ele terminar.` };
+    if (p.tipo === 'pergunta' && !nota.trim()) return { texto: `O bot ${p.bot} fez uma pergunta. Escreva a resposta antes de mandar.` };
+    const primeira = (await this.store.rodadas({ tarefaId: id, limite: 200 })).filter((r) => r.volta === 0).at(-1);
+    if (!primeira) return { texto: 'Não achei o pedido original dessa tarefa. Peça de novo na conversa.' };
+    const pedido = [
+      primeira.pedido,
+      `--- De novo ---\nEste pedido parou antes: ${corta(p.motivo, 600)}`,
+      ...(nota.trim() ? [`Resposta do Joel: ${corta(nota.trim(), 2000)}`] : []),
+      'Os arquivos que você já fez continuam na sua pasta: siga de onde parou.',
+    ].join('\n\n');
+    const tarefa = (await this.store.tarefa(id))!;
+    const depois = this.executar(p.bot, pedido, undefined, undefined, tarefa).then(
+      (r) => mensagemDoPedido(r, (n) => this.runner.bot(n)),
+      (err: Error) => `O bot ${p.bot} não conseguiu rodar: ${err.message}`,
+    );
+    return { texto: `O bot ${p.bot} voltou ao pedido. Te aviso quando terminar.`, depois };
+  }
+
+  /** Só pelo painel: tira da lista um pedido parado que o Joel não quer mais. */
+  async dispensar(id: string): Promise<string> {
+    const p = (await this.problemas()).find((x) => x.id === id);
+    if (!p) return 'Esse pedido não está mais parado.';
+    if (p.tipo === 'interrompido') await this.store.moverTarefa(id, 'blocked', 'joel', p.motivo);
+    await this.store.moverTarefa(id, 'done', 'joel', 'dispensada pelo Joel');
+    return `Tirei da lista o pedido do bot ${p.bot}.`;
   }
 
   /** Rotina do bot (src/bots/rotinas.ts): roda o pedido inteiro e devolve a mensagem do fim. */
@@ -197,10 +285,10 @@ export class Orquestra implements BotsLike {
   botsCompletos(): Bot[] { return this.runner.bots(); }
 
   /** Roda o pedido inteiro: o bot, os bots que ele acordar e a resposta de fechamento. */
-  async executar(nome: string, pedido: string, rotina?: string, dadosProntos?: string): Promise<RelatorioDoPedido> {
+  async executar(nome: string, pedido: string, rotina?: string, dadosProntos?: string, existente?: TarefaBot): Promise<RelatorioDoPedido> {
     await this.runner.registrarTodos();
     const trecho: Trecho = { rodadas: 0, freio: null };
-    const { tarefa } = await this.store.criarTarefa({ titulo: corta(pedido, 200), dono: nome });
+    const tarefa = existente ?? (await this.store.criarTarefa({ titulo: corta(pedido, 200), dono: nome })).tarefa;
     const dados = dadosProntos ?? (this.o.dados ? await this.o.dados(nome, pedido, rotina).catch((err: Error) => `NÃO LIDO: ${err.message}`) : null);
     const raiz = await this.trabalhar(nome, pedido, tarefa, trecho, [], 0, dados ?? undefined);
     return { raiz, rodadas: trecho.rodadas, freio: trecho.freio };
@@ -286,7 +374,7 @@ export class Orquestra implements BotsLike {
       await this.store.moverTarefa(tarefa.id, 'review', bot);
       return this.store.moverTarefa(tarefa.id, 'done', 'checker');
     }
-    const motivo = status === 'perguntar' ? `pergunta: ${corta(r.resultado, 300)}` : corta(r.conferencia.falta.join('; ') || r.resultado, 300);
+    const motivo = this.paradosPeloJoel.delete(bot) ? PARADO : status === 'perguntar' ? `pergunta: ${corta(r.resultado, 300)}` : corta(r.conferencia.falta.join('; ') || r.resultado, 300);
     return this.store.moverTarefa(tarefa.id, 'blocked', 'checker', motivo);
   }
 

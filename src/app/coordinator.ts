@@ -334,8 +334,10 @@ const ESPELHO_EXECUTOR: ReadonlySet<Intent['kind']> = new Set(['research', 'rada
 const ESPELHO_REPETIDO_MS = 2 * 60_000;
 
 /** Intenções que são decisão do dono: nunca executam vindas de tela (só pela voz, terminal ou painel). */
+const SEM_BOTS = 'Os bots do NIGHT não estão ligados nesta janela.';
+
 const DECISOES: ReadonlySet<Intent['kind']> = new Set([
-  'approval', 'offer-decision', 'video-decision', 'campaign-build', 'job-cancel', 'cancel',
+  'approval', 'offer-decision', 'video-decision', 'campaign-build', 'job-cancel', 'cancel', 'bot-rule', 'bot-rule-remove',
 ]);
 
 /** Decisão tomada no painel do NIGHT: monta a intenção direto, sem depender de reconhecer frase. */
@@ -591,6 +593,11 @@ export class NightCoordinator {
       case 'find-folder': out = await this.findFolder(intent.target, language); break;
       case 'openbot-status': out = await this.openbotStatus(language); break;
       case 'bot-list': out = await this.botList(language); break;
+      case 'bot-change': out = this.bots?.mudarRota?.(intent.bot, intent.nota) ?? SEM_BOTS; break;
+      case 'bot-stop': out = this.bots?.cancelar?.(intent.bot) ?? SEM_BOTS; break;
+      case 'bot-rule': out = this.bots?.regras?.adicionar(intent.bot, intent.texto) ?? SEM_BOTS; break;
+      case 'bot-rule-remove': out = this.bots?.regras?.tirar(intent.bot, intent.numero) ?? SEM_BOTS; break;
+      case 'bot-rules': out = this.bots?.regras?.listar(intent.bot ?? undefined) ?? SEM_BOTS; break;
       case 'dr-status': out = this.dr ? await this.dr.resumo() : say(language, 'O Dr. Night não está ligado nesta janela.', 'Dr. Night is not on in this window.'); break;
       case 'token-usage': out = this.uso ? textoDoUso(await this.uso.resumo(intent.dias), intent.dias) : 'A medição de tokens não está ligada nesta janela.'; break;
       case 'video-base': out = this.transcricoes ? await this.transcricoes.buscar(intent.query) : SEM_TRANSCRICAO; break;

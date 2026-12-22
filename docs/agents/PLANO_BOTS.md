@@ -70,10 +70,20 @@ de prioridade da lista:
 Achado no caminho: a janela de voz (`pnpm night:voz`, a do `Night.cmd`) e a de texto subiam o painel sem os bots, o
 Dr. Night e a base de vídeos; só o `night:servidor` tinha. Corrigido em `voice.ts` e `cli.ts`.
 
-Ficaram de fora nesta rodada (menores ou maiores que valem depois): 5 objetivo de cada pedido, 6 prova lida da
-gravação, 8 parar bot em círculo, 10 falhas num lugar só, 11 alertas de rotina com chave, 14 regra da conversa direto
-na skill, 15 trabalho longo com estimativa. O 13 (Telegram) espera o sim da VPS. Instalador, primeiro uso e cobrança
-ficam para depois, como o Joel pediu.
+O que tinha ficado de fora entrou em 22/12 (o Joel: "todas as coisas que a gente discutiu nesse final de semana
+inteira, começa a resolver"):
+
+| Item | O que ficou | Arquivos |
+|---|---|---|
+| 5. Objetivo do pedido | O bot abre com `Objetivo:` e 1 a 3 `Checagens:` e responde cada uma no fim (`Checagem 1: sim, ...`). Pronto com checagem sem resposta ou com "não" volta. Sem abertura, não volta por isso. O plano fica em `conferencia.plano` (sem migração) e o juiz o lê. | `prompt.ts`, `transcricao.ts` (`lerPlano`), `checagem.ts` |
+| 6. Prova da gravação | `conferencia.prova`: arquivos escritos e comandos rodados, com o que falhou, tirados da gravação. Verificação cuja última vez falhou não deixa passar (código 2 = sem navegador, deixa). Arquivo citado no Resultado que não existe na pasta volta ao bot. | `transcricao.ts` (`provaDaGravacao`), `runner.ts` (`arquivosQueFaltam`) |
+| 8. Bot em círculo | Lê a saída ao vivo: a mesma chamada inteira 4 vezes sem escrever nada no meio, o mesmo erro 3 vezes ou 6 erros seguidos param a rodada. Volta uma vez mandando mudar de caminho; na segunda, vai para o Joel. | `circulo.ts`, `runner.ts` |
+| 10. Problemas num lugar só | Em Decisões: bot com pergunta (campo de resposta e "Responder e continuar"), travado ou interrompido (NIGHT fechou no meio), dos últimos 7 dias, com "Tentar de novo" e "Dispensar". Repete na mesma tarefa, do pedido original. Só com o token do painel. O que o Joel parou não entra. | `orquestra.ts` (`problemas`, `tentarDeNovo`, `dispensar`), `server.ts`, `painel-ui.ts` |
+| 11. Aviso de rotina | O mesmo problema avisa uma vez, fica como "Rotina com problema" e some quando a rotina volta a rodar bem. | `rotinas.ts` |
+| 14. Regra na conversa | "regra pro bot design: nunca use roxo", "regra para todos os bots: ...", "quais regras o bot design tem?", "tira a regra 2 do bot design". Guarda as palavras do Joel em `bots-regras.json` na pasta de dados (não na skill: o arquivo da skill é do repositório e o bot não pode mudá-lo). Vai no prompt e para o juiz. Voz ao vivo e tela não criam regra. | `regras-do-dono.ts`, `router.ts`, `coordinator.ts` |
+| 15. Estimativa e mudança | "Costuma levar uns N min" (mediana dos últimos pedidos, com 3 ou mais). "muda o pedido do design: ..." e "para o bot design" na conversa. | `orquestra.ts`, `router.ts` |
+
+O 13 (Telegram) espera o sim da VPS.
 
 Não testado aqui (precisa do PC do Joel): o nome real da ferramenta de leitura da conta na Meta
 (`NIGHT_META_CONTA_TOOL`; o padrão é a mesma de insights), o revisor abrindo as imagens pelo Read, e o download das

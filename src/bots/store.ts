@@ -74,6 +74,8 @@ export interface MensagemBot {
 
 /** Quem pode mover para onde. "done" só pelo checker, e só a partir de "review". */
 export function podeMover(de: EstadoTarefa, para: EstadoTarefa, por: string): string | null {
+  // O Joel pode dispensar o que ficou travado (botão do painel): sai do quadro sem passar pela conferência.
+  if (para === 'done' && por === 'joel') return de === 'blocked' ? null : 'só dá para dispensar tarefa bloqueada';
   if (para === 'done' && por !== 'checker') return 'só a conferência (checker) marca uma tarefa como done';
   if (para === 'done' && de !== 'review') return 'a tarefa tem que estar em review antes de done';
   if (de === 'done') return 'tarefa done não volta';
@@ -87,7 +89,7 @@ export interface BotStore {
   terminarRodada(id: string, fim: FimDaRodada): Promise<Rodada>;
   rodada(id: string): Promise<Rodada | null>;
   /** Mais nova primeiro. */
-  rodadas(filtro?: { bot?: string; limite?: number; desde?: string }): Promise<Rodada[]>;
+  rodadas(filtro?: { bot?: string; limite?: number; desde?: string; tarefaId?: string }): Promise<Rodada[]>;
   /** O que o Joel corrigiu depois da entrega: é o sinal mais forte para o Dr. Night. */
   corrigir(id: string, correcao: string): Promise<void>;
 
@@ -140,8 +142,8 @@ export class MemoriaBotStore implements BotStore {
     return r ? { ...r } : null;
   }
 
-  async rodadas(filtro: { bot?: string; limite?: number; desde?: string } = {}): Promise<Rodada[]> {
-    return this.lista.filter((r) => (!filtro.bot || r.bot === filtro.bot) && (!filtro.desde || r.inicio > filtro.desde)).reverse().slice(0, filtro.limite ?? 50).map((r) => ({ ...r }));
+  async rodadas(filtro: { bot?: string; limite?: number; desde?: string; tarefaId?: string } = {}): Promise<Rodada[]> {
+    return this.lista.filter((r) => (!filtro.tarefaId || r.tarefaId === filtro.tarefaId) && (!filtro.bot || r.bot === filtro.bot) && (!filtro.desde || r.inicio > filtro.desde)).reverse().slice(0, filtro.limite ?? 50).map((r) => ({ ...r }));
   }
 
   async corrigir(id: string, correcao: string): Promise<void> {
@@ -266,11 +268,12 @@ export class PgBotStore implements BotStore {
     return rows[0] ? paraRodada(rows[0]) : null;
   }
 
-  async rodadas(filtro: { bot?: string; limite?: number; desde?: string } = {}): Promise<Rodada[]> {
+  async rodadas(filtro: { bot?: string; limite?: number; desde?: string; tarefaId?: string } = {}): Promise<Rodada[]> {
     const { rows } = await this.pool.query(
       `SELECT * FROM bots_rodadas WHERE ($1::text IS NULL OR bot = $1) AND ($3::timestamptz IS NULL OR inicio > $3)
+         AND ($4::text IS NULL OR tarefa_id = $4)
        ORDER BY inicio DESC, id LIMIT $2`,
-      [filtro.bot ?? null, filtro.limite ?? 50, filtro.desde ?? null],
+      [filtro.bot ?? null, filtro.limite ?? 50, filtro.desde ?? null, filtro.tarefaId ?? null],
     );
     return rows.map(paraRodada);
   }

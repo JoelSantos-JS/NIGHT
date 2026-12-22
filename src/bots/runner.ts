@@ -14,7 +14,9 @@ import { agentEnv } from '../agents/env.ts';
 import { abrirCli } from '../agents/processo.ts';
 import { contarUso } from '../agents/uso.ts';
 import { findClaudeBin, findCodexBin } from '../agents/research.ts';
-import { conferir, juizPara, pedidoDeVolta, type Conferencia, type Juiz } from './checagem.ts';
+import { DetectorDeCirculo } from './circulo.ts';
+import { acharArquivos } from './arquivos.ts';
+import { comProva, conferir, juizPara, pedidoDeVolta, type Conferencia, type Juiz } from './checagem.ts';
 import { pedidoDoBot, promptDoBot } from './prompt.ts';
 import { comandosDePublicacao, lerSaida, validarEntrega } from './regras.ts';
 import { carregarBots, type Bot, type Motor, type Registro } from './registry.ts';
@@ -82,6 +84,8 @@ export interface BotRunnerOptions {
   juiz?: (motor: Motor) => Juiz | null;
   /** Voltas que a conferência pode pedir antes de marcar bloqueado (padrão 2: três rodadas no total). */
   maxVoltas?: number;
+  /** Regras que o Joel deu na conversa para o bot (regras-do-dono.ts), lidas a cada rodada. */
+  regrasDoDono?: (bot: string) => string[];
 }
 
 export interface OpcoesDaRodada {
@@ -269,9 +273,11 @@ export class BotRunner {
       const maxVoltas = this.o.maxVoltas ?? 2;
       const juiz = (this.o.juiz ?? ((m: Motor) => juizPara(m)))(bot.motor);
       let texto = pedido;
+      let circulos = 0;
       for (let volta = 0; ; volta++) {
-        const r = await this.umaRodada(bot, texto, { tarefaId, volta, dados: opts.dados, ultima: volta >= maxVoltas, juiz, modo: opts.modo ?? 'entrega' }, controle.signal);
+        const r = await this.umaRodada(bot, texto, { tarefaId, volta, dados: opts.dados, ultima: volta >= maxVoltas || circulos > 0, juiz, modo: opts.modo ?? 'entrega' }, controle.signal);
         if (r.conferencia.veredito !== 'continuar' || controle.signal.aborted) return { ...r, rodadas: volta + 1 };
+        if (r.conferencia.circulo) circulos++;
         texto = pedidoDeVolta(pedido, r.transcricao.resultado, r.conferencia, volta + 1);
       }
     } finally {
@@ -294,7 +300,8 @@ export class BotRunner {
         const c = this.bot(n);
         return c ? [{ nome: c.nome, titulo: c.titulo }] : [];
       });
-      const prompt = promptDoBot(bot, { pasta, skills, contatos });
+      const regrasDoDono = this.o.regrasDoDono?.(bot.nome) ?? [];
+      const prompt = promptDoBot(bot, { pasta, skills, contatos, regrasDoDono });
       const arquivoPrompt = path.join(temp, 'bot.md');
       const arquivoSaida = path.join(temp, 'ultima-mensagem.txt');
       writeFileSync(arquivoPrompt, prompt);
@@ -309,6 +316,9 @@ export class BotRunner {
       const rodada = await this.o.store.iniciarRodada({ bot, pedido, tarefaId: o.tarefaId, volta: o.volta });
       // Os arquivos desta rodada são os que mudaram daqui em diante (2 s de folga para relógio de sistema de arquivos).
       const inicio = Date.now() - 2_000;
+      // Em círculo, o NIGHT para só esta rodada (o cancelar do Joel para o pedido inteiro).
+      const parar = new AbortController();
+      let circulo: string | null = null;
       let saida: Saida;
       try {
         // NIGHT_ROOT não é segredo: os scripts de verificação acham o playwright-core do NIGHT por ele.
@@ -316,6 +326,7 @@ export class BotRunner {
         const vivo: AoVivo = { bot: bot.nome, tarefaId: o.tarefaId, pedido: pedido.slice(0, 300), volta: o.volta, desde: new Date().toISOString(), ferramenta: null, ferramentaEm: null, chamadas: 0 };
         this.vivos.set(bot.nome, vivo);
         let resto = '';
+        const detector = new DetectorDeCirculo(bot.motor);
         const aoSair = (pedaco: string) => {
           const linhas = (resto + pedaco).split('\n');
           resto = linhas.pop() ?? '';
@@ -323,10 +334,12 @@ export class BotRunner {
             if (!l.trim()) continue;
             const t = bot.motor === 'claude' ? lerStreamClaude(l) : lerJsonCodex(l);
             const f = t.ferramentas.at(-1);
+            circulo ??= detector.linha(l);
+            if (circulo && !parar.signal.aborted) parar.abort();
             if (f) { vivo.ferramenta = `${f.nome}: ${String(f.alvo ?? '').slice(0, 120)}`; vivo.ferramentaEm = new Date().toISOString(); vivo.chamadas += t.ferramentas.length; }
           }
         };
-        saida = await this.executar({ bin, args, cwd: pasta, env, aoSair }, sinal);
+        saida = await this.executar({ bin, args, cwd: pasta, env, aoSair }, AbortSignal.any([sinal, parar.signal]));
       } catch (err) {
         saida = { code: null, stdout: '', stderr: String(err), morto: false };
       }
@@ -336,14 +349,20 @@ export class BotRunner {
         if (ultima) transcricao.resultado = ultima;
       }
       if (saida.stderr.trim()) transcricao.outros.push(...saida.stderr.trim().split(/\r?\n/).slice(-5));
+      // Terminou sozinho antes de o processo morrer: o que ele entregou vale.
+      const parado = saida.morto && !sinal.aborted ? (circulo as string | null) : null;
+      if (parado) transcricao.resultado = `parei o bot porque ele andava em círculo: ${parado}`;
       const falhou = saida.morto || saida.code !== 0 || transcricao.erro || !transcricao.resultado;
       if (!transcricao.resultado) {
         transcricao.resultado = saida.morto ? 'interrompido (tempo máximo ou cancelado)'
           : saida.stderr.trim().split(/\r?\n/).slice(-3).join(' ') || `saiu com código ${saida.code}`;
       }
       if (transcricao.tokens) contarUso({ origem: `bot:${bot.nome}`, modelo: bot.motor, ...transcricao.tokens });
-      let conferencia = await conferir({ bot, pedido, skills, transcricao, falhou, modo: o.modo }, falhou ? null : o.juiz);
+      let conferencia = await conferir({ bot, pedido, skills, transcricao, falhou, modo: o.modo, regrasDoDono }, falhou ? null : o.juiz);
       if (!falhou) conferencia = regrasDuras(bot, pasta, transcricao, conferencia, inicio, o.modo);
+      // Círculo: volta uma vez mandando mudar de caminho; na segunda, vai para o Joel.
+      if (parado) conferencia = { ...conferencia, veredito: 'continuar', circulo: parado, falta: [`você ${parado}. Não repita: mude de caminho (outro comando, outra ferramenta, um passo menor) ou, se depende do Joel, use Status: perguntar com a linha Desbloqueia`] };
+      conferencia = comProva(conferencia, transcricao);
       // Última volta e ainda falta: vai para o painel como bloqueado, com o que faltou.
       if (conferencia.veredito === 'continuar' && (o.ultima || sinal.aborted)) conferencia = { ...conferencia, veredito: 'bloqueado' };
       const bloco = lerBlocoFinal(transcricao.resultado);
@@ -389,12 +408,23 @@ export function regrasDuras(bot: Bot, pasta: string, t: Transcricao, c: Conferen
   } catch (err) {
     return { ...c, veredito: 'bloqueado', falta: [`o esquema de entrega do bot está quebrado: ${(err as Error).message}`], por: 'regras-duras' };
   }
-  if (!saida) return c;
-  const problemas = validarEntrega(pasta, saida, desdeMs);
+  const problemas = [...arquivosQueFaltam(bot, pasta, t), ...(saida ? validarEntrega(pasta, saida, desdeMs) : [])];
   if (!problemas.length) return c;
   const falta = problemas.slice(0, 3);
   if (problemas.length > 3) falta[2] = `${falta[2]} (e mais ${problemas.length - 3} problema${problemas.length - 3 > 1 ? 's' : ''} do mesmo tipo: confira todos)`;
   return { ...c, veredito: 'continuar', falta, por: 'regras-duras', regras: problemas };
+}
+
+const CITADO = /[\w@~.:\\/-]*[\w-]\.(?:html?|md|json|css|m?js|ts|csv|txt|pdf|png|jpe?g|webp|svg|gif|mp4|xlsx|docx)\b/gi;
+
+/** Arquivo que o bot diz que entregou (linha Resultado) tem que existir na pasta dele (item 6). */
+export function arquivosQueFaltam(bot: Bot, pasta: string, t: Transcricao): string[] {
+  if (bot.autonomia === 'investigar') return [];
+  const citados = [...new Set(lerBlocoFinal(t.resultado).resultado.replace(/https?:\/\/\S+/gi, ' ').match(CITADO) ?? [])];
+  return citados.filter((c) => {
+    if (path.isAbsolute(c) ? existsSync(c) : (existsSync(path.join(pasta, c)) || existsSync(path.join(path.dirname(pasta), c)))) return false;
+    return acharArquivos(pasta, `**/${path.basename(c.replace(/\\/g, '/'))}`).length === 0;
+  }).map((c) => `você disse que entregou ${c}, mas esse arquivo não está na sua pasta: crie ou corrija o nome`);
 }
 
 /** Mensagem curta do fim da rodada, para a voz e o painel. */
@@ -406,6 +436,9 @@ export function mensagemDoFim(bot: Bot, r: ResultadoDaRodada): string {
   const voltas = r.rodadas > 1 ? ` (${r.rodadas} rodadas: a conferência devolveu ${r.rodadas - 1} vez${r.rodadas > 2 ? 'es' : ''})` : '';
   const falta = r.status === 'bloqueado' && r.conferencia.falta.length ? ` Faltou: ${r.conferencia.falta.join('; ')}.` : '';
   const prova = r.prova ? ` Prova: ${r.prova}` : '';
+  // A prova que não depende do bot: verificação que falhou de verdade aparece mesmo se ele não contou.
+  const falhas = (r.conferencia.prova ?? []).filter((p) => p.startsWith('falhou'));
+  const gravado = falhas.length ? ` Na gravação: ${falhas.slice(0, 2).join('; ')}.` : '';
   const destrava = r.desbloqueia && (r.status === 'bloqueado' || r.status === 'perguntar') ? ` Desbloqueia: ${r.desbloqueia}.` : '';
-  return `O bot ${bot.nome} ${estado}${voltas}. ${r.resultado}${prova}${falta}${destrava}${skills}`.replace(/\s+/g, ' ').trim();
+  return `O bot ${bot.nome} ${estado}${voltas}. ${r.resultado}${prova}${gravado}${falta}${destrava}${skills}`.replace(/\s+/g, ' ').trim();
 }

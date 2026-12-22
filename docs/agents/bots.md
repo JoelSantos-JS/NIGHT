@@ -112,3 +112,11 @@ Para trocar o motor de um bot, mude `motor:` no BOT.md dele.
 46. No Claude Code ou no Codex: `night_status`, `night_tarefas`, `night_mudar_rota`, `night_cancelar`,
     `night_arquivos`, `night_ler_arquivo`.
 47. Reunião de voz: os bots avisam quando a fala está pronta; diga "fala, radar" para ouvir.
+
+## Itens que faltavam do DougBot (22/12)
+
+- Um bot com pergunta aparece em Decisões com um campo: escreva a resposta e aperte "Responder e continuar". Bot
+  travado tem "Tentar de novo" e "Dispensar".
+- "regra pro bot marketing: nunca prometa prazo" vale a partir do próximo pedido. "quais regras o bot marketing tem?"
+  lista com número; "tira a regra 1 do bot marketing" tira.
+- Com o bot trabalhando: "muda o pedido do design: usa fundo claro" ou "para o bot design".
