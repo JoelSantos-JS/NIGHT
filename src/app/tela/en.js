@@ -309,6 +309,7 @@ export const FRASES = {
   "Parar": "Stop",
   "Tirar da fila": "Remove from queue",
   "Para continuar: ": "To continue: ",
+  "Parte do trabalho não chegou a quem ia fazer, e ninguém começou. Toque em Continuar.": "Part of the work never reached who was going to do it, and no one started. Tap Continue.",
   "Você": "You",
   "Reagir": "React",
   "Responder num fio": "Reply in a thread",

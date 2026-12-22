@@ -311,8 +311,9 @@ export class Conversas {
           continue;
         }
         // Quem escreve em pedaços ("oi", "preciso de uma coisa") manda um pedido só: espera um instante pela próxima.
-        const falta = Date.parse(m.mudouEm) + (this.o.juntarMs ?? 700) - Date.now();
-        if (falta > 0 && !m.meta.continuar && !m.meta.instrucao && !m.meta.fecho) {
+        // Mensagem com hora no futuro (o relógio do computador foi acertado para trás) não segura a fila.
+        const junta = this.o.juntarMs ?? 700; const falta = Date.parse(m.mudouEm) + junta - Date.now();
+        if (falta > 0 && falta <= junta && !m.meta.continuar && !m.meta.instrucao && !m.meta.fecho) {
           await new Promise<void>((ok) => { const t = setTimeout(() => { this.timers.delete(t); ok(); }, falta); this.timers.add(t); });
           continue;
         }
@@ -331,6 +332,7 @@ export class Conversas {
     this.agora.set(nome, curso);
     this.contar(m);
     let fim: { texto: string; estado: 'feita' | 'falhou' | 'parada'; meta: Record<string, unknown> };
+    let naoSaiu: string[] = [];
     try {
       const pedido = await this.o.store.mensagem(String(m.meta.pedido));
       if (!pedido) throw new Error('a mensagem que este bot ia responder não existe mais');
@@ -351,7 +353,7 @@ export class Conversas {
       const completo = com(await this.contexto(canal, ate, nome));
       const novidades = antes ? com(await this.contexto(canal, ate, nome, antes)) : completo;
       const em = new Date().toISOString();
-      const texto = fecho ? `(Do DarkLune, não do Joel.) ${fecho}${canal.tipo === 'grupo' ? ' O Joel já leu o que cada um respondeu: não repita, junte e decida.' : ' O Joel não leu essas respostas: conte o resultado com as suas palavras, sem repetir o que você já tinha dito.'}${elo < MAX_ELOS ? ' Se o próximo passo é de outro bot, passe agora; se acabou, só feche.' : ' Não passe trabalho novo agora.'}` : m.meta.continuar && antes ? 'Continue de onde você parou, até terminar o que eu pedi.' : todos.map((x) => `${x.autor === VOCE ? '' : `(Quem escreveu isto foi o ${x.autor === CANAL_NIGHT ? 'DarkLune' : `bot ${x.autor}`}, não o Joel.) `}${this.pedidoComAnexos(x)}`).join('\n\n');
+      const texto = fecho && m.meta.refaz ? `(Do DarkLune, não do Joel.) ${fecho}` : fecho ? `(Do DarkLune, não do Joel.) ${fecho}${canal.tipo === 'grupo' ? ' O Joel já leu o que cada um respondeu: não repita, junte e decida.' : ' O Joel não leu essas respostas: conte o resultado com as suas palavras, sem repetir o que você já tinha dito.'}${elo < MAX_ELOS ? ' Se o próximo passo é de outro bot, passe agora; se acabou, só feche.' : ' Não passe trabalho novo agora.'}` : m.meta.continuar && antes ? 'Continue de onde você parou, até terminar o que eu pedi.' : todos.map((x) => `${x.autor === VOCE ? '' : `(Quem escreveu isto foi o ${x.autor === CANAL_NIGHT ? 'DarkLune' : `bot ${x.autor}`}, não o Joel.) `}${this.pedidoComAnexos(x)}`).join('\n\n');
       // Correção não é só para esta resposta: o bot conserta e guarda, e o Dr. Lune vê o caso na leitura dele.
       const corrige = !fecho && !convidado && pedido.autor === VOCE && todos.some((x) => pareceCorrecao(x.texto)) ? await this.corrigida(nome) : null;
       if (corrige && typeof corrige.meta.rodada === 'string') await this.o.aoCorrigir?.(corrige.meta.rodada, todos.map((x) => x.texto).join(' ').slice(0, 400));
@@ -372,6 +374,9 @@ export class Conversas {
       const parado = raiz.tarefa.motivo === PARADO_PELO_JOEL;
       const falhou = !rod || rod.rodada.estado === 'falhou';
       const filhos = filhosDe(raiz);
+      // Ele disse que passou e não saiu: tem uma chance de consertar sozinho; depois disso, a conversa mostra.
+      if (!convidado && !parado && !falhou && raiz.status !== 'bloqueado') naoSaiu = raiz.recusados;
+      const desisto = naoSaiu.length > 0 && (!!m.meta.refaz || elo >= MAX_ELOS);
       const limpo = (rod ? textoDaConversa(rod.transcricao.resultado) : raiz.resultado) || raiz.resultado;
       // Na ligação, trabalho demorado fica combinado e começa quando a pessoa desliga (src/casa/reunioes.ts).
       const combinado = COMBINADO.exec(limpo)?.[1]?.trim() ?? null;
@@ -382,7 +387,8 @@ export class Conversas {
         texto: respondeu,
         estado: parado ? 'parada' : falhou ? 'falhou' : 'feita',
         meta: {
-          status: raiz.status,
+          status: desisto ? 'continuar' : raiz.status,
+          ...(desisto ? { naoSaiu: true } : {}),
           ...(falas.length && curso.usou ? { falas } : {}),
           ...(curso.perguntas.length && !parado && !falhou ? { perguntas: curso.perguntas } : {}),
           ...(curso.guardou.length ? { guardou: curso.guardou } : {}),
@@ -416,8 +422,18 @@ export class Conversas {
     this.contar(m);
     this.fecharVez(pronta);
     if (curso.solto) this.acompanhar(nome, m, curso);
+    if (naoSaiu.length && !fim!.meta.naoSaiu) await this.refazer(nome, m, naoSaiu);
     const canal = await this.o.store.canal(m.canal);
     if (pronta && canal) this.o.aoResponder?.(canal, pronta);
+  }
+
+  /** Trabalho que ele disse que passou e o código recusou: ele fica sabendo já, uma vez, para passar certo ou fazer. */
+  private async refazer(nome: string, m: MensagemCasa, motivos: string[]): Promise<void> {
+    if (this.fechado) return;
+    const fecho = `Parte do trabalho que você passou na sua última resposta não chegou a ninguém:\n${motivos.slice(0, 12).map((x) => `- ${x}`).join('\n')}\nO Joel acha que já começou. Conserte agora: passe de novo só o que não saiu, com o bloco certo e um bot da sua lista, ou faça você. O que não está nesta lista saiu: não passe de novo. Depois diga ao Joel, em uma ou duas frases, com quem ficou, sem repetir o resto.`;
+    const r = await this.o.store.criarMensagem({ canal: m.canal, autor: nome, texto: '', fio: m.fio, estado: 'fila', meta: { pedido: m.meta.pedido, fecho, refaz: true, elo: Number(m.meta.elo ?? 0) + 1 } });
+    this.contar(r);
+    void this.andarFila(nome);
   }
 
   /** O bot já respondeu e está livre; quando o que ele passou voltar, ele fecha com o resultado numa mensagem nova. */

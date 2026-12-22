@@ -87,6 +87,7 @@ function linhaDeMensagem(m, ctx, junto) {
   if (!eu && m.estado === 'fila') acoes.push(acao('b.p', 'Tirar da fila', () => fazer('parar-mensagem', { id: m.id })));
   if (!eu && !deGente && !m.meta.seguiu && (m.estado === 'falhou' || m.estado === 'parada' || (m.estado === 'feita' && STATUS[m.meta.status]))) acoes.push(acao('b.p', m.autor === 'night' ? 'Tentar de novo' : 'Continuar', () => fazer('de-novo', { id: m.id }).then(() => null)));
   if (m.meta.desbloqueia && m.meta.status === 'bloqueado') acoes.unshift(h('p.desbloqueia', h('strong', 'Para continuar: '), m.meta.desbloqueia));
+  if (m.meta.naoSaiu && !m.meta.seguiu) acoes.unshift(h('p.desbloqueia', 'Parte do trabalho não chegou a quem ia fazer, e ninguém começou. Toque em Continuar.'));
   const pronto = m.estado === 'feita' || m.estado === 'falhou';
   return h('article.msg', { id: `m-${m.id}`, class: `${meu ? 'minha' : ''} ${junto ? 'junto' : ''}` },
     junto ? h('span.av-esp', h('time', hora(m.criadoEm))) : deGente ? h('span.av.eu', { 'aria-hidden': 'true' }, (nomeDele || eu || app.resumo.dono || 'Você')[0].toUpperCase()) : avatar(b, '', m.estado === 'trabalhando' ? (app.resumo.pedindo?.includes(m.autor) ? 'pede' : 'anda') : ''),
