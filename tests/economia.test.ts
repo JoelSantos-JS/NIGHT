@@ -39,7 +39,8 @@ describe('economia de tokens (fase 8): medir', () => {
     assert.match(textoDoUso([], 1), /Nenhuma chamada medida no último dia/);
   });
 
-  test('a conversa do Claude roda sem MCP e sem configuração do usuário, e conta os tokens', async () => {
+  // O Claude falso é um script de shell: no Windows só abre .exe, então este fica para o Linux.
+  test('a conversa do Claude roda sem MCP e sem configuração do usuário, e conta os tokens', { skip: process.platform === 'win32' }, async () => {
     const pasta = mkdtempSync(join(tmpdir(), 'night-cli-'));
     const bin = join(pasta, 'claude');
     writeFileSync(bin, `#!/bin/sh\nprintf '%s\\n' "$@" > "${join(pasta, 'args.txt')}"\necho '{"result":"Oi, Joel.","usage":{"input_tokens":3,"cache_read_input_tokens":900,"cache_creation_input_tokens":0,"output_tokens":4}}'\n`);

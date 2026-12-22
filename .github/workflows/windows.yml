@@ -50,6 +50,13 @@ jobs:
         shell: bash
         working-directory: desktop
         run: NIGHT_EXE="$PWD/release/win-unpacked/Night.exe" node scripts/provar.mjs fotos
+      - name: Instalar de verdade e abrir o instalado
+        shell: bash
+        working-directory: desktop
+        run: |
+          ./release/Night-Setup-*.exe /S
+          ls "$LOCALAPPDATA/Programs"
+          NIGHT_EXE="$(ls -d "$LOCALAPPDATA"/Programs/*/Night.exe | head -1)" node scripts/provar.mjs fotos-instalado
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -57,4 +64,4 @@ jobs:
           retention-days: 14
           path: |
             desktop/release/*.exe
-            desktop/fotos
+            desktop/fotos*

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
@@ -115,14 +115,20 @@ describe('scripts das skills de verificação', () => {
     assert.deepEqual(falhas, ['title', 'viewport', 'lang', 'sem texto de modelo', 'imagens com alt', 'arquivos locais existem', 'âncoras têm alvo', 'tem botão de ação']);
   });
 
-  test('verificar-design sem navegador: grava o relatório e sai com código 2', () => {
+  test('verificar-design como o bot roda; sem navegador: grava o relatório e sai com código 2', () => {
     const pasta = mkdtempSync(join(tmpdir(), 'pagina-'));
     writeFileSync(join(pasta, 'index.html'), '<html lang="pt"><head><title>T</title><meta name="viewport" content="x"></head><body><button>Ir</button></body></html>');
     const r = spawnSync(process.execPath, [join(RAIZ, 'skills/verificar-design/scripts/verificar-pagina.mjs'), pasta], {
       encoding: 'utf8', env: { PATH: '/nao-existe', NIGHT_BROWSER: '' },
     });
-    assert.equal(r.status, 2, r.stdout + r.stderr);
     const rel = JSON.parse(readFileSync(join(pasta, 'verificacao', 'relatorio.json'), 'utf8'));
+    // No Windows o Edge está sempre no mesmo lugar e não dá para esconder: lá a página abre de verdade e passa.
+    if (existsSync('C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe')) {
+      assert.equal(r.status, 0, r.stdout + r.stderr);
+      assert.equal(rel.passou, true);
+      return;
+    }
+    assert.equal(r.status, 2, r.stdout + r.stderr);
     assert.equal(rel.passou, false);
     assert.match(rel.semNavegador, /NIGHT_BROWSER/);
   });

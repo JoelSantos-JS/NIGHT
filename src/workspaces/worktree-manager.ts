@@ -62,7 +62,9 @@ export class GitWorktreeManager implements WorktreeManager {
   private async validRepo(project: Project): Promise<string> {
     const path = this.repoPath(project);
     const result = await gitResult(path, ['rev-parse', '--show-toplevel']);
-    if (result.code !== 0 || !samePath(result.output.trim(), path)) {
+    // No Windows a pasta pode vir com o nome curto (C:\Users\JOELSA~1): o git responde com o comprido. realpath iguala.
+    const real = await realpath(path).catch(() => path);
+    if (result.code !== 0 || !(samePath(result.output.trim(), path) || samePath(result.output.trim(), real))) {
       throw new Error(`repoPath não é a raiz de um repositório Git: ${path}`);
     }
     return path;
