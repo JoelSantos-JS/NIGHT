@@ -245,13 +245,16 @@ export async function createNight(opts: CreateNightOptions = {}) {
   const clisAoAbrir = verClis();
   // Bots do NIGHT (fase 1): bots/<nome>/BOT.md, skills de openbot/skills, cada bot trabalhando em NIGHT_DATA/bots.
   const raizNight = join(import.meta.dirname, '..', '..');
+  // No app instalado, bots e skills moram na pasta de dados (NIGHT_EQUIPE): o Dr. Night muda BOT.md, e uma atualização
+  // do programa não pode apagar isso. No repositório é tudo a mesma pasta.
+  const equipe = process.env.NIGHT_EQUIPE ?? raizNight;
   const botStore = await PgBotStore.open();
   // Skills do NIGHT (skills/) antes das de terceiros (openbot/skills, cada uma com a licença dela).
-  const pastasSkills = [join(raizNight, 'skills'), join(raizNight, 'openbot', 'skills')];
+  const pastasSkills = [join(equipe, 'skills'), join(equipe, 'openbot', 'skills')];
   const regrasDosBots = new RegrasDoDono(join(nightPaths().data, 'bots-regras.json'));
   const bots = new BotRunner({
-    registro: carregarBots(join(raizNight, 'bots'), pastasSkills),
-    pastaBots: join(raizNight, 'bots'),
+    registro: carregarBots(join(equipe, 'bots'), pastasSkills),
+    pastaBots: join(equipe, 'bots'),
     store: botStore,
     pastaSkills: pastasSkills,
     raizNight,
@@ -271,10 +274,10 @@ export async function createNight(opts: CreateNightOptions = {}) {
   // Fase 4: o Dr. Night lê as rodadas e propõe consertos. Autoaprovação desligada (NIGHT_DR_AUTO liga por tipo).
   const drStore = await PgDrStore.open();
   const drNight = new DrNight({
-    bots: botStore, dr: drStore, raiz: raizNight, runner: bots, autoaprovar: tiposDoAmbiente(),
+    bots: botStore, dr: drStore, raiz: equipe, runner: bots, autoaprovar: tiposDoAmbiente(),
     // Teste da fase 5 antes do painel: gasta cota (2 versões x casos x 2 motores), por isso só com NIGHT_DR_TESTAR=on.
     testar: process.env.NIGHT_DR_TESTAR === 'on'
-      ? testadorDeProposta({ raiz: raizNight, pastaResultados: join(nightPaths().data, 'dr', 'testes'), juiz: (m) => juizPara(m) })
+      ? testadorDeProposta({ raiz: equipe, pastaResultados: join(nightPaths().data, 'dr', 'testes'), juiz: (m) => juizPara(m) })
       : null,
     // Regra dura aprovada vira tarefa de código no próprio NIGHT, revisada pelo outro agente (o merge espera o Joel).
     tarefaDeCodigo: async (objetivo) => {
@@ -307,7 +310,7 @@ export async function createNight(opts: CreateNightOptions = {}) {
     olho: new OlhoClaude(executarDeVerdade(10 * 60_000)),
     ver: (['on', 'off'] as const).find((v) => v === process.env.NIGHT_TRANSCRICAO_VER) ?? 'auto',
   });
-  const agenda = new Agenda(drNight, drStore, join(raizNight, 'bots', 'agenda.json'));
+  const agenda = new Agenda(drNight, drStore, join(equipe, 'bots', 'agenda.json'));
   // Rotinas por bot (lista do DougBot, item 1): nascem pausadas; o painel liga. O fim de cada uma vai para as novidades.
   const rotinaStore = await PgRotinaStore.open();
   const revisaoStore = await PgRevisaoStore.open();

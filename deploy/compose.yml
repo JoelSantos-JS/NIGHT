@@ -1,0 +1,28 @@
+# Uso (num servidor com Docker, quando for a hora):
+#   1. crie deploy/.env com NIGHT_DOMINIO=night.seudominio.com e SENHA_BANCO=<algo longo e aleatório>
+#   2. docker compose -f deploy/compose.yml up -d --build
+#   3. docker compose -f deploy/compose.yml logs night   -> abra o link de uso único e crie a sua senha
+#   4. docker compose -f deploy/compose.yml exec night claude auth login   (e: codex login --device-auth)
+services:
+  night:
+    build: { context: .., dockerfile: deploy/Dockerfile }
+    restart: unless-stopped
+    environment:
+      NIGHT_ENDERECO: https://${NIGHT_DOMINIO:?}
+      NIGHT_DATABASE_URL: postgres://night:${SENHA_BANCO:?}@banco:5432/night
+    volumes: [dados:/dados]
+    depends_on: { banco: { condition: service_healthy } }
+  banco:
+    image: postgres:18
+    restart: unless-stopped
+    environment: { POSTGRES_USER: night, POSTGRES_DB: night, POSTGRES_PASSWORD: '${SENHA_BANCO:?}' }
+    volumes: [banco:/var/lib/postgresql]
+    healthcheck: { test: ['CMD-SHELL', 'pg_isready -U night'], interval: 5s, retries: 12 }
+  # Cuida do https sozinho. Só ele tem porta aberta para fora.
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    command: caddy reverse-proxy --from https://${NIGHT_DOMINIO:?} --to night:4517
+    ports: ['80:80', '443:443']
+    volumes: [caddy:/data]
+volumes: { dados: {}, banco: {}, caddy: {} }

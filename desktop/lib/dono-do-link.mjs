@@ -1,0 +1,7 @@
+// O que cada janela pode abrir: dentro do app, só o Night escolhido; o resto vai para o navegador, e só http(s).
+export function destino(url, origem) {
+  let u;
+  try { u = new URL(url); } catch { return 'nada'; }
+  if (u.origin === origem) return 'app';
+  return u.protocol === 'https:' || u.protocol === 'http:' ? 'navegador' : 'nada';
+}

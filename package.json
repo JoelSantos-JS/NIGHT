@@ -20,6 +20,7 @@
     "e2e:agentes": "node --disable-warning=ExperimentalWarning --import tsx scripts/e2e-agents.ts",
     "regras:provar": "node --disable-warning=ExperimentalWarning --import tsx scripts/provar-regras.ts",
     "skill:avaliar": "node --disable-warning=ExperimentalWarning --import tsx scripts/avaliar-skill.ts",
+    "night:levar-banco": "node --disable-warning=ExperimentalWarning --import tsx scripts/levar-banco.ts",
     "night:calibrar": "node --disable-warning=ExperimentalWarning --import tsx src/app/calibrate.ts"
   },
   "devDependencies": {

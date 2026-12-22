@@ -89,6 +89,12 @@ Não testado aqui (precisa do PC do Joel): o nome real da ferramenta de leitura 
 (`NIGHT_META_CONTA_TOOL`; o padrão é a mesma de insights), o revisor abrindo as imagens pelo Read, e o download das
 peças pelas URLs reais.
 
+## Instalador (22/12/2026)
+
+Passos do plano em `dougbot.md`: 1 banco embutido, 2 pasta, 3 app Electron, 4 conexão do Claude e do Codex, 5 login do
+dono, 8 entrar pelo endereço e 9 aviso das rotinas estão feitos. 7 (atualização) está pronto no código e espera o lugar
+das versões. 6 (celular) espera o Telegram ou o Tailscale, com o sim do Joel. Tudo em `desktop/README.md`, D-036 e D-037.
+
 ## Onde parou (19/12/2026, 14:47)
 
 O Joel pediu para parar aqui. Tudo está na branch `feat/runtime-bots`, com push (último commit da Fase 7 completa:

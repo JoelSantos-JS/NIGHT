@@ -443,3 +443,21 @@ Pedido do Joel: o Ollama pesa no PC e o NIGHT já tem o Claude e o Codex. Muda D
 
 - Só vozes do v3, porque é o protocolo que a ponte usa. O Codex 0.156 a 0.173 aceita voz por sessão; do 0.174 em diante a
   voz é a da conta. Por isso o NIGHT prefere a mais nova abaixo da 0.174 quando há mais de uma baixada.
+
+## D-036 — Banco embutido ao lado do PostgreSQL (22/12/2026)
+
+- O plano final do Night é um instalador ("eles tem setup cara, o plano final para o nosso é isso ae tbm", 20/12).
+  Pedir PostgreSQL ao comprador não dá.
+- `src/memory/banco.ts` abre o banco pelo endereço: `postgres://` como sempre ou `pglite:<pasta>` (PGlite, Apache-2.0).
+  O resto do código não muda. O padrão no repositório continua o PostgreSQL da porta 5433.
+- O PGlite tem uma conexão só: uma transação por vez, e um processo por pasta (arquivo `.trava` com o pid).
+- `NIGHT_TEST_DATABASE_URL=pglite:...` roda os mesmos testes de banco no embutido.
+
+## D-037 — App de computador e modo servidor (22/12/2026)
+
+- `desktop/` (Electron) liga o servidor como processo filho, com o próprio Electron no papel do Node.
+- Bots e skills vão para a pasta de dados (`NIGHT_EQUIPE`), porque o Dr. Night muda esses arquivos.
+- `NIGHT_ENDERECO` liga o modo servidor: login do dono (`src/app/porta.ts`), primeira conta por link de uso único, só
+  hash no disco, https obrigatório fora do Tailscale, MCP só com `NIGHT_MCP_TOKEN`. Sem ele, só 127.0.0.1, como antes.
+- `deploy/` tem o Docker do modo servidor, ainda sem uso: nada foi para servidor nenhum.
+

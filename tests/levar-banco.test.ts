@@ -1,0 +1,31 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { abrirPool } from '../src/memory/banco.ts';
+import { levarBanco } from '../src/memory/levar-banco.ts';
+import { PgMemory } from '../src/memory/pg-memory.ts';
+import { PgBotStore } from '../src/bots/store.ts';
+import { resetTestDb, TEST_URL } from './helpers.ts';
+
+test('leva o banco do PostgreSQL para o embutido, com contadores e busca; destino com dados é recusado', async () => {
+  await resetTestDb();
+  const destino = `pglite:${join(mkdtempSync(join(tmpdir(), 'night-levar-')), 'banco')}`;
+  const a = await PgMemory.open(TEST_URL);
+  await a.saveIdea({ projectId: null, title: 'Receitas "rápidas"', transcript: "app d'água", notes: '', tags: ['x', 'y,z'] } as never);
+  const { job } = await a.createJob({ kind: 'radar', input: { q: 'inglês' }, origin: 'owner', idempotencyKey: 'k1' } as never);
+  const bots = await PgBotStore.open(TEST_URL);
+  await bots.registrar({ nome: 'chefe', titulo: 'T', motor: 'claude', arquivo: 'a', hash: 'h' } as never);
+  await bots.criarTarefa({ titulo: 'pai', dono: 'chefe', id: 'p' });
+  await bots.criarTarefa({ titulo: 'filha', dono: 'chefe', id: 'a', pai: 'p' });
+  const de = abrirPool(TEST_URL, 2); const para = abrirPool(destino, 2);
+  const r = await levarBanco(de, para);
+  assert.equal(r.ideas, 1); assert.equal(r.bots_tarefas, 2);
+  await assert.rejects(levarBanco(de, para), /já tem dados/);
+  const b = await PgMemory.open(destino);
+  assert.deepEqual((await b.findIdeas({ text: 'receita' }))[0]!.tags, ['x', 'y,z']);
+  const antes = await a.getJob(job.id);
+  assert.deepEqual(await b.getJob(antes!.id), antes);
+  await de.end(); await para.end(); await b.close(); await bots.close(); await a.close();
+});

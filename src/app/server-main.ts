@@ -3,9 +3,15 @@
 import { createNight } from './bootstrap.ts';
 import { startNightServerFor } from './server-start.ts';
 
+/** Quando quem abriu foi o app de computador, conta para ele como foi. */
+function avisarApp(m: { tipo: 'pronto'; painelUrl: string } | { tipo: 'erro'; motivo: string }): void {
+  try { process.send?.(m); } catch { /* o app já fechou */ }
+}
+
 const { memory, aviso, tasks, stuck, runsTasks, close, makeCoordinator, radar, connections, openbot, bots, dr, transcricoes, rotinas } = await createNight();
 if (!runsTasks) {
   console.log('Outra janela do Night já roda os trabalhos; o servidor das telas sobe nela. Fechando esta.');
+  avisarApp({ tipo: 'erro', motivo: 'Outra janela do Night já está aberta neste computador.' });
   await close();
   await memory.close();
   process.exit(0);
@@ -16,11 +22,13 @@ tasks.on('update', (u) => { if (u.important) console.log(`night › ${u.message}
 
 const server = await startNightServerFor({ makeCoordinator, memory, ofertas: radar, tasks, conexoes: connections, openbot, bots, dr, transcricoes, rotinas });
 if (!server) {
+  avisarApp({ tipo: 'erro', motivo: `Não consegui abrir a porta ${process.env.NIGHT_PORT ?? 4517}. Feche o outro Night e tente de novo.` });
   await close();
   await memory.close();
   process.exit(1);
 }
 console.log('Ctrl+C para fechar.');
+avisarApp({ tipo: 'pronto', painelUrl: server.painelUrl });
 
 let fechando = false;
 const fechar = async () => {
@@ -34,3 +42,8 @@ const fechar = async () => {
 };
 process.on('SIGINT', fechar);
 process.on('SIGTERM', fechar);
+// Dentro do app: ele pede para fechar com calma (no Windows matar o processo não avisa), e se ele cair, o servidor sai junto.
+if (process.send) {
+  process.on('message', (m) => { if (m === 'fechar') void fechar(); });
+  process.on('disconnect', () => { void fechar(); });
+}

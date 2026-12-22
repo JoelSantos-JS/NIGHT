@@ -1,0 +1,84 @@
+{
+  "name": "night-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Night para computador: o servidor, o banco e os bots num app só",
+  "author": "Joel Santos",
+  "main": "main.mjs",
+  "scripts": {
+    "preparar": "node scripts/preparar.mjs",
+    "start": "npm run preparar && electron .",
+    "test": "node --test \"tests/*.test.mjs\"",
+    "dist": "npm run preparar && electron-builder --win nsis --publish never",
+    "release": "npm run preparar && electron-builder --win nsis --publish always",
+    "pasta": "npm run preparar && electron-builder --dir --publish never",
+    "provar": "node scripts/provar.mjs"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  },
+  "dependencies": {
+    "electron-updater": "6.8.11"
+  },
+  "build": {
+    "appId": "com.joelsantos.night",
+    "productName": "Night",
+    "copyright": "Joel Santos",
+    "directories": {
+      "output": "release",
+      "buildResources": "recursos"
+    },
+    "files": [
+      "main.mjs",
+      "preload.cjs",
+      "lib/**",
+      "telas/**",
+      "recursos/icone.png"
+    ],
+    "extraResources": [
+      {
+        "from": "build/night",
+        "to": "night",
+        "filter": [
+          "**/*",
+          "!node_modules"
+        ]
+      },
+      {
+        "from": "build/night/node_modules",
+        "to": "night/node_modules"
+      }
+    ],
+    "asar": true,
+    "npmRebuild": false,
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "recursos/icone.png",
+      "artifactName": "Night-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "deleteAppDataOnUninstall": false,
+      "shortcutName": "Night",
+      "language": "1046",
+      "installerLanguages": [
+        "pt_BR"
+      ]
+    },
+    "electronLanguages": [
+      "pt-BR",
+      "en-US"
+    ],
+    "publish": null
+  }
+}

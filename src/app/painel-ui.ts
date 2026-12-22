@@ -21,6 +21,9 @@ const ICONES: Record<string, string> = {
   night: '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/>',
   radar: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><path d="M12 12l5-5"/>',
   produto: '<path d="M4 8l8-4 8 4-8 4-8-4Z"/><path d="M4 8v8l8 4 8-4V8"/><path d="M12 12v8"/>',
+  design: '<path d="M4 20l4-1L19 8l-3-3L5 16l-1 4Z"/><path d="M14 7l3 3"/>',
+  marketing: '<path d="M5 5h14v10H10l-5 4V5Z"/><path d="M9 9h6M9 12h4"/>',
+  executor: '<path d="M13 3 6 13h5l-1 8 7-10h-5l1-8Z"/>',
   campanha: '<path d="M4 10v4h3l6 4V6L7 10H4Z"/><path d="M17 9a4 4 0 0 1 0 6"/>',
   codigo: '<path d="M9 8l-4 4 4 4"/><path d="M15 8l4 4-4 4"/>',
   video: '<rect x="4" y="6" width="16" height="12" rx="2"/><path d="M11 10v4l3-2-3-2Z"/>',
@@ -204,7 +207,7 @@ pre{white-space:pre-wrap;overflow-x:auto}
 
 // Script da página: sem dependências; todo texto do servidor entra por textContent.
 const JS = `
-const AGENTES_COR = { night:'#000', radar:'#1f8a70', produto:'#b4672a', campanha:'#b23a6f', codigo:'#4a58c9', video:'#7a4bc2' };
+const AGENTES_COR = { night:'#000', radar:'#1f8a70', produto:'#b4672a', campanha:'#b23a6f', codigo:'#4a58c9', video:'#7a4bc2', design:'#2a7fb4', marketing:'#a8542f', executor:'#5b6472' };
 // Servidor antigo ainda não manda \`openbot\`: o painel mostra o OpenBot como desligado, sem quebrar.
 const BOTS_VAZIO = { rodando:[], vozes:[], tarefas:[], mensagens:[] };
 const ESTADO_TAREFA = { todo:'a fazer', working:'trabalhando', blocked:'bloqueada', review:'em revisão', done:'feita' };
@@ -230,6 +233,7 @@ function horaCurta(em) {
 async function carregar() {
   try {
     const r = await fetch('/api/estado', { cache: 'no-store' });
+    if (r.status === 401) { location.href = '/entrar'; return; }
     if (!r.ok) throw new Error(r.status);
     estado = await r.json();
     desenhar();

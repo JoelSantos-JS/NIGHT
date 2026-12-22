@@ -83,5 +83,5 @@ export function conexoesComCache(ver: () => Promise<ConexaoDaCli[]> = () => verC
 /** Aviso ao abrir: null quando pelo menos um dos dois conversa. */
 export function avisoDasConexoes(c: ConexaoDaCli[]): string | null {
   if (c.some((x) => x.estado === 'pronto')) return null;
-  return `Aviso: nem o Claude nem o Codex estão prontos, então o Night não conversa ainda. ${c.map((x) => x.detalhe).join(' ')}`;
+  return `Aviso: nem o Claude nem o Codex estão prontos, então o Night não conversa ainda. ${c.map((x) => x.detalhe.replace(/\.$/, '')).join('. ')}.`;
 }
