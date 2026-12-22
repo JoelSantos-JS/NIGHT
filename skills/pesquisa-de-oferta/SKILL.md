@@ -17,7 +17,8 @@ Além do rótulo, toda linha tem a coluna "de quem": nossa, ou o nome da oferta.
 
 ## Passos
 1. Escolha de 3 a 5 ofertas do mesmo público e da mesma dor. Diga como achou e o que ficou de fora.
-2. Leia uma página por vez e feche a ficha dela antes de abrir a próxima: promessa, para quem, mecanismo (como funciona), o que entrega, preço, extras, garantia, prova mostrada. Tempo no ar e número de anúncios só entram quando vierem junto do pedido, nos dados do Radar do NIGHT; sem isso, uma linha só na lista do que não deu para ver.
+2. Leia uma página por vez e feche a ficha dela antes de abrir a próxima: promessa, para quem, mecanismo (como funciona), o que entrega, preço, extras, garantia, prova mostrada. Anote também a escassez que ela usa (vagas, prazo, preço de lançamento, bônus que acaba). Tempo no ar e número de anúncios entram quando vierem junto do pedido, nos dados do Radar do NIGHT; sem isso, uma linha só na lista do que não deu para ver.
+   Escolheu a que vai ser modelada? Anote os blocos da página na ordem, com a função de cada um, e os anúncios mais antigos ainda no ar: é o que a modelar-oferta e a modelar-criativo usam.
 3. Prova: ao lado de cada promessa, o que a página mostra para sustentar. Nada? "sem prova na página".
    Procure também reclamação e avaliação de quem comprou, em página aberta. Uma ou duas são [INDÍCIO]; nada aberto é NÃO APARECE.
 4. Quem vende é famoso ou especialista conhecido? Marque: o que vende pode ser a pessoa, não a oferta.
@@ -25,8 +26,11 @@ Além do rótulo, toda linha tem a coluna "de quem": nossa, ou o nome da oferta.
 6. Antes de fechar a lacuna, tente derrubá-la: faça uma busca pelo jeito de funcionar (exemplo: "áudio que pergunta e espera a resposta"), fora da lista de ofertas e fora do nicho. Escreva as palavras buscadas e o que achou.
 7. Feche com UMA lacuna que sobrou, o motivo e o teste mais barato para derrubar a ideia.
 
+## Prova de mercado
+Oferta há muito tempo na biblioteca de anúncios, com vários anúncios no ar, é um bom sinal de que vende: ninguém paga meses por anúncio que não volta. Use isso para escolher qual modelar, e diga: "prova de mercado: no ar há X, com Y anúncios". Uma oferta modelada a partir dela não começa do zero, então não escreva que ela "não tem prova".
+
 ## O que não concluir
-- Muito anúncio ou muito tempo no ar mostra que alguém paga para rodar. Não mostra venda nem lucro.
+- Quanto vende ou quanto lucra: tempo no ar não dá esse número.
 - Não achar ninguém vendendo não prova que ninguém vende. Diga onde procurou.
 - Sem preço ou número de vendas na página, é NÃO APARECE, não estimativa.
 
@@ -37,5 +41,5 @@ Nos dois casos, na linha Resultado, num parágrafo só: a lacuna, o que caiu e o
 ## Conferência (sim ou não em cada uma)
 - Toda linha tem rótulo, e todo [FATO] tem trecho e fonte.
 - Reabri a fonte de 3 linhas ao acaso e o trecho está lá.
-- Nenhuma conclusão usa tempo no ar como prova de venda.
+- Tempo no ar foi usado como sinal de que vende, sem virar número de vendas.
 - O que não achei está escrito como NÃO APARECE.

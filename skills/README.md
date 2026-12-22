@@ -10,6 +10,9 @@ lista uma skill, o NIGHT procura primeiro aqui e depois em `openbot/skills`, e c
 | `verificar-marketing` | marketing | Confere o `anuncios.json`: tamanho de título e texto, fonte de cada promessa e frases proibidas |
 | `verificar-night` | chefe | Mapa de onde fica cada coisa no NIGHT, para reproduzir um pedido vago |
 | `pesquisa-de-oferta` | radar | Compara o que já está à venda, com rótulo de certeza em cada linha, e tenta derrubar a lacuna antes de recomendar |
-| `modelar-oferta` | produto | De 1 a 3 versões de uma oferta, uma mudança por vez, com o teste mais barato |
+| `modelar-oferta` | produto | Desmonta uma oferta que já vende e monta a nossa inteira, mais forte, com texto nosso |
+| `modelar-pagina` | marketing, design | Página de vendas na ordem de blocos da que vende |
+| `modelar-criativo` | marketing, video | Desmonta os anúncios há mais tempo no ar e faz os nossos |
+| `roteiro-ugc` | video | Roteiro de vídeo com cara de gente, pronto para gravar |
 
 Regra: uma skill de verificação que nunca rodou de ponta a ponta é rascunho.

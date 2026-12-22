@@ -69,7 +69,7 @@ export class Reunioes {
       return { canal: canal.id, falas, fechamento: f };
     }
     const fechar = (ultima: boolean) => conversas.vez(lead, abertura, [
-      'Feche a reunião agora. Você decide; não empurre a decisão para o Joel, a não ser dinheiro, publicar, enviar para fora ou apagar.',
+      'Feche a reunião agora. Você decide; não empurre a decisão para o Joel, a não ser dinheiro, publicar, enviar para fora ou apagar. Se os dois lados têm razão e você não tem uma decisão firme, aí sim leve a ele, curto: um lado, o outro e para qual você pende.',
       '1. Mude já o que for do time (bot, cargo ou habilidade, com as suas ferramentas; bot novo só se ninguém faz isso).',
       '2. Passe o trabalho que saiu daqui com o bloco night_mandar: ele começa na hora, cada um no seu.',
       '3. Escreva curto: o que ficou decidido, o que você mudou no time, quem faz o quê, e o que precisa do Joel, se precisar.',
