@@ -14,6 +14,7 @@ import type { BotStore } from '../bots/store.ts';
 import type { Contas, TipoDeTrabalho } from '../bots/quem-faz.ts';
 import { ehConversa } from '../bots/orquestra.ts';
 import type { Porta } from '../app/porta.ts';
+import { nomeDoBot } from '../core/nome.ts';
 import { Aprovacoes } from './aprovacoes.ts';
 import { Arquivos } from './arquivos.ts';
 import type { Celular } from './celular.ts';
@@ -160,6 +161,7 @@ export class Casa {
       ...(o.parte ? { parte: o.parte } : {}),
       ...(o.leitor ? { perguntar: o.leitor } : {}),
       aoGuardar: (bot, m) => this.conversas.guardou(bot, m), aoPerguntar: (bot, ps) => this.conversas.perguntou(bot, ps),
+      aoMostrar: async (bot, t, arqs) => { const onde = await this.conversas.mostrar(bot, t, arqs); if (onde) await this.avisar({ id: `mostra:${onde}`, tipo: 'bot', titulo: `${nomeDoBot(bot)}: já dá para ver`, texto: t, onde }); return onde; },
       store: o.store, conectores: this.conectores, aprovacoes: this.aprovacoes, navegadores: this.navegadores, eventos: this.eventos,
       oficina: this.oficina(), correio: this.correio, arquivos: this.arquivos, bots: () => o.orquestra.botsCompletos().map((b) => b.nome), base: () => this.base, pastaDoBot: o.pastaDoBot, avisar: (a) => this.avisar(a),
       criarTarefa: async (dono, titulo) => {

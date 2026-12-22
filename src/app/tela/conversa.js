@@ -19,9 +19,19 @@ function anexos(l) {
 const IA = { claude: 'Claude', codex: 'ChatGPT' };
 const passoCurto = (f) => { const [n, ...r] = String(f || '').split(': '); const alvo = r.join(': ').split(/[\\/]/).slice(-2).join('/').slice(0, 90); const nomes = { Read: 'lendo', Write: 'escrevendo', Edit: 'mudando', Bash: 'rodando', comando: 'rodando', arquivo: 'escrevendo', Skill: 'abrindo a habilidade', WebSearch: 'pesquisando', web_search: 'pesquisando', WebFetch: 'lendo na internet', Glob: 'procurando arquivos', Grep: 'procurando', TodoWrite: 'organizando os passos' }; const m = /^mcp(?:__|:)night(?:__|\/)(.+)$/.exec(n); return m ? `usando ${m[1].replace(/__/g, ', ').replace(/_/g, ' ')}` : `${nomes[n] || n} ${alvo}`.trim(); };
 
+const caminhoNaPasta = (bot, a) => { const p = a.replace(/\\/g, '/'); return p.startsWith('/') || /^[a-z]:/i.test(p) ? p.split(new RegExp(`/bots/${bot}/`)).at(-1) : p.replace(/^\.\//, ''); };
+/** Arquivos de um bot, para abrir com um toque. */
+const chipsDe = (bot, arquivos) => h('div.chips', arquivos.map((a) => { const rel = caminhoNaPasta(bot, a); return h('a.chip', app.resumo.pessoa ? { href: '#', onclick: async (x) => { x.preventDefault(); const j = open('', '_blank'); try { j.location = (await ler('arquivo', { bot, caminho: rel })).url; } catch (y) { j.close(); recado(y.message, true); } } } : { href: `#/arquivo/${bot}/${rel.split('/').map(encodeURIComponent).join('/')}`, title: rel }, icone('docs'), rel.split('/').at(-1)); }));
+/** O que ele mostrou no meio do trabalho: a imagem aparece ali, o resto abre com um toque. */
+function mostra(x) {
+  const fotos = x.arquivos.filter((a) => /\.(png|jpe?g|webp|gif)$/i.test(a));
+  return h('div.mostra', h('p', h('strong', `${nomeDe(x.bot)}: `), x.texto), fotos.map((a) => { const i = h('img', { alt: a.split('/').at(-1), loading: 'lazy' }); ler('arquivo', { bot: x.bot, caminho: caminhoNaPasta(x.bot, a) }).then((r) => { i.src = r.url; }, () => i.remove()); return i; }), x.arquivos.length ? chipsDe(x.bot, x.arquivos) : null);
+}
+
 function detalhe(m) {
   const x = m.meta; const partes = [];
-  if (x.arquivos?.length) partes.push(h('div.chips', x.arquivos.map((a) => { const p = a.replace(/\\/g, '/'); const nome = p.split('/').at(-1); const rel = p.startsWith('/') || /^[a-z]:/i.test(p) ? p.split(new RegExp(`/bots/${m.autor}/`)).at(-1) : p.replace(/^\.\//, ''); return h('a.chip', app.resumo.pessoa ? { href: '#', onclick: async (x) => { x.preventDefault(); const j = open('', '_blank'); try { j.location = (await ler('arquivo', { bot: m.autor, caminho: rel })).url; } catch (y) { j.close(); recado(y.message, true); } } } : { href: `#/arquivo/${m.autor}/${rel.split('/').map(encodeURIComponent).join('/')}`, title: rel }, icone('docs'), nome); })));
+  if (x.arquivos?.length) partes.push(chipsDe(m.autor, x.arquivos));
+  if (x.mostras?.length) partes.push(h('details.passos', h('summary', 'O que foi mostrado no caminho'), x.mostras.map(mostra)));
   const linhas = [
     x.prova ? ['Como conferiu', x.prova] : null, x.falta ? ['O que faltou', x.falta.join('; ')] : null, x.gravado?.length ? ['Na gravação', x.gravado.join('; ')] : null,
     x.erro ? ['O que o programa disse', x.erro] : null, x.tokens ? ['Gastou', `${mil(x.tokens)} tokens`] : null, x.recusados?.length ? ['Recusado', x.recusados.join('; ')] : null].filter(Boolean);
@@ -39,7 +49,7 @@ function detalhe(m) {
 function vivo(m, v) {
   const passo = h('span', app.resumo.pedindo?.includes(m.autor) ? 'esperando o seu sim' : v?.ferramenta ? passoCurto(v.ferramenta) : v?.ajuda?.some((a) => a.estado === 'trabalhando') ? 'esperando a resposta' : 'pensando'); const tempo = h('span.tempo', { dados: { desde: v?.desde || m.mudouEm } }, duracao(v?.desde || m.mudouEm));
   const falas = v?.falas || [];
-  return h('div.vivo-c', { 'aria-live': 'off' }, falas.map((f) => markdown(f)), (v?.ajuda || []).map(ajuda), h('div.vivo', h('span.onda', { 'aria-hidden': 'true' }, h('i'), h('i'), h('i')), passo, tempo));
+  return h('div.vivo-c', { 'aria-live': 'off' }, falas.map((f) => markdown(f)), (v?.mostras || []).map(mostra), (v?.ajuda || []).map(ajuda), h('div.vivo', h('span.onda', { 'aria-hidden': 'true' }, h('i'), h('i'), h('i')), passo, tempo));
 }
 /** Quem está com uma parte do trabalho agora. */
 const ajuda = (a) => h('div.ajuda', { class: a.estado }, avatar(app.bot(a.bot), '', a.estado === 'trabalhando' ? 'anda' : ''), h('span.lin-t', h('strong', a.de === undefined ? nomeDe(a.bot) : `${nomeDe(a.de)} pediu a ${nomeDe(a.bot)}`), h('span.sub.uma', a.objetivo)), a.estado === 'trabalhando' ? h('span.sub', a.ferramenta ? passoCurto(a.ferramenta) : 'trabalhando') : h('span.selo', { class: a.estado === 'feito' ? 'vivo-s' : 'perguntar' }, a.estado === 'feito' ? 'entregou' : 'parou'));
@@ -67,7 +77,7 @@ const andando = (m) => m.estado === 'feita' && !!m.meta.ajuda?.some((a) => a.est
 function linhaDeMensagem(m, ctx, junto) {
   const eu = app.resumo.pessoa || ''; const deGente = m.autor === 'voce'; const meu = deGente && (m.meta.pessoa || '') === eu; const nomeDele = deGente && !meu ? m.meta.pessoa || app.resumo.dono || 'Dono' : null; const b = meu ? null : app.bot(m.autor);
   const corpo = m.estado === 'fila' ? h('p.sub', ctx.ocupado?.(m.autor) ? `Na fila. ${nomeDe(m.autor)} está terminando outro trabalho.` : 'Já vai responder.')
-    : m.estado === 'trabalhando' ? vivo(m, ctx.vivos.get(m.id)) : [deGente ? null : (m.meta.falas || []).map((f) => h('div.fala', markdown(f))), m.texto ? markdown(m.texto) : null, anexos(m.anexos), deGente ? null : perguntas(m), andando(m) ? m.meta.ajuda.map(ajuda) : null, deGente ? null : detalhe(m)];
+    : m.estado === 'trabalhando' ? vivo(m, ctx.vivos.get(m.id)) : [deGente ? null : (m.meta.falas || []).map((f) => h('div.fala', markdown(f))), m.texto ? markdown(m.texto) : null, anexos(m.anexos), deGente ? null : perguntas(m), andando(m) ? [...(m.meta.mostras || []).map(mostra), ...m.meta.ajuda.map(ajuda)] : null, deGente ? null : detalhe(m)];
   const st = !deGente && STATUS[m.meta.status] ? h('span.selo', { class: m.meta.status }, STATUS[m.meta.status]) : m.estado === 'falhou' ? h('span.selo.bloqueado', 'Falhou') : m.estado === 'parada' ? h('span.selo', 'Parada') : null;
   const acoes = [];
   if (eu && (m.estado === 'trabalhando' || m.estado === 'fila') && ctx.meus?.has(m.meta.pedido)) acoes.push(acao('b.p', 'Parar', () => fazer('parar-mensagem', { id: m.id })));

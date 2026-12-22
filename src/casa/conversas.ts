@@ -14,7 +14,7 @@ import { PARADO_PELO_JOEL, type DaConversa, type RelatorioDoPedido, type Trabalh
 import { semBlocos } from '../bots/mensagens.ts';
 import { CHEGOU_NO_LIMITE, type SessaoDoBot } from '../bots/runner.ts';
 import type { Aprovacoes } from './aprovacoes.ts';
-import type { Ajuda, Eventos } from './eventos.ts';
+import type { Ajuda, Mostra, Eventos } from './eventos.ts';
 import type { Anexo, Canal, CasaStore, MensagemCasa } from './store.ts';
 
 /** Autor das mensagens do Joel e do DarkLune (nome de bot nunca é um destes). */
@@ -57,7 +57,7 @@ export interface OpcoesDasConversas {
 export interface Pergunta { pergunta: string; opcoes: { texto: string; detalhe?: string }[] }
 
 /** O que está acontecendo na resposta que um bot escreve agora. */
-interface EmCurso { canal: string; id: string; fio: string | null; pessoaId: string | null; falas: string[]; usou: boolean; ajuda: Ajuda[]; guardou: { id: string; texto: string }[]; perguntas: Pergunta[]; mudancas: { id: string; texto: string }[]; partes: { motor: string; tipo: string }[]; parar?: boolean; solto?: TrabalhoSolto; entregue?: boolean }
+interface EmCurso { canal: string; id: string; fio: string | null; pessoaId: string | null; falas: string[]; usou: boolean; ajuda: Ajuda[]; guardou: { id: string; texto: string }[]; perguntas: Pergunta[]; mudancas: { id: string; texto: string }[]; partes: { motor: string; tipo: string }[]; mostras: Mostra[]; parar?: boolean; solto?: TrabalhoSolto; entregue?: boolean }
 
 /** Quantas vezes seguidas o trabalho pode voltar, seguir para outro bot e voltar de novo num pedido só. */
 const MAX_ELOS = 12;
@@ -322,7 +322,7 @@ export class Conversas {
   }
 
   private async responder(nome: string, m: MensagemCasa): Promise<void> {
-    const curso: EmCurso = { canal: m.canal, id: m.id, fio: m.fio, pessoaId: null, falas: [], usou: false, ajuda: [], guardou: [], perguntas: [], mudancas: [], partes: [] };
+    const curso: EmCurso = { canal: m.canal, id: m.id, fio: m.fio, pessoaId: null, falas: [], usou: false, ajuda: [], guardou: [], perguntas: [], mudancas: [], partes: [], mostras: [] };
     this.agora.set(nome, curso);
     this.contar(m);
     let fim: { texto: string; estado: 'feita' | 'falhou' | 'parada'; meta: Record<string, unknown> };
@@ -379,6 +379,7 @@ export class Conversas {
           ...(curso.guardou.length ? { guardou: curso.guardou } : {}),
           ...(curso.mudancas.length ? { mudancas: curso.mudancas } : {}),
           ...(curso.partes.length ? { partes: curso.partes } : {}),
+          ...(curso.mostras.length ? { mostras: curso.mostras } : {}),
           ...(combinado ? { combinado } : {}),
           ...(falhou && !parado ? { erro: cru.slice(0, 600) } : {}),
           ...(rod?.sessao ? { sessao: { ...rod.sessao, em, seq: Math.max(antes?.seq ?? 0, todos.at(-1)!.seq) } } : {}),
@@ -453,10 +454,21 @@ export class Conversas {
     if (c.entregue) void this.salvarAjuda(c); else this.contarVivo(raiz, c, { ferramenta: null, texto: null, desde: a.desde, chamadas: 0 });
   }
   private contarVivo(bot: string, c: EmCurso, v: { ferramenta: string | null; texto: string | null; desde: string; chamadas: number }): void {
-    this.o.eventos.emitir({ tipo: 'vivo', canal: c.canal, id: c.id, bot, ...v, falas: c.falas, ajuda: c.ajuda });
+    this.o.eventos.emitir({ tipo: 'vivo', canal: c.canal, id: c.id, bot, ...v, falas: c.falas, ajuda: c.ajuda, mostras: c.mostras });
   }
   /** O que a tela mostra de quem está respondendo, para quem abre a conversa no meio. */
-  emCurso(bot: string): { canal: string; id: string; falas: string[]; ajuda: Ajuda[] } | null { const c = this.agora.get(bot); return c ? { canal: c.canal, id: c.id, falas: c.falas, ajuda: c.ajuda } : null; }
+  emCurso(bot: string): { canal: string; id: string; falas: string[]; ajuda: Ajuda[]; mostras: Mostra[] } | null { const c = this.agora.get(bot); return c ? { canal: c.canal, id: c.id, falas: c.falas, ajuda: c.ajuda, mostras: c.mostras } : null; }
+  /** No meio do trabalho, o bot mostra o que já dá para ver. Quem está ajudando mostra na conversa de quem pediu. Devolve o canal, ou null se ninguém está vendo. */
+  async mostrar(bot: string, texto: string, arquivos: string[]): Promise<string | null> {
+    const dono = this.agora.get(bot) ? bot : [...this.agora].find(([, x]) => x.ajuda.some((a) => a.bot === bot && a.estado === 'trabalhando'))?.[0];
+    const solto = dono ? null : [...this.soltos.values()].find((x) => x.curso.ajuda.some((a) => a.bot === bot && a.estado === 'trabalhando'));
+    const c = dono ? this.agora.get(dono)! : solto?.curso;
+    if (!c || c.pessoaId) return null;
+    c.mostras.push({ bot, texto, arquivos, em: new Date().toISOString() });
+    if (solto) await this.salvarAjuda(c, { mostras: c.mostras });
+    else this.contarVivo(dono!, c, { ferramenta: null, texto: null, desde: new Date().toISOString(), chamadas: 0 });
+    return c.canal;
+  }
   /** O bot guardou algo na memória: aparece embaixo da resposta, com desfazer. */
   guardou(bot: string, memoria: { id: string; texto: string }): void { this.agora.get(bot)?.guardou.push(memoria); }
   /** O bot fechou a resposta com perguntas de tocar. false = ele não está numa conversa. */
@@ -543,7 +555,7 @@ export class Conversas {
     if (c) {
       if (v.chamadas) c.usou = true;
       const fala = v.volta === 0 && v.comecou ? textoDaConversa(v.comecou) : '';
-      if (fala && fala !== c.falas.at(-1) && c.falas.length < 6) c.falas.push(fala.slice(0, 600));
+      if (fala && fala !== c.falas.at(-1) && fala.length) { c.falas.push(fala.slice(0, 600)); if (c.falas.length > 12) c.falas.splice(1, 1); }
       this.contarVivo(v.bot, c, v);
       return;
     }

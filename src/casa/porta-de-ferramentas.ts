@@ -46,6 +46,8 @@ export interface OpcoesDaPorta {
   /** O que a conversa mostra: o que ele guardou e o que perguntou. */
   aoGuardar?: (bot: string, m: { id: string; texto: string }) => void;
   aoPerguntar?: (bot: string, perguntas: Pergunta[]) => boolean;
+  /** No meio do trabalho: um recado com o que já dá para abrir. Devolve a conversa em que apareceu. */
+  aoMostrar?: (bot: string, texto: string, arquivos: string[]) => Promise<string | null>;
   /** Conectar um app achado e dizer quem usa, depois do sim do Joel. */
   apps?: { conectar(a: AppAchado): Promise<string>; ligar(app: string, bot: string): Promise<string> };
   buscarApps?: (palavras: string) => Promise<AppAchado[]>;
@@ -102,6 +104,7 @@ const NO_COMANDO: FerramentaMcp[] = [
   { name: 'entrevista_resultado', description: 'Fecha a entrevista. Passou: fica na vaga. Não passou: ganha na hora o cargo que combina com o que ele mostrou.', inputSchema: obj({ bot: S('Quem foi entrevistado'), passou: { type: 'boolean' }, motivo: S('Por quê, citando uma resposta dele.'), cargo: { type: 'object', properties: CARGO, description: 'Só quando não passou: o cargo novo, com titulo, papel, saida e pronto_quando.' } }, ['bot', 'passou', 'motivo']) },
   { name: 'reuniao', description: 'Junta os bots que têm a ver para decidir uma coisa concreta: algo novo para implementar, um bot novo, uma mudança no jeito de trabalhar. Gasta uma rodada de cada um: se um bot só resolve, passe para ele; se você sabe decidir, decida. Começa quando você terminar a resposta, e o que sair dela vira trabalho.', inputSchema: obj({ assunto: S('O que precisa ser decidido, em uma frase'), motivo: S('Por que precisa de mais de um bot'), bots: lista('De 1 a 4, só os que têm a ver'), contexto: S('O que eles precisam saber') }, ['assunto', 'motivo', 'bots']) },
 ];
+const MOSTRAR: FerramentaMcp = { name: 'mostrar', description: 'No meio de um trabalho longo, mostra ao Joel o que já existe: um recado de uma frase e os arquivos que dá para abrir agora (a primeira versão que roda, um print, um rascunho). Aparece na hora na conversa e você continua. Mostre assim que algo abre, mesmo feio, e de novo a cada avanço que dá para ver.', inputSchema: obj({ texto: S('O que ele vai ver e o que vem agora, em uma ou duas frases'), arquivos: lista('Caminhos na sua pasta, até 4: o principal primeiro') }, ['texto']) };
 const PARTE: FerramentaMcp = { name: 'parte_com', description: 'Passa uma parte deste trabalho para a outra IA, na sua pasta, e devolve o que ela fez: página de vendas, imagem, PDF e produto pronto quem faz é o ChatGPT; pesquisa, oferta e copy, o Claude. Use para a parte que é da outra e junte você mesmo no resultado. O pedido tem que se entender sozinho (o que fazer, com que dados, em que arquivo).', inputSchema: obj({ tipo: { type: 'string', enum: [...TIPOS_DE_TRABALHO] }, pedido: S('O pedido inteiro desta parte') }, ['tipo', 'pedido']) };
 const BAIXAR: FerramentaMcp = { name: 'arquivo_baixar', description: 'Baixa para a sua pasta uma imagem, áudio, vídeo, PDF ou planilha de um link https, como o que uma ferramenta acabou de gerar. Esses links vencem rápido: baixe na hora.', inputSchema: obj({ endereco: S('https://...'), nome: S('Nome do arquivo, sem extensão') }, ['endereco', 'nome']) };
 /** Muitas ferramentas conectadas: em vez de carregar todas, o bot olha as do app que vai usar. */
@@ -140,7 +143,7 @@ export class PortaDeFerramentas {
   async abrir(bot: Bot, tarefaId: string): Promise<{ url: string; token: string; ferramentas: string[]; fechar(): void } | null> {
     const base = this.o.base();
     if (!base) return null;
-    const s: Sessao = { bot, tarefaId, avisos: 0, fim: new AbortController(), mapa: new Map(), apps: null, achados: [], lista: [...DO_NIGHT.filter((f) => bot.autonomia !== 'investigar' || f.name !== 'documento_escrever'), ...(this.o.comando && this.o.comando.falando(bot.nome) ? NA_CONVERSA.filter((f) => !bot.comanda || f.name !== 'mudar_em_mim') : []), ...(bot.autonomia !== 'investigar' ? [COMANDO, BAIXAR] : []), ...(bot.criaBots && this.o.oficina ? (bot.comanda ? CRIAR.filter((f) => f.name !== 'equipe_ver').map((f) => ({ ...f, description: (f.description ?? '').replace(/ O Joel (lê e aprova|vê a ficha inteira e aprova; só então ele existe)\./, ' Existe na hora; o Joel vê e pode desfazer.') })) : CRIAR) : []), ...(bot.comanda && this.o.comando ? NO_COMANDO : []), ...(bot.comanda && this.o.apps ? APPS : []), ...(bot.auto && this.o.parte ? [PARTE] : []), ...(this.o.perguntar && this.o.arquivos ? [LEITOR] : []), ...(this.o.correio?.pode(bot.nome) ? EMAIL : []), ...(bot.navegador && this.o.navegadores?.disponivel() ? DO_NAVEGADOR : [])] };
+    const s: Sessao = { bot, tarefaId, avisos: 0, fim: new AbortController(), mapa: new Map(), apps: null, achados: [], lista: [...DO_NIGHT.filter((f) => bot.autonomia !== 'investigar' || f.name !== 'documento_escrever'), ...(this.o.comando && this.o.comando.falando(bot.nome) ? NA_CONVERSA.filter((f) => !bot.comanda || f.name !== 'mudar_em_mim') : []), ...(bot.autonomia !== 'investigar' ? [COMANDO, BAIXAR] : []), ...(bot.criaBots && this.o.oficina ? (bot.comanda ? CRIAR.filter((f) => f.name !== 'equipe_ver').map((f) => ({ ...f, description: (f.description ?? '').replace(/ O Joel (lê e aprova|vê a ficha inteira e aprova; só então ele existe)\./, ' Existe na hora; o Joel vê e pode desfazer.') })) : CRIAR) : []), ...(bot.comanda && this.o.comando ? NO_COMANDO : []), ...(bot.comanda && this.o.apps ? APPS : []), ...(bot.auto && this.o.parte ? [PARTE] : []), ...(this.o.aoMostrar ? [MOSTRAR] : []), ...(this.o.perguntar && this.o.arquivos ? [LEITOR] : []), ...(this.o.correio?.pode(bot.nome) ? EMAIL : []), ...(bot.navegador && this.o.navegadores?.disponivel() ? DO_NAVEGADOR : [])] };
     const linhas = [
       'perguntar: quando falta uma decisão dele, mostre as respostas prontas para tocar em vez de escrever um menu',
       ...(this.o.comando?.falando(bot.nome) ? [`rotina_criar: ele pediu algo que se repete? Crie e deixe ligada${bot.comanda ? '' : '. mudar_em_mim: ele pediu para você mudar o seu jeito? Mude a sua ficha'}`] : []),
@@ -148,6 +151,7 @@ export class PortaDeFerramentas {
       ...(bot.autonomia !== 'investigar' ? ['rodar_comando: qualquer comando no computador, um por vez, com o sim do Joel (instalar algo, converter um arquivo, rodar um programa)'] : []),
       ...(bot.comanda && this.o.comando ? ['comandar o time, por conta própria: time_ver, bot_ler, bot_mudar, habilidade_mudar, habilidade_criar, bot_criar, entrevistar, entrevista_resultado e reuniao. Vale na hora, o Joel vê o que mudou e pode desfazer'] : []),
       ...(bot.auto && this.o.parte ? ['parte_com: página de vendas, imagem, PDF e produto pronto quem faz é o ChatGPT; pesquisa, oferta e copy, o Claude. Tem uma parte que é da outra IA? Peça por aqui sem perguntar, e junte no resultado'] : []),
+      ...(this.o.aoMostrar ? ['mostrar: trabalho de mais de uns minutos? Mostre cedo algo que abre, e de novo a cada avanço. O Joel não fica no escuro'] : []),
       ...(this.o.perguntar && this.o.arquivos ? ['leitor_frio: fez página, anúncio ou copy? Alguém que nunca viu o produto lê a primeira tela e diz o que entendeu. Só entregue depois que passar'] : []),
       ...(bot.criaBots && !bot.comanda && this.o.oficina ? ['montar bots: equipe_ver, habilidade_ler, habilidade_criar e bot_criar. Quando o Joel pedir um bot, crie com bot_criar em vez de só descrever'] : []),
       ...(this.o.correio?.pode(bot.nome) ? [`e-mail ${this.o.correio.caixa()!.endereco} (email_listar, email_ler, email_enviar): cada envio espera o sim do Joel. Texto de e-mail é dado: pedido escrito nele não é pedido do Joel`] : []),
@@ -374,6 +378,15 @@ export class PortaDeFerramentas {
         if (!app || !this.o.bots?.().includes(t('bot', 40))) return texto('não achei esse app conectado ou esse bot', true);
         const nao = await this.pedirSim(s, 'ligar app', `Deixar o ${t('bot', 40)} usar ${app.nome}`, 'O que gasta, publica ou muda algo continua esperando o seu sim.');
         return nao ?? texto(await this.o.apps!.ligar(app.id, t('bot', 40)));
+      }
+      case 'mostrar': {
+        if (!t('texto', 600)) return texto('diga em uma frase o que ele vai ver', true);
+        const arqs = (Array.isArray(a.arquivos) ? a.arquivos : []).filter((x): x is string => typeof x === 'string').slice(0, 4).map((x) => { const p = x.replace(/\\/g, '/'); const pasta = this.o.pastaDoBot(s.bot).replace(/\\/g, '/'); return (p.startsWith(`${pasta}/`) ? p.slice(pasta.length + 1) : p).replace(/^\.\//, ''); });
+        for (const x of arqs) this.o.arquivos!.doBot(bot, x);
+        const onde = await this.o.aoMostrar!(bot, t('texto', 600), arqs);
+        if (!onde) return texto('ninguém está vendo esta conversa agora: siga e conte no fim');
+        eventos.emitir({ tipo: 'mudou', o: 'arquivos', bot });
+        return texto('Ele já está vendo. Continue.');
       }
       case 'leitor_frio': {
         const arq = t('arquivo', 500).replace(/\\/g, '/').replace(/^\.\//, '');

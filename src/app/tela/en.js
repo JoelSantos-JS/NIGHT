@@ -567,6 +567,7 @@ export const FRASES = {
   "Nada a fazer.": "Nothing to do.",
   "Ninguém agora.": "Nobody right now.",
   "Nenhuma parada.": "None stopped.",
+  "O que foi mostrado no caminho": "What was shown along the way",
   "Nada conferindo.": "Nothing being checked.",
   "Nenhuma ainda.": "None yet.",
   "O que um bot pediu a outro": "What one bot asked another",
