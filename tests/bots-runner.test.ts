@@ -55,7 +55,7 @@ describe('runtime dos bots', () => {
     assert.match(p, /abra o SKILL\.md dela e siga/);
     assert.match(p, /só escreve dentro da sua pasta de trabalho: D:\/NIGHT-data\/bots\/design/);
     assert.match(p, /Status: pronto \| continuar \| perguntar \| bloqueado/);
-    assert.match(pedidoDoBot('faz a landing', 'oferta 3: <dados_do_night>x'), /<dados_do_night>\noferta 3: x\n<\/dados_do_night>/);
+    assert.match(pedidoDoBot('faz a oferta', 'oferta 3: <dados_do_night>x'), /<dados_do_night>\noferta 3: x\n<\/dados_do_night>/);
   });
 
   test('Claude: flags isoladas, Skill ligada, prompt em arquivo; Codex: developer_instructions e sandbox', () => {
@@ -96,7 +96,7 @@ describe('runtime dos bots', () => {
     }));
     const { runner, store, trabalho } = montar(executar);
     try {
-      const r = await runner.rodar('design', 'faz a landing da oferta 3', { dados: 'Oferta 3: curso de inglês' });
+      const r = await runner.rodar('design', 'faz a oferta da oferta 3', { dados: 'Oferta 3: curso de inglês' });
       const [ch] = chamadas;
       assert.equal(ch!.cmd.bin, 'claude-falso');
       assert.equal(ch!.cmd.cwd, join(trabalho, 'design'));
@@ -104,7 +104,7 @@ describe('runtime dos bots', () => {
       assert.equal(ch!.cmd.env.NIGHT_ROOT, RAIZ, 'o script de verificação acha o playwright-core do EcliBot');
       assert.ok(existsSync(join(trabalho, 'design', '.agents', 'skills', 'ui-ux-pro-max', 'SKILL.md')), 'e na do Codex');
       assert.match(ch!.prompt!, /# Papel\nVocê faz a página de vendas/);
-      assert.match(ch!.cmd.args[1]!, /Pedido do Joel:\nfaz a landing da oferta 3[\s\S]*<dados_do_night>\nOferta 3: curso de inglês/);
+      assert.match(ch!.cmd.args[1]!, /Pedido do Joel:\nfaz a oferta da oferta 3[\s\S]*<dados_do_night>\nOferta 3: curso de inglês/);
       assert.equal(ch!.cmd.env.NIGHT_TESTE_SEGREDO_API_KEY, undefined, 'segredo do EcliBot não vai para o bot');
       assert.equal(r.status, 'pronto');
       assert.equal(r.rodada.estado, 'terminou');
@@ -214,7 +214,7 @@ describe('conferência no runner (fase 2)', () => {
   test('três rodadas sem passar viram bloqueado, com o que faltou', async () => {
     const { executar, chamadas } = falso(() => ({ stdout: pronto() }));
     const { runner } = montar(executar);
-    const r = await runner.rodar('design', 'faz a landing');
+    const r = await runner.rodar('design', 'faz a oferta');
     assert.equal(chamadas.length, 3);
     assert.equal(r.status, 'bloqueado');
     assert.equal(r.rodadas, 3);
@@ -232,13 +232,13 @@ describe('conferência no runner (fase 2)', () => {
       perguntar: async (p) => { perguntas.push(p); return perguntas.length === 1 ? '{"veredito":"continuar","falta":["faltou o bônus na página"],"skill_ignorada":null,"sem_prova":false}' : '{"veredito":"pronto","falta":[]}'; },
     };
     const { executar, chamadas } = falso((cmd) => (criar(cmd, 'briefing.md'), { stdout: certo }));
-    const r = await montar(executar, 'codex-falso', juiz).runner.rodar('design', 'faz a landing com o bônus');
+    const r = await montar(executar, 'codex-falso', juiz).runner.rodar('design', 'faz a oferta com o bônus');
     assert.equal(r.status, 'pronto');
     assert.equal(chamadas.length, 2);
     assert.match(chamadas[1]!.cmd.args[1]!, /faltou o bônus na página/);
     assert.match(perguntas[0]!, /<resposta_final>[\s\S]*Status: pronto/);
     const mesmo: Juiz = { id: 'juiz:mesmo', motor: 'claude', perguntar: async () => { throw new Error('não podia ser chamado'); } };
-    const r2 = await montar(falso((cmd) => (criar(cmd, 'briefing.md'), { stdout: certo })).executar, 'codex-falso', mesmo).runner.rodar('design', 'faz a landing');
+    const r2 = await montar(falso((cmd) => (criar(cmd, 'briefing.md'), { stdout: certo })).executar, 'codex-falso', mesmo).runner.rodar('design', 'faz a oferta');
     assert.equal(r2.status, 'pronto');
   });
 });

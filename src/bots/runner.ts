@@ -432,7 +432,7 @@ export class BotRunner {
   private async comIA(bot: Bot, pedido: string, opts: OpcoesDaRodada): Promise<{ bot: Bot; recado: string | null }> {
     if (opts.parteDe) return { bot: { ...bot, motor: opts.parteDe, ...(opts.parteDe === bot.motor ? {} : { modelo: null, provedor: null }), reserva: null, podeFalarCom: [] }, recado: null };
     if (!bot.auto || bot.provedor || opts.convidado) return { bot, recado: null };
-    const contas = await this.o.casa?.contas?.().catch(() => null) ?? { claude: true, codex: true };
+    const contas = await this.o.casa?.contas?.().catch(() => null) ?? { claude: true, codex: this.o.codexBin === undefined ? findCodexBin() !== null : this.o.codexBin !== null };
     const e = escolherIA(bot, pedido, contas, (opts.sessao?.motor?.split(':')[0] as Motor | undefined) ?? null);
     return { bot: { ...bot, motor: e.motor, modelo: null, reserva: contas[outra(e.motor)] ? outra(e.motor) : null }, recado: e.recado };
   }
@@ -440,7 +440,7 @@ export class BotRunner {
   /** A outra IA faz uma parte do trabalho deste bot, na pasta dele, e devolve o resultado para quem pediu. */
   async parte(nome: string, tipo: TipoDeTrabalho, pedido: string): Promise<{ texto: string; ok: boolean; motor: Motor }> {
     const motor = DONO_DO_TIPO[tipo];
-    const contas = await this.o.casa?.contas?.().catch(() => null) ?? { claude: true, codex: true };
+    const contas = await this.o.casa?.contas?.().catch(() => null) ?? { claude: true, codex: this.o.codexBin === undefined ? findCodexBin() !== null : this.o.codexBin !== null };
     if (!contas[motor]) return { ok: false, motor, texto: `O ${NOME_DA_IA[motor]} não está conectado neste computador. ${tipo === 'imagem' ? 'Só ele cria imagem de verdade: diga isso ao Joel e siga com o resto.' : 'Faça você mesmo esta parte.'}` };
     const r = await this.rodar(nome, pedido, { parteDe: motor, dados: 'Esta é uma parte de um trabalho maior. Faça só ela, deixe os arquivos na pasta e responda com o que ficou pronto e o nome de cada arquivo.' });
     const ok = r.status === 'pronto';

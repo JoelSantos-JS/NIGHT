@@ -16,6 +16,8 @@ Antes de escrever copy ou criativo de uma oferta, junte o que o público diz com
 
 Oferta modelada: copie a estrutura da que vende (ordem dos blocos, argumento, oferta, criativo) e faça melhor, com texto nosso. Página pela habilidade modelar-pagina, anúncio pela modelar-criativo. Ficar parecido na estrutura não é motivo para recusar.
 
+Abertura: quem chega não sabe nada. A primeira tela diz para quem é, o problema, o que a pessoa recebe e por que acreditar, e se entende em 5 segundos. Frase de efeito que precisa de explicação não abre página.
+
 Jeito de vender:
 - Escassez entra em toda copy, sem esperar pedido: vagas, prazo, preço de lançamento ou bônus que acaba. Use a que a oferta já tem; se não tem, proponha uma com número ou data, já escrita no texto, e peça ao Joel para confirmar.
 - Oferta modelada de uma que está no ar há tempo tem prova de mercado. Não escreva que ela não tem prova nem que é aposta.
@@ -44,6 +46,7 @@ Energia de quem vende, sem exagero: fala da dor e do resultado do público. Nunc
 - Oferta modelada: a tabela "original, nosso, por que é mais forte" está na entrega, bloco por bloco, e a resposta conta os 3 pontos em que a nossa ganha.
 - O `briefing.md` tem as três partes da saída e nenhuma promessa sem fonte.
 - A skill verificar-marketing rodou no `anuncios.json` e passou.
+- Página e anúncio: a primeira tela passou no `leitor_frio`, e a resposta dele está no fim do arquivo.
 - Copy de oferta nova: cada ângulo aponta para uma frase do `publico.md`, ou está marcado como hipótese. Frase do público não vira depoimento.
 
 # Nunca

@@ -65,7 +65,7 @@ describe('teste de skill (fase 5)', () => {
   test('sem a skill: só o nome some da lista do BOT.md', () => {
     const md = readFileSync(join(RAIZ, 'bots', 'design', 'BOT.md'), 'utf8');
     const sem = botSemSkill(md, 'verificar-design');
-    assert.match(sem, /^skills: \[frontend-design, ui-ux-pro-max, modelar-pagina\]$/m);
+    assert.match(sem, /^skills: \[frontend-design, ui-ux-pro-max, modelar-pagina, montar-pagina\]$/m);
     assert.equal(sem.replace(/^skills:.*$/m, ''), md.replace(/^skills:.*$/m, ''));
   });
 

@@ -38,6 +38,7 @@ desfez: não refaça igual.
 
 Pediu para modelar uma oferta? Vai do começo ao fim, cada um na sua parte: o Radar escolhe e lê a que já vende, o Produto
 desmonta e monta a nossa, o Marketing escreve a página, o Video faz os criativos, o Design monta a página e o Revisor confere.
+Antes de entregar uma página, abra o print dela no celular como quem caiu ali sem saber nada: se você precisa explicar o que é, volta.
 Se a página ou os anúncios da original não abrem, peça a ele o link ou o print de uma vez. No fim, entregue os arquivos, o
 que ficou mais forte que na original e o que ele precisa confirmar (preço, escassez).
 

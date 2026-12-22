@@ -10,7 +10,7 @@ import { pathToFileURL } from 'node:url';
 import { execFileSync } from 'node:child_process';
 
 export const TELAS = [{ nome: 'celular', largura: 390, altura: 844 }, { nome: 'pc', largura: 1440, altura: 900 }];
-const MODELO = /lorem ipsum|R\$\s*X{2,}|\[inserir|\bTODO\b|\bXXX\b/i;
+const MODELO = /lorem ipsum|R\$\s*X{2,}|\[inserir|\bTODO\b|\bXXX\b|\[CONFIRMAR|imagem de (?:apresenta[çc][ãa]o|exemplo)|placeholder/i;
 
 /** Checagens do HTML, sem navegador. Cada item: { nome, passou, detalhe }. */
 export function checarHtml(html, pasta) {
@@ -19,7 +19,7 @@ export function checarHtml(html, pasta) {
   add('title', /<title>\s*[^<\s][^<]*<\/title>/i.test(html), 'a página precisa de <title>');
   add('viewport', /<meta[^>]+name=["']viewport["']/i.test(html), 'falta <meta name="viewport"> (sem ela o celular mostra a página miniatura)');
   add('lang', /<html[^>]+lang=["'][^"']+["']/i.test(html), 'falta lang no <html>');
-  const modelo = html.match(MODELO);
+  const modelo = html.replace(/\splaceholder=/gi, ' ').match(MODELO);
   add('sem texto de modelo', !modelo, modelo ? `sobrou "${modelo[0]}"` : '');
   const imgs = [...html.matchAll(/<img\b[^>]*>/gi)].map((m) => m[0]);
   const semAlt = imgs.filter((t) => !/\balt=["'][^"']*["']/i.test(t));
@@ -31,7 +31,7 @@ export function checarHtml(html, pasta) {
   const ids = new Set([...html.matchAll(/\bid=["']([^"']+)["']/gi)].map((m) => m[1]));
   const ancoras = [...html.matchAll(/\bhref=["']#([^"']+)["']/gi)].map((m) => m[1]).filter((a) => !ids.has(a));
   add('âncoras têm alvo', ancoras.length === 0, ancoras.length ? `sem alvo: #${[...new Set(ancoras)].join(', #')}` : '');
-  const acoes = (html.match(/<button\b/gi)?.length ?? 0) + (html.match(/<a\b[^>]*class=["'][^"']*(btn|button|cta)/gi)?.length ?? 0);
+  const acoes = (html.match(/<button\b/gi)?.length ?? 0) + (html.match(/<a\b[^>]*class=["'][^"']*(btn|button|cta|botao)/gi)?.length ?? 0);
   add('tem botão de ação', acoes > 0, acoes ? `${acoes} botão(ões)` : 'nenhum botão ou link de ação (classe btn/button/cta)');
   return r;
 }
@@ -60,6 +60,23 @@ function carregarPlaywright() {
   return null;
 }
 
+/** Roda na página: o texto, o botão e a imagem que aparecem sem rolar. */
+const PRIMEIRA_TELA = () => {
+  const alto = window.innerHeight;
+  const dentro = (e) => { const c = e.getBoundingClientRect(); return c.width > 0 && c.height > 0 && c.top < alto - 8 && c.bottom > 0; };
+  const linhas = [];
+  const andar = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  while (andar.nextNode()) { const n = andar.currentNode; const p = n.parentElement; if (n.textContent.trim() && p && !/^(SCRIPT|STYLE|NOSCRIPT)$/.test(p.tagName) && dentro(p)) linhas.push([p.closest('p,h1,h2,h3,li,a,button,div'), n.textContent.replace(/\s+/g, ' ')]); }
+  let texto = ''; let ant = null;
+  for (const [bloco, t] of linhas) { texto += bloco === ant ? t : `\n${t}`; ant = bloco; }
+  return {
+    texto: texto.trim(),
+    botao: [...document.querySelectorAll('button, a[class*=btn], a[class*=button], a[class*=cta], a[class*=botao]')].some(dentro),
+    imagem: [...document.images].some((i) => dentro(i) && i.naturalWidth >= 500 && !/\.svg(?:$|[?#])|^data:image\/svg/i.test(i.currentSrc || i.src))
+      || [...document.querySelectorAll('header, section, div')].some((e) => dentro(e) && /url\(.*\.(?:png|jpe?g|webp|avif)/i.test(getComputedStyle(e).backgroundImage)),
+  };
+};
+
 async function checarNavegador(arquivo, saida, executablePath, pw) {
   const r = [];
   const browser = await pw.chromium.launch({ executablePath, headless: true });
@@ -77,6 +94,14 @@ async function checarNavegador(arquivo, saida, executablePath, pw) {
       await page.evaluate(async () => { for (let y = 0; y < document.body.scrollHeight; y += 600) { window.scrollTo(0, y); await new Promise((ok) => setTimeout(ok, 30)); } window.scrollTo(0, 0); });
       const larguras = await page.evaluate(() => ({ pagina: document.documentElement.scrollWidth, tela: window.innerWidth }));
       await page.screenshot({ path: path.join(saida, `print-${tela.largura}.png`), fullPage: true });
+      if (tela.nome === 'celular') {
+        // O que se lê sem rolar: é o que o leitor_frio lê.
+        await page.screenshot({ path: path.join(saida, 'primeira-tela.png') });
+        const vista = await page.evaluate(PRIMEIRA_TELA);
+        writeFileSync(path.join(saida, 'primeira-tela.txt'), `${vista.texto}\n`);
+        r.push({ nome: 'primeira tela: botão sem rolar', passou: vista.botao, detalhe: vista.botao ? '' : 'o botão de compra só aparece depois de rolar' });
+        r.push({ nome: 'primeira tela: imagem de verdade', passou: vista.imagem, detalhe: vista.imagem ? '' : 'falta foto ou imagem do produto (arquivo de imagem com 500 px ou mais); desenho em código não conta' });
+      }
       r.push({ nome: `${tela.nome}: sem erro de JavaScript`, passou: erros.length === 0, detalhe: erros.slice(0, 5).join(' | ') });
       r.push({ nome: `${tela.nome}: tudo carregou`, passou: falhas.length === 0, detalhe: falhas.slice(0, 5).join(', ') });
       r.push({ nome: `${tela.nome}: cabe na largura`, passou: larguras.pagina <= larguras.tela + 1, detalhe: `página ${larguras.pagina}px, tela ${larguras.tela}px` });

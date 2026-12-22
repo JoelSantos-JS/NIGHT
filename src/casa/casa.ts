@@ -137,6 +137,7 @@ export class Casa {
         aoMudarTime: (b, m) => { if (!this.conversas.mudou(b, { id: m.id, texto: m.resumo })) void this.avisar({ tipo: 'mudou', titulo: `${b} ${m.resumo}`, texto: 'Se não era isso, dá para desfazer em Equipe.', onde: 'equipe' }); },
       },
       ...(o.parte ? { parte: o.parte } : {}),
+      ...(o.perguntar ? { perguntar: o.perguntar } : {}),
       aoGuardar: (bot, m) => this.conversas.guardou(bot, m), aoPerguntar: (bot, ps) => this.conversas.perguntou(bot, ps),
       store: o.store, conectores: this.conectores, aprovacoes: this.aprovacoes, navegadores: this.navegadores, eventos: this.eventos,
       oficina: this.oficina(), correio: this.correio, arquivos: this.arquivos, bots: () => o.orquestra.botsCompletos().map((b) => b.nome), base: () => this.base, pastaDoBot: o.pastaDoBot, avisar: (a) => this.avisar(a),

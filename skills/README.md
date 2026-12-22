@@ -12,6 +12,7 @@ lista uma skill, o EcliBot procura primeiro aqui e depois em `openbot/skills`, e
 | `pesquisa-de-oferta` | radar | Compara o que já está à venda, com rótulo de certeza em cada linha, e tenta derrubar a lacuna antes de recomendar |
 | `modelar-oferta` | produto | Desmonta uma oferta que já vende e monta a nossa inteira, mais forte, com texto nosso |
 | `modelar-pagina` | marketing, design | Página de vendas na ordem de blocos da que vende |
+| `montar-pagina` | design | Página de vendas com imagens do produto, feita pelo ChatGPT |
 | `modelar-criativo` | marketing, video | Desmonta os anúncios há mais tempo no ar e faz os nossos |
 | `roteiro-ugc` | video | Roteiro de vídeo com cara de gente, pronto para gravar |
 
