@@ -28,6 +28,7 @@ import type { Eventos } from './eventos.ts';
 import type { FerramentaMcp, RespostaMcp } from './mcp-cliente.ts';
 import type { Navegadores } from './navegador.ts';
 import type { CasaStore } from './store.ts';
+import type { Melhorias } from './melhorias.ts';
 
 interface Sessao { bot: Bot; tarefaId: string; avisos: number; fim: AbortController; mapa: Map<string, { conector: string; ferramenta: FerramentaMcp }>; lista: FerramentaMcp[]; apps: Map<string, FerramentaMcp[]> | null; achados: AppAchado[] }
 type Rpc = { jsonrpc?: string; id?: string | number | null; method?: string; params?: Record<string, any> };
@@ -44,6 +45,8 @@ export interface OpcoesDaPorta {
   criarTarefa: (dono: string, titulo: string) => Promise<string>;
   /** Montar bots e habilidades (só para quem tem cria_bots). */
   oficina?: { ver(): string; lerHabilidade(nome: string): string | null; conferirBot(a: Record<string, unknown>): FichaDoBot; salvarBot(f: FichaDoBot, criador: string): Promise<unknown>; salvarHabilidade(nome: string, texto: string): void; sobreAVoz?(f: FichaDoBot): string };
+  /** Melhorar o próprio código numa cópia (só quem comanda). */
+  melhorias?: Melhorias;
   arquivos?: Pick<Arquivos, 'listar' | 'doBot'>;
   bots?: () => string[];
   correio?: Correio;
@@ -108,6 +111,11 @@ const CRIAR: FerramentaMcp[] = [
   }, ['nome', 'titulo', 'papel', 'entradas', 'saida', 'pronto_quando', 'nunca', 'autonomia']) },
 ];
 const CARGO = { titulo: S('O que ele faz, em uma linha simples.'), papel: S('Quem ele é, o que faz e como trabalha. Troca a seção inteira.'), personalidade: S('Uma ou duas frases.'), entradas: S('Lista.'), saida: S('O que entrega, em lista.'), pronto_quando: S('O que dá para conferir, em lista.'), pode: S('O que faz sem perguntar.'), pergunta_antes: S('O que pergunta ao Joel antes.'), nunca: S('Proibições a somar; as que ele já tem ficam.'), skills: lista('A lista inteira de habilidades com que ele fica.'), pode_falar_com: lista('Bots a quem ele pode pedir trabalho.'), pesquisa_na_internet: { type: 'boolean' }, voz: S('feminina ou masculina (ele fala de si no gênero da voz), ou o nome exato de uma voz. Só quando ele pedir; sem isto, cada bot ganha uma voz livre.') };
+const NO_CODIGO: FerramentaMcp[] = [
+  { name: 'codigo_copiar', description: 'Você achou um erro ou uma falta no próprio DarkLune, ou o Joel pediu uma melhoria nele? Faz uma cópia do programa na sua pasta para você mexer. O que está rodando não muda. Devolve onde ela está. Leia a habilidade melhorar-o-darklune antes.', inputSchema: obj({ pedido: S('O que está errado ou faltando, em uma frase') }, ['pedido']) },
+  { name: 'codigo_conferir', description: 'Confere a cópia: tipos, todos os testes que tocam o que você mudou, e se o teste novo falha sem a mudança. Pode levar alguns minutos.', inputSchema: obj({ id: S('O id que codigo_copiar devolveu') }, ['id']) },
+  { name: 'codigo_entregar', description: 'Mostra a mudança ao Joel, linha por linha, com o resultado dos testes. Só entra com o sim dele, e dá para desfazer. Confere antes de mostrar.', inputSchema: obj({ id: S('O id da cópia'), resumo: S('O que muda para ele, em uma frase sem jargão'), motivo: S('Como era antes e como você viu o erro, em uma ou duas frases') }, ['id', 'resumo', 'motivo']) },
+];
 const NO_COMANDO: FerramentaMcp[] = [
   { name: 'time_ver', description: 'O time como está agora: quem trabalha em quê, como foram os últimos trabalhos de cada bot, o que está no quadro, todas as habilidades e o que você já mudou. Barato: não acorda ninguém.', inputSchema: obj({}), annotations: so },
   { name: 'bot_ler', description: 'A ficha inteira de um bot, o que ele guardou e os últimos trabalhos com o que faltou. Leia antes de mudar.', inputSchema: obj({ bot: S('Nome do bot') }, ['bot']), annotations: so },
@@ -158,7 +166,7 @@ export class PortaDeFerramentas {
   async abrir(bot: Bot, tarefaId: string): Promise<{ url: string; token: string; ferramentas: string[]; fechar(): void } | null> {
     const base = this.o.base();
     if (!base) return null;
-    const s: Sessao = { bot, tarefaId, avisos: 0, fim: new AbortController(), mapa: new Map(), apps: null, achados: [], lista: [...DO_NIGHT.filter((f) => bot.autonomia !== 'investigar' || f.name !== 'documento_escrever'), ...(this.o.comando && this.o.comando.falando(bot.nome) ? NA_CONVERSA.filter((f) => (!bot.comanda || f.name !== 'mudar_em_mim') && (this.o.licoes || f.name !== 'aprender') && (this.o.vigiar || f.name !== 'vigiar')) : []), ...(bot.autonomia !== 'investigar' ? [COMANDO, BAIXAR] : []), ...(bot.criaBots && this.o.oficina ? (bot.comanda ? CRIAR.filter((f) => f.name !== 'equipe_ver').map((f) => ({ ...f, description: (f.description ?? '').replace(/ O Joel (lê e aprova|vê a ficha inteira e aprova; só então ele existe)\./, ' Existe na hora; o Joel vê e pode desfazer.') })) : CRIAR) : []), ...(bot.comanda && this.o.comando ? NO_COMANDO : []), ...(bot.comanda && this.o.apps ? APPS : []), ...(bot.auto && this.o.parte ? [PARTE] : []), ...(this.o.aoMostrar ? [MOSTRAR] : []), ...(bot.comanda && this.o.sugerir ? [SUGERIR] : []), ...(this.o.perguntar && this.o.arquivos ? [LEITOR] : []), ...(this.o.correio?.pode(bot.nome) ? EMAIL : []), ...(bot.navegador && this.o.navegadores?.disponivel() ? DO_NAVEGADOR : [])] };
+    const s: Sessao = { bot, tarefaId, avisos: 0, fim: new AbortController(), mapa: new Map(), apps: null, achados: [], lista: [...(bot.comanda && this.o.melhorias && !this.o.melhorias.impede() ? NO_CODIGO : []), ...DO_NIGHT.filter((f) => bot.autonomia !== 'investigar' || f.name !== 'documento_escrever'), ...(this.o.comando && this.o.comando.falando(bot.nome) ? NA_CONVERSA.filter((f) => (!bot.comanda || f.name !== 'mudar_em_mim') && (this.o.licoes || f.name !== 'aprender') && (this.o.vigiar || f.name !== 'vigiar')) : []), ...(bot.autonomia !== 'investigar' ? [COMANDO, BAIXAR] : []), ...(bot.criaBots && this.o.oficina ? (bot.comanda ? CRIAR.filter((f) => f.name !== 'equipe_ver').map((f) => ({ ...f, description: (f.description ?? '').replace(/ O Joel (lê e aprova|vê a ficha inteira e aprova; só então ele existe)\./, ' Existe na hora; o Joel vê e pode desfazer.') })) : CRIAR) : []), ...(bot.comanda && this.o.comando ? NO_COMANDO : []), ...(bot.comanda && this.o.apps ? APPS : []), ...(bot.auto && this.o.parte ? [PARTE] : []), ...(this.o.aoMostrar ? [MOSTRAR] : []), ...(bot.comanda && this.o.sugerir ? [SUGERIR] : []), ...(this.o.perguntar && this.o.arquivos ? [LEITOR] : []), ...(this.o.correio?.pode(bot.nome) ? EMAIL : []), ...(bot.navegador && this.o.navegadores?.disponivel() ? DO_NAVEGADOR : [])] };
     const linhas = [
       'perguntar: quando falta uma decisão dele, mostre as respostas prontas para tocar em vez de escrever um menu',
       ...(this.o.licoes && this.o.comando?.falando(bot.nome) ? ['aprender: ele corrigiu você ou disse como quer daqui para frente? Guarde a regra na hora, com conferência quando der. O mesmo erro duas vezes é o pior erro'] : []),
@@ -166,6 +174,7 @@ export class PortaDeFerramentas {
       'memória (lembrar), documentos do Joel (documentos, documento_ler, documento_escrever), procurar, os arquivos dos outros bots (arquivos_da_equipe, arquivo_ler), tarefa_criar e avisar',
       ...(bot.autonomia !== 'investigar' ? ['rodar_comando: qualquer comando no computador, um por vez, com o sim do Joel (instalar algo, converter um arquivo, rodar um programa)'] : []),
       ...(bot.comanda && this.o.comando ? ['comandar o time, por conta própria: time_ver, bot_ler, bot_mudar, habilidade_mudar, habilidade_criar, bot_criar, entrevistar, entrevista_resultado e reuniao. Vale na hora, o Joel vê o que mudou e pode desfazer'] : []),
+      ...(bot.comanda && this.o.melhorias && !this.o.melhorias.impede() ? ['melhorar o próprio DarkLune: viu um erro ou uma falta no programa? codigo_copiar, codigo_conferir e codigo_entregar, numa cópia, com teste. Só entra com o sim dele'] : []),
       ...(bot.auto && this.o.parte ? ['parte_com: página de vendas, imagem, PDF e produto pronto quem faz é o ChatGPT; pesquisa, oferta e copy, o Claude. Tem uma parte que é da outra IA? Peça por aqui sem perguntar, e junte no resultado'] : []),
       ...(this.o.aoMostrar ? ['mostrar: trabalho de mais de uns minutos? Mostre cedo algo que abre, e de novo a cada avanço. O Joel não fica no escuro'] : []),
       ...(this.o.perguntar && this.o.arquivos ? ['leitor_frio: fez página, anúncio ou copy? Alguém que nunca viu o produto lê a primeira tela e diz o que entendeu. Só entregue depois que passar'] : []),
@@ -313,6 +322,24 @@ export class PortaDeFerramentas {
         if (nao) return nao;
         this.o.oficina!.salvarHabilidade(nomeDela, md);
         return texto(`Criada: ${nomeDela}. Já pode entrar num bot.`);
+      }
+      case 'codigo_copiar': {
+        if (t('pedido', 600).length < 10) return texto('diga em uma frase o que está errado ou faltando', true);
+        const m = this.o.melhorias!.abrir(bot, t('pedido', 600));
+        return texto(`Cópia ${m.id} pronta em ${this.o.melhorias!.copia(m.id)}. Mude só src/, tests/ e docs/. Primeiro o teste novo, que falha; depois o conserto. Para rodar um teste lá dentro: node --import tsx --test tests/<arquivo>.test.ts. Quando terminar: codigo_conferir.`);
+      }
+      case 'codigo_conferir': {
+        const r = await this.o.melhorias!.conferir(t('id', 20));
+        return r.ok ? texto(`Passou. ${r.testes} Agora codigo_entregar.`) : texto(`Ainda não:\n- ${r.problemas.join('\n- ')}`, true);
+      }
+      case 'codigo_entregar': {
+        const id = t('id', 20); const resumo = t('resumo', 300); if (!resumo || !t('motivo', 600)) return texto('falta o resumo ou o motivo', true);
+        const r = await this.o.melhorias!.conferir(id); if (!r.ok) return texto(`Ainda não:\n- ${r.problemas.join('\n- ')}`, true);
+        if (r.diferenca.length > 60_000) return texto('a mudança é grande demais para ele ler de uma vez: divida em partes', true);
+        const nao = await this.pedirSim(s, 'mudar o DarkLune', resumo, `Por quê: ${t('motivo', 600)}\nTestes: ${r.testes}\n${r.atencao.length ? `Olhe com calma: ${r.atencao.join('; ')}\n` : ''}Vale quando você fechar e abrir o DarkLune. Dá para desfazer em Ajustes.\n\n${r.diferenca}`);
+        if (nao) return nao;
+        this.o.melhorias!.porNoLugar(id, r.chave, resumo); eventos.emitir({ tipo: 'mudou', o: 'bots' });
+        return texto('Está no lugar. Vale quando ele fechar e abrir o DarkLune, e dá para desfazer em Ajustes. Conte isso a ele em uma frase.');
       }
       case 'bot_criar': {
         const f = this.o.oficina!.conferirBot(a);

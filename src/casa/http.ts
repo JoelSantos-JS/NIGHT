@@ -243,6 +243,7 @@ async function ler(casa: Casa, oque: string, q: URLSearchParams): Promise<unknow
     case 'celular': return casa.celular?.estado() ?? null;
     case 'gasto': return o.uso.porDia(Math.min(90, Math.max(1, Number(g('dias')) || 30)));
     case 'procurar': { const t = g('q').trim(); return t.length < 2 ? null : { ...(await store.procurar(t)), arquivos: casa.arquivos.listar(bots.map((b) => b.nome), 5000).filter((a) => a.caminho.toLowerCase().includes(t.toLowerCase())).slice(0, 12), bots: bots.filter((b) => `${b.nome} ${b.titulo}`.toLowerCase().includes(t.toLowerCase())).map((b) => ({ nome: b.nome, titulo: b.titulo })) }; }
+    case 'melhorias': return { lista: casa.melhorias?.listar() ?? [], impede: casa.melhorias ? casa.melhorias.impede() : 'não' };
     case 'vozes': return {
       trocar: casa.vozes.trocarNaConta, vozes: vozesAceitas().map((v) => ({ voz: v, ...(casa.vozes.de(v) ?? { genero: null }) })),
       bots: bots.map((b) => ({ nome: b.nome, voz: b.voz, genero: casa.vozes.de(b.voz)?.genero ?? null, divide: b.voz ? bots.filter((x) => x.voz === b.voz && x.nome !== b.nome).map((x) => x.nome) : [] })),
@@ -271,6 +272,7 @@ async function fazer(casa: Casa, acao: string, d: D, endereco: string, local: bo
   switch (acao) {
     // Primeiro uso
     case 'comeco-nome': return { nome: casa.comeco.salvarNome(d.nome) };
+    case 'melhoria-desfazer': { if (!casa.melhorias) throw new Recusa(400, 'não há melhoria para desfazer'); await casa.melhorias.desfazer(s(d, 'id', 20)).catch((e: Error) => { throw new Recusa(400, e.message); }); return { texto: 'Voltou ao que era. Feche e abra o DarkLune.' }; }
     case 'vozes-trocar': casa.vozes.trocarNaConta = d.sim === true; return ok;
     case 'voz-genero': {
       const v = s(d, 'voz', 32); if (!vozesAceitas().includes(v)) throw new Recusa(400, 'essa voz não existe');

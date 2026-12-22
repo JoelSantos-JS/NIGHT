@@ -1,5 +1,11 @@
 // A tela em inglês. Frase que não está aqui sai em português. ¤ = o que muda; ‹s› = plural quando o português tem.
 export const FRASES = {
+  "O que ele melhorou no DarkLune": "What it improved in DarkLune",
+  "O Dr. Lune conserta o próprio programa numa cópia, testa e mostra para você. Só entra com o seu sim.": "Dr. Lune fixes its own program in a copy, tests it and shows you. Nothing goes in without your yes.",
+  "Desfeita: o DarkLune não abriu com ela.": "Undone: DarkLune would not open with it.",
+  "Desfeita.": "Undone.",
+  "Desfazer esta melhoria?": "Undo this improvement?",
+  "Os arquivos voltam ao que eram. Vale quando você fechar e abrir o DarkLune.": "The files go back to what they were. Takes effect when you close and reopen DarkLune.",
   "Vozes do time": "Team voices",
   "Ouvir e conferir": "Listen and check",
   "Uma voz para cada bot, e ele fala de si no gênero dela.": "One voice per bot, and the bot speaks of itself in that voice's gender.",

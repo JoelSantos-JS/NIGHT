@@ -16,6 +16,7 @@ import { ehConversa } from '../bots/orquestra.ts';
 import type { Porta } from '../app/porta.ts';
 import { nomeDoBot } from '../core/nome.ts';
 import type { VozDaConta } from '../app/voz-da-conta.ts';
+import { Melhorias } from './melhorias.ts';
 import { linhaDoGenero, pedeGenero, Vozes } from '../bots/genero.ts';
 import { Aprovacoes } from './aprovacoes.ts';
 import { Arquivos } from './arquivos.ts';
@@ -45,6 +46,8 @@ import type { CasaStore } from './store.ts';
 import { escreverZip, lerZip, type ArquivoZip } from './zip.ts';
 
 export interface OpcoesDaCasa {
+  /** A pasta do programa, para o Dr. Lune melhorar o próprio código. */
+  raizDoPrograma?: string;
   store: CasaStore;
   botStore: BotStore;
   orquestra: Orquestra;
@@ -101,6 +104,8 @@ export class Casa {
   readonly ronda: Ronda;
   /** Que voz é feminina ou masculina, e se cada bot fala com a sua neste Codex. */
   readonly vozes: Vozes;
+  /** O próprio código, melhorado numa cópia. Só existe com a pasta do programa. */
+  readonly melhorias: Melhorias | null;
   /** As vozes da conta do ChatGPT, com amostra (o servidor liga). */
   lerVozesDaConta: (() => Promise<{ escolhida: string; vozes: VozDaConta[] }>) | null = null;
   readonly porta: PortaDeFerramentas;
@@ -142,6 +147,7 @@ export class Casa {
       enviar: (canal, bot, texto) => this.conversas.enviar(canal, { texto, para: [bot] }),
     });
     this.vozes = new Vozes(path.join(o.data, 'vozes.json'));
+    this.melhorias = o.raizDoPrograma ? new Melhorias({ raiz: o.raizDoPrograma, oficina: () => path.join(o.pastaDoBot(this.principal.bot()!), '.oficina') }) : null;
     this.principal = new Principal({
       vozes: this.vozes,
       store: o.store, botStore: o.botStore, equipe: this.equipe, habilidades: this.habilidades, pastaBots: o.pastaBots,
@@ -194,6 +200,7 @@ export class Casa {
       aoGuardar: (bot, m) => this.conversas.guardou(bot, m), aoPerguntar: (bot, ps) => this.conversas.perguntou(bot, ps),
       aoMostrar: async (bot, t, arqs) => { const onde = await this.conversas.mostrar(bot, t, arqs); if (onde) await this.avisar({ id: `mostra:${onde}`, tipo: 'bot', titulo: `${nomeDoBot(bot)}: já dá para ver`, texto: t, onde }); return onde; },
       store: o.store, conectores: this.conectores, aprovacoes: this.aprovacoes, navegadores: this.navegadores, eventos: this.eventos,
+      ...(this.melhorias ? { melhorias: this.melhorias } : {}),
       oficina: this.oficina(), correio: this.correio, arquivos: this.arquivos, bots: () => o.orquestra.botsCompletos().map((b) => b.nome), base: () => this.base, pastaDoBot: o.pastaDoBot, avisar: (a) => this.avisar(a),
       criarTarefa: async (dono, titulo) => {
         if (!this.bot(dono)) return `não existe o bot ${dono}`;
@@ -274,7 +281,11 @@ export class Casa {
   }
 
   /** O servidor subiu nesta porta: as ferramentas dos bots passam a existir. */
-  servidorSubiu(porta: number): void { this.base = `http://127.0.0.1:${porta}`; }
+  servidorSubiu(porta: number): void {
+    this.base = `http://127.0.0.1:${porta}`;
+    // De pé por alguns segundos: a melhoria que entrou no código não impediu de abrir.
+    if (this.melhorias) setTimeout(() => { try { this.melhorias!.abriuBem(); } catch (e) { console.error(`[melhorias] ${(e as Error).message}`); } }, 4000).unref();
+  }
 
   async abrir(): Promise<void> { await this.aprovacoes.abrir(); await this.conversas.abrir(); }
   /** O que roda sozinho: vigias e a ronda. Só na janela com a trava. */

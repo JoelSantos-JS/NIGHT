@@ -15,4 +15,4 @@ RUN mkdir -p /dados && chown node:node /dados
 USER node
 ENV NIGHT_CONTEINER=1 NIGHT_DATA=/dados NIGHT_HOST=0.0.0.0 CLAUDE_CONFIG_DIR=/dados/claude CODEX_HOME=/dados/codex
 EXPOSE 4517
-CMD ["node", "--disable-warning=ExperimentalWarning", "--import", "tsx", "src/app/server-main.ts"]
+CMD ["node", "--disable-warning=ExperimentalWarning", "--import", "tsx", "--import", "./src/app/melhoria-guarda.mjs", "src/app/server-main.ts"]
