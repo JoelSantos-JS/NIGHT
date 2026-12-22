@@ -55,7 +55,9 @@ jobs:
         working-directory: desktop
         run: |
           ./release/Night-Setup-*.exe /S
-          ls "$LOCALAPPDATA/Programs"
+          # O instalador abre o app no fim (é o que o comprador vê). Fecha para o teste abrir o dele: só cabe um aberto.
+          for i in $(seq 20); do tasklist | grep -qi '^Night.exe' && break; sleep 1; done
+          sleep 3; taskkill //F //T //IM Night.exe; sleep 2
           NIGHT_EXE="$(ls -d "$LOCALAPPDATA"/Programs/*/Night.exe | head -1)" node scripts/provar.mjs fotos-instalado
       - uses: actions/upload-artifact@v4
         if: always()
