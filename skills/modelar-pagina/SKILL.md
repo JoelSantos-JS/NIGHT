@@ -20,6 +20,7 @@ Quem chega estava rolando o feed, tocou sem prestar atenção e não viu o seu b
 | Por que acreditar | perto do botão: prova, demonstração ou garantia | "Veja a primeira aula antes de comprar" |
 - O nome da coisa (kit, curso, planilha, PDF) aparece na primeira tela, com palavra comum.
 - O título funciona sozinho, para quem não viu o anúncio. Enigma, cena sem contexto, frase cortada e nome inventado do método não abrem página: esses vão no anúncio ou depois que a pessoa já entendeu.
+- O texto de apoio traz informação nova; não repete o título com outras palavras.
 - O botão diz o que acontece ao tocar: "Quero o kit por R$ 47".
 - Escreva 5 títulos por caminhos diferentes (resultado, dor, "mesmo que", pergunta, número) e escolha lendo em voz alta para alguém de fora.
 

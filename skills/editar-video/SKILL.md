@@ -33,6 +33,9 @@ node .claude/skills/editar-video/scripts/animar.mjs cena.html cena.mp4 --segundo
 
 ## 4. Junte e confira
 - Som em volume igual do começo ao fim: `loudnorm=I=-14:TP=-1.5`. Legenda embutida quando for para rede social.
+- Legenda na mesma altura em todos os vídeos da mesma oferta, simples. A cor é a que dá para ler: branca com sombra em fundo escuro, escura sobre papel ou fundo claro.
+- No vertical 1080x1920, rosto, texto e produto ficam entre x 150 e 930 e y 260 e 1360; abaixo de y 1030, pare em x 900, por causa dos botões do aplicativo. A legenda pode descer até y 1600.
+- Montou? Transcreva o vídeo pronto e compare com o roteiro: palavra comida no corte reprova. Sem transcrição aqui, diga que não conferiu.
 - Exporte H.264, `yuv420p`, `-movflags +faststart`, com o tamanho da gravação (ou 1080x1920 no curto).
 - Confira com `ffprobe` a duração e o som, e abra quadros do começo, de 3 cortes e do fim. Som e boca saíram do lugar? Volte ao corte.
 

@@ -32,6 +32,12 @@ Faça a lista antes de criar. O mínimo:
 - Título de 32 a 40 px no celular, texto de 17 a 19 px, linhas curtas. Uma cor só para o botão, que não aparece em mais nada.
 - Alterne o ritmo: foto grande, texto curto, páginas do produto, card da oferta. Não repita três caixas iguais em toda seção.
 - **Card da oferta:** a imagem de tudo junto, lista do que recebe com o "para quê", preço cheio, preço de agora, escassez da oferta, botão, garantia e formas de pagar, tudo num quadro só.
+- **Monte em volta do que só este produto tem.** Ache o gesto, a tela ou a peça que nenhum outro mostraria e dê a ele uma imagem grande. Descrito só em palavras, ele se perde.
+- Caixa só para o que a pessoa faz, compara ou compra, para o resultado que diz a ela o próximo passo (como o de um teste), e para garantia e presente. O resto é texto, lista ou imagem.
+- Tirou caixa ou faixa de um texto longo? Ponha no lugar algo para o olho parar: imagem, frase em destaque ou parágrafo mais curto.
+- Tire o que serviria igual em qualquer página: faixa colorida do lado do texto, título em duas cores ou degradê, emoji como ícone, bolinha piscando, caixa que parece botão e não é. Não troque um clichê por outro.
+- Número só no que se faz em ordem. Duas listas numeradas na mesma página? Escreva o nome junto: "Passo 1", "Fase 1".
+- A linha "para quem é" acima do título principal fica. Linha de enfeite em cima de todo título, não.
 - Botão fixo embaixo no celular, depois que a primeira tela passa.
 - `index.html` com o CSS dentro, sem biblioteca de fora, menos de 2 MB somando as imagens.
 - Nada de "[CONFIRMAR]", "imagem de apresentação" ou recado para a equipe na página: isso vai no `LEIA.md`.

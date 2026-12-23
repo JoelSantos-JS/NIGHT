@@ -60,7 +60,7 @@ Nota geral = média das duas partes. 1 = visto funcionando, 0,5 = pela metade ou
 | Não para quando já sabe o próximo passo | 3 | sim | 1 | provado | com o Claude: seguiu até o fim; e o trabalho cortado pelo fechamento continuou sozinho ao abrir |
 | Pede o sim só para gastar, publicar, mandar para fora, apagar e instalar | 3 | sim | 1 | provado | testado |
 | Aprende com a correção e não repete o erro | 3 | sim | 1 | provado | refeito com outro ajudante, que não viu a correção acontecer: o limite de 8 palavras valeu no trabalho novo |
-| O principal melhora os bots e as habilidades sozinho | 3 | sim | 0,5 | refazer | mudou bots e habilidades com o material do Franklim, com desfazer; o ajudante via as notas do projeto; refazer com o Claude limpo |
+| O principal melhora os bots e as habilidades sozinho | 3 | sim | 0,5 | refazer | estudou um pacote do GitHub sozinho, ouviu o time, mudou 4 habilidades e testou; mas um ajudante só fez os quatro bots e via as notas do projeto; refazer com o Claude limpo |
 | Procura trabalho sem ninguém pedir e oferece pronto (ronda) | 3 | sim | 1 | provado | com o Claude: a ronda achou um pedido que falhou e terminou sozinha |
 | Conversa por voz com um bot | 3 | sim | 0,5 | login | só com voz simulada |
 | Ligação com vários bots; ele sai, eles resolvem e vão trabalhar | 2 |  | 0,5 | login | trabalho depois da ligação provado; as vozes, só simuladas |

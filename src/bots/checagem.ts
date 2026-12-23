@@ -162,7 +162,8 @@ export function conferirPorRegras(e: EntradaDaConferencia): Conferencia {
     if (!ultima && ((e.modo !== 'conversa' && !t.arquivosEscritos.length) || (t.skillsLidas.includes(v) && (e.modo !== 'conversa' || t.arquivosEscritos.length)) || t.arquivosEscritos.some((a) => /\.html$|anuncios\.json$/i.test(a)))) falta.push(`rode a verificação ${v} (o script da skill) e ponha o resultado na Prova`);
   }
   // Na conversa, dizer com franqueza o que não deu para conferir é resposta, não falha.
-  if (e.modo !== 'conversa' && bloco.status === 'pronto' && /n[aã]o conferi/i.test(bloco.prova)) falta.push('confira a entrega antes de dizer pronto');
+  // Cobra uma vez. Depois disso, o que não dá para conferir aqui fica dito: punir a franqueza ensina a esconder com outras palavras.
+  if (e.modo !== 'conversa' && !e.cobrado && !e.jaFez && bloco.status === 'pronto' && /n[aã]o conferi/i.test(bloco.prova)) falta.push('confira o que você disse que não conferiu; se não der para conferir aqui, continue dizendo isso com franqueza, sem esconder');
   // O bot escreveu as próprias checagens na abertura: dizer pronto sem responder, ou com um "não", não vale.
   const plano = lerPlano(t);
   if (bloco.status === 'pronto') {

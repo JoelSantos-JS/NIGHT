@@ -27,6 +27,8 @@ Vídeo vertical (9:16) em que uma pessoa fala ou mostra o produto pelo celular. 
 | 20-26 s | Prova | algo que a câmera mostra: a tela, o áudio tocando, o exercício feito |
 | 26-30 s | Chamada | uma ação só |
 
+- Cena com mais de 4 segundos: "o que filmar" diz o segundo de cada mudança, com algo novo no máximo a cada 3 segundos. Silêncio ou parada de propósito (tempo de responder, de ler) pode, e vai escrito com a duração.
+- Preço, garantia e nome entram um depois do outro, com tempo de ler. Não empilhe tudo no último segundo.
 - Fala: 2 a 2,5 palavras por segundo. 30 s = 60 a 75 palavras; 15 s = 30 a 37. Conte as palavras de verdade.
 - Quantos ganchos: oferta em que nenhum ângulo ganhou ainda, faça 3 roteiros de ângulos diferentes, com um gancho cada. Ângulo que já ganhou: três ganchos (A, B, C) para o mesmo corpo, com ideias diferentes, não a mesma frase trocada. Se o pedido disser outra quantidade, vale o pedido.
 - Cada gancho tem texto de tela de até 5 palavras, que se entende sem som.

@@ -158,3 +158,9 @@ test('anotar uma decisão não gasta uma volta abrindo skill: ele diz por que ne
   assert.equal(faz('reli o arquivo. Nenhuma skill serve: era só anotar a decisão.').veredito, 'pronto');
   assert.equal(faz('Nenhuma skill serve:').veredito, 'continuar', 'sem o porquê não vale');
 });
+
+test('dizer que não deu para conferir é cobrado uma vez só, e depois vale como franqueza', () => {
+  const e = entrada('marketing', [uso('Skill', { skill: 'copywriting' }), uso('Edit', { file_path: 'a.md' }), uso('Bash', { command: 'node .claude/skills/verificar-marketing/scripts/verificar-anuncios.mjs curso' }), fim('Status: pronto\nResultado: feito.\nProva: reli o arquivo. Não conferi em voz alta: aqui não tem som.')]);
+  assert.match(conferirPorRegras(e).falta.join(), /sem esconder/);
+  assert.equal(conferirPorRegras({ ...e, jaFez: true }).veredito, 'pronto');
+});
