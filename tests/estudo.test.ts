@@ -25,6 +25,9 @@ test('só na sexta, um por vez, e só quem trabalhou e tem habilidade', async ()
 test('computador desligado na sexta: estuda quando abrir; desligado no botão: não', async () => {
   const { x, e } = monta(); await e.tick(); x.agora = new Date(2026, 11, 28, 15); e.ligar(false); assert.equal(await e.tick(), null); e.ligar(true); assert.equal(await e.tick(), 'design');
 });
+test('quem terminou sem fechar o estudo não segura os outros', async () => {
+  const { x, e } = monta(); await e.tick(); x.agora = new Date(2026, 11, 25, 7); assert.equal(await e.tick(), 'design'); x.agora = new Date(2026, 11, 25, 7, 5); assert.equal(await e.tick(), null); x.agora = new Date(2026, 11, 25, 7, 11); assert.equal(await e.tick(), 'video'); await assert.rejects(e.pronto('design', r), /não há estudo aberto/);
+});
 test('só mexe na habilidade dele, em pouca coisa, e sem estudo aberto não muda nada', async () => {
   const { x, e } = monta(); await assert.rejects(e.pronto('design', r), /não há estudo aberto/); await e.estudar('design');
   await assert.rejects(e.pronto('design', { ...r, habilidade: 'corte' }), /habilidade sua/); await assert.rejects(e.pronto('design', { ...r, para: 'x'.repeat(1300) }), /cresceu demais/); await assert.rejects(e.pronto('design', { ...r, porque: '' }), /porquê/); assert.equal(x.mudou.length, 0);

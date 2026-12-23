@@ -38,7 +38,7 @@ Faça a lista antes de criar. O mínimo:
 - Tire o que serviria igual em qualquer página: faixa colorida do lado do texto, título em duas cores ou degradê, emoji como ícone, bolinha piscando, caixa que parece botão e não é. Não troque um clichê por outro.
 - Número só no que se faz em ordem. Duas listas numeradas na mesma página? Escreva o nome junto: "Passo 1", "Fase 1".
 - A linha "para quem é" acima do título principal fica. Linha de enfeite em cima de todo título, não.
-- Botão fixo embaixo no celular, depois que a primeira tela passa.
+- Botão fixo embaixo no celular sempre que nenhum outro botão de comprar está inteiro à vista, inclusive na primeira tela: em celular baixo (360 × 640, já sem a barra do navegador) o da abertura pode não caber. Na oferta, ele só some quando o botão do preço aparece inteiro. Deixe embaixo o espaço da barra do celular (`viewport-fit=cover` e `env(safe-area-inset-bottom)`).
 - `index.html` com o CSS dentro, sem biblioteca de fora, menos de 2 MB somando as imagens.
 - Nada de "[CONFIRMAR]", "imagem de apresentação" ou recado para a equipe na página: isso vai no `LEIA.md`.
 

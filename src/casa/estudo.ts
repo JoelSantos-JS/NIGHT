@@ -97,6 +97,8 @@ export class Estudo {
       // Primeira vez: não estuda no dia em que instalou; espera a próxima sexta.
       if (x.semana === null) { this.g.mudar((y) => { y.semana = s; }); return null; }
       if (x.semana !== s) { this.g.mudar((y) => { y.semana = s; }); await this.juntar(); }
+      // Terminou sem fechar o estudo (caiu, esqueceu): não segura a fila.
+      for (const [n, d] of Object.entries(this.g.ler().abertos)) if (this.agora().getTime() - Date.parse(d) > 10 * 60_000 && !this.o.ocupado?.(n)) this.fechar(n);
       const bot = this.g.ler().fila.find((n) => !this.o.ocupado?.(n)); if (!bot || this.o.bots().some((b) => this.aberto(b.nome)) || await this.o.impede()) return null;
       await this.estudar(bot); return bot;
     } finally { this.andando = false; }
