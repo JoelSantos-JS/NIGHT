@@ -47,8 +47,8 @@ test('numa tela de verdade: abre o menu, escreve e salva num bloco de notas', { 
     process.env.DISPLAY = `:${n}`; await dorme(800); filhos.push(spawn('openbox', [], { stdio: 'ignore' })); await dorme(500); filhos.push(spawn('dbus-run-session', ['mousepad', '--disable-server', nota], { stdio: 'ignore' }));
     const m = new MaoLinux(); assert.ok(m.disponivel()); const c = new Computador(m, 500); let t = await c.ver(); for (let i = 0; i < 40 && !/nota\.txt/.test(t.janela); i++) { await dorme(300); t = await c.ver(); }
     assert.match(t.janela, /nota\.txt/); assert.deepEqual([t.largura, t.altura, t.png.subarray(1, 4).toString()], [1280, 720, 'PNG']);
-    await c.usar({ acao: 'tecla', tecla: 'ctrl+a', oque: 'selecionar o texto' }, pode); await c.usar({ acao: 'escrever', texto: 'Pão às 7h, 3 dúzias', oque: 'escrever a nota' }, pode); const r = await c.usar({ acao: 'tecla', tecla: 'ctrl+s', oque: 'salvar' }, pode);
-    if (process.env.FOTOS && 'png' in r) writeFileSync(join(process.env.FOTOS, 'tela-real.png'), r.png); assert.equal(readFileSync(nota, 'utf8').trim(), 'Pão às 7h, 3 dúzias');
+    await c.usar({ acao: 'tecla', tecla: 'ctrl+a', oque: 'selecionar o texto' }, pode); await c.usar({ acao: 'escrever', texto: 'Pão às 7h, 3 dúzias\nBeto pagou', oque: 'escrever a nota' }, pode); const r = await c.usar({ acao: 'tecla', tecla: 'ctrl+s', oque: 'salvar' }, pode);
+    if (process.env.FOTOS && 'png' in r) writeFileSync(join(process.env.FOTOS, 'tela-real.png'), r.png); assert.equal(readFileSync(nota, 'utf8').trim(), 'Pão às 7h, 3 dúzias\nBeto pagou');
   } finally { for (const f of filhos.reverse()) f.kill('SIGKILL'); if (antes === undefined) delete process.env.DISPLAY; else process.env.DISPLAY = antes; }
 });
 

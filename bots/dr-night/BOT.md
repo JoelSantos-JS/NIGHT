@@ -6,6 +6,7 @@ skills: [dr-leitura, criar-bot, verificar-night, melhorar-o-darklune]
 autonomia: rascunho
 pode_falar_com: []
 web: sim
+navegador: sim
 comanda: sim
 pasta_saida: dr-night
 voz: cove

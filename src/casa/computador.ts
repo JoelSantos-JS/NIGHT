@@ -56,13 +56,14 @@ export class MaoLinux implements Mao {
     else if (g.acao === 'direito') await rodar('xdotool', [...ir, 'click', '3']);
     else if (g.acao === 'arrastar') await rodar('xdotool', [...ir, 'mousedown', '1', 'sleep', '0.15', 'mousemove', String(g.ate_x), String(g.ate_y), 'sleep', '0.15', 'mouseup', '1']);
     else if (g.acao === 'rolar') await rodar('xdotool', [...(g.x === undefined ? [] : ir), 'click', '--repeat', '5', '--delay', '30', g.para === 'cima' ? '4' : '5']);
-    else if (g.acao === 'escrever') await rodar('xdotool', ['type', '--delay', '12', '--file', '-'], g.texto);
+    else if (g.acao === 'escrever') { for (const [i, l] of g.texto!.replace(/\r/g, '').split('\n').entries()) { if (i) await rodar('xdotool', ['key', 'Return']); if (l) await rodar('xdotool', ['type', '--delay', '12', '--file', '-'], l); } }
     else await rodar('xdotool', ['key', lerTecla(g.tecla!).map((t) => t[0]).join('+')]);
   }
 }
 
 /** O que o PowerShell precisa saber do Windows. Os valores do gesto entram por JSON na entrada, nunca colados no código. */
-const WINDOWS = `$ErrorActionPreference='Stop'; [Console]::InputEncoding=[Text.Encoding]::UTF8; [Console]::OutputEncoding=[Text.Encoding]::UTF8
+const WINDOWS = `$ErrorActionPreference='Stop'; $u=New-Object Text.UTF8Encoding $false; $g=(New-Object IO.StreamReader ([Console]::OpenStandardInput()),$u).ReadToEnd() | ConvertFrom-Json
+function Sai($t) { $o=[Console]::OpenStandardOutput(); $q=$u.GetBytes($t); $o.Write($q,0,$q.Length); $o.Flush() }
 Add-Type -AssemblyName System.Drawing,System.Windows.Forms
 Add-Type @'
 using System; using System.Text; using System.Runtime.InteropServices;
@@ -85,10 +86,10 @@ public static class M {
  public static void Letra(char c) { foreach (uint f in new uint[] { 4, 6 }) { var i = new I(); i.type = 1; i.u.k.scan = c; i.u.k.flags = f; Manda(i); } }
 }
 '@
-[void][M]::SetProcessDPIAware(); $b=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $g=[Console]::In.ReadToEnd() | ConvertFrom-Json
+[void][M]::SetProcessDPIAware(); $b=[Windows.Forms.Screen]::PrimaryScreen.Bounds
 switch ($g.acao) {
- 'medir' { $p=New-Object M+P; [void][M]::GetCursorPos([ref]$p); @{largura=$b.Width;altura=$b.Height;x=$p.X;y=$p.Y;janela=[M]::Janela()} | ConvertTo-Json -Compress }
- 'foto' { $i=New-Object Drawing.Bitmap $b.Width,$b.Height; $d=[Drawing.Graphics]::FromImage($i); $d.CopyFromScreen($b.Location,[Drawing.Point]::Empty,$b.Size); $l=[Math]::Min($g.max,$b.Width); $r=New-Object Drawing.Bitmap $l,([int]($b.Height*$l/$b.Width)); $e=[Drawing.Graphics]::FromImage($r); $e.InterpolationMode='HighQualityBicubic'; $e.DrawImage($i,0,0,$r.Width,$r.Height); $m=New-Object IO.MemoryStream; $r.Save($m,[Drawing.Imaging.ImageFormat]::Png); [Convert]::ToBase64String($m.ToArray()) }
+ 'medir' { $p=New-Object M+P; [void][M]::GetCursorPos([ref]$p); Sai (@{largura=$b.Width;altura=$b.Height;x=$p.X;y=$p.Y;janela=[M]::Janela()} | ConvertTo-Json -Compress) }
+ 'foto' { $i=New-Object Drawing.Bitmap $b.Width,$b.Height; $d=[Drawing.Graphics]::FromImage($i); $d.CopyFromScreen($b.Location,[Drawing.Point]::Empty,$b.Size); $l=[Math]::Min($g.max,$b.Width); $r=New-Object Drawing.Bitmap $l,([int]($b.Height*$l/$b.Width)); $e=[Drawing.Graphics]::FromImage($r); $e.InterpolationMode='HighQualityBicubic'; $e.DrawImage($i,0,0,$r.Width,$r.Height); $m=New-Object IO.MemoryStream; $r.Save($m,[Drawing.Imaging.ImageFormat]::Png); Sai ([Convert]::ToBase64String($m.ToArray())) }
  'escrever' { foreach ($c in $g.texto.ToCharArray()) { if ($c -eq [char]10) { [M]::Tecla(13,$false); [M]::Tecla(13,$true) } elseif ($c -ne [char]13) { [M]::Letra($c) }; Start-Sleep -Milliseconds 8 } }
  'tecla' { foreach ($k in $g.codigos) { [M]::Tecla($k,$false) }; $v=@($g.codigos); [Array]::Reverse($v); foreach ($k in $v) { [M]::Tecla($k,$true) } }
  default {

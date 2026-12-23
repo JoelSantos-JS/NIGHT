@@ -1,5 +1,7 @@
 // A tela em inglês. Frase que não está aqui sai em português. ¤ = o que muda; ‹s› = plural quando o português tem.
 export const FRASES = {
+  "Vai conferir antes do prazo": "Will check before the deadline",
+  "Tirei. Ele não vai conferir isso.": "Removed. It won't check this.",
   "Conta da Netlify": "Netlify account",
   "É onde o app fica na internet. Tem plano grátis. No site deles: User settings, Applications, New access token.": "This is where the app lives on the internet. There is a free plan. On their site: User settings, Applications, New access token.",
   "Chave de acesso": "Access token",
@@ -17,6 +19,9 @@ export const FRASES = {
   "Saiu da internet. Aqui ele continua.": "Off the internet. It stays here.",
   "Tirei. A pasta do bot continua como estava.": "Removed. The bot's folder is untouched.",
   "Publicar": "Publish",
+  "Na reunião": "In the meeting",
+  "Sair da reunião": "Leave the meeting",
+  "Saindo da reunião.": "Leaving the meeting.",
   "Ensinar": "Teach",
   "Terminei": "I'm done",
   "O que você ensinou?": "What did you teach?",

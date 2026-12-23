@@ -7,7 +7,7 @@ export interface Passo { onde: string; faz: string; campo?: string; valor?: stri
 /** Na página: o que está debaixo do clique, ou o campo em que se escreve, pelo nome que a pessoa lê. */
 const NOMEAR = `(e) => {
   if (!e || e === document.body || e === document.documentElement) return null;
-  const alvo = e.closest('a[href],button,input,select,textarea,summary,label,[role],[contenteditable=true],[onclick]') || e;
+  const alvo = e.closest('a[href],button,input,select,textarea,summary,label,[role=button],[role=link],[role=tab],[role=menuitem],[role=option],[role=checkbox],[role=radio],[role=switch],[contenteditable=true],[onclick]') || (getComputedStyle(e).cursor === 'pointer' ? e : null); if (!alvo) return null;
   const c = alvo.tagName === 'LABEL' && alvo.control ? alvo.control : alvo; const tag = c.tagName.toLowerCase(); const campo = (tag === 'input' && !/^(submit|button|checkbox|radio|image|reset)$/.test(c.type)) || tag === 'textarea' || c.isContentEditable;
   const rot = (c.labels && c.labels[0] && c.labels[0].innerText) || c.getAttribute('aria-label') || c.placeholder || (/^(submit|button)$/.test(c.type || '') ? c.value : '') || (campo ? c.name : c.innerText) || c.title || c.alt || c.name || '';
   return { tipo: campo ? 'campo' : tag === 'a' ? 'link' : tag === 'select' ? 'lista' : /^(checkbox|radio)$/.test(c.type || '') ? 'opção' : 'botão', nome: String(rot).replace(/\\s+/g, ' ').trim().slice(0, 90), segredo: c.type === 'password' || /one-time-code|cc-|current-password|new-password/.test(c.autocomplete || ''), valor: campo && c.type !== 'password' ? String(c.isContentEditable ? c.innerText : c.value).slice(0, 300) : '' };

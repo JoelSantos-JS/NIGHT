@@ -6,15 +6,15 @@ Só ideias: nenhum código deles entra aqui. Para refazer: `node scripts/compara
 | Parte | Nota |
 | --- | --- |
 | Comportamento | 83% |
-| Recursos | 84% |
-| **Geral** | **83%** |
+| Recursos | 86% |
+| **Geral** | **84%** |
 
 | Só os recursos que cada um tem | Nota do DarkLune |
 | --- | --- |
-| Grok Bot | 83% |
-| OpenBot | 83% |
-| agentes.chat | 89% |
-| DougBot | 87% |
+| Grok Bot | 87% |
+| OpenBot | 85% |
+| agentes.chat | 90% |
+| DougBot | 88% |
 
 A prova só vale 1 quando quem respondeu não podia saber a resposta esperada nem fez dois papéis.
 Nota geral = média das duas partes. 1 = visto funcionando, 0,5 = pela metade ou só simulado, 0 = não tem.
@@ -37,16 +37,16 @@ Nota geral = média das duas partes. 1 = visto funcionando, 0,5 = pela metade ou
 | Bot pesquisa na internet | 1 | 0,4 |
 | Falar por Telegram, WhatsApp, Slack ou Discord | 1 | 0,8 |
 | Caixa de e-mail do bot | 1 | 0,2 |
-| Perguntar sobre a tela e usar o computador | 1 | 0,4 |
+| Perguntar sobre a tela e usar o computador | 1 | 0,2 |
 | App de Mac e Linux | 1 | 0,2 |
 | Usar pelo celular | 1 | 0,6 |
 | Rodar no próprio servidor com um comando | 1 | 0,4 |
 | Atualizar sozinho | 1 | 0,4 |
-| Entrar com senha; time com mais pessoas | 1 | 0,4 |
-| Ensinar uma tarefa mostrando na tela | 1 | 0,4 |
-| Entrar numa reunião (Meet) e anotar | 1 | 0,4 |
+| Ensinar uma tarefa mostrando na tela | 1 | 0,2 |
+| Entrar numa reunião (Meet) e anotar | 1 | 0,2 |
 | Ligar para um telefone | 1 | 0,4 |
-| Criar e publicar um app com endereço próprio | 1 | 0,4 |
+| Criar e publicar um app com endereço próprio | 1 | 0,2 |
+| Aprovar uma vez e valer para o pedido inteiro | 1 | 0,4 |
 
 ## Comportamento
 
@@ -129,13 +129,13 @@ Nota geral = média das duas partes. 1 = visto funcionando, 0,5 = pela metade ou
 | Ferramentas | MCP do próprio programa, para outros usarem | 1 |  | sim | sim | sim | 1 | testado |
 | Ferramentas | Falar por Telegram, WhatsApp, Slack ou Discord | 2 | sim | sim |  | sim | 0 |  |
 | Ferramentas | Caixa de e-mail do bot | 1 | sim | sim | sim |  | 0,5 | lê, responde e envia com o seu sim, testado com um servidor de e-mail de mentira; falta uma caixa de verdade |
-| Ferramentas | Perguntar sobre a tela e usar o computador | 1 | sim | sim |  |  | 0 |  |
+| Ferramentas | Perguntar sobre a tela e usar o computador | 1 | sim | sim | sim | sim | 0,5 | com o Claude: viu a tela, escreveu e salvou num bloco de notas de verdade, no Linux, só depois do sim; no Windows o código compila, mas nunca rodou num PC |
 | App | App de Windows com instalador e preparo | 3 |  | sim | sim | sim | 1 | instalado e aberto num Windows |
 | App | App de Mac e Linux | 1 |  | sim | sim | sim | 0,5 | Linux abre; Mac nunca testado |
 | App | Usar pelo celular | 3 | sim | sim | sim | sim | 0,5 | pelo Tailscale, com senha e código para a câmera: testado aqui, falta num celular de verdade |
 | App | Rodar no próprio servidor com um comando | 2 |  | sim | sim | sim | 0,5 | Docker escrito e não testado |
 | App | Atualizar sozinho | 2 |  | sim | sim | sim | 0,5 | pronto, sem lugar para publicar |
-| App | Entrar com senha; time com mais pessoas | 2 | sim | sim | sim | sim | 0,5 | senha do dono testada; time com mais pessoas não tem |
+| App | Entrar com senha; time com mais pessoas | 2 | sim | sim | sim | sim | 1 | testado na tela com duas pessoas, cada uma com a sua senha: a convidada só vê os grupos dela |
 | App | Guardar cópia e exportar os dados | 1 |  | sim | sim | sim | 1 | testado |
 | App | Senhas guardadas para os bots | 1 | sim |  |  | sim | 1 | testado: o bot não vê o valor |
 | App | Tema claro e escuro | 1 |  | sim | sim | sim | 1 | testado |
@@ -143,7 +143,10 @@ Nota geral = média das duas partes. 1 = visto funcionando, 0,5 = pela metade ou
 | App | Vários idiomas | 1 |  | sim | sim | sim | 1 | testado: português e inglês |
 | Trabalho | Vigiar uma página ou app e só acordar o bot quando mudou | 2 | sim | sim |  |  | 1 | olhou uma API de verdade, sem gastar, e só acordou o bot com a mudança |
 | Trabalho | Relatório ou painel que o bot mantém no mesmo endereço | 2 | sim |  |  |  | 1 | com o Claude: painel de versões do npm com dado de verdade; busca de novo no horário, no mesmo endereço, sem gastar |
-| Trabalho | Ensinar uma tarefa mostrando na tela | 1 | sim |  |  |  | 0 | não tem |
-| Ferramentas | Entrar numa reunião (Meet) e anotar | 1 | sim | sim |  |  | 0 | não tem |
+| Trabalho | Ensinar uma tarefa mostrando na tela | 1 | sim |  |  |  | 0,5 | com o Claude, num site de verdade: aprendeu olhando e fez sozinho com outro dado; só em site, ainda não em programa do computador |
+| Ferramentas | Entrar numa reunião (Meet) e anotar | 1 | sim | sim |  |  | 0,5 | entra, liga a legenda, anota e entrega a ata numa reunião de mentira; o Meet de verdade ainda não |
 | Ferramentas | Ligar para um telefone | 1 | sim |  |  |  | 0 | não tem |
-| Ferramentas | Criar e publicar um app com endereço próprio | 1 | sim |  |  |  | 0 | cria e abre aqui; publicar na internet não tem |
+| Ferramentas | Criar e publicar um app com endereço próprio | 1 | sim |  |  |  | 0,5 | abre no computador num endereço próprio, visto; na internet, pela conta da pessoa na Netlify, só testado com um serviço de mentira |
+| Trabalho | Aprovar uma vez e valer para o pedido inteiro | 2 |  | sim |  |  | 0,5 | vale por ferramenta até o fim da resposta, não para tudo de uma vez |
+| Ferramentas | O navegador do bot relê só o que mudou na página | 1 |  | sim |  |  | 1 | medido num site de verdade |
+| Trabalho | Lembrar sozinho antes de um prazo citado na conversa | 1 |  | sim |  |  | 1 | com o Claude: ouviu a data na conversa, marcou sozinho para conferir dois dias antes e viu o que faltava |
