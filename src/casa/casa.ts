@@ -37,6 +37,9 @@ import { Paineis } from './paineis.ts';
 import { precisaDoSim } from './conectores.ts';
 import { Gatilhos } from './gatilhos.ts';
 import { Habilidades } from './habilidades.ts';
+import { maoDaqui, type Mao } from './computador.ts';
+import { PEDIDO_DO_ENSINO } from './ensino.ts';
+import { CHAVE, Sites, type OpcoesDosSites } from './sites.ts';
 import { Estudo } from './estudo.ts';
 import { Navegadores } from './navegador.ts';
 import { Garimpo, JANELA, type OpcoesDoGarimpo } from '../garimpo/garimpo.ts';
@@ -81,6 +84,9 @@ export interface OpcoesDaCasa {
   buscarPagina?: (url: string) => Promise<{ corpo: string; tipo: string }>;
   /** Só nos testes: o certificado do servidor de e-mail falso. */
   correioCa?: string;
+  /** A mão na tela deste computador; false = não usa. */
+  tela?: false | Mao;
+  sites?: Partial<OpcoesDosSites>;
   navegador?: false | { binario?: string; permitido?: (url: string) => Promise<string | null> };
   /** Só nos testes: outra página no lugar da Biblioteca, e sem as pausas. */
   garimpo?: Pick<OpcoesDoGarimpo, 'biblioteca' | 'ritmo'>;
@@ -106,6 +112,8 @@ export class Casa {
   readonly navegadores: Navegadores | null;
   readonly garimpo: Garimpo;
   readonly estudo: Estudo;
+  readonly sites: Sites;
+  private readonly ensinos = new Map<string, number>();
   readonly conversas: Conversas;
   readonly gatilhos: Gatilhos;
   readonly acervo: Acervo;
@@ -220,6 +228,16 @@ export class Casa {
       aoAprender: (bot, m) => this.conversas.aprendeu(bot, m),
       aoGuardar: (bot, m) => this.conversas.guardou(bot, m), aoPerguntar: (bot, ps) => this.conversas.perguntou(bot, ps),
       aoMostrar: async (bot, t, arqs) => { const onde = await this.conversas.mostrar(bot, t, arqs); if (onde) await this.avisar({ id: `mostra:${onde}`, tipo: 'bot', titulo: `${nomeDoBot(bot)}: já dá para ver`, texto: t, onde }); return onde; },
+      get sites() { return casa.sites; }, enderecoDoSite: (n) => this.enderecoDoSite(n), ...(o.tela === false ? {} : { tela: o.tela ?? maoDaqui() }),
+      ensino: {
+        aberto: (b) => Date.now() - (this.ensinos.get(b) ?? 0) < 3_600_000,
+        guardar: async (b, nome, descricao, corpo) => {
+          if (!/^[a-z][a-z0-9-]{1,30}$/.test(nome) || !descricao || corpo.length < 40) throw new Error('falta o nome (minúsculas e hífen), a descrição ou o passo a passo');
+          if (this.habilidades.ler(nome)) throw new Error('já existe uma habilidade com esse nome; escolha outro');
+          const m = await this.principal.criarHabilidade(b, nome, `---\nname: ${nome}\ndescription: ${descricao}\n---\n\n${corpo.replace(/^---\n[\s\S]*?\n---\n/, '')}\n`, 'ele mostrou como faz');
+          const f = this.equipe.ficha(b)!; await this.salvarBot({ ...f, skills: [...new Set([...f.skills, nome])] }); this.ensinos.delete(b); return m;
+        },
+      },
       garimpo: this.garimpo, get estudo() { return casa.estudo; },
       store: o.store, conectores: this.conectores, aprovacoes: this.aprovacoes, navegadores: this.navegadores, eventos: this.eventos,
       ...(this.melhorias ? { melhorias: this.melhorias } : {}),
@@ -281,6 +299,7 @@ export class Casa {
       avisar: (titulo, t, onde) => { void this.avisar({ id: 'ronda', tipo: 'sugestao', titulo, texto: t, onde }); },
       aoMudar: () => this.eventos.emitir({ tipo: 'mudou', o: 'sugestoes' }),
     });
+    this.sites = new Sites({ pasta: path.join(o.data, 'apps-no-ar'), token: () => this.cofre.ler(CHAVE), aoMudar: () => this.eventos.emitir({ tipo: 'mudou', o: 'conectores' }), ...o.sites });
     this.estudo = new Estudo({
       arquivo: path.join(o.data, 'estudo.json'), impede, bots: () => o.orquestra.botsCompletos().map((b) => ({ nome: b.nome, skills: b.skills })), ocupado: (b) => o.orquestra.aoVivo().some((v) => v.bot === b),
       trabalhos: async (bot, desde) => (await o.botStore.rodadas({ bot, desde, limite: 60 })).filter((r) => r.estado !== 'rodando' && r.volta === 0 && !/⚡ (Estudo|Ronda)/.test(r.pedido)).map((r) => ({ quando: r.inicio, pedido: r.pedido, como: r.veredito ?? r.estado, correcao: r.correcaoDoDono, faltou: r.conferencia?.falta ?? [] })),
@@ -451,6 +470,13 @@ Responda só com uma lista JSON de 1 a 3 nomes, do mais indicado para o menos. U
   }
 
   /** Algo que não veio do Joel digitando (gatilho) entra na conversa do bot, marcado. */
+  enderecoDoSite(nome: string): string { const porta = this.base ? new URL(this.base).port : ''; return `http://${nome}.localhost${porta ? `:${porta}` : ''}/`; }
+  /** Ela acabou de mostrar a tarefa no navegador do bot: ele escreve a habilidade. */
+  async ensinou(bot: string, oque: string): Promise<void> {
+    if (!this.bot(bot)) throw new Error('esse bot não existe'); const g = this.navegadores?.pararDeEnsinar(bot);
+    if (!g || g.passos.length < 2) throw new Error('quase nada foi gravado; comece de novo e faça a tarefa na tela');
+    this.ensinos.set(bot, Date.now()); await this.pedirPorFora(bot, `Ele ensinou: ${oque}`, PEDIDO_DO_ENSINO, `O que ele disse que é: ${oque}\n\nOs passos:\n${g.texto()}`);
+  }
   private async pedirPorFora(bot: string, titulo: string, pedido: string, dados: string): Promise<void> {
     const canal = `bot:${bot}`;
     if (!this.bot(bot)) return;

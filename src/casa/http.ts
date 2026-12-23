@@ -1,6 +1,7 @@
 // As rotas da casa: leitura (GET), ações do Joel na tela (POST com o token do painel) e o que chega de fora com a
 // própria chave (gatilho, link de cliente, peça assinada, volta de login de ferramenta e a porta dos bots).
 
+import { CHAVE } from './sites.ts';
 import { JANELA } from '../garimpo/garimpo.ts';
 import { PERGUNTAS } from '../garimpo/nota.ts';
 import { comONome } from '../core/dono.ts';
@@ -74,6 +75,13 @@ export const lerAnexos = (casa: Casa, v: unknown): Anexo[] => (Array.isArray(v) 
   const arquivo = precisa(s(a, 'arquivo', 300), 'o arquivo');
   return { arquivo, nome: path.basename(arquivo), tipo: tipoDe(arquivo).split(';')[0]!, bytes: statSync(casa.arquivos.caminhoDoAnexo(arquivo)).size };
 });
+
+/** Um app que o bot fez, no endereço dele (nome.localhost): outra origem, sem acesso ao painel. */
+export function rotaDoSite(casa: Casa, nome: string, req: IncomingMessage, res: ServerResponse, url: URL): void {
+  const f = req.method === 'GET' || req.method === 'HEAD' ? casa.sites.arquivo(nome, url.pathname) : null;
+  if (!f) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('Não achei essa página neste app.'); return; }
+  mandarArquivo(req, res, f, f, { 'Referrer-Policy': 'no-referrer' });
+}
 
 /** O que não passa pelo login do painel: cada um tem a própria chave. true = já respondeu. */
 export async function rotaDeFora(casa: Casa, req: IncomingMessage, res: ServerResponse, url: URL, endereco: () => string): Promise<boolean> {
@@ -250,6 +258,7 @@ async function ler(casa: Casa, oque: string, q: URLSearchParams): Promise<unknow
       trocar: casa.vozes.trocarNaConta, vozes: vozesAceitas().map((v) => ({ voz: v, ...(casa.vozes.de(v) ?? { genero: null }) })),
       bots: bots.map((b) => ({ nome: b.nome, voz: b.voz, genero: casa.vozes.de(b.voz)?.genero ?? null, divide: b.voz ? bots.filter((x) => x.voz === b.voz && x.nome !== b.nome).map((x) => x.nome) : [] })),
     };
+    case 'sites': return { conta: casa.sites.temConta(), sites: casa.sites.listar().map((x) => ({ ...x, aqui: casa.enderecoDoSite(x.nome) })) };
     case 'estudo': return casa.estudo.ver();
     case 'garimpo': return { ...casa.garimpo.ver(), perguntas: PERGUNTAS, radar: bots.some((b) => b.nome === 'radar') };
     case 'navegadores': return casa.navegadores?.estados() ?? [];
@@ -543,6 +552,11 @@ async function fazer(casa: Casa, acao: string, d: D, endereco: string, local: bo
     // Navegador
     case 'navegador-assumir': { if (!casa.navegadores) throw new Recusa(400, 'sem navegador'); await casa.navegadores.assumir(janelaDe(), d.sim === true); return { texto: d.sim === true ? 'O navegador é seu. O bot espera.' : 'Devolvido ao bot.' }; }
     case 'navegador-agir': { if (!casa.navegadores) throw new Recusa(400, 'sem navegador'); await casa.navegadores.agir(janelaDe(), d as { tipo: string }); return ok; }
+    case 'ensinar': { if (!casa.navegadores) throw new Recusa(400, 'sem navegador'); await casa.navegadores.ensinar(s(d, 'bot', 40)); return { texto: 'Pode começar. Faça a tarefa do seu jeito.' }; }
+    case 'ensinar-pronto': { const q = s(d, 'oque', 200); if (!q) throw new Recusa(400, 'diga o que você ensinou'); await casa.ensinou(s(d, 'bot', 40), q); return { texto: 'Ele está escrevendo a habilidade. A resposta aparece na conversa.' }; }
+    case 'site-conta': { const t = s(d, 'token', 300); if (t) casa.cofre.guardar(CHAVE, t); else casa.cofre.tirar(CHAVE); mudou('conectores'); return { texto: t ? 'Conta guardada no cofre.' : 'Conta desconectada.' }; }
+    case 'site-publicar': { const x = await casa.sites.publicar(s(d, 'nome', 40)); return { texto: `No ar em ${x.url}` }; }
+    case 'site-tirar': { const n = s(d, 'nome', 40); if (casa.sites.achar(n)?.siteId) { await casa.sites.tirarDoAr(n); return { texto: 'Saiu da internet. Aqui ele continua.' }; } casa.sites.tirar(n); return { texto: 'Tirei. A pasta do bot continua como estava.' }; }
     case 'navegador-fechar': await casa.navegadores?.fechar(janelaDe()); return { texto: 'Navegador fechado.' };
     default: throw new Recusa(404, 'ação desconhecida');
   }

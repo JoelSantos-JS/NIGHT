@@ -23,7 +23,7 @@ import { arquivoDaTela, ICONE_NIGHT, paginaDoPainel } from './tela.ts';
 import type { Casa } from '../casa/casa.ts';
 import { Celular } from '../casa/celular.ts';
 import { rotaDoConvidado } from '../casa/convidado.ts';
-import { rotaDaCasa, rotaDeFora } from '../casa/http.ts';
+import { rotaDaCasa, rotaDeFora, rotaDoSite } from '../casa/http.ts';
 import { VozAoVivo, vozesDaConta, type OpcoesDaSessao, type RespostaNight, type RpcCliente } from './voz-ao-vivo.ts';
 import type { TranscricoesLike } from '../transcricao/servico.ts';
 import { CallComBots } from './call.ts';
@@ -786,6 +786,9 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
     const endereco = publico ? publico.endereco.origin : `http://127.0.0.1:${port}`;
     // A porta dos bots atende só este computador, com o token da rodada (no modo servidor o Host é outro).
     if (deps.casa && url.pathname === '/mcp-bot' && await rotaDeFora(deps.casa, req, res, url, () => endereco)) return;
+    // App que um bot fez, em nome.localhost: só neste computador, e em outra origem que não a do painel.
+    const site = publico ? null : /^([a-z0-9-]{2,40})\.localhost(?::\d+)?$/.exec(host);
+    if (site && deps.casa) return rotaDoSite(deps.casa, site[1]!, req, res, url);
     if (!origemPropria(publico).some((o) => new URL(o).host === host)) return enviar(res, 403, 'text/plain', 'host não permitido');
     // Gatilho, link de cliente, peça assinada e volta de login têm cada um a própria chave.
     if (deps.casa && await rotaDeFora(deps.casa, req, res, url, () => (host.startsWith('localhost') ? `http://${host}` : endereco))) return;
