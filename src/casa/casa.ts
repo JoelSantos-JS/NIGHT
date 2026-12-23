@@ -47,6 +47,7 @@ import { Navegadores } from './navegador.ts';
 import { Garimpo, JANELA, type OpcoesDoGarimpo } from '../garimpo/garimpo.ts';
 import { PortaDeFerramentas, type OpcoesDaPorta } from './porta-de-ferramentas.ts';
 import { Provedores } from './provedores.ts';
+import { Reforcos } from './reforco.ts';
 import { chaveDoServidor, mandarPush } from './push.ts';
 import { Principal } from './principal.ts';
 import { Reunioes } from './reunioes.ts';
@@ -233,7 +234,7 @@ export class Casa {
       aoAprender: (bot, m) => this.conversas.aprendeu(bot, m),
       aoGuardar: (bot, m) => this.conversas.guardou(bot, m), aoPerguntar: (bot, ps) => this.conversas.perguntou(bot, ps),
       aoMostrar: async (bot, t, arqs) => { const onde = await this.conversas.mostrar(bot, t, arqs); if (onde) await this.avisar({ id: `mostra:${onde}`, tipo: 'bot', titulo: `${nomeDoBot(bot)}: já dá para ver`, texto: t, onde }); return onde; },
-      reforco: { nome: () => this.provedores.reforco()?.nome ?? null, pedir: (p) => this.provedores.pedir(p) },
+      reforco: { nome: () => this.provedores.reforco()?.nome ?? null, pedir: (p) => this.provedores.pedir(p), pecas: new Reforcos(path.join(o.data, 'copys.json')) },
       get sites() { return casa.sites; }, get meet() { return casa.meet; }, get prazos() { return casa.prazos; }, enderecoDoSite: (n) => this.enderecoDoSite(n), ...(o.tela === false ? {} : { tela: o.tela ?? maoDaqui() }),
       ensino: {
         aberto: (b) => Date.now() - (this.ensinos.get(b) ?? 0) < 3_600_000,

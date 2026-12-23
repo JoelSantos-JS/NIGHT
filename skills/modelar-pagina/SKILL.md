@@ -54,6 +54,11 @@ A primeira tela e o bloco 3 são os que mais pesam: escreva 3 de cada e escolha.
 - Celular primeiro: sem menu, um só botão de ação repetido. Público mais velho: explique como pagar e o que acontece ao tocar.
 - Dois planos? O maior ao lado do básico, com o que tem a mais.
 
+## Quiz no lugar da página
+Serve quando a pessoa precisa se reconhecer antes de ver o preço. De 4 a 6 perguntas com as palavras do público, nome, e-mail para ver o resultado, um resultado que usa o que ela respondeu, e então a oferta.
+- Quem deixou o e-mail e não comprou recebe uma sequência: até 10 mensagens em 7 dias, 3 no primeiro. O desconto do fim tem prazo que vale. Escreva a sequência junto; o envio é com o sim do Joel.
+- Meça cada pergunta. A pior ganha duas versões novas; o resto fica como está.
+
 ## O teste do leitor de fora
 Antes de entregar, chame a ferramenta `leitor_frio` com o texto exato da primeira tela, o que é vendido e para quem. Quem lê nunca viu o briefing. Não passou: reescreva a primeira tela pelo que faltou e chame de novo, até passar. Não discuta com o leitor nem explique para ele: quem compra também não vai ter você do lado. Ponha a última resposta dele no fim do `pagina.md`.
 Sem a ferramenta, mande a um bot que não participou só o texto da primeira tela, com a pergunta "o que está sendo vendido, para quem, e o que muda?".

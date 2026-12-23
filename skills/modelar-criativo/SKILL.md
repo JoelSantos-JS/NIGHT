@@ -14,6 +14,8 @@ Leia o último `resultados.md` do Trafego (ou os números que o Joel mandar) ant
 - Os novos saem dos ganhadores: metade é variação do que ganhou (outra pessoa, outra cena, outro gancho para o mesmo ângulo), metade é ângulo vizinho. O que perdeu não volta com roupa nova.
 - Guarde em `aprendizado.md`, uma linha por anúncio, e leia antes da próxima leva.
 
+- Um nicho e um diário por oferta (`diario.md`: dia, o que mudou, o que deu, por que parou). Trocar de nicho a cada erro joga fora o que o erro ensinou.
+
 ## 1. Escolha o que estudar
 - De 3 a 5 anúncios da oferta original, os mais antigos ainda ativos; depois outros do mesmo nicho.
 - De onde: os dados do Radar, links, prints ou vídeos que o Joel mandar. Não dá para abrir a biblioteca de anúncios daqui? Peça ao Joel o link ou a gravação de tela dos 3 mais antigos e siga com o que tem, dizendo que falta o anúncio. Nunca descreva um anúncio que você não viu.
@@ -43,8 +45,9 @@ Copie só trecho curto, para estudo. O que se repete entre os mais antigos é a 
 - Imagem: uma ideia só, lida em 2 segundos: ruim contra bom, "de X por Y" quando for verdade, uma palavra em destaque. Para público mais velho, teste cara de post: foto comum 3x4, sem preço, a copy inteira no texto e botão "Saiba mais".
 
 ## 4. Deixe mais forte e tire do papel
-- Copy pronta? Se você tem a ferramenta `copy_reforcar`, peça as 3 versões mais fortes e junte o melhor. Não tem? Faça você: corte a primeira frase, troque adjetivo por cena, diga a dor com as palavras do público.
-- Forte é direto e específico, com o que é verdade. Resultado, número ou cliente que não existe sai, venha de onde vier.
+- Copy pronta? Se você tem a ferramenta `copy_reforcar`, peça as 3 versões. Ele vê o texto como veio e escolhe; você não amacia. Guarde a escolha com `copy_decidiu`: é assim que a próxima já nasce no jeito dele. Não tem? Faça você: corte a primeira frase, troque adjetivo por cena, diga a dor com as palavras do público.
+- Pode ser agressiva: provocar, xingar, dar pressa, prometer forte. O tom é dele.
+- Falta prova? Vá buscar uma de verdade antes de pedir a copy: há quantos dias a oferta modelada roda, dado do mercado com link, print de cliente dele. Não invente depoimento nem número de venda.
 - Imagem: quem cria é o ChatGPT, por `parte_com` tipo imagem, com o pedido já fechado (assunto, luz, enquadramento, proporção 4:5 ou 9:16, onde fica o texto). Abra cada uma antes de entregar.
 
 ## 5. Entrega (`criativos.md`)

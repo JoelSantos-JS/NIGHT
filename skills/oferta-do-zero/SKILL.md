@@ -33,6 +33,13 @@ Página pela modelar-pagina e montar-pagina. Criativos pela modelar-criativo: de
 ## 6. Plano do anúncio
 Peça ao Campanha, com o teto da etapa 1 e o preço. Diga em dinheiro: quanto por dia, quantos dias, o máximo que pode sair e o que faz parar. O teto não paga um teste que ensine? Diga isso agora, com a conta, e ofereça o caminho sem anúncio.
 
+## 7. Depois que rodar
+- Ache onde a pessoa some: clique, página, pagamento aberto, pagamento feito. Mexa só na pior passagem, uma mudança por vez. Menos de 100 pessoas numa passagem é pista, não conclusão.
+- Um dia ruim não decide. Olhe três dias juntos.
+- Quem comprou recebe no e-mail uma amostra do que comprou e o caminho para o resto: muita gente nem abre, e é daí que vem o reembolso.
+- Pergunta que se repete no atendimento vira o próximo extra. Quem comprou entra num grupo, para as próximas ofertas.
+- Vendeu bem aqui? O caminho mais curto é a mesma oferta em outro país, adaptada: língua, preço, prova e pagamento de lá, um país por vez.
+
 ## Entrega (`oferta-pronta.md`, uma página)
 Original e prova de que cresce; nosso ângulo; preço e extras; link do entregável; link da página; criativos; plano em dinheiro; e **o que só ela faz**: abrir conta, ligar o pagamento, publicar e ativar. O que não deu para conferir está escrito como "não conferi".
 

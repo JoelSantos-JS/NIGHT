@@ -42,13 +42,16 @@ export class Provedores {
   /** A IA que a pessoa deixou reforçar copy, com chave guardada. */
   reforco(): Provedor | null { return this.listar().find((p) => p.reforca === true && p.temChave) ?? null; }
   /** Uma pergunta solta a essa IA. Sai do computador só o que está em `pedido`; a chave nunca entra em erro. */
-  async pedir(pedido: string, esperaMs = 120_000): Promise<{ nome: string; texto: string }> {
-    const p = this.reforco(); const e = p && this.endereco(p.id); if (!p || !e) throw new Error('nenhuma IA está liberada para reforçar copy, em Ajustes');
+  async pedir(pedido: string): Promise<{ nome: string; texto: string }> { const p = this.reforco(); if (!p) throw new Error('nenhuma IA está liberada para reforçar copy, em Ajustes'); return this.perguntar(p.id, pedido); }
+  /** Uma pergunta de uma palavra, para ver se a chave, o endereço e o modelo servem. */
+  async testar(id: string): Promise<string> { const r = await this.perguntar(id, 'Responda só com a palavra: ok', 30_000); return `${r.nome} respondeu. Está ligado.`; }
+  private async perguntar(id: string, pedido: string, esperaMs = 180_000): Promise<{ nome: string; texto: string }> {
+    const p = this.ler().find((x) => x.id === id); const e = p && this.endereco(id); if (!p) throw new Error('essa IA não existe'); if (!e) throw new Error(`falta a chave de ${p.nome}`);
     const r = await fetch(`${e.url}/v1/messages`, {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(esperaMs), headers: { 'Content-Type': 'application/json', 'anthropic-version': '2023-06-01', 'x-api-key': e.chave, Authorization: `Bearer ${e.chave}` },
-      body: JSON.stringify({ model: e.modelo, max_tokens: 4000, messages: [{ role: 'user', content: pedido }] }),
+      body: JSON.stringify({ model: e.modelo, max_tokens: 8000, messages: [{ role: 'user', content: pedido }] }),
     }).catch(() => { throw new Error(`${p.nome} não respondeu`); });
-    if (!r.ok) throw new Error(r.status === 401 || r.status === 403 ? `${p.nome} não aceitou a chave; troque em Ajustes` : r.status === 402 ? `acabou o saldo em ${p.nome}` : r.status === 429 ? `${p.nome} pediu para esperar` : `${p.nome} recusou (${r.status})`);
+    if (!r.ok) throw new Error(r.status === 401 || r.status === 403 ? `${p.nome} não aceitou a chave; troque em Ajustes` : r.status === 402 ? `acabou o saldo em ${p.nome}` : r.status === 429 ? `${p.nome} pediu para esperar um pouco` : r.status === 400 || r.status === 404 ? `${p.nome} não conhece o modelo ${e.modelo}, ou o endereço mudou (${r.status})` : `${p.nome} recusou (${r.status})`);
     const j = await r.json().catch(() => null) as { content?: { type?: string; text?: unknown }[] } | null;
     const t = (Array.isArray(j?.content) ? j.content : []).filter((c) => c.type === 'text' && typeof c.text === 'string').map((c) => c.text as string).join('\n').trim();
     if (!t) throw new Error(`${p.nome} respondeu vazio`); return { nome: p.nome, texto: t.slice(0, 20_000) };
