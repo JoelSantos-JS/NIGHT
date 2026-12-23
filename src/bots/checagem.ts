@@ -68,6 +68,8 @@ export interface Juiz {
   perguntar(prompt: string): Promise<string>;
 }
 
+/** Pedido pequeno fora das skills (anotar uma decisão): ele diz por quê e não gasta uma volta abrindo o que não serve. */
+const NENHUMA_SERVE = /nenhuma (?:skill|habilidade) serve\s*:\s*\S.{8,}/i;
 const VERIFICACAO = /\b(verificar-[a-z0-9-]+)\b/g;
 /** Pesquisa entregue na resposta também é trabalho feito: não precisa de arquivo só para provar. */
 const PESQUISA = /^(WebSearch|WebFetch|web_search)$/;
@@ -142,7 +144,7 @@ export function conferirPorRegras(e: EntradaDaConferencia): Conferencia {
   const leuAlguma = e.bot.skills.some((s) => t.skillsLidas.includes(s));
   const skillIgnorada = e.bot.skills.length && !leuAlguma ? e.bot.skills[0]! : null;
   // Quem comanda faz também o que está fora das skills dele. Bot que escreve tem que abrir a skill antes; o que só lê (Chefe) fica gravado para o Dr. Lune, sem voltar.
-  if (skillIgnorada && !e.continua && !e.jaFez && !e.bot.comanda && e.bot.autonomia !== 'investigar' && (e.modo !== 'conversa' || t.arquivosEscritos.length)) falta.push(`abra o SKILL.md das suas skills (${e.bot.skills.join(', ')}) e siga a que servir`);
+  if (skillIgnorada && !NENHUMA_SERVE.test(bloco.prova) && !e.continua && !e.jaFez && !e.bot.comanda && e.bot.autonomia !== 'investigar' && (e.modo !== 'conversa' || t.arquivosEscritos.length)) falta.push(`abra o SKILL.md das suas skills (${e.bot.skills.join(', ')}) e siga a que servir; se nenhuma tem a ver com este pedido, escreva na Prova "Nenhuma skill serve:" e o porquê`);
   const usou = t.ferramentas.filter((f) => f.nome !== 'Skill');
   const escreve = e.bot.autonomia !== 'investigar';
   // Quem só lê fez algo se leu um arquivo ou abriu uma skill; quem escreve, se criou, rodou ou pesquisou algo.

@@ -5,29 +5,35 @@ Só ideias: nenhum código deles entra aqui. Para refazer: `node scripts/compara
 
 | Parte | Nota |
 | --- | --- |
-| Comportamento | 90% |
-| Recursos | 86% |
-| **Geral** | **88%** |
+| Comportamento | 82% |
+| Recursos | 84% |
+| **Geral** | **83%** |
 
 | Só os recursos que cada um tem | Nota do DarkLune |
 | --- | --- |
-| Grok Bot | 84% |
-| OpenBot | 85% |
-| agentes.chat | 91% |
-| DougBot | 90% |
+| Grok Bot | 83% |
+| OpenBot | 83% |
+| agentes.chat | 89% |
+| DougBot | 87% |
 
+A prova só vale 1 quando quem respondeu não podia saber a resposta esperada nem fez dois papéis.
 Nota geral = média das duas partes. 1 = visto funcionando, 0,5 = pela metade ou só simulado, 0 = não tem.
 
 ## Caminho até 97%
 
 | O que falta | Itens | Pontos na nota geral |
 | --- | --- | --- |
+| Comportamento visto, mas com prova fraca: refazer com o Claude limpo | 4 | 4,2 |
 | Comportamento pronto, falta provar com o Claude | 1 | 0,8 |
 | Comportamento a construir | 0 | 0,0 |
 | Comportamento que só prova com o login do Codex no PC | 5 | 4,2 |
 | Voz: falar com o bot | 1 | 0,4 |
+| Avisos numa caixa só e notificação no aparelho | 1 | 0,6 |
+| Link para o cliente aprovar sem conta | 1 | 0,2 |
 | Claude Code e Codex pela assinatura | 1 | 0,6 |
 | Conectar apps com um clique (Notion, GitHub, Gmail...) | 1 | 0,4 |
+| Outras IAs (Gemini, Grok, OpenRouter, endereço próprio) | 1 | 0,4 |
+| IA de reserva quando uma chega no limite | 1 | 0,4 |
 | Bot pesquisa na internet | 1 | 0,4 |
 | Falar por Telegram, WhatsApp, Slack ou Discord | 1 | 0,8 |
 | Caixa de e-mail do bot | 1 | 0,2 |
@@ -37,7 +43,6 @@ Nota geral = média das duas partes. 1 = visto funcionando, 0,5 = pela metade ou
 | Rodar no próprio servidor com um comando | 1 | 0,4 |
 | Atualizar sozinho | 1 | 0,4 |
 | Entrar com senha; time com mais pessoas | 1 | 0,4 |
-| Relatório ou painel que o bot mantém no mesmo endereço | 1 | 0,4 |
 | Ensinar uma tarefa mostrando na tela | 1 | 0,4 |
 | Entrar numa reunião (Meet) e anotar | 1 | 0,4 |
 | Ligar para um telefone | 1 | 0,4 |
@@ -47,15 +52,15 @@ Nota geral = média das duas partes. 1 = visto funcionando, 0,5 = pela metade ou
 
 | Situação | Peso | Grok Bot | DarkLune | Estado | Como está |
 | --- | --- | --- | --- | --- | --- |
-| Pega qualquer pedido, mesmo fora das habilidades, e decide sozinho | 3 | sim | 1 | provado | dois jogos, oferta inteira e narração pedidos em uma frase |
+| Pega qualquer pedido, mesmo fora das habilidades, e decide sozinho | 3 | sim | 0,5 | refazer | fez dois jogos, oferta e narração com um pedido só, mas o ajudante que respondeu via as notas do projeto; refazer com o Claude limpo |
 | Divide um trabalho grande entre os bots, em paralelo, e junta | 3 | sim | 1 | provado | jogo Ouvi Dizer: 4 bots, 20 minutos |
-| Mostra algo cedo e dá notícia no meio | 3 | sim | 1 | provado | jogo Ouvi Dizer: jogável em 5 minutos, 3 avisos |
+| Mostra algo cedo e dá notícia no meio | 3 | sim | 0,5 | refazer | jogável em 5 minutos e 3 avisos, mas o ajudante via a nota de que o dono quer avisos; refazer com o Claude limpo |
 | Ouve no meio do trabalho, muda o rumo e para na hora | 3 | sim | 1 | provado | testado na conversa |
 | Segue a mesma conversa e lembra do que foi dito | 3 | sim | 1 | provado | testado com o programa do Claude |
 | Não para quando já sabe o próximo passo | 3 | sim | 1 | provado | com o Claude: seguiu até o fim; e o trabalho cortado pelo fechamento continuou sozinho ao abrir |
 | Pede o sim só para gastar, publicar, mandar para fora, apagar e instalar | 3 | sim | 1 | provado | testado |
-| Aprende com a correção e não repete o erro | 3 | sim | 1 | provado | com o Claude: a correção virou regra e valeu nos trabalhos seguintes |
-| O principal melhora os bots e as habilidades sozinho | 3 | sim | 1 | provado | material do Franklim, com desfazer |
+| Aprende com a correção e não repete o erro | 3 | sim | 1 | provado | refeito com outro ajudante, que não viu a correção acontecer: o limite de 8 palavras valeu no trabalho novo |
+| O principal melhora os bots e as habilidades sozinho | 3 | sim | 0,5 | refazer | mudou bots e habilidades com o material do Franklim, com desfazer; o ajudante via as notas do projeto; refazer com o Claude limpo |
 | Procura trabalho sem ninguém pedir e oferece pronto (ronda) | 3 | sim | 1 | provado | com o Claude: a ronda achou um pedido que falhou e terminou sozinha |
 | Conversa por voz com um bot | 3 | sim | 0,5 | login | só com voz simulada |
 | Ligação com vários bots; ele sai, eles resolvem e vão trabalhar | 2 |  | 0,5 | login | trabalho depois da ligação provado; as vozes, só simuladas |
@@ -64,7 +69,7 @@ Nota geral = média das duas partes. 1 = visto funcionando, 0,5 = pela metade ou
 | Entrevista um bot e troca o cargo de quem não passa | 2 | sim | 1 | provado | Design reprovado, vaga para o Marketing |
 | Cria o bot certo sozinho, de um material ou de uma necessidade | 2 | sim | 1 | provado | bot de copy pelas 5 imagens; Fases e Testador no jogo |
 | Reunião só quando há o que decidir | 2 |  | 1 | provado | sem assunto, ninguém gastou nada |
-| Destrava quem travou e decide quando dois discordam | 2 | sim | 1 | provado | com o Claude: Produto e Marketing discordaram do bônus em vídeo e ele decidiu; o pedido travado ele terminou |
+| Destrava quem travou e decide quando dois discordam | 2 | sim | 0,5 | refazer | o pedido travado ele terminou; na discordância, o mesmo ajudante fez os dois lados, e com um para cada lado eles concordaram |
 | Em grupo, responde só quem tem a ver | 2 | sim | 1 | provado | com o Claude: num grupo de 4, sem chamar ninguém, só o Design respondeu sobre o botão |
 | Consulta arquivos, conversas e trabalhos antigos e diz de onde tirou | 2 | sim | 1 | provado | com o Claude: achou trabalho antigo com a fonte |
 | A memória se arruma sozinha e não perde a preferência dele | 2 | sim | 1 | provado | junta repetidas e guarda o que tirou, com volta; testado no programa |
@@ -85,14 +90,14 @@ Nota geral = média das duas partes. 1 = visto funcionando, 0,5 = pela metade ou
 | Conversa | Mandar arquivo e imagem na conversa | 3 | sim | sim | sim | sim | 1 | testado |
 | Conversa | Fios e responder a uma mensagem | 2 |  | sim | sim | sim | 1 | testado |
 | Conversa | Fila enquanto o bot trabalha, mudar e parar no meio | 2 | sim | sim | sim | sim | 1 | testado |
-| Conversa | Escolher sozinho quem responde, e chamar com @ | 2 | sim |  | sim | sim | 1 | testado: @, fio e papel do bot; a escolha por modelo só com resposta simulada |
+| Conversa | Escolher sozinho quem responde, e chamar com @ | 2 | sim |  | sim | sim | 1 | @, fio e papel testados; com o Claude, num grupo de 4 só o Design respondeu |
 | Conversa | Procurar em tudo | 2 |  | sim | sim | sim | 1 | testado |
 | Conversa | Voz: falar com o bot | 2 | sim | sim |  | sim | 0,5 | as vozes foram conferidas no programa Codex; falta falar com o login de verdade |
 | Conversa | Texto formatado, código com copiar, reações | 1 |  | sim | sim | sim | 1 | testado |
 | Bots | Página do bot: ver e mudar nome, instruções, motor e modelo | 3 | sim | sim | sim | sim | 1 | testado, com versões |
 | Bots | Criar bot descrevendo o que ele faz | 3 | sim | sim | sim | sim | 1 | testado: o chefe criou skill e bot a partir de 5 imagens, com um Claude ligado por ponte |
 | Bots | Um bot pede trabalho a outro | 3 | sim | sim | sim | sim | 1 | testado |
-| Bots | Memória por bot que aprende e dá para editar | 3 | sim | sim | sim | sim | 1 | testado; os programas Claude Code e Codex usaram a ferramenta, com respostas simuladas |
+| Bots | Memória por bot que aprende e dá para editar | 3 | sim | sim | sim | sim | 1 | testado; com o Claude, o que foi guardado valeu no trabalho seguinte |
 | Bots | Instalar habilidade por zip, link do GitHub ou editor | 3 | sim | sim | sim | sim | 1 | testado |
 | Bots | Limite de gasto por bot | 2 |  |  | sim | sim | 1 | testado |
 | Bots | Aprender com o erro e propor conserto | 2 | sim |  | sim | sim | 1 | com o Claude: a correção vale nos trabalhos seguintes, e ele achou e consertou dois erros no próprio programa |
@@ -105,21 +110,21 @@ Nota geral = média das duas partes. 1 = visto funcionando, 0,5 = pela metade ou
 | Trabalho | Quadro de tarefas para criar, mover e dar a um bot | 3 |  |  | sim | sim | 1 | testado |
 | Trabalho | Rotinas por horário: criar, ligar, rodar já e ver histórico | 3 | sim | sim | sim | sim | 1 | testado |
 | Trabalho | Rotina que começa por evento ou webhook | 2 | sim | sim | sim | sim | 1 | testado: endereço com segredo e depois de outro bot |
-| Trabalho | Avisos numa caixa só e notificação no aparelho | 3 | sim | sim | sim | sim | 1 | testado; cifra conferida com o exemplo do padrão; falta ver num celular de verdade |
+| Trabalho | Avisos numa caixa só e notificação no aparelho | 3 | sim | sim | sim | sim | 0,5 | a caixa de avisos funciona; a notificação nunca foi vista num celular de verdade |
 | Trabalho | Arquivos dos bots: ver, abrir, baixar, versões | 3 | sim | sim | sim | sim | 1 | testado |
 | Trabalho | Documentos próprios (wiki) que os bots leem | 2 |  |  | sim | sim | 1 | testado |
 | Trabalho | Exportar documento em Word e PDF | 1 |  |  | sim | sim | 1 | testado |
 | Trabalho | Revisar peça com nota no ponto da imagem ou no segundo do vídeo | 2 |  |  |  | sim | 1 | testado |
-| Trabalho | Link para o cliente aprovar sem conta | 1 |  |  |  | sim | 1 | testado; o cliente só abre com o Night num servidor |
+| Trabalho | Link para o cliente aprovar sem conta | 1 |  |  |  | sim | 0,5 | abre e aprova nesta máquina; de fora só com o DarkLune num servidor |
 | Trabalho | Painel de gasto por bot e por dia | 2 | sim | sim | sim | sim | 1 | testado |
 | Trabalho | Tarefa de código em pasta separada, com revisão | 2 |  | sim | sim | sim | 1 | testado |
 | Ferramentas | Claude Code e Codex pela assinatura | 3 |  | sim | sim | sim | 0,5 | os dois programas rodam pelo Night; falta entrar com a conta de verdade |
-| Ferramentas | Conectar ferramentas (MCP), cada bot com o seu acesso | 3 | sim | sim | sim | sim | 1 | testado; os programas Claude Code e Codex usaram a porta, com respostas simuladas |
+| Ferramentas | Conectar ferramentas (MCP), cada bot com o seu acesso | 3 | sim | sim | sim | sim | 1 | testado com um app de agenda de verdade, com o Claude |
 | Ferramentas | Conectar apps com um clique (Notion, GitHub, Gmail...) | 2 | sim | sim | sim | sim | 0,5 | o login passou com um serviço de teste; falta uma conta de verdade |
 | Ferramentas | Navegador do bot, ver ao vivo e assumir | 3 | sim | sim | sim | sim | 1 | testado num Chromium de verdade |
 | Ferramentas | Rodar comandos e código num computador | 3 | sim | sim | sim | sim | 1 | testado: qualquer comando, com o seu sim, vendo o texto exato |
-| Ferramentas | Outras IAs (Gemini, Grok, OpenRouter, endereço próprio) | 2 |  | sim | sim | sim | 1 | o programa Claude Code falou com outro endereço, com respostas simuladas |
-| Ferramentas | IA de reserva quando uma chega no limite | 2 |  |  |  | sim | 1 | testado |
+| Ferramentas | Outras IAs (Gemini, Grok, OpenRouter, endereço próprio) | 2 |  | sim | sim | sim | 0,5 | o programa Claude Code falou com outro endereço, só com respostas simuladas; falta uma chave de verdade |
+| Ferramentas | IA de reserva quando uma chega no limite | 2 |  |  |  | sim | 0,5 | a troca funciona com um limite simulado; falta ver com um limite de verdade |
 | Ferramentas | Bot pesquisa na internet | 2 | sim | sim | sim | sim | 0,5 | testado com um Claude ligado por ponte, 5 preços conferidos; falta com o login de verdade |
 | Ferramentas | MCP do próprio programa, para outros usarem | 1 |  | sim | sim | sim | 1 | testado |
 | Ferramentas | Falar por Telegram, WhatsApp, Slack ou Discord | 2 | sim | sim |  | sim | 0 |  |
@@ -137,7 +142,7 @@ Nota geral = média das duas partes. 1 = visto funcionando, 0,5 = pela metade ou
 | App | Atalhos e busca rápida pelo teclado | 1 |  | sim | sim | sim | 1 | testado |
 | App | Vários idiomas | 1 |  | sim | sim | sim | 1 | testado: português e inglês |
 | Trabalho | Vigiar uma página ou app e só acordar o bot quando mudou | 2 | sim | sim |  |  | 1 | olhou uma API de verdade, sem gastar, e só acordou o bot com a mudança |
-| Trabalho | Relatório ou painel que o bot mantém no mesmo endereço | 2 | sim |  |  |  | 0,5 | o arquivo fica no mesmo lugar, com versões e notas; não atualiza sozinho com dado novo |
+| Trabalho | Relatório ou painel que o bot mantém no mesmo endereço | 2 | sim |  |  |  | 1 | com o Claude: painel de versões do npm com dado de verdade; busca de novo no horário, no mesmo endereço, sem gastar |
 | Trabalho | Ensinar uma tarefa mostrando na tela | 1 | sim |  |  |  | 0 | não tem |
 | Ferramentas | Entrar numa reunião (Meet) e anotar | 1 | sim | sim |  |  | 0 | não tem |
 | Ferramentas | Ligar para um telefone | 1 | sim |  |  |  | 0 | não tem |

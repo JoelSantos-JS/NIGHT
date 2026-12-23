@@ -1,13 +1,13 @@
 comportamento	peso	grok	nota	estado	prova
-Pega qualquer pedido, mesmo fora das habilidades, e decide sozinho	3	1	1	provado	dois jogos, oferta inteira e narração pedidos em uma frase
+Pega qualquer pedido, mesmo fora das habilidades, e decide sozinho	3	1	0.5	refazer	fez dois jogos, oferta e narração com um pedido só, mas o ajudante que respondeu via as notas do projeto; refazer com o Claude limpo
 Divide um trabalho grande entre os bots, em paralelo, e junta	3	1	1	provado	jogo Ouvi Dizer: 4 bots, 20 minutos
-Mostra algo cedo e dá notícia no meio	3	1	1	provado	jogo Ouvi Dizer: jogável em 5 minutos, 3 avisos
+Mostra algo cedo e dá notícia no meio	3	1	0.5	refazer	jogável em 5 minutos e 3 avisos, mas o ajudante via a nota de que o dono quer avisos; refazer com o Claude limpo
 Ouve no meio do trabalho, muda o rumo e para na hora	3	1	1	provado	testado na conversa
 Segue a mesma conversa e lembra do que foi dito	3	1	1	provado	testado com o programa do Claude
 Não para quando já sabe o próximo passo	3	1	1	provado	com o Claude: seguiu até o fim; e o trabalho cortado pelo fechamento continuou sozinho ao abrir
 Pede o sim só para gastar, publicar, mandar para fora, apagar e instalar	3	1	1	provado	testado
-Aprende com a correção e não repete o erro	3	1	1	provado	com o Claude: a correção virou regra e valeu nos trabalhos seguintes
-O principal melhora os bots e as habilidades sozinho	3	1	1	provado	material do Franklim, com desfazer
+Aprende com a correção e não repete o erro	3	1	1	provado	refeito com outro ajudante, que não viu a correção acontecer: o limite de 8 palavras valeu no trabalho novo
+O principal melhora os bots e as habilidades sozinho	3	1	0.5	refazer	mudou bots e habilidades com o material do Franklim, com desfazer; o ajudante via as notas do projeto; refazer com o Claude limpo
 Procura trabalho sem ninguém pedir e oferece pronto (ronda)	3	1	1	provado	com o Claude: a ronda achou um pedido que falhou e terminou sozinha
 Conversa por voz com um bot	3	1	0.5	login	só com voz simulada
 Ligação com vários bots; ele sai, eles resolvem e vão trabalhar	2	0	0.5	login	trabalho depois da ligação provado; as vozes, só simuladas
@@ -16,7 +16,7 @@ Escolhe sozinho a IA de cada trabalho	2	0	0.5	login	escolhe certo; o Codex só f
 Entrevista um bot e troca o cargo de quem não passa	2	1	1	provado	Design reprovado, vaga para o Marketing
 Cria o bot certo sozinho, de um material ou de uma necessidade	2	1	1	provado	bot de copy pelas 5 imagens; Fases e Testador no jogo
 Reunião só quando há o que decidir	2	0	1	provado	sem assunto, ninguém gastou nada
-Destrava quem travou e decide quando dois discordam	2	1	1	provado	com o Claude: Produto e Marketing discordaram do bônus em vídeo e ele decidiu; o pedido travado ele terminou
+Destrava quem travou e decide quando dois discordam	2	1	0.5	refazer	o pedido travado ele terminou; na discordância, o mesmo ajudante fez os dois lados, e com um para cada lado eles concordaram
 Em grupo, responde só quem tem a ver	2	1	1	provado	com o Claude: num grupo de 4, sem chamar ninguém, só o Design respondeu sobre o botão
 Consulta arquivos, conversas e trabalhos antigos e diz de onde tirou	2	1	1	provado	com o Claude: achou trabalho antigo com a fonte
 A memória se arruma sozinha e não perde a preferência dele	2	1	1	provado	junta repetidas e guarda o que tirou, com volta; testado no programa

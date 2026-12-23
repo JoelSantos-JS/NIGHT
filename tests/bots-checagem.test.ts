@@ -151,3 +151,10 @@ describe('scripts das skills de verificação', () => {
     assert.equal(JSON.parse(readFileSync(join(pasta, 'verificacao', 'anuncios.json'), 'utf8')).passou, true);
   });
 });
+
+test('anotar uma decisão não gasta uma volta abrindo skill: ele diz por que nenhuma serve', () => {
+  const faz = (prova: string) => conferirPorRegras(entrada('marketing', [uso('Edit', { file_path: 'curso/briefing.md' }), uso('Bash', { command: 'node .claude/skills/verificar-marketing/scripts/verificar-anuncios.mjs curso' }), fim(`Status: pronto\nResultado: anotei a garantia.\nProva: ${prova}`)]));
+  assert.match(faz('reli o arquivo.').falta.join(), /Nenhuma skill serve/);
+  assert.equal(faz('reli o arquivo. Nenhuma skill serve: era só anotar a decisão.').veredito, 'pronto');
+  assert.equal(faz('Nenhuma skill serve:').veredito, 'continuar', 'sem o porquê não vale');
+});

@@ -73,7 +73,7 @@ export function promptDoBot(bot: Bot, ctx: ContextoDoPrompt): string {
     ? [
       'Suas skills (cada uma é uma pasta com um SKILL.md):',
       ...ctx.skills.map((s) => `- ${s.nome}: ${umaLinha(s.descricao)}`),
-      'Antes de agir, veja se o pedido bate com alguma skill da lista. Se bater, abra o SKILL.md dela: é o que já deu certo antes.',
+      'Antes de agir, veja se o pedido bate com alguma skill da lista. Se bater, abra o SKILL.md dela: é o que já deu certo antes. Se nenhuma tem a ver (anotar uma decisão, mudar uma linha), diga na Prova "Nenhuma skill serve:" e o porquê.',
       'Ela é ponto de partida, não trilho: achou um caminho melhor para este pedido, use e conte em uma linha. Nenhuma serve? Faça com a sua cabeça.',
     ].join('\n')
     : 'Você não tem skills ligadas: faça com a sua cabeça.';

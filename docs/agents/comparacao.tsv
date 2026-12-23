@@ -5,14 +5,14 @@ Conversa	Ver o bot trabalhando na hora (o que faz, texto saindo)	3	1	1	1	1	0.5	1
 Conversa	Mandar arquivo e imagem na conversa	3	1	1	1	1	0	1	testado
 Conversa	Fios e responder a uma mensagem	2	1	1	1		0	1	testado
 Conversa	Fila enquanto o bot trabalha, mudar e parar no meio	2	1	1	1	1	0.5	1	testado
-Conversa	Escolher sozinho quem responde, e chamar com @	2	0	1	1	1	0.5	1	testado: @, fio e papel do bot; a escolha por modelo só com resposta simulada
+Conversa	Escolher sozinho quem responde, e chamar com @	2	0	1	1	1	0.5	1	@, fio e papel testados; com o Claude, num grupo de 4 só o Design respondeu
 Conversa	Procurar em tudo	2	1	1	1		0	1	testado
 Conversa	Voz: falar com o bot	2	1	0	1	1	1	0.5	as vozes foram conferidas no programa Codex; falta falar com o login de verdade
 Conversa	Texto formatado, código com copiar, reações	1	1	1	1		0	1	testado
 Bots	Página do bot: ver e mudar nome, instruções, motor e modelo	3	1	1	1	1	0	1	testado, com versões
 Bots	Criar bot descrevendo o que ele faz	3	1	1	1	1	1	1	testado: o chefe criou skill e bot a partir de 5 imagens, com um Claude ligado por ponte
 Bots	Um bot pede trabalho a outro	3	1	1	1	1	1	1	testado
-Bots	Memória por bot que aprende e dá para editar	3	1	1	1	1	0.5	1	testado; os programas Claude Code e Codex usaram a ferramenta, com respostas simuladas
+Bots	Memória por bot que aprende e dá para editar	3	1	1	1	1	0.5	1	testado; com o Claude, o que foi guardado valeu no trabalho seguinte
 Bots	Instalar habilidade por zip, link do GitHub ou editor	3	1	1	1	1	0.5	1	testado
 Bots	Limite de gasto por bot	2	0	1	1		0.5	1	testado
 Bots	Aprender com o erro e propor conserto	2	0	1	1	1	1	1	com o Claude: a correção vale nos trabalhos seguintes, e ele achou e consertou dois erros no próprio programa
@@ -25,21 +25,21 @@ Trabalho	Aprovações em cartão, com botão	3	0	1	1	1	1	1	testado
 Trabalho	Quadro de tarefas para criar, mover e dar a um bot	3	0	1	1		0.5	1	testado
 Trabalho	Rotinas por horário: criar, ligar, rodar já e ver histórico	3	1	1	1	1	0.5	1	testado
 Trabalho	Rotina que começa por evento ou webhook	2	1	1	1	1	0	1	testado: endereço com segredo e depois de outro bot
-Trabalho	Avisos numa caixa só e notificação no aparelho	3	1	1	1	1	0	1	testado; cifra conferida com o exemplo do padrão; falta ver num celular de verdade
+Trabalho	Avisos numa caixa só e notificação no aparelho	3	1	1	1	1	0	0.5	a caixa de avisos funciona; a notificação nunca foi vista num celular de verdade
 Trabalho	Arquivos dos bots: ver, abrir, baixar, versões	3	1	1	1	1	0	1	testado
 Trabalho	Documentos próprios (wiki) que os bots leem	2	0	1	1		0	1	testado
 Trabalho	Exportar documento em Word e PDF	1	0	1	1		0	1	testado
 Trabalho	Revisar peça com nota no ponto da imagem ou no segundo do vídeo	2	0	0	1		0	1	testado
-Trabalho	Link para o cliente aprovar sem conta	1	0	0	1		0	1	testado; o cliente só abre com o Night num servidor
+Trabalho	Link para o cliente aprovar sem conta	1	0	0	1		0	0.5	abre e aprova nesta máquina; de fora só com o DarkLune num servidor
 Trabalho	Painel de gasto por bot e por dia	2	1	1	1	1	0.5	1	testado
 Trabalho	Tarefa de código em pasta separada, com revisão	2	1	1	1		1	1	testado
 Ferramentas	Claude Code e Codex pela assinatura	3	1	1	1		1	0.5	os dois programas rodam pelo Night; falta entrar com a conta de verdade
-Ferramentas	Conectar ferramentas (MCP), cada bot com o seu acesso	3	1	1	1	1	0	1	testado; os programas Claude Code e Codex usaram a porta, com respostas simuladas
+Ferramentas	Conectar ferramentas (MCP), cada bot com o seu acesso	3	1	1	1	1	0	1	testado com um app de agenda de verdade, com o Claude
 Ferramentas	Conectar apps com um clique (Notion, GitHub, Gmail...)	2	1	1	1	1	0	0.5	o login passou com um serviço de teste; falta uma conta de verdade
 Ferramentas	Navegador do bot, ver ao vivo e assumir	3	1	1	1	1	0	1	testado num Chromium de verdade
 Ferramentas	Rodar comandos e código num computador	3	1	1	1	1	0.5	1	testado: qualquer comando, com o seu sim, vendo o texto exato
-Ferramentas	Outras IAs (Gemini, Grok, OpenRouter, endereço próprio)	2	1	1	1		0	1	o programa Claude Code falou com outro endereço, com respostas simuladas
-Ferramentas	IA de reserva quando uma chega no limite	2	0	0	1		0	1	testado
+Ferramentas	Outras IAs (Gemini, Grok, OpenRouter, endereço próprio)	2	1	1	1		0	0.5	o programa Claude Code falou com outro endereço, só com respostas simuladas; falta uma chave de verdade
+Ferramentas	IA de reserva quando uma chega no limite	2	0	0	1		0	0.5	a troca funciona com um limite simulado; falta ver com um limite de verdade
 Ferramentas	Bot pesquisa na internet	2	1	1	1	1	0.5	0.5	testado com um Claude ligado por ponte, 5 preços conferidos; falta com o login de verdade
 Ferramentas	MCP do próprio programa, para outros usarem	1	1	1	1		1	1	testado
 Ferramentas	Falar por Telegram, WhatsApp, Slack ou Discord	2	1	0	1	1	0	0	
@@ -57,7 +57,7 @@ App	Tema claro e escuro	1	1	1	1		0.5	1	testado
 App	Atalhos e busca rápida pelo teclado	1	1	1	1		0	1	testado
 App	Vários idiomas	1	1	1	1		0	1	testado: português e inglês
 Trabalho	Vigiar uma página ou app e só acordar o bot quando mudou	2	1			1	0	1	olhou uma API de verdade, sem gastar, e só acordou o bot com a mudança
-Trabalho	Relatório ou painel que o bot mantém no mesmo endereço	2				1	0	0.5	o arquivo fica no mesmo lugar, com versões e notas; não atualiza sozinho com dado novo
+Trabalho	Relatório ou painel que o bot mantém no mesmo endereço	2				1	0	1	com o Claude: painel de versões do npm com dado de verdade; busca de novo no horário, no mesmo endereço, sem gastar
 Trabalho	Ensinar uma tarefa mostrando na tela	1				1	0	0	não tem
 Ferramentas	Entrar numa reunião (Meet) e anotar	1	1			1	0	0	não tem
 Ferramentas	Ligar para um telefone	1				1	0	0	não tem
