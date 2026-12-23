@@ -1,0 +1,67 @@
+// O garimpo de ofertas: lê, junta, dá nota com motivo, e para quando a Meta pede. A Biblioteca aqui é de mentira.
+import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { test } from 'node:test';
+import { doJson, doTexto, precos, type Anuncio } from '../src/garimpo/ler.ts';
+import { limpar, mercado, ofertas, termos } from '../src/garimpo/nota.ts';
+import { ficha, fim, montarCasa, type Roteiro } from './casa-ajuda.ts';
+import { biblioteca } from './garimpo-ajuda.ts';
+
+const HOJE = Date.parse('2026-12-23T12:00:00Z');
+const ad = (m: Partial<Anuncio>): Anuncio => ({ id: Math.random().toString(36), paginaId: '1', pagina: 'Loja', curtidas: null, inicio: HOJE - 90 * 864e5, variacoes: 12, titulo: 'Planilha pronta', texto: 'Planilha pronta para confeiteira por apenas R$ 47.', link: 'https://loja.com.br/x', dominio: 'loja.com.br', img: '', video: false, termos: ['bolo'], ...m });
+
+test('a mesma oferta tem nota diferente para quem procura outra coisa, sempre com o motivo', () => {
+  const l = [ad({}), ad({ paginaId: '2', pagina: 'Agenda', dominio: 'agenda.app', link: 'https://agenda.app', titulo: 'Sistema de agenda', texto: 'Aplicativo com assinatura mensal de R$ 49,90/mês. Teste grátis.' })];
+  const caixa = ofertas(l, limpar({ objetivo: 'caixa', preco: '0-47' }), {}, HOJE); const mes = ofertas(l, limpar({ objetivo: 'recorrencia' }), {}, HOJE);
+  const nota = (o: typeof mes, n: string) => o.find((x) => x.nome === n)!; assert.ok(nota(mes, 'Agenda').nota > nota(caixa, 'Agenda').nota); assert.equal(mes[0]!.nome, 'Agenda');
+  assert.ok(nota(mes, 'Loja').motivos.some(([s, t]) => s === '-' && t === 'Cobra uma vez só')); assert.ok(nota(caixa, 'Loja').motivos.some(([s, t]) => s === '+' && /faixa de preço/.test(t)));
+  assert.equal(nota(mes, 'Agenda').recorrente, true); assert.equal(nota(caixa, 'Loja').preco, 47);
+});
+
+test('número que não aparece fica sem número, e pouca prova fica embaixo', () => {
+  const [o] = ofertas([ad({ inicio: null, texto: 'Kit digital.', titulo: '' })], limpar(), {}, HOJE); assert.equal(o!.dias, null); assert.equal(o!.preco, null); assert.equal(o!.passou, false);
+  assert.ok(o!.motivos.some(([, t]) => /desde quando/.test(t))); assert.ok(o!.motivos.some(([, t]) => t === 'Não achei o preço'));
+  assert.equal(precos('De R$ 197,00 por 12x de R$ 9,70 ou R$ 97,00 à vista').principal, 97); assert.equal(mercado([o!]), null, 'sem ofertas para comparar, não inventa mercado');
+});
+
+test('site dividido não junta vendedores diferentes; o que evitar derruba a nota', () => {
+  const l = ofertas([ad({ paginaId: 'a', pagina: 'A', dominio: 'hotmart.com' }), ad({ paginaId: 'b', pagina: 'B', dominio: 'hotmart.com', texto: 'Planilha para emagrecer, com renda extra.' })], limpar({ evitar: ['saude', 'dinheiro'] }), {}, HOJE);
+  assert.equal(l.length, 2); assert.equal(l.at(-1)!.nome, 'B'); assert.ok(l.at(-1)!.motivos.some(([, t]) => t === 'Faz promessa de saúde'));
+  assert.deepEqual(limpar({ objetivo: 'hackear', tipos: ['<script>'], preco: 5 }), limpar());
+});
+
+test('buscas: o assunto vem primeiro, e sem assunto varia as áreas sem repetir o que já leu', () => {
+  assert.deepEqual(termos('Crochê, tricô', limpar({ tipos: ['arquivo'] }), 4), ['crochê', 'tricô', 'crochê pdf', 'tricô pdf']);
+  const a = termos('', limpar(), 5); assert.equal(new Set(a).size, 5); assert.ok(!termos('', limpar(), 5, new Set(a)).some((t) => a.includes(t)));
+});
+
+test('resposta estranha da Meta não derruba, e o texto da tela serve de reserva', () => {
+  assert.deepEqual(doJson('for (;;);{"collation_count":\n<html>has_next_page').anuncios, []); assert.equal(doJson('{"a":{"collation_count":2,"ad_archive_id":"1"}}').anuncios.length, 0);
+  const j = doJson('for (;;);{"x":{"collation_count":null,"ad_archive_id":7,"start_date":1700000000,"snapshot":{"page_name":"P","link_url":"javascript:alert(1)","body":{"text":"{{product.brand}}"}}}}').anuncios[0]!; assert.equal(j.link, ''); assert.equal(j.texto, ''); assert.equal(j.variacoes, 1);
+  assert.equal(doTexto('nada').length, 0);
+});
+
+const bin = process.env.NIGHT_BROWSER ?? ['/tmp/chromium', '/usr/bin/chromium', '/usr/bin/google-chrome'].find((x) => existsSync(x));
+test('num navegador de verdade: garimpa, abre a página de venda, mostra ao vivo, para e é barrado', { skip: bin ? false : 'sem navegador' }, async () => {
+  const lib = await biblioteca(); let roteiro: Roteiro = () => fim('oi');
+  const c = await montarCasa((x) => roteiro(x), [ficha('dr-night', { comanda: true }), ficha('radar', { web: true }), ficha('escritor')], { navegador: { binario: bin!, permitido: async () => null }, garimpo: { biblioteca: `${lib.base}/ads/library/`, ritmo: { abrir: 150, rolar: 200, rolagens: 3, entre: () => 20, pagina: 50 } } });
+  const fase = (f: string) => c.ate(async () => { const v = await c.ler('garimpo'); return v.andamento.fase === f ? v : null; }, 40_000);
+  try {
+    await c.fazer('garimpo-comecar', { assunto: 'bolo', buscas: 2 }); await assert.rejects(c.fazer('garimpo-comecar', { assunto: 'x' }), /já tem um garimpo/);
+    const v = await fase('fim'); assert.equal(v.andamento.feitas, 2); assert.equal(v.anuncios, 29, 'os do script e os que vieram ao rolar, sem repetir');
+    const o = (n: string) => v.ofertas.find((x: any) => x.nome === n); assert.equal(o('Bolo com Lucro').preco, 47); assert.equal(o('Bolo com Lucro').precoDe, 'página'); assert.equal(o('Agenda da Navalha').recorrente, true); assert.equal(o('Novato Kit').passou, false); assert.equal(o('Sono de Anjo').titulo, '');
+    assert.equal(v.mercado.repetido[0].nome, 'Garantia e teste grátis'); assert.ok(v.mercado.livre.some((x: any) => x.nome === 'Prazo chegando')); assert.ok(!lib.pedidos.includes('venda:Novato Kit'), 'só abre a página das que têm prova');
+    const r = await fetch(`${c.base}/api/casa/navegador-tela?bot=garimpo`); assert.equal(r.headers.get('content-type'), 'image/jpeg');
+    await c.fazer('garimpo-perfil', { perfil: { objetivo: 'recorrencia' } }); assert.equal((await c.ler('garimpo')).ofertas[0].nome, 'Agenda da Navalha');
+
+    await c.fazer('garimpo-comecar', { assunto: 'barrado', buscas: 3 }); const b = await fase('bloqueado'); assert.equal(b.andamento.feitas, 0); assert.equal(b.andamento.fila.length, 3); assert.equal(b.anuncios, 29, 'o que já tinha fica');
+    const n = lib.pedidos.length; await new Promise((ok) => setTimeout(ok, 400)); assert.equal(lib.pedidos.length, n, 'não tenta de novo sozinho');
+    await c.fazer('garimpo-limpar'); await c.fazer('garimpo-comecar', { assunto: 'vazio', buscas: 6 }); assert.match((await fase('bloqueado')).andamento.texto, /Três buscas/);
+    await c.fazer('garimpo-comecar', { assunto: 'tela', buscas: 1 }); assert.equal((await fase('fim')).ofertas[0].nome, 'Loja da Tela');
+
+    // O bot pede, segue a vida, e o resultado chega para ele.
+    let r2: any; roteiro = async ({ porta, pedido }) => { if (/terminou/.test(pedido)) { r2 = pedido; return fim('Vale modelar a agenda.'); } const x = await porta!.usar('garimpo_comecar', { assunto: 'agenda', buscas: 1 }); assert.match(x.texto, /Começou: 1 buscas/); return fim('Garimpando.'); };
+    await c.conversar('bot:radar', 'vê o que vende de agenda'); await c.ate(() => r2, 30_000); assert.match(r2, /Agenda da Navalha/); assert.match(r2, /Quase ninguém usa/);
+    let nomes: string[] = []; roteiro = async ({ porta }) => { nomes = (await porta!.pedir('tools/list')).result.tools.map((t: any) => t.name); return fim('ok'); }; await c.conversar('bot:escritor', 'oi'); assert.ok(!nomes.includes('garimpo_comecar'), 'quem não pesquisa não garimpa');
+  } finally { await c.fechar(); await lib.fechar(); }
+});

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { PERGUNTAS } from '../src/garimpo/nota.ts';
 import { readdirSync, readFileSync } from 'node:fs';
 import { after, test } from 'node:test';
 import { definirIdioma, noIdioma } from '../src/core/dono.ts';
@@ -13,7 +14,8 @@ test('a lista em inglês: nada vazio, nada repetido do português que mudou, par
   const { traduzir } = await import('../src/app/tela/idioma.js');
   // @ts-expect-error a tela é JS puro
   const { FRASES, MODELOS } = await import('../src/app/tela/en.js') as { FRASES: Record<string, string>; MODELOS: [string, string][] };
-  const fontes = readdirSync(PASTA).filter((n) => n.endsWith('.js') && n !== 'en.js').map((n) => readFileSync(new URL(n, PASTA), 'utf8')).join('\n') + readFileSync(new URL('../src/casa/comeco.ts', import.meta.url), 'utf8');
+  const fontes = readdirSync(PASTA).filter((n) => n.endsWith('.js') && n !== 'en.js').map((n) => readFileSync(new URL(n, PASTA), 'utf8')).join('\n') + readFileSync(new URL('../src/casa/comeco.ts', import.meta.url), 'utf8')
+    + ['garimpo/garimpo.ts', 'garimpo/nota.ts', 'garimpo/ler.ts', 'casa/http.ts'].map((n) => readFileSync(new URL(`../src/${n}`, import.meta.url), 'utf8')).join('\n') + PERGUNTAS.flatMap((q) => q.opcoes.map(([, n, d]) => `${n}: ${d}`)).join('\n');
   for (const [pt, en] of Object.entries(FRASES)) { assert.ok(en.trim(), pt); assert.ok(fontes.includes(pt.replace(/'/g, "\\'")) || fontes.includes(pt), `não existe mais na tela: ${pt}`); }
   for (const [pt, en] of MODELOS) assert.equal(pt.split('¤').length, en.split(/¤|‹s?›/).length, pt);
   for (const t of TRILHAS) for (const x of [t.titulo, t.explica, ...t.perguntas.map((p) => p.rotulo), ...t.passos.flatMap((p) => [p.titulo, p.explica])]) assert.ok(Object.hasOwn(FRASES, x), x);

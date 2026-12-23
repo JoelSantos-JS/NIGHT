@@ -1,6 +1,8 @@
 // As rotas da casa: leitura (GET), ações do Joel na tela (POST com o token do painel) e o que chega de fora com a
 // própria chave (gatilho, link de cliente, peça assinada, volta de login de ferramenta e a porta dos bots).
 
+import { JANELA } from '../garimpo/garimpo.ts';
+import { PERGUNTAS } from '../garimpo/nota.ts';
 import { comONome } from '../core/dono.ts';
 import { createReadStream, readFileSync, statSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -248,6 +250,8 @@ async function ler(casa: Casa, oque: string, q: URLSearchParams): Promise<unknow
       trocar: casa.vozes.trocarNaConta, vozes: vozesAceitas().map((v) => ({ voz: v, ...(casa.vozes.de(v) ?? { genero: null }) })),
       bots: bots.map((b) => ({ nome: b.nome, voz: b.voz, genero: casa.vozes.de(b.voz)?.genero ?? null, divide: b.voz ? bots.filter((x) => x.voz === b.voz && x.nome !== b.nome).map((x) => x.nome) : [] })),
     };
+    case 'estudo': return casa.estudo.ver();
+    case 'garimpo': return { ...casa.garimpo.ver(), perguntas: PERGUNTAS, radar: bots.some((b) => b.nome === 'radar') };
     case 'navegadores': return casa.navegadores?.estados() ?? [];
     default: throw new Recusa(404, 'não encontrado');
   }
@@ -262,6 +266,7 @@ function amostraDaOpenAI(url: string): boolean {
 async function fazer(casa: Casa, acao: string, d: D, endereco: string, local: boolean): Promise<unknown> {
   const { store, o, conversas, eventos } = casa;
   const mudou = (x: 'canais' | 'avisos' | 'tarefas' | 'bots' | 'docs' | 'arquivos' | 'conectores' | 'rotinas' | 'memorias') => eventos.emitir({ tipo: 'mudou', o: x });
+  const janelaDe = () => (d.bot === JANELA ? JANELA : bot());
   const bot = (k = 'bot') => { const n = s(d, k, 40); if (!casa.bot(n)) throw new Recusa(400, 'esse bot não existe'); return n; };
   const ok = { texto: 'Pronto.' };
   /** Deixa a ferramenta ligada só nestes bots. */
@@ -407,6 +412,14 @@ async function fazer(casa: Casa, acao: string, d: D, endereco: string, local: bo
     }
     case 'gatilho-ligar': await store.ligarGatilho(s(d, 'id'), d.ligar === true); mudou('rotinas'); return { texto: d.ligar === true ? 'Ligado.' : 'Desligado.' };
     case 'vigia-nova': { const r = await casa.vigias.criar({ bot: bot(), nome: s(d, 'nome', 80), pedido: s(d, 'pedido', 1500), url: s(d, 'url', 2000), soSe: s(d, 'soSe', 400).split(','), minutos: Number(d.minutos) || 60 }); mudou('rotinas'); return { texto: `Vigiando ${r.vigia.nome}. O que já está na página não conta.` }; }
+    case 'estudo-ligar': casa.estudo.ligar(d.ligar === true); return { texto: d.ligar === true ? 'Ligado: toda sexta.' : 'Desligado.' };
+    case 'estudo-agora': { const q = await casa.estudo.juntar(); if (q[0]) await casa.estudo.estudar(q[0]); return { texto: q.length === 1 ? 'Um bot vai estudar.' : q.length ? `${q.length} vão estudar, um por vez.` : 'Ninguém trabalhou o bastante nesta semana para ter o que estudar.' }; }
+    case 'estudo-voltar': return { texto: await casa.estudo.voltar(s(d, 'id', 20)) };
+    case 'garimpo-comecar': { const a = casa.garimpo.comecar({ assunto: s(d, 'assunto', 200), buscas: Number(d.buscas) || 8 }); return { texto: `Garimpando: ${a.total} buscas, perto de ${a.total} min.` }; }
+    case 'garimpo-continuar': casa.garimpo.continuar(); return { texto: 'Continuando de onde parou.' };
+    case 'garimpo-parar': await casa.garimpo.parar(); return { texto: 'Parado. O que já foi achado fica.' };
+    case 'garimpo-perfil': casa.garimpo.mudarPerfil((d.perfil ?? {}) as Record<string, unknown>); return ok;
+    case 'garimpo-limpar': casa.garimpo.limparTudo(); return { texto: 'Garimpo vazio.' };
     case 'painel-agora': { const p = await casa.paineis.agoraMesmo(s(d, 'id')); return { texto: p.erro ? `Não deu para atualizar tudo: ${p.erro}` : 'Atualizado.' }; }
     case 'painel-parar': casa.paineis.ligar(s(d, 'id'), d.ligar === true); mudou('rotinas'); return { texto: d.ligar === true ? 'Ligado.' : 'Desligado: a página fica como está.' };
     case 'painel-tirar': casa.paineis.tirar(s(d, 'id')); mudou('rotinas'); return { texto: 'Ele não se atualiza mais. A página continua em Arquivos.' };
@@ -528,9 +541,9 @@ async function fazer(casa: Casa, acao: string, d: D, endereco: string, local: bo
     case 'celular-senha': { if (!casa.celular || !local) throw new Recusa(403, 'só dá para trocar a senha neste computador'); casa.celular.esquecerSenha(); return casa.celular.estado(); }
     case 'avisos-ler': await store.lerAvisos(d.id ? { id: s(d, 'id') } : {}); mudou('avisos'); return ok;
     // Navegador
-    case 'navegador-assumir': { if (!casa.navegadores) throw new Recusa(400, 'sem navegador'); await casa.navegadores.assumir(bot(), d.sim === true); return { texto: d.sim === true ? 'O navegador é seu. O bot espera.' : 'Devolvido ao bot.' }; }
-    case 'navegador-agir': { if (!casa.navegadores) throw new Recusa(400, 'sem navegador'); await casa.navegadores.agir(bot(), d as { tipo: string }); return ok; }
-    case 'navegador-fechar': await casa.navegadores?.fechar(bot()); return { texto: 'Navegador fechado.' };
+    case 'navegador-assumir': { if (!casa.navegadores) throw new Recusa(400, 'sem navegador'); await casa.navegadores.assumir(janelaDe(), d.sim === true); return { texto: d.sim === true ? 'O navegador é seu. O bot espera.' : 'Devolvido ao bot.' }; }
+    case 'navegador-agir': { if (!casa.navegadores) throw new Recusa(400, 'sem navegador'); await casa.navegadores.agir(janelaDe(), d as { tipo: string }); return ok; }
+    case 'navegador-fechar': await casa.navegadores?.fechar(janelaDe()); return { texto: 'Navegador fechado.' };
     default: throw new Recusa(404, 'ação desconhecida');
   }
 }

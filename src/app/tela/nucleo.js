@@ -47,6 +47,7 @@ const I = {
   ajustes: '<path d="M5 7h9M18 7h1M5 12h2M11 12h8M5 17h7M16 17h3"/><circle cx="16" cy="7" r="1.8"/><circle cx="9" cy="12" r="1.8"/><circle cx="14" cy="17" r="1.8"/>',
   sino: '<path d="M6.5 16V11a5.5 5.5 0 0 1 11 0v5l1.5 2H5zM10 20.5h4"/>',
   busca: '<circle cx="11" cy="11" r="6"/><path d="m15.5 15.5 4 4"/>',
+  garimpo: '<path d="M6 4h12l3 5-9 11L3 9zM3 9h18M9.5 9 12 20l2.5-11"/>',
   mais: '<path d="M12 5v14M5 12h14"/>', ligar: '<path d="M6.2 4.5h2.6l1.5 4-1.9 1.4a11 11 0 0 0 5.7 5.7l1.4-1.9 4 1.5v2.6a1.8 1.8 0 0 1-2 1.8A14.6 14.6 0 0 1 4.4 6.5a1.8 1.8 0 0 1 1.8-2z"/>', baixo: '<path d="m6 9.5 6 6 6-6"/>', x: '<path d="m6 6 12 12M18 6 6 18"/>', enviar: '<path d="M12 19V6M6.5 11 12 5.5 17.5 11"/>', parar: '<rect x="7" y="7" width="10" height="10" rx="1.5"/>',
   clipe: '<path d="m19 11-7.5 7.5a4.5 4.5 0 0 1-6.4-6.4l8-8a3 3 0 0 1 4.3 4.3l-7.9 7.9a1.5 1.5 0 0 1-2.1-2.1l7-7"/>',
   mic: '<rect x="9.2" y="4" width="5.6" height="10" rx="2.8"/><path d="M6 11.5a6 6 0 0 0 12 0M12 17.5V21"/>', som: '<path d="M4 10v4h3l4 3.5v-11L7 10zM15 9a4 4 0 0 1 0 6M17.5 6.5a8 8 0 0 1 0 11"/>',

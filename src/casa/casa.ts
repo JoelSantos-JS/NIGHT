@@ -37,7 +37,9 @@ import { Paineis } from './paineis.ts';
 import { precisaDoSim } from './conectores.ts';
 import { Gatilhos } from './gatilhos.ts';
 import { Habilidades } from './habilidades.ts';
+import { Estudo } from './estudo.ts';
 import { Navegadores } from './navegador.ts';
+import { Garimpo, JANELA, type OpcoesDoGarimpo } from '../garimpo/garimpo.ts';
 import { PortaDeFerramentas, type OpcoesDaPorta } from './porta-de-ferramentas.ts';
 import { Provedores } from './provedores.ts';
 import { chaveDoServidor, mandarPush } from './push.ts';
@@ -79,7 +81,9 @@ export interface OpcoesDaCasa {
   buscarPagina?: (url: string) => Promise<{ corpo: string; tipo: string }>;
   /** Só nos testes: o certificado do servidor de e-mail falso. */
   correioCa?: string;
-  navegador?: false | { binario?: string };
+  navegador?: false | { binario?: string; permitido?: (url: string) => Promise<string | null> };
+  /** Só nos testes: outra página no lugar da Biblioteca, e sem as pausas. */
+  garimpo?: Pick<OpcoesDoGarimpo, 'biblioteca' | 'ritmo'>;
   /** Quais contas (Claude, ChatGPT) estão ligadas neste computador. */
   contas?: () => Promise<Contas>;
   /** A outra IA faz uma parte do trabalho de um bot. */
@@ -100,6 +104,8 @@ export class Casa {
   readonly arquivos: Arquivos;
   readonly aprovacoes: Aprovacoes;
   readonly navegadores: Navegadores | null;
+  readonly garimpo: Garimpo;
+  readonly estudo: Estudo;
   readonly conversas: Conversas;
   readonly gatilhos: Gatilhos;
   readonly acervo: Acervo;
@@ -144,7 +150,17 @@ export class Casa {
         return i && valor ? { valor, site: i.site } : null;
       },
       aoMudar: (bot) => this.eventos.emitir({ tipo: 'mudou', o: 'navegador', bot }),
-      ...(o.navegador?.binario ? { binario: o.navegador.binario } : {}),
+      ...(o.navegador?.binario ? { binario: o.navegador.binario } : {}), ...(o.navegador?.permitido ? { permitido: o.navegador.permitido } : {}),
+    });
+    this.garimpo = new Garimpo({
+      arquivo: path.join(o.data, 'garimpo.json'), disponivel: () => this.navegadores?.disponivel() ?? false, permitido: async (u) => (this.navegadores ? this.navegadores.barrado(u) : 'sem navegador'),
+      usar: (f, s) => { if (!this.navegadores) throw new Error('sem navegador'); return this.navegadores.usar(JANELA, f, s); },
+      aoMudar: () => this.eventos.emitir({ tipo: 'mudou', o: 'garimpo' }),
+      aoTerminar: (a, resumo) => {
+        if (a.para && this.bot(a.para)) void this.pedirPorFora(a.para, 'Garimpo de ofertas', a.fase === 'fim' ? 'O garimpo que você pediu terminou. Conte o que serve, com a nota e o motivo, e continue o que faltava.' : `O garimpo que você pediu parou: ${a.texto} Conte isso e siga com o que já foi achado. Não tente contornar.`, resumo);
+        else void this.avisar({ id: `garimpo:${a.em}`, tipo: 'bot', titulo: a.fase === 'fim' ? 'O garimpo terminou' : 'O garimpo parou', texto: a.texto, onde: 'garimpo' });
+      },
+      ...o.garimpo,
     });
     this.comeco = new Comeco(o.data, {
       bots: () => o.orquestra.botsCompletos().map((b) => b.nome), criarGrupo: (n, b, t) => this.conversas.criarGrupo(n, b, t),
@@ -204,6 +220,7 @@ export class Casa {
       aoAprender: (bot, m) => this.conversas.aprendeu(bot, m),
       aoGuardar: (bot, m) => this.conversas.guardou(bot, m), aoPerguntar: (bot, ps) => this.conversas.perguntou(bot, ps),
       aoMostrar: async (bot, t, arqs) => { const onde = await this.conversas.mostrar(bot, t, arqs); if (onde) await this.avisar({ id: `mostra:${onde}`, tipo: 'bot', titulo: `${nomeDoBot(bot)}: já dá para ver`, texto: t, onde }); return onde; },
+      garimpo: this.garimpo, get estudo() { return casa.estudo; },
       store: o.store, conectores: this.conectores, aprovacoes: this.aprovacoes, navegadores: this.navegadores, eventos: this.eventos,
       ...(this.melhorias ? { melhorias: this.melhorias } : {}),
       ...(o.videos ? { videos: o.videos } : {}),
@@ -264,6 +281,12 @@ export class Casa {
       avisar: (titulo, t, onde) => { void this.avisar({ id: 'ronda', tipo: 'sugestao', titulo, texto: t, onde }); },
       aoMudar: () => this.eventos.emitir({ tipo: 'mudou', o: 'sugestoes' }),
     });
+    this.estudo = new Estudo({
+      arquivo: path.join(o.data, 'estudo.json'), impede, bots: () => o.orquestra.botsCompletos().map((b) => ({ nome: b.nome, skills: b.skills })), ocupado: (b) => o.orquestra.aoVivo().some((v) => v.bot === b),
+      trabalhos: async (bot, desde) => (await o.botStore.rodadas({ bot, desde, limite: 60 })).filter((r) => r.estado !== 'rodando' && r.volta === 0 && !/⚡ (Estudo|Ronda)/.test(r.pedido)).map((r) => ({ quando: r.inicio, pedido: r.pedido, como: r.veredito ?? r.estado, correcao: r.correcaoDoDono, faltou: r.conferencia?.falta ?? [] })),
+      pedir: (b, t, p, d) => this.pedirPorFora(b, t, p, d), mudar: (b, h, de, para, porque, linha) => this.principal.mudarHabilidade(b, h, de, para, porque, linha), desfazer: (id) => this.principal.desfazer(id),
+      aoMudar: () => this.eventos.emitir({ tipo: 'mudou', o: 'bots' }),
+    });
     this.gatilhos = new Gatilhos(o.store, (bot, titulo, pedido, dados) => this.pedirPorFora(bot, titulo, pedido, dados), async () => (await o.agenda.pausadaTudo()) ? 'o que roda sozinho está pausado' : await o.teto?.() ?? null);
   }
 
@@ -295,12 +318,12 @@ export class Casa {
     if (this.melhorias) setTimeout(() => { try { this.melhorias!.abriuBem(); } catch (e) { console.error(`[melhorias] ${(e as Error).message}`); } }, 4000).unref();
   }
 
-  async abrir(): Promise<void> { await this.aprovacoes.abrir(); await this.conversas.abrir(); }
+  async abrir(): Promise<void> { await this.aprovacoes.abrir(); await this.conversas.abrir(); this.garimpo.abrir(); }
   /** O que roda sozinho: vigias e a ronda. Só na janela com a trava. */
   iniciarSozinhos(): void {
     void this.conversas.retomar(async () => (await this.o.agenda.pausadaTudo()) ? 'pausado' : await this.o.teto?.() ?? null).catch((e: Error) => console.error(`[retomar] ${e.message}`));
-    this.vigias.iniciar(); this.paineis.iniciar(); if (process.env.NIGHT_RONDA !== 'off') this.ronda.iniciar(); }
-  async fechar(): Promise<void> { this.vigias.parar(); this.paineis.parar(); this.ronda.parar(); this.conversas.parar(); this.conectores.fechar(); await this.navegadores?.fecharTudo(); await this.store.close(); }
+    this.vigias.iniciar(); this.paineis.iniciar(); if (process.env.NIGHT_RONDA !== 'off') { this.ronda.iniciar(); this.estudo.iniciar(); } }
+  async fechar(): Promise<void> { this.vigias.parar(); this.paineis.parar(); this.ronda.parar(); this.estudo.parar(); await this.garimpo.parar(); this.conversas.parar(); this.conectores.fechar(); await this.navegadores?.fecharTudo(); await this.store.close(); }
 
   private async escolher(texto: string, bots: Bot[]): Promise<string[]> {
     const r = await this.o.perguntar!(`Escolha quem responde a mensagem num grupo. Só os bots abaixo existem.

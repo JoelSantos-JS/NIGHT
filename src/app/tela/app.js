@@ -10,6 +10,7 @@ import { rotinas } from './rotinas.js';
 import { arquivos, arquivo } from './arquivos.js';
 import { docs, doc } from './docs.js';
 import { ferramentas, navegador } from './ferramentas.js';
+import { garimpo } from './garimpo.js';
 import { habilidades } from './habilidades.js';
 import { gasto, ajustes, avisos } from './ajustes.js';
 
@@ -17,9 +18,9 @@ export const app = { resumo: { canais: [], bots: [], vivos: [], avisosNovos: 0, 
 
 /** Convidado só tem as conversas dos grupos dele; o servidor recusa o resto de qualquer jeito. */
 const soConversa = () => Boolean(app.resumo.pessoa);
-const TELAS = { inicio, comeco, conversa: (v, a) => conversa(v, a[0], a[1]), conversas: telaDeConversas, equipe, bot: (v, a) => paginaDoBot(v, a[0], a[1]), 'novo-bot': novoBot, tarefas, rotinas, arquivos, arquivo: (v, a) => arquivo(v, a[0], a.slice(1).join('/')), docs, doc: (v, a) => doc(v, a[0]), ferramentas, navegador: (v, a) => navegador(v, a[0]), habilidades, gasto, ajustes, avisos, mais: telaMais };
+const TELAS = { inicio, comeco, conversa: (v, a) => conversa(v, a[0], a[1]), conversas: telaDeConversas, equipe, bot: (v, a) => paginaDoBot(v, a[0], a[1]), 'novo-bot': novoBot, tarefas, rotinas, arquivos, arquivo: (v, a) => arquivo(v, a[0], a.slice(1).join('/')), garimpo, docs, doc: (v, a) => doc(v, a[0]), ferramentas, navegador: (v, a) => navegador(v, a[0]), habilidades, gasto, ajustes, avisos, mais: telaMais };
 const MENU = [['inicio', 'Início'], ['tarefas', 'Tarefas'], ['rotinas', 'Rotinas'], ['arquivos', 'Arquivos'], ['docs', 'Documentos', 'Textos seus que os bots leem e escrevem']];
-const MAIS = [['equipe', 'Equipe', 'Quem está no time, e criar um bot'], ['habilidades', 'Habilidades', 'O que os bots sabem fazer passo a passo'], ['ferramentas', 'Ferramentas', 'Contas e programas que eles podem usar'], ['gasto', 'Gasto', 'Quanto cada um usou do seu plano'], ['ajustes', 'Ajustes', 'Seu nome, contas, avisos e celular']];
+const MAIS = [['garimpo', 'Garimpo', 'O que parece vender bem nos anúncios'], ['equipe', 'Equipe', 'Quem está no time, e criar um bot'], ['habilidades', 'Habilidades', 'O que os bots sabem fazer passo a passo'], ['ferramentas', 'Ferramentas', 'Contas e programas que eles podem usar'], ['gasto', 'Gasto', 'Quanto cada um usou do seu plano'], ['ajustes', 'Ajustes', 'Seu nome, contas, avisos e celular']];
 
 /** O que o bot está fazendo agora: 'anda', 'pede' ou nada. */
 export const faseDe = (n) => (app.resumo.pedindo?.includes(n) ? 'pede' : app.resumo.vivos.some((v) => v.bot === n) ? 'anda' : '');
@@ -31,7 +32,7 @@ const previa = (c) => { const u = c.ultima; if (!u) return app.bot(c.nome).titul
 const linhaDoBot = (c) => { const v = c.tipo === 'direto' && app.resumo.vivos.find((x) => x.bot === c.nome); const f = c.tipo === 'direto' ? faseDe(c.nome) : ''; const tempo = v ? duracao(v.desde).replace(/ \d+ s$/, '') : ''; return f === 'pede' ? 'Precisa do seu sim' : v ? `Trabalhando há ${tempo}` : previa(c); };
 
 /** Para onde um aviso leva: uma conversa, um arquivo ou o início. */
-const doAviso = (onde) => (!onde || onde === 'inicio' ? '#/inicio' : onde.startsWith('arquivo:') ? `#/arquivo/${onde.slice(8)}` : `#/conversa/${encodeURIComponent(onde)}`);
+const doAviso = (onde) => (!onde || onde === 'inicio' ? '#/inicio' : onde === 'garimpo' ? '#/garimpo' : onde.startsWith('arquivo:') ? `#/arquivo/${onde.slice(8)}` : `#/conversa/${encodeURIComponent(onde)}`);
 
 let atual = null;
 export async function desenhar() {

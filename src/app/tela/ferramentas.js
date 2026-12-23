@@ -1,5 +1,5 @@
 // Ferramentas conectadas (cada bot só usa as que você ligar nele) e o navegador dos bots, ao vivo.
-import { h, ler, fazer, acao, avatar, cabeca, campo, texto, escolha, varias, janela, confirmar, quando, vazio, recado, trocar, juntar, nomeDe } from './nucleo.js';
+import { icone, h, ler, fazer, acao, avatar, cabeca, campo, texto, escolha, varias, janela, confirmar, quando, vazio, recado, trocar, juntar, nomeDe } from './nucleo.js';
 import { lerConfig } from './config-mcp.js';
 import { app } from './app.js';
 
@@ -81,7 +81,7 @@ export async function ferramentas(v) {
 
 export async function navegador(v, bot) {
   let vivo = true; let est = null;
-  const img = h('img', { alt: `Tela do navegador de ${bot}`, draggable: false }); const tela = h('div.nav-tela', { tabIndex: 0 }, img); const barra = h('form.em-linha'); const end = texto('', { placeholder: 'Endereço', 'aria-label': 'Endereço' }); const aviso = h('p.sub');
+  const img = h('img', { alt: bot === 'garimpo' ? 'Tela do garimpo' : `Tela do navegador de ${bot}`, draggable: false }); const tela = h('div.nav-tela', { tabIndex: 0 }, img); const barra = h('form.em-linha'); const end = texto('', { placeholder: 'Endereço', 'aria-label': 'Endereço' }); const aviso = h('p.sub');
   const age = (d) => fazer('navegador-agir', { bot, ...d }).then(pega, (e) => recado(e.message, true));
   const pinta = () => {
     tela.classList.toggle('minha', !!est?.assumido);
@@ -97,7 +97,7 @@ export async function navegador(v, bot) {
   tela.addEventListener('keydown', async (e) => { if (!est?.assumido || e.ctrlKey || e.metaKey || e.altKey) return; if (e.key.length === 1) { e.preventDefault(); fila += e.key; clearTimeout(tf); tf = setTimeout(solta, 250); } else if (/^(Enter|Tab|Backspace|Escape|Delete|Arrow\w+|Home|End|Page\w+)$/.test(e.key)) { e.preventDefault(); await solta(); age({ tipo: 'tecla', tecla: e.key }); } });
   tela.addEventListener('paste', (e) => { if (est?.assumido) { e.preventDefault(); age({ tipo: 'texto', texto: e.clipboardData.getData('text') }); } });
   const topoA = h('div.acoes');
-  juntar(v, h('header.topo', avatar(app.bot(bot)), h('div.topo-t', h('h1', `Navegador de ${bot}`), aviso), topoA), barra, tela);
+  juntar(v, h('header.topo', bot === 'garimpo' ? h('a.ib', { href: '#/garimpo', 'aria-label': 'Voltar ao garimpo' }, icone('volta')) : avatar(app.bot(bot)), h('div.topo-t', h('h1', bot === 'garimpo' ? 'Tela do garimpo' : `Navegador de ${bot}`), aviso), topoA), barra, tela);
   if (!bot) return vazio('Escolha um bot');
   await pega();
   const roda = async () => { while (vivo) { await new Promise((ok) => setTimeout(ok, est?.aberto ? 1200 : 3000)); if (vivo && document.visibilityState === 'visible') await pega().catch(() => {}); } }; roda();
