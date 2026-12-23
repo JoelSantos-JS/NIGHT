@@ -7,6 +7,13 @@ description: Use para criar anúncio em vídeo ou imagem de uma oferta modelada,
 
 O criativo é a peça que mais pesa na venda. Comece pelos anúncios que estão há mais tempo no ar: quem paga meses pelo mesmo anúncio não paga à toa.
 
+## 0. Já tem anúncio nosso no ar? Comece por ele
+Leia o último `resultados.md` do Trafego (ou os números que o Joel mandar) antes de olhar os dos outros.
+- Separe três listas: **ganhou** (vendeu, com o custo por venda), **perdeu** (gastou e não vendeu) e **cedo demais** (gastou pouco: ainda não ensina nada).
+- Escreva o que os ganhadores têm em comum e os perdedores não: ângulo, gancho, formato, quem fala, cor, chamada. Com um ganhador só, é pista, não regra.
+- Os novos saem dos ganhadores: metade é variação do que ganhou (outra pessoa, outra cena, outro gancho para o mesmo ângulo), metade é ângulo vizinho. O que perdeu não volta com roupa nova.
+- Guarde em `aprendizado.md`, uma linha por anúncio, e leia antes da próxima leva.
+
 ## 1. Escolha o que estudar
 - De 3 a 5 anúncios da oferta original, os mais antigos ainda ativos; depois outros do mesmo nicho.
 - De onde: os dados do Radar, links, prints ou vídeos que o Joel mandar. Não dá para abrir a biblioteca de anúncios daqui? Peça ao Joel o link ou a gravação de tela dos 3 mais antigos e siga com o que tem, dizendo que falta o anúncio. Nunca descreva um anúncio que você não viu.
@@ -35,7 +42,12 @@ Copie só trecho curto, para estudo. O que se repete entre os mais antigos é a 
 - Vídeo com gente falando: escreva pela habilidade roteiro-ugc. Tela do produto é sempre gravação de verdade.
 - Imagem: uma ideia só, lida em 2 segundos: ruim contra bom, "de X por Y" quando for verdade, uma palavra em destaque. Para público mais velho, teste cara de post: foto comum 3x4, sem preço, a copy inteira no texto e botão "Saiba mais".
 
-## 4. Entrega (`criativos.md`)
+## 4. Deixe mais forte e tire do papel
+- Copy pronta? Se você tem a ferramenta `copy_reforcar`, peça as 3 versões mais fortes e junte o melhor. Não tem? Faça você: corte a primeira frase, troque adjetivo por cena, diga a dor com as palavras do público.
+- Forte é direto e específico, com o que é verdade. Resultado, número ou cliente que não existe sai, venha de onde vier.
+- Imagem: quem cria é o ChatGPT, por `parte_com` tipo imagem, com o pedido já fechado (assunto, luz, enquadramento, proporção 4:5 ou 9:16, onde fica o texto). Abra cada uma antes de entregar.
+
+## 5. Entrega (`criativos.md`)
 - As fichas dos estudados, ou o que faltou ver.
 - Os nossos roteiros prontos para gravar.
 - Tabela "peça | original | nosso | por que é mais forte": gancho, ritmo, demonstração, chamada.

@@ -10,6 +10,7 @@ lista uma skill, o DarkLune procura primeiro aqui e depois em `openbot/skills`, 
 | `verificar-marketing` | marketing | Confere o `anuncios.json`: tamanho de título e texto, fonte de cada promessa e frases proibidas |
 | `verificar-night` | chefe | Mapa de onde fica cada coisa no DarkLune, para reproduzir um pedido vago |
 | `pesquisa-de-oferta` | radar | Compara o que já está à venda, com rótulo de certeza em cada linha, e tenta derrubar a lacuna antes de recomendar |
+| `oferta-do-zero` | dr-night | Leva quem não tem produto da primeira pergunta até o plano do anúncio |
 | `modelar-oferta` | produto | Desmonta uma oferta que já vende e monta a nossa inteira, mais forte, com texto nosso |
 | `modelar-pagina` | marketing, design | Página de vendas na ordem de blocos da que vende |
 | `montar-pagina` | design | Página de vendas com imagens do produto, feita pelo ChatGPT |

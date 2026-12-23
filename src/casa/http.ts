@@ -517,7 +517,7 @@ async function fazer(casa: Casa, acao: string, d: D, endereco: string, local: bo
     case 'conector-bots': await ligarEm(s(d, 'id', 31), Array.isArray(d.bots) ? d.bots.map(String) : []); mudou('conectores'); return { texto: 'Pronto.' };
     case 'conector-perguntar': casa.conectores.liberar(s(d, 'id', 31), s(d, 'chave', 200), false); mudou('conectores'); return { texto: 'Volta a perguntar.' };
     // Ajustes
-    case 'ia-salvar': casa.provedores.salvar({ id: s(d, 'id', 31), nome: s(d, 'nome', 80), url: s(d, 'url', 300), modelo: s(d, 'modelo', 80), chave: s(d, 'chave', 500) }); return { texto: 'IA salva. Escolha ela na página do bot.' };
+    case 'ia-salvar': casa.provedores.salvar({ id: s(d, 'id', 31), nome: s(d, 'nome', 80), url: s(d, 'url', 300), modelo: s(d, 'modelo', 80), chave: s(d, 'chave', 500), reforca: d.reforca === true }); return { texto: d.reforca === true ? 'IA salva. Os bots já podem pedir a ela versões mais fortes da copy.' : 'IA salva. Escolha ela na página do bot.' };
     case 'ia-tirar': {
       const usa = o.orquestra.botsCompletos().filter((b) => b.provedor === s(d, 'id', 31)).map((b) => b.nome);
       if (usa.length) throw new Recusa(400, `ainda é usada por: ${usa.join(', ')}`);
