@@ -5,7 +5,7 @@ Só ideias: nenhum código deles entra aqui. Para refazer: `node scripts/compara
 
 | Parte | Nota |
 | --- | --- |
-| Comportamento | 82% |
+| Comportamento | 83% |
 | Recursos | 84% |
 | **Geral** | **83%** |
 
@@ -23,7 +23,7 @@ Nota geral = média das duas partes. 1 = visto funcionando, 0,5 = pela metade ou
 
 | O que falta | Itens | Pontos na nota geral |
 | --- | --- | --- |
-| Comportamento visto, mas com prova fraca: refazer com o Claude limpo | 4 | 4,2 |
+| Comportamento visto, mas com prova fraca: refazer com o Claude limpo | 3 | 3,5 |
 | Comportamento pronto, falta provar com o Claude | 1 | 0,8 |
 | Comportamento a construir | 0 | 0,0 |
 | Comportamento que só prova com o login do Codex no PC | 5 | 4,2 |
@@ -69,7 +69,7 @@ Nota geral = média das duas partes. 1 = visto funcionando, 0,5 = pela metade ou
 | Entrevista um bot e troca o cargo de quem não passa | 2 | sim | 1 | provado | Design reprovado, vaga para o Marketing |
 | Cria o bot certo sozinho, de um material ou de uma necessidade | 2 | sim | 1 | provado | bot de copy pelas 5 imagens; Fases e Testador no jogo |
 | Reunião só quando há o que decidir | 2 |  | 1 | provado | sem assunto, ninguém gastou nada |
-| Destrava quem travou e decide quando dois discordam | 2 | sim | 0,5 | refazer | o pedido travado ele terminou; na discordância, o mesmo ajudante fez os dois lados, e com um para cada lado eles concordaram |
+| Destrava quem travou e decide quando dois discordam | 2 | sim | 1 | provado | com um ajudante para cada bot: Produto e Marketing discordaram em três pontos da oferta de férias e ele decidiu cada um, com o motivo; o pedido travado ele terminou |
 | Em grupo, responde só quem tem a ver | 2 | sim | 1 | provado | com o Claude: num grupo de 4, sem chamar ninguém, só o Design respondeu sobre o botão |
 | Consulta arquivos, conversas e trabalhos antigos e diz de onde tirou | 2 | sim | 1 | provado | com o Claude: achou trabalho antigo com a fonte |
 | A memória se arruma sozinha e não perde a preferência dele | 2 | sim | 1 | provado | junta repetidas e guarda o que tirou, com volta; testado no programa |

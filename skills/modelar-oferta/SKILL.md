@@ -34,6 +34,7 @@ Mantenha a espinha: a ordem dos blocos, o tipo de promessa, o caminho do argumen
 
 Escreva: nome provisório, promessa em uma frase, mecanismo em até 3 palavras, o que a pessoa recebe, extras, preço e planos, garantia, escassez, prova.
 - **Escassez, sempre, sem esperar pedido:** o que é abundante ninguém corre para comprar. Uma ou duas que combinem: vagas, prazo, preço de lançamento que sobe, bônus que acaba. Já com número ou data, e como é cumprida (o checkout fecha nas 50, o preço muda no dia 10).
+- **Data que está chegando (só se servir):** veja qual data vem nos próximos 2 meses. Ela entra só se mudar o que a pessoa precisa agora e se, contando de trás para frente, sobrar tempo para revisar, testar, corrigir e a pessoa usar. Prometa só o que cabe para quem compra no último dia. Não cabe? Venda sem data.
 - **Prova:** a de mercado sustenta a escolha da oferta. A que vai na página é do nosso produto. Ainda não tem? Entregue o plano para ter rápido: acesso grátis aos 5 a 10 primeiros em troca de opinião sincera, demonstração, amostra, garantia que o Joel cumpre.
 
 ## 3. Mostre onde a nossa ganha
