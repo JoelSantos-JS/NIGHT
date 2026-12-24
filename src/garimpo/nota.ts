@@ -1,6 +1,7 @@
 // Adaptado de Garimpo de Ofertas (c) 2026 thallisribeiro, licença MIT: ver LICENCA-garimpo-de-ofertas.txt.
 // Junta os anúncios em ofertas, mede a prova, dá a nota pelo que a pessoa procura (com o motivo escrito) e mostra o que
 // todo mundo repete e o que quase ninguém usa. Tempo no ar é sinal de venda, não prova.
+import { PAISES, pareceBrasil, parecidos, pistasDeBrasil, precoFora, tipoFora } from './fora.ts';
 import { ANGULOS, AREAS, FUNIS, angulos, areaDe, funil, gancho, palavrasDe, precos, tipo, type Anuncio, type Tipo } from './ler.ts';
 
 const uma = (id: string, titulo: string, opcoes: [string, string, string?][]) => ({ id, varias: false, titulo, opcoes });
@@ -66,15 +67,16 @@ const mais = (l: string[]): string => { const m = new Map<string, number>(); for
 const SEM_TITULO = /^(https?:\/\/)?[\w-]+(\.[\w-]+)+(\/\S*)?$|instagram photos and videos|^(saiba mais|clique aqui|quero (acessar|saber mais)|acesse( agora)?)\W*$/i;
 
 /** O que a página de venda disse, quando foi aberta. */
-export interface PaginaLida { texto: string; final: string; preco: number | null; recorrente: boolean }
+export interface PaginaLida { texto: string; final: string; preco: number | null; recorrente: boolean; hosts?: string[]; lang?: string }
 export interface Oferta {
   chave: string; nome: string; titulo: string; texto: string; link: string; dominio: string; anuncioId: string; img: string;
   dias: number | null; anuncios: number; variacoes: number; novos30: number; tipo: Tipo; area: string; preco: number | null; recorrente: boolean; precoDe: 'página' | 'anúncio' | '';
   angulos: string[]; funil: string; gancho: string; termos: string[]; notas: Notas; nota: number; motivos: ['+' | '-', string][]; passou: boolean; paginaAberta: boolean;
+  paises: string[]; moeda: string; pistas: string[]; brasileiro: boolean; iguais: { chave: string; nome: string; paises: string[] }[];
 }
 
 function estimar(o: Oferta, vizinhos: number, prova: number): Notas {
-  const t = `${o.titulo} ${o.texto}`; const p = o.preco;
+  const t = `${o.titulo} ${o.texto}`; const p = o.moeda === 'R$' ? o.preco : null;
   const base = { arquivo: [8, 10, 3], app: [5, 8, 6], curso: [5, 9, 2], servico: [3, 3, 4], fisico: [2, 2, 5], outro: [4, 6, 3] }[o.tipo] as [number, number, number];
   return {
     prova, caixa: p === null ? 5 : o.recorrente && p < 100 ? 4 : p < 20 ? 4 : p < 45 ? 6 : p < 90 ? 7 : p <= 300 ? 9 : 7,
@@ -88,10 +90,11 @@ function avaliar(o: Oferta, r: Perfil): void {
   if (n.espaco! >= 7) m('+', 'Poucos vendendo a mesma coisa');
   if (n.caixa! >= 9) m('+', 'O preço dá para pagar o anúncio'); if (n.caixa! <= 4) m('-', 'Preço baixo para pagar anúncio');
   if (o.novos30 >= 5) m('+', `Subiu ${o.novos30} anúncios nos últimos 30 dias`);
-  if (!r.tipos.includes(o.tipo)) m('-', 'Não é um tipo que você quer vender', -2);
+  if (!r.tipos.includes(o.tipo) && !(o.moeda !== 'R$' && o.tipo === 'outro')) m('-', 'Não é um tipo que você quer vender', -2);
   const [de, ate] = r.preco.split('-').map(Number) as [number, number];
-  if (o.preco !== null && (de || ate < 99999)) { if (o.preco >= de && o.preco <= ate) m('+', 'Está na sua faixa de preço', 0.3); else m('-', o.preco < de ? 'Mais barato que a sua faixa' : 'Mais caro que a sua faixa', -1); }
+  if (o.preco !== null && o.moeda === 'R$' && (de || ate < 99999)) { if (o.preco >= de && o.preco <= ate) m('+', 'Está na sua faixa de preço', 0.3); else m('-', o.preco < de ? 'Mais barato que a sua faixa' : 'Mais caro que a sua faixa', -1); }
   if (r.objetivo === 'recorrencia') { if (o.recorrente) m('+', 'Cobra todo mês', 0.5); else m('-', 'Cobra uma vez só', -0.8); }
+  if (o.brasileiro) m('+', 'Parece de brasileiro: a ideia já atravessou para outro país'); if (o.iguais.length) m('-', o.iguais.length === 1 ? 'Mais 1 anunciante roda quase o mesmo texto' : `Mais ${o.iguais.length} anunciantes rodam quase o mesmo texto`, -0.4 * Math.min(o.iguais.length, 5));
   if (o.preco === null) o.motivos.push(['-', 'Não achei o preço']);
   const t = `${o.nome} ${o.titulo} ${o.texto}`; for (const e of r.evitar) if (EVITAR[e]?.[1].test(t)) m('-', EVITAR[e]![0], -2.5);
   o.nota = lim(nota);
@@ -110,14 +113,18 @@ export function ofertas(anuncios: Anuncio[], perfil: Perfil, paginas: Record<str
   for (const [chave, l] of G) {
     const idades = l.flatMap((a) => (a.inicio === null ? [] : [Math.max(0, Math.floor((agora - a.inicio) / 864e5))])); const dias = idades.length ? Math.max(...idades) : null;
     const variacoes = l.reduce((s, a) => s + a.variacoes, 0); const forte = [...l].sort((a, b) => b.variacoes - a.variacoes || (a.inicio ?? agora) - (b.inicio ?? agora))[0]!;
-    const tudo = [...new Set(l.map((a) => `${a.titulo} ${a.texto}`))].slice(0, 12).join('\n').slice(0, 15000); const p = paginas[chave]; const doAd = precos(tudo); const termos = [...new Set(l.flatMap((a) => a.termos))];
+    const tudo = [...new Set(l.map((a) => `${a.titulo} ${a.texto}`))].slice(0, 12).join('\n').slice(0, 15000); const p = paginas[chave];
+    const paises = [...new Set(l.flatMap((a) => a.paises ?? ['BR']))]; const fora = !paises.includes('BR'); const moeda = fora ? PAISES[paises[0]!]?.moeda ?? '€' : 'R$'; const doAd = fora ? precoFora(tudo, moeda) : precos(tudo);
+    const rastro = pistasDeBrasil({ texto: `${tudo}\n${p?.texto ?? ''}`, dominio: forte.dominio, hosts: p?.hosts ?? [], lang: p?.lang ?? '' }, fora ? paises[0]! : 'BR'); const termos = [...new Set(l.flatMap((a) => a.termos))];
     const preco = p?.preco ?? doAd.principal; const link = mais(l.map((a) => a.link));
     r.push({
       chave, nome: mais(l.map((a) => a.pagina)) || chave, titulo: SEM_TITULO.test(forte.titulo.trim()) ? '' : forte.titulo, texto: forte.texto, link, dominio: forte.dominio, anuncioId: forte.id, img: forte.img || l.find((a) => a.img)?.img || '',
-      dias, anuncios: l.length, variacoes, novos30: idades.filter((d) => d <= 30).length, tipo: tipo(tudo, forte.dominio), area: areaDe(termos, `${forte.pagina} ${tudo}`), preco, recorrente: p ? p.recorrente : doAd.recorrente, precoDe: preco === null ? '' : p?.preco ? 'página' : 'anúncio',
+      dias, anuncios: l.length, variacoes, novos30: idades.filter((d) => d <= 30).length, tipo: fora ? tipoFora(tudo) : tipo(tudo, forte.dominio), area: areaDe(termos, `${forte.pagina} ${tudo}`), preco, recorrente: p ? p.recorrente : doAd.recorrente, precoDe: preco === null ? '' : p?.preco ? 'página' : 'anúncio',
       angulos: angulos(tudo), funil: funil(link, forte.dominio, p ?? null), gancho: gancho(forte.texto || forte.titulo), termos, notas: { prova: forca(dias ?? 0, variacoes, new Set(l.map((a) => a.texto.slice(0, 120))).size) }, nota: 0, motivos: [], passou: (dias ?? 0) >= g.dias && variacoes >= g.variacoes, paginaAberta: Boolean(p),
+      paises, moeda, pistas: rastro.map((x) => x.texto), brasileiro: pareceBrasil(rastro), iguais: [],
     });
   }
+  const por = new Map(r.map((o) => [o.chave, o])); for (const [k, l] of parecidos(r.map((o) => ({ chave: o.chave, texto: `${o.titulo} ${o.texto}` })))) por.get(k)!.iguais = l.map((c) => { const o = por.get(c)!; return { chave: c, nome: o.nome, paises: o.paises }; });
   // Vizinhos: quantas ofertas com prova aparecem na mesma busca. Uma busca só, sem comparação, fica no meio.
   const cheio = new Map<string, number>(); for (const o of r) if ((o.dias ?? 0) >= 30 && o.variacoes >= 3) for (const t of o.termos) cheio.set(t, (cheio.get(t) ?? 0) + 1);
   for (const o of r) { o.notas = estimar(o, o.termos.length ? Math.min(...o.termos.map((t) => cheio.get(t) ?? 1)) : 4, o.notas.prova!); avaliar(o, perfil); }
@@ -127,7 +134,8 @@ export function ofertas(anuncios: Anuncio[], perfil: Perfil, paginas: Record<str
 export interface Mercado { n: number; repetido: { nome: string; usam: number }[]; livre: { nome: string; usam: number }[]; precoDoMeio: number | null; precosLidos: number; mensais: number; funil: string }
 /** Só conta oferta que passou na régua. Com menos de 5, não há mercado para comparar: null. */
 export function mercado(l: Oferta[]): Mercado | null {
-  const L = l.filter((o) => o.passou); const n = L.length; if (n < 5) return null;
+  // Os ângulos são lidos em português: o que só roda fora não entra na conta.
+  const L = l.filter((o) => o.passou && o.paises.includes('BR')); const n = L.length; if (n < 5) return null;
   const a = Object.entries(ANGULOS).map(([k, [nome]]) => ({ nome, usam: L.filter((o) => o.angulos.includes(k)).length }));
   const ps = L.flatMap((o) => (o.preco === null ? [] : [o.preco])).sort((x, y) => x - y);
   return { n, repetido: a.filter((x) => x.usam >= 3 && x.usam / n >= 0.3).sort((x, y) => y.usam - x.usam), livre: a.filter((x) => x.usam / n < 0.1 || (n >= 10 && x.usam < 2)).sort((x, y) => x.usam - y.usam), precoDoMeio: ps[Math.floor(ps.length / 2)] ?? null, precosLidos: ps.length, mensais: L.filter((o) => o.recorrente).length, funil: FUNIS[mais(L.map((o) => o.funil))] ?? '' };

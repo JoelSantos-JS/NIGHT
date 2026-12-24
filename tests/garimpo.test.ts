@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { test } from 'node:test';
+import { abreBusca, buscasFora, pareceBrasil, pistasDeBrasil, precoFora } from '../src/garimpo/fora.ts';
 import { doJson, doTexto, precos, type Anuncio } from '../src/garimpo/ler.ts';
 import { limpar, mercado, ofertas, termos } from '../src/garimpo/nota.ts';
 import { ficha, fim, montarCasa, type Roteiro } from './casa-ajuda.ts';
@@ -63,5 +64,29 @@ test('num navegador de verdade: garimpa, abre a página de venda, mostra ao vivo
     let r2: any; roteiro = async ({ porta, pedido }) => { if (/terminou/.test(pedido)) { r2 = pedido; return fim('Vale modelar a agenda.'); } const x = await porta!.usar('garimpo_comecar', { assunto: 'agenda', buscas: 1 }); assert.match(x.texto, /Começou: 1 buscas/); return fim('Garimpando.'); };
     await c.conversar('bot:radar', 'vê o que vende de agenda'); await c.ate(() => r2, 30_000); assert.match(r2, /Agenda da Navalha/); assert.match(r2, /Quase ninguém usa/);
     let nomes: string[] = []; roteiro = async ({ porta }) => { nomes = (await porta!.pedir('tools/list')).result.tools.map((t: any) => t.name); return fim('ok'); }; await c.conversar('bot:escritor', 'oi'); assert.ok(!nomes.includes('garimpo_comecar'), 'quem não pesquisa não garimpa');
+  } finally { await c.fechar(); await lib.fechar(); }
+});
+
+test('fora do Brasil: busca na língua, preço na moeda, pista com motivo e quem roda quase igual', () => {
+  assert.deepEqual(buscasFora('IT', 'ricette, bambini', new Set()).slice(0, 3), ['IT|ricette', 'IT|bambini', 'IT|ricette pdf']); assert.deepEqual(abreBusca('IT|ricette'), { pais: 'IT', termo: 'ricette' }); assert.deepEqual(abreBusca('bolo'), { pais: 'BR', termo: 'bolo' });
+  const a = buscasFora('FR', '', new Set()); assert.ok(!buscasFora('FR', '', new Set([a[0]!])).includes(a[0]!), 'sem assunto, não repete o que já leu');
+  assert.equal(precoFora('Invece di 97,00 € solo 19,90 €', '€').principal, 19.9); assert.equal(precoFora('Was $197 now only $27.00', '$').principal, 27); assert.deepEqual(precoFora('9,99 € al mese', '€'), { principal: 9.99, recorrente: true }); assert.equal(precoFora('Solo $1.299,00', '$').principal, 1299); assert.equal(precoFora('Por apenas R$ 27,00', '$').principal, null, 'real não é dólar');
+  assert.deepEqual(pistasDeBrasil({ texto: 'Ricette per bambini', dominio: 'ricette.it' }, 'IT'), []); assert.ok(pareceBrasil(pistasDeBrasil({ texto: 'Ricette', dominio: 'ricette.it', hosts: ['pay.kiwify.com.br'] }, 'IT')));
+  assert.ok(!pareceBrasil(pistasDeBrasil({ texto: 'Ricette', dominio: 'ricette.it', hosts: ['pay.hotmart.com'] }, 'IT')), 'Hotmart sozinha não prova nada'); assert.equal(pistasDeBrasil({ texto: 'Você, por R$ 10', dominio: 'x.com.br' }, 'BR').length, 0);
+  const t = 'Tuo figlio non mangia le verdure? Scopri 120 ricette facili e veloci per bambini, con lista della spesa pronta da stampare.';
+  const l = ofertas([ad({ paginaId: 'a', pagina: 'Uno', dominio: 'uno.it', titulo: '', texto: t, paises: ['IT'] }), ad({ paginaId: 'b', pagina: 'Due', dominio: 'due.it', titulo: '', texto: t.replace('120', '300').replace('facili e veloci', 'facili'), paises: ['IT'] }), ad({ paginaId: 'c', pagina: 'Tre', dominio: 'tre.it', titulo: '', texto: 'Impara la chitarra in trenta giorni con un corso semplice, un accordo al giorno e nessuna teoria noiosa.', paises: ['IT'] })], limpar(), { 'uno.it': { texto: 'Prezzo 19,90 €', final: '', preco: 19.9, recorrente: false, hosts: ['pay.cakto.com.br'], lang: 'it' } }, HOJE);
+  const o = (n: string) => l.find((x) => x.nome === n)!; assert.deepEqual(o('Uno').iguais.map((x) => x.nome), ['Due']); assert.equal(o('Tre').iguais.length, 0); assert.equal(o('Uno').brasileiro, true); assert.equal(o('Due').brasileiro, false); assert.equal(o('Uno').moeda, '€'); assert.equal(o('Uno').tipo, 'arquivo'); assert.equal(o('Tre').tipo, 'curso');
+  assert.ok(o('Due').motivos.some(([s, x]) => s === '-' && /Mais 1 anunciante/.test(x))); assert.equal(mercado(l), null);
+});
+
+test('garimpo em dois países num navegador de verdade: reveza, pede o país certo e acha o brasileiro pela página', { skip: bin ? false : 'sem navegador' }, async () => {
+  const lib = await biblioteca(); const perguntas: string[] = [];
+  const c = await montarCasa(() => fim('oi'), [ficha('dr-night', { comanda: true })], { perguntar: async (p) => { perguntas.push(p); return 'it: ricette bambini'; }, navegador: { binario: bin!, permitido: async () => null }, garimpo: { biblioteca: `${lib.base}/ads/library/`, ritmo: { abrir: 150, rolar: 200, rolagens: 3, entre: () => 20, pagina: 50 } } });
+  try {
+    await assert.rejects(c.fazer('garimpo-comecar', { pais: 'XX' }), /não conheço o país/);
+    await c.fazer('garimpo-comecar', { assunto: 'receitas', buscas: 2, pais: 'PT,IT' }); const v = await c.ate(async () => { const x = await c.ler('garimpo'); return x.andamento.fase === 'fim' ? x : null; }, 40_000);
+    assert.deepEqual(lib.pedidos.filter((p) => !p.startsWith('venda:')), ['PT:receitas', 'IT:ricette bambini']); assert.equal(perguntas.length, 1);
+    const o = (n: string) => v.ofertas.find((x: any) => x.nome === n); assert.deepEqual(o('Ricette Subito').paises, ['IT']); assert.equal(o('Ricette Subito').preco, 19.9); assert.equal(o('Ricette Subito').moeda, '€'); assert.equal(o('Ricette Subito').brasileiro, true); assert.match(o('Ricette Subito').pistas.join(), /cakto/);
+    assert.equal(o('Mamma Facile').iguais[0].nome, 'Ricette Subito'); assert.equal(o('Mamma Facile').brasileiro, false);
   } finally { await c.fechar(); await lib.fechar(); }
 });

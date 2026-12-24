@@ -4,6 +4,7 @@
 import { JANELA_MEET } from './meet.ts';
 import { CHAVE } from './sites.ts';
 import { JANELA } from '../garimpo/garimpo.ts';
+import { LINGUAS, PAISES } from '../garimpo/fora.ts';
 import { PERGUNTAS } from '../garimpo/nota.ts';
 import { comONome } from '../core/dono.ts';
 import { createReadStream, readFileSync, statSync } from 'node:fs';
@@ -262,7 +263,7 @@ async function ler(casa: Casa, oque: string, q: URLSearchParams): Promise<unknow
     case 'meet': return casa.meet.ver();
     case 'sites': return { conta: casa.sites.temConta(), sites: casa.sites.listar().map((x) => ({ ...x, aqui: casa.enderecoDoSite(x.nome) })) };
     case 'estudo': return casa.estudo.ver();
-    case 'garimpo': return { ...casa.garimpo.ver(), perguntas: PERGUNTAS, radar: bots.some((b) => b.nome === 'radar') };
+    case 'garimpo': return { ...casa.garimpo.ver(), perguntas: PERGUNTAS, paises: Object.entries(PAISES).map(([id, p]) => [id, p.nome]), radar: bots.some((b) => b.nome === 'radar') };
     case 'navegadores': return casa.navegadores?.estados() ?? [];
     default: throw new Recusa(404, 'não encontrado');
   }
@@ -426,7 +427,14 @@ async function fazer(casa: Casa, acao: string, d: D, endereco: string, local: bo
     case 'estudo-ligar': casa.estudo.ligar(d.ligar === true); return { texto: d.ligar === true ? 'Ligado: toda sexta.' : 'Desligado.' };
     case 'estudo-agora': { const q = await casa.estudo.juntar(); if (q[0]) await casa.estudo.estudar(q[0]); return { texto: q.length === 1 ? 'Um bot vai estudar.' : q.length ? `${q.length} vão estudar, um por vez.` : 'Ninguém trabalhou o bastante nesta semana para ter o que estudar.' }; }
     case 'estudo-voltar': return { texto: await casa.estudo.voltar(s(d, 'id', 20)) };
-    case 'garimpo-comecar': { const a = casa.garimpo.comecar({ assunto: s(d, 'assunto', 200), buscas: Number(d.buscas) || 8 }); return { texto: `Garimpando: ${a.total} buscas, perto de ${a.total} min.` }; }
+    case 'garimpo-comecar': { const paises = s(d, 'pais', 40).split(',').filter(Boolean); const assunto = s(d, 'assunto', 200); const assuntos: Record<string, string> = {};
+      // Lá fora se procura na língua de lá: uma pergunta curta à IA dele traduz o nicho. Sem IA, vai como ele escreveu.
+      const linguas = [...new Set(paises.map((p) => PAISES[p]?.lingua).filter((l): l is string => !!l && l !== 'pt'))];
+      if (assunto && linguas.length && o.perguntar) {
+        const t = await o.perguntar(`Traduza o assunto abaixo, do jeito que quem compra escreveria em cada língua, mantendo as vírgulas. Responda uma linha por língua, só "código: tradução".\nLínguas: ${linguas.map((l) => `${l} (${LINGUAS[l]})`).join(', ')}\nAssunto: ${assunto}`).catch(() => '');
+        for (const m of t.matchAll(/^\W*([a-z]{2})\W*:\s*(.{2,200})$/gm)) for (const p of paises) if (PAISES[p]?.lingua === m[1]) assuntos[p] = m[2]!.replace(/[*"`]/g, '').trim();
+      }
+      const a = casa.garimpo.comecar({ assunto, assuntos, buscas: Number(d.buscas) || 8, ...(paises.length ? { paises } : {}) }); return { texto: `Garimpando: ${a.total} buscas, perto de ${a.total} min.` }; }
     case 'garimpo-continuar': casa.garimpo.continuar(); return { texto: 'Continuando de onde parou.' };
     case 'garimpo-parar': await casa.garimpo.parar(); return { texto: 'Parado. O que já foi achado fica.' };
     case 'garimpo-perfil': casa.garimpo.mudarPerfil((d.perfil ?? {}) as Record<string, unknown>); return ok;

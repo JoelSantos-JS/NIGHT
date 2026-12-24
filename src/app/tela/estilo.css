@@ -279,7 +279,7 @@ dialog { color: var(--tinta); } .janela { border: 1px solid var(--linha2); borde
 .lista.achados { margin-top: 12px; } .lista.achados:empty { display: none; } .lista.achados > * { padding-inline: 14px; }
 .lin>select{width:auto;flex:none;max-width:46%;min-height:36px;padding-block:6px}
 /* Garimpo */
-.garimpar { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; margin-bottom: 14px; } .garimpar[hidden] { display: none; } .garimpar select { width: auto; }
+.garimpar { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; gap: 8px; margin-bottom: 14px; } .garimpar[hidden] { display: none; } .garimpar select { width: auto; }
 .garimpo-vivo { margin-bottom: 14px; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 18px; } .garimpo-vivo.pede { border-color: var(--pede); } .garimpo-diz { display: grid; gap: 8px; } .garimpo-diz progress { width: 100%; height: 6px; accent-color: var(--acento); }
 .garimpo-tela { display: block; width: 300px; aspect-ratio: 16 / 10; border-radius: var(--r); overflow: hidden; background: var(--alto); } .garimpo-tela img { width: 100%; height: 100%; object-fit: cover; object-position: top; display: block; } .garimpo-tela img[hidden] { display: none; }
 .garimpo-gosto .campo { align-content: start; } .garimpo-gosto { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 16px; }
