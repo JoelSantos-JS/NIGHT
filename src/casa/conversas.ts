@@ -49,6 +49,8 @@ export interface OpcoesDasConversas {
   sozinhosLigados?: () => Promise<boolean>;
   /** Quando o programa ou a ficha deste bot mudou pela última vez (ms): sessão mais velha que isso não é retomada. */
   mudouEm?: (bot: string) => number;
+  /** Bot que saiu do time por erro no arquivo dele: o motivo, para não deixar ninguém falando sozinho. */
+  porQueFora?: (bot: string) => string;
   night?: (texto: string) => Promise<{ texto: string; depois?: Promise<string> }>;
   /** Caminho no disco de um anexo guardado. */
   caminhoDoAnexo?: (a: Anexo) => string;
@@ -243,6 +245,10 @@ export class Conversas {
     if (canalId === CANAL_NIGHT) { void this.responderNight(mensagem); return { mensagem, quem: [CANAL_NIGHT] }; }
     const quem = e.para?.length ? e.para.filter((b) => canal.bots.includes(b)) : await this.quemResponde(canal, mensagem);
     for (const b of quem) await this.entregar(b, mensagem);
+    if (!quem.length && canal.tipo === 'direto') {
+      const motivo = canal.bots.map((b) => this.o.porQueFora?.(b) ?? '').filter(Boolean).join('; ');
+      this.contar(await this.o.store.criarMensagem({ canal: canalId, autor: CANAL_NIGHT, texto: `${canal.bots.map(nomeDoBot).join(', ') || 'Este bot'} está fora do time e não vai responder${motivo ? `: ${motivo}` : ''}. Peça ao Dr. Lune para arrumar, ou abra a página da Equipe.`, fio: e.fio ?? null, estado: 'feita' }));
+    }
     return { mensagem, quem };
   }
 

@@ -50,15 +50,55 @@ const TIPOS: [Tipo, RegExp][] = [
 export const tipoFora = (t: string): Tipo => TIPOS.find(([, r]) => r.test(t))?.[0] ?? 'outro';
 
 const SIMBOLO: Record<string, string> = { '€': '€|EUR\\b', '£': '£|GBP\\b', $: '(?<![A-Z])(?:US|MX|AR|CO|CL)?\\$|USD\\b' };
+const PESOS: Record<string, [string, number]> = { MX: ['MXN', 100], AR: ['ARS', 1000], CO: ['COP', 5000], CL: ['CLP', 1000] };
+export const moedaDe = (pais: string) => PESOS[pais]?.[0] ?? PAISES[pais]?.moeda ?? '€';
+
+export function pedidoDeTraducao(assunto: string, linguas: string[]): string {
+  return `Traduza o assunto abaixo, do jeito que quem compra escreveria em cada língua, mantendo as vírgulas. Responda uma linha por língua, só "código: tradução".\nLínguas: ${linguas.map((l) => `${l} (${LINGUAS[l]})`).join(', ')}\nAssunto: ${assunto}`;
+}
+
+export async function assuntosPorPais(assunto: string, paises: string[], dados: unknown, perguntar?: (p: string) => Promise<string>): Promise<Record<string, string>> {
+  const r: Record<string, string> = {};
+  if (dados && typeof dados === 'object' && !Array.isArray(dados)) {
+    for (const [k, v] of Object.entries(dados)) {
+      const c = k.trim().toUpperCase();
+      if (paises.includes(c) && typeof v === 'string' && v.trim()) r[c] = v.trim().slice(0, 200);
+    }
+  }
+  if (!assunto.trim() || !perguntar) return r;
+  const faltam = paises.filter((c) => !r[c] && PAISES[c] && PAISES[c]!.lingua !== 'pt');
+  const linguas = [...new Set(faltam.map((c) => PAISES[c]!.lingua))];
+  if (!linguas.length) return r;
+  const t = await perguntar(pedidoDeTraducao(assunto, linguas)).catch(() => '');
+  for (const linha of t.split('\n')) {
+    const m = /^\s*([a-z]{2})\s*:\s*(.+)$/i.exec(linha);
+    if (!m || !m[2]!.trim()) continue;
+    for (const c of faltam) if (PAISES[c]!.lingua === m[1]!.toLowerCase()) r[c] = m[2]!.trim().slice(0, 200);
+  }
+  return r;
+}
 /** O menor preço que não é o riscado, na moeda do país. */
 export function precoFora(t: string, moeda: string): { principal: number | null; recorrente: boolean } {
-  const s = SIMBOLO[moeda]; if (!s) return { principal: null, recorrente: false }; const n = '(\\d{1,3}(?:[.,\\s]\\d{3})+(?:[.,]\\d{2})?|\\d{1,6}(?:[.,]\\d{2})?)(?![\\d])';
+  const peso = Object.entries(PESOS).find(([, [codigo]]) => codigo === moeda);
+  const s = peso ? `\\b${moeda}\\b|\\b${peso[0]}\\$|(?<![A-Z])\\$` : SIMBOLO[moeda];
+  if (!s) return { principal: null, recorrente: false };
+  const n = '(\\d{1,3}(?:[.,\\s]\\d{3})+(?:[.,]\\d{2})?|\\d{1,6}(?:[.,]\\d{2})?)(?![\\d])';
+  if (peso || moeda === '$') {
+    // Um código explícito vale mais que o cifrão, inclusive em "$ 27 USD".
+    t = t.replace(/\b(USD|MXN|ARS|COP|CLP)\s*\$/gi, '$1 ')
+      .replace(/(?<![A-Z])\$\s*([\d.,]+)\s*(USD|MXN|ARS|COP|CLP)\b/gi, '$2 $1')
+      .replace(/\b(USD|MXN|ARS|COP|CLP|US\$|MX\$|AR\$|CO\$|CL\$)/gi, (x) => x.toUpperCase());
+    if (moeda === '$') t = t.replace(/\b(?:MX|AR|CO|CL)\$/g, ' ');
+  }
   const num = (x: string) => { const m = /^(.*?)(?:[.,](\d{2}))?$/.exec(x.trim())!; return Number(`${m[1]!.replace(/\D/g, '')}.${m[2] ?? '00'}`); };
   const l = [...t.matchAll(new RegExp(`(?:${s})\\s?${n}|${n}\\s?(?:${s})`, 'g'))].map((m) => ({
-    v: num(m[1] ?? m[2]!), de: /(\bde|\bda|\bdesde|\bstatt|\bwas|\bantes|\bavant|\bprima|\binvece di|\bau lieu de|\ben vez de|\binstead of|\bvalor|\bvalue|\bworth|\bvaleur|\bvalore)\s*:?\s*$/i.test(t.slice(Math.max(0, m.index - 16), m.index)),
+    v: num(m[1] ?? m[2]!), minimo: peso && !/[A-Z]/.test(m[0]) ? peso[1][1] : 1,
+    de: /(\bde|\bda|\bdesde|\bstatt|\bwas|\bantes|\bavant|\bprima|\binvece di|\bau lieu de|\ben vez de|\binstead of|\bvalor|\bvalue|\bworth|\bvaleur|\bvalore)\s*:?\s*$/i.test(t.slice(Math.max(0, m.index - 16), m.index)),
     parcela: /\d\s*x\s*(de|di|of|à)?\s*$/i.test(t.slice(Math.max(0, m.index - 10), m.index)), mes: /^\s*(\/|al?|per|por|par|pro)?\s*(m[êe]s|mes|mese|mois|month|monat|mo)\b/i.test(t.slice(m.index + m[0].length, m.index + m[0].length + 14)),
-  })).filter((x) => x.v >= 1 && x.v < 1_000_000);
-  const bons = l.filter((x) => !x.de && !x.parcela); const p = bons.find((x) => x.mes) ?? [...bons].sort((a, b) => a.v - b.v)[0]; return { principal: p?.v ?? null, recorrente: l.some((x) => x.mes) };
+  })).filter((x) => x.v >= x.minimo && x.v < 1_000_000);
+  const bons = l.filter((x) => !x.de && !x.parcela);
+  const p = bons.find((x) => x.mes) ?? [...bons].sort((a, b) => a.v - b.v)[0];
+  return { principal: p?.v ?? null, recorrente: p?.mes ?? false };
 }
 
 // ---------- Parece de brasileiro? ----------

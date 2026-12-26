@@ -130,6 +130,17 @@ describe('na casa', () => {
     } finally { await c.fechar(); }
   });
 
+  test('bot fora do time por erro na ficha não deixa ninguém falando sozinho: a conversa diz o motivo', async () => {
+    const c = await montarCasa(() => fim('oi'), [DR, ficha('trafego')]);
+    try {
+      const arq = join(c.pastaBots, 'trafego', 'BOT.md');
+      writeFileSync(arq, readFileSync(arq, 'utf8').replace(/^skills:.*\n/m, '').replace('---\n', '---\nskills: [conta-que-nao-existe]\n')); (c.casa as any).o.recarregar();
+      const r = await c.casa.conversas.enviar('bot:trafego', { texto: 'e aí?' }); assert.deepEqual(r.quem, []);
+      const m = (await c.ler('mensagens', { canal: 'bot:trafego' })).mensagens.at(-1);
+      assert.match(m.texto, /está fora do time[\s\S]*falta a habilidade conta-que-nao-existe/);
+    } finally { await c.fechar(); }
+  });
+
   test('conteúdo de fora não manda: depois de ler algo de fora, mexer no painel só com o pedido claro dele; na dúvida, cartão', async () => {
     let roteiro: Roteiro = () => fim('oi'); const lidos: string[] = [];
     const c = await montarCasa((x) => roteiro(x), [DR, ficha('radar')], { perguntar: async (p) => { lidos.push(p); return /<dono>[^<]*tira a tarefa/.test(p) ? '{"pediu": true}' : '{"pediu": false}'; } });

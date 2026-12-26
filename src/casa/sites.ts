@@ -37,7 +37,7 @@ export class Sites {
     for (const f of vao) { mkdirSync(path.dirname(path.join(novo, f)), { recursive: true }); cpSync(path.join(de, f), path.join(novo, f)); }
     rmSync(this.onde(n), { recursive: true, force: true }); renameSync(novo, this.onde(n));
     const em = (this.o.agora?.() ?? new Date()).toISOString();
-    if (ja) return this.mudar(n, { pasta, em, mudou: ja.url !== null });
+    if (ja) return this.mudar(n, { pasta, em, mudou: ja.url !== null, abriu: false });
     this.g.mudar((x) => { x.sites.push({ nome: n, bot, pasta, em, url: null, siteId: null, publicadoEm: null, mudou: false }); }); this.o.aoMudar?.(); return this.achar(n)!;
   }
   /** O arquivo de um pedido, ou null. */
@@ -58,24 +58,31 @@ export class Sites {
   async publicar(nome: string): Promise<Site> {
     const s = this.achar(nome); if (!s) throw new Error('esse app não existe'); let id = s.siteId;
     if (!id) { const novo = await this.pedir('/sites', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: nome }) }); id = String(novo.id); this.mudar(nome, { siteId: id }); }
-    const raiz = this.onde(nome); const zip = escreverZip(this.conferir(raiz).map((f) => ({ nome: f.split(path.sep).join('/'), dados: readFileSync(path.join(raiz, f)) })));
+    const raiz = this.onde(nome);
+    const arquivos = this.conferir(raiz).map((f) => ({ nome: f.split(path.sep).join('/'), dados: readFileSync(path.join(raiz, f)) }));
+    const indexPublicado = arquivos.find((f) => f.nome === 'index.html')!.dados.toString('utf8');
+    const zip = escreverZip(arquivos);
     let d = await this.pedir(`/sites/${encodeURIComponent(id)}/deploys`, { method: 'POST', headers: { 'Content-Type': 'application/zip' }, body: new Uint8Array(zip) });
     for (let i = 0; i < 60 && d.state !== 'ready'; i++) { if (d.state === 'error') throw new Error('a Netlify não conseguiu pôr no ar'); await new Promise((ok) => setTimeout(ok, this.o.esperaMs ?? 2000)); d = await this.pedir(`/deploys/${encodeURIComponent(d.id)}`, { method: 'GET' }); }
     if (d.state !== 'ready') throw new Error('a Netlify ainda está preparando; olhe de novo em alguns minutos');
     const url = String(d.ssl_url ?? d.url ?? ''); if (!/^https:\/\//.test(url)) throw new Error('a Netlify não disse o endereço');
-    const abriu = await this.conferirNoAr(url, readFileSync(path.join(raiz, 'index.html'), 'utf8'));
-    return this.mudar(nome, { url, abriu, publicadoEm: (this.o.agora?.() ?? new Date()).toISOString(), mudou: false });
+    const abriu = await this.conferirNoAr(url, indexPublicado);
+    const mudou = this.achar(nome)?.em !== s.em;
+    return this.mudar(nome, { url, abriu, publicadoEm: (this.o.agora?.() ?? new Date()).toISOString(), mudou });
   }
   /** Abre o endereço como qualquer pessoa e vê se é mesmo este app: a Netlify dizer que recebeu não basta. */
   private async conferirNoAr(url: string, index: string): Promise<boolean> {
     const abrir = this.o.abrir ?? (async (u: string) => { const r = await fetch(u, { signal: AbortSignal.timeout(20_000), headers: { 'Cache-Control': 'no-cache' } }); return { ok: r.ok, texto: (await r.text()).slice(0, 2_000_000) }; });
-    const junto = (t: string) => t.replace(/<(script|style)[\s\S]*?<\/\1>|<[^>]*>/gi, ' ').replace(/\s+/g, ' ').trim(); const titulo = (t: string) => /<title[^>]*>([\s\S]*?)<\/title>/i.exec(t)?.[1]?.trim() ?? '';
+    const normalizar = (t: string) => t.replace(/\r\n/g, '\n').trim();
+    const esperado = normalizar(index);
+    if (!esperado) return false;
     for (let i = 0; i < 6; i++) {
-      const r = await abrir(url).catch(() => null); if (r?.ok && titulo(r.texto) === titulo(index) && r.texto.length > 0 && junto(r.texto).startsWith(junto(index).slice(0, 80))) return true;
+      const r = await abrir(url).catch(() => null);
+      if (r?.ok && normalizar(r.texto) === esperado) return true;
       await new Promise((ok) => setTimeout(ok, this.o.esperaMs ?? 3000));
     }
     return false;
   }
-  async tirarDoAr(nome: string): Promise<void> { const s = this.achar(nome); if (!s?.siteId) return; await this.pedir(`/sites/${encodeURIComponent(s.siteId)}`, { method: 'DELETE' }); this.mudar(nome, { url: null, siteId: null, publicadoEm: null, mudou: false }); }
+  async tirarDoAr(nome: string): Promise<void> { const s = this.achar(nome); if (!s?.siteId) return; await this.pedir(`/sites/${encodeURIComponent(s.siteId)}`, { method: 'DELETE' }); this.mudar(nome, { url: null, siteId: null, publicadoEm: null, mudou: false, abriu: false }); }
   tirar(nome: string): void { const s = this.achar(nome); if (!s) return; if (s.siteId) throw new Error('tire da internet primeiro'); rmSync(this.onde(nome), { recursive: true, force: true }); this.g.mudar((x) => { x.sites = x.sites.filter((y) => y.nome !== nome); }); this.o.aoMudar?.(); }
 }

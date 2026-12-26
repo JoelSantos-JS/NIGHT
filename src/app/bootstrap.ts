@@ -265,6 +265,8 @@ export async function createNight(opts: CreateNightOptions = {}) {
   const modelos = new Modelos(join(nightPaths().data, 'modelos.json'));
   // As contas do Claude e do Codex que atendem os bots: login de verdade, pelo programa de cada um.
   const contasDeIA = new Contas({ arquivo: join(nightPaths().data, 'contas.json'), raiz: join(nightPaths().data, 'contas') });
+  // Sem isto, o primeiro pedido depois de abrir não sabe quais contas estão prontas.
+  void contasDeIA.listar().catch(() => undefined);
   const consumo = new Consumo({ contas: contasDeIA, dados: nightPaths().data, outras: () => casa?.contasComChave() ?? [] });
   const bots = new BotRunner({
     registro: carregarBots(join(equipe, 'bots'), pastasSkills),

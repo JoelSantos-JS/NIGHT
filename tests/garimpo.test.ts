@@ -7,9 +7,86 @@ import { doJson, doTexto, precos, type Anuncio } from '../src/garimpo/ler.ts';
 import { limpar, mercado, ofertas, termos } from '../src/garimpo/nota.ts';
 import { ficha, fim, montarCasa, type Roteiro } from './casa-ajuda.ts';
 import { biblioteca } from './garimpo-ajuda.ts';
+import { assuntosPorPais, moedaDe } from '../src/garimpo/fora.ts';
+import { chavePagina, porPais } from '../src/garimpo/nota.ts';
+import { paraAbrir } from '../src/garimpo/garimpo.ts';
 
 const HOJE = Date.parse('2026-12-23T12:00:00Z');
 const ad = (m: Partial<Anuncio>): Anuncio => ({ id: Math.random().toString(36), paginaId: '1', pagina: 'Loja', curtidas: null, inicio: HOJE - 90 * 864e5, variacoes: 12, titulo: 'Planilha pronta', texto: 'Planilha pronta para confeiteira por apenas R$ 47.', link: 'https://loja.com.br/x', dominio: 'loja.com.br', img: '', video: false, termos: ['bolo'], ...m });
+
+test('mesmo domínio e mesmo ID têm prova, preço e chave separados por país', () => {
+  const br = ad({ id: '77', inicio: HOJE - 100 * 864e5 });
+  const it = ad({ id: '77', paises: ['IT'], inicio: HOJE - 3 * 864e5, variacoes: 2, texto: 'Solo 19,90 €', termos: ['IT|ricette'] });
+  const l = ofertas([br, it], limpar(), {}, HOJE);
+  assert.equal(l.length, 2);
+  const b = l.find((o) => o.chave === 'loja.com.br')!;
+  const i = l.find((o) => o.chave === 'IT|loja.com.br')!;
+  assert.deepEqual([b.paises, b.tambemEm, b.dias, b.variacoes, b.preco, b.passou], [['BR'], ['IT'], 100, 12, 47, true]);
+  assert.deepEqual([i.paises, i.tambemEm, i.dias, i.variacoes, i.preco, i.moeda, i.passou], [['IT'], ['BR'], 3, 2, 19.9, '€', false]);
+});
+
+test('registro antigo com vários países separa os termos e não vira concorrente de si mesmo', () => {
+  const a = ad({ paises: ['BR', 'IT'], termos: ['bolo', 'IT|torta'], texto: 'Um texto comprido com muitas palavras diferentes para comparar os anúncios da loja.' });
+  assert.deepEqual(porPais(a).map((x) => x.termos), [['bolo'], ['IT|torta']]);
+  const l = ofertas([a], limpar(), {}, HOJE);
+  assert.equal(l.length, 2);
+  assert.ok(l.every((o) => !o.iguais.length));
+});
+
+test('site dividido preserva a chave brasileira e não herda domínio de outro país', () => {
+  const l = ofertas([ad({ dominio: 'hotmart.com' }), ad({ paises: ['IT'], dominio: 'loja.it' })], limpar(), {}, HOJE);
+  assert.deepEqual(l.map((o) => o.chave).sort(), ['IT|loja.it', 'pagina:1']);
+});
+
+test('cache separa país e URL, aceita o domínio antigo e não empresta reais à Itália', () => {
+  const b = ad({}); const i = ad({ paises: ['IT'], texto: 'Ricette' });
+  const pagina = (preco: number, texto: string) => ({ preco, texto, final: '', recorrente: false });
+  const antigo = { 'loja.com.br': pagina(37, 'R$ 37') };
+  const l = ofertas([b, i], limpar(), antigo, HOJE);
+  assert.equal(l.find((o) => o.paises[0] === 'BR')!.preco, 37);
+  assert.equal(l.find((o) => o.paises[0] === 'IT')!.paginaAberta, false);
+  const cache = { ...antigo, [chavePagina('IT', i.link)]: pagina(19, '19 €'), [chavePagina('BR', b.link)]: pagina(57, 'R$ 57') };
+  const v = ofertas([b, i], limpar(), cache, HOJE);
+  assert.equal(v.find((o) => o.paises[0] === 'IT')!.preco, 19);
+  assert.equal(v.find((o) => o.paises[0] === 'BR')!.preco, 57);
+  assert.equal(ofertas([{ ...i, link: 'https://loja.com.br/y' }], limpar(), { [chavePagina('IT', i.link)]: pagina(19, '19 €') }, HOJE)[0]!.paginaAberta, false);
+});
+
+test('as 12 páginas começam pela rodada atual, mesmo com nota menor', () => {
+  const antigas = Array.from({ length: 15 }, (_, i) => ad({ dominio: `loja${i}.com`, link: `https://loja${i}.com` }));
+  const nova = ad({ rodada: true, dominio: 'nova.it', paises: ['IT'], inicio: HOJE - 31 * 864e5, variacoes: 5 });
+  const l = paraAbrir(ofertas([...antigas, nova], limpar(), {}, HOJE));
+  assert.equal(l.length, 12);
+  assert.equal(l[0]!.dominio, 'nova.it');
+});
+
+test('cifrão solto exige valor plausível e código explícito não troca de moeda', () => {
+  for (const [pais, codigo, valor] of [['MX', 'MXN', 299], ['AR', 'ARS', 12000], ['CO', 'COP', 39000], ['CL', 'CLP', 9900]] as const) {
+    assert.equal(moedaDe(pais), codigo);
+    assert.equal(precoFora('$ 27', codigo).principal, null);
+    assert.equal(precoFora(`$ ${valor}`, codigo).principal, valor);
+    assert.equal(precoFora(`${codigo} 27`, codigo).principal, 27);
+    assert.equal(precoFora(`$ ${valor} USD`, codigo).principal, null);
+    assert.equal(precoFora(`US$ ${valor}`, codigo).principal, null);
+    assert.equal(precoFora(`R$ ${valor}`, codigo).principal, null);
+  }
+  assert.equal(precoFora('MX$ 49', 'MXN').principal, 49);
+  assert.equal(precoFora('MX$ 299', '$').principal, null);
+  assert.equal(precoFora('USD 27', '$').principal, 27);
+  assert.equal(precoFora('$ 19.900 al mes', 'CLP').recorrente, true);
+});
+
+test('assunto informado ganha da tradução e só pergunta pelas línguas que faltam', async () => {
+  const perguntas: string[] = [];
+  const perguntar = async (p: string) => { perguntas.push(p); return 'es: recetas\nit: outra coisa'; };
+  const r = await assuntosPorPais('receitas', ['BR', 'PT', 'IT', 'ES', 'MX'], { it: 'ricette', MX: 42 }, perguntar);
+  assert.deepEqual(r, { IT: 'ricette', ES: 'recetas', MX: 'recetas' });
+  assert.equal(perguntas.length, 1);
+  assert.doesNotMatch(perguntas[0]!, /italiano|português/);
+  await assuntosPorPais('receitas', ['IT'], { IT: 'ricette' }, perguntar);
+  assert.equal(perguntas.length, 1);
+  assert.deepEqual(await assuntosPorPais('receitas', ['IT'], {}, async () => { throw new Error('sem IA'); }), {});
+});
 
 test('a mesma oferta tem nota diferente para quem procura outra coisa, sempre com o motivo', () => {
   const l = [ad({}), ad({ paginaId: '2', pagina: 'Agenda', dominio: 'agenda.app', link: 'https://agenda.app', titulo: 'Sistema de agenda', texto: 'Aplicativo com assinatura mensal de R$ 49,90/mês. Teste grátis.' })];

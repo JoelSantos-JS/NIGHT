@@ -4,7 +4,7 @@
 import { JANELA_MEET } from './meet.ts';
 import { CHAVE } from './sites.ts';
 import { JANELA } from '../garimpo/garimpo.ts';
-import { LINGUAS, PAISES } from '../garimpo/fora.ts';
+import { PAISES, pedidoDeTraducao } from '../garimpo/fora.ts';
 import { PERGUNTAS } from '../garimpo/nota.ts';
 import { comONome } from '../core/dono.ts';
 import { createReadStream, readFileSync, statSync } from 'node:fs';
@@ -460,7 +460,7 @@ async function fazer(casa: Casa, acao: string, d: D, endereco: string, local: bo
       // Lá fora se procura na língua de lá: uma pergunta curta à IA dele traduz o nicho. Sem IA, vai como ele escreveu.
       const linguas = [...new Set(paises.map((p) => PAISES[p]?.lingua).filter((l): l is string => !!l && l !== 'pt'))];
       if (assunto && linguas.length && o.perguntar) {
-        const t = await o.perguntar(`Traduza o assunto abaixo, do jeito que quem compra escreveria em cada língua, mantendo as vírgulas. Responda uma linha por língua, só "código: tradução".\nLínguas: ${linguas.map((l) => `${l} (${LINGUAS[l]})`).join(', ')}\nAssunto: ${assunto}`).catch(() => '');
+        const t = await o.perguntar(pedidoDeTraducao(assunto, linguas)).catch(() => '');
         for (const m of t.matchAll(/^\W*([a-z]{2})\W*:\s*(.{2,200})$/gm)) for (const p of paises) if (PAISES[p]?.lingua === m[1]) assuntos[p] = m[2]!.replace(/[*"`]/g, '').trim();
       }
       const a = casa.garimpo.comecar({ assunto, assuntos, buscas: Number(d.buscas) || 8, ...(paises.length ? { paises } : {}) }); return { texto: `Garimpando: ${a.total} buscas, perto de ${a.total} min.` }; }

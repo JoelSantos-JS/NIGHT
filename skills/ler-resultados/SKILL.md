@@ -23,8 +23,9 @@ A tabela já marca fadiga: frequência de 3 ou mais em 7 dias, ou CTR de ontem m
 menos 1000 impressões ontem). Só fale de fadiga onde a tabela marcou.
 
 ## Onde está o buraco
-Leia na ordem e pare no primeiro degrau ruim: custo de mil impressões, clique, pagamento aberto, venda. Muito pagamento aberto e pouca
-venda é página de pagamento, preço ou garantia: diga que o anúncio funcionou e não sugira pausar. Campo "não lido"? A leitura para ali.
+Leia na ordem: custo de mil impressões, clique, pagamento aberto e venda. Identifique o primeiro degrau ruim e confira também o gasto e o custo por venda.
+Muito pagamento aberto e pouca venda pede verificar a qualidade do público, a promessa do anúncio, o preço, a garantia, o pagamento e a medição.
+O critério de parada e o teto de gasto continuam valendo. Campo "não lido" interrompe as conclusões que dependem dele.
 
 ## Sugestões
 - No máximo 3, cada uma com o número que a sustenta ("anúncio X gastou R$ 48,00 em 7 dias sem compra").

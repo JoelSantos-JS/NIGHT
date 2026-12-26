@@ -37,6 +37,7 @@ import { conferirReforco, folha, pedidoDeReforco, type Reforcos } from './reforc
 import type { Sites } from './sites.ts';
 import type { Navegadores } from './navegador.ts';
 import type { Garimpo } from '../garimpo/garimpo.ts';
+import { assuntosPorPais } from '../garimpo/fora.ts';
 import type { CasaStore } from './store.ts';
 import type { Melhorias } from './melhorias.ts';
 
@@ -173,7 +174,7 @@ const ENSINADO: FerramentaMcp = { name: 'ensinado_guardar', description: 'Guarda
 const podeGarimpar = (b: { comanda?: boolean; web?: boolean }) => Boolean(b.comanda || b.web);
 const GARIMPO: FerramentaMcp[] = [
   { name: 'garimpo_ver', description: 'As ofertas que já estão vendendo, achadas na Biblioteca de Anúncios da Meta: dias no ar, variações, preço, primeira frase, nota com o motivo, o que todo mundo repete e o que quase ninguém usa. Olhe aqui antes de começar outro garimpo.', inputSchema: obj({ assunto: S('Só ofertas que falam disto'), quantas: N('Até 30; o padrão é 15'), pais: S('Só as vistas neste país: IT, PT, US...'), lingua: { type: 'string', enum: ['pt', 'es', 'it', 'fr', 'de', 'en'], description: 'Só anúncios nesta língua' }, brasileiros: { type: 'boolean', description: 'Só as de fora que parecem de brasileiro' } }), annotations: so },
-  { name: 'garimpo_comecar', description: 'Procura ofertas novas na Biblioteca de Anúncios pelo navegador do DarkLune, sem conta e sem chave. Demora perto de 1 minuto por busca: não espere, termine a resposta, e o resultado chega sozinho para você. A Meta pediu login ou verificação? Ele para, e só o Joel decide continuar.', inputSchema: obj({ assunto: S('O nicho, nas palavras de quem compra. Mais de um? Separe por vírgula. Fora do Brasil, na língua do país; vazio procura as frases que toda oferta usa'), paises: lista('Onde procurar: BR (padrão), PT, ES, IT, FR, DE, GB, US, MX, AR, CO, CL'), buscas: N('De 1 a 15; o padrão é 6') }) },
+  { name: 'garimpo_comecar', description: 'Procura ofertas novas na Biblioteca de Anúncios pelo navegador do DarkLune, sem conta e sem chave. Demora perto de 1 minuto por busca: não espere, termine a resposta, e o resultado chega sozinho para você. A Meta pediu login ou verificação? Ele para, e só o Joel decide continuar.', inputSchema: obj({ assunto: S('O nicho, nas palavras de quem compra. Mais de um? Separe por vírgula. Vazio procura as frases que toda oferta usa'), assuntos: { type: 'object', additionalProperties: { type: 'string' }, description: 'Assunto por país, na língua de lá. Exemplo: {"IT":"ricette","ES":"recetas"}. Os que faltarem usam a tradução automática.' }, paises: lista('Onde procurar: BR (padrão), PT, ES, IT, FR, DE, GB, US, MX, AR, CO, CL'), buscas: N('De 1 a 15; o padrão é 6') }) },
 ];
 const PAINEL: FerramentaMcp = { name: 'painel_ligar', description: 'Faz uma página sua se atualizar sozinha, no mesmo endereço, sem gastar nada: relatório, placar, números de um app, preço, cotação. Antes, faça a página .html na sua pasta com um bloco <script type="application/json" id="dados">{}</script> e um código que lê esse bloco e desenha. O programa põe ali {"atualizadoEm": "...", "fontes": {"<nome>": <JSON da fonte, ou lista de linhas de texto>}, "erros": {"<nome>": "motivo"}}. Mostre na página quando foi atualizada e o que falhou. A página abre isolada: nada de buscar dado de dentro dela. Mudou o desenho? Só edite o arquivo.', inputSchema: obj({ arquivo: S('O .html na sua pasta'), nome: S('Como ele vai ver o nome'), minutos: N('De quanto em quanto tempo; o padrão é 60, o mínimo 15 (só app, 10)'), fontes: { type: 'array', description: 'De 1 a 8', items: obj({ nome: S('Sem espaço, como vendas'), endereco: S('https://... de uma API ou página pública'), app: S('Ou o id do app conectado'), ferramenta: S('A ferramenta de leitura dele'), argumentos: { type: 'object' } }, ['nome']) } }, ['arquivo', 'nome', 'fontes']) };
 const NO_CODIGO: FerramentaMcp[] = [
@@ -426,7 +427,7 @@ export class PortaDeFerramentas {
         if (!/^[a-z][a-z0-9-]{1,30}$/.test(nomeDela) || !descricao || corpo.length < 40) return texto('falta o nome (minúsculas e hífen), a descrição ou o passo a passo', true);
         if (this.o.oficina!.lerHabilidade(nomeDela)) return texto('já existe uma habilidade com esse nome', true);
         const md = `---\nname: ${nomeDela}\ndescription: ${descricao}\n---\n\n${corpo.replace(/^---\n[\s\S]*?\n---\n/, '')}\n`;
-        if (this.o.comando && (s.bot.comanda || await this.pediu(bot, `Criar a habilidade ${nomeDela}: ${descricao}\n${corpo}`))) {
+        if (this.o.comando && (s.bot.comanda || await this.pediu(bot, `Criar a habilidade ${nomeDela}: ${descricao}${this.deFora.has(bot) ? `\n${corpo}` : ''}`))) {
           const m = await this.o.comando.principal.criarHabilidade(bot, nomeDela, md, descricao);
           this.o.comando.aoMudarTime(bot, m);
           return texto(`Criada: ${nomeDela}. Já pode entrar num bot.`);
@@ -467,7 +468,7 @@ export class PortaDeFerramentas {
       case 'bot_criar': {
         const f = this.o.oficina!.conferirBot(a);
         // Quem comanda cria direto. Navegador é poder demais para dar sem o sim: aí o cartão aparece como sempre.
-        if (this.o.comando && !f.navegador && (s.bot.comanda || await this.pediu(bot, `Criar o bot ${f.nome}: ${f.titulo}\n${Object.values(f.secoes).join('\n')}`))) {
+        if (this.o.comando && !f.navegador && (s.bot.comanda || await this.pediu(bot, `Criar o bot ${f.nome}: ${f.titulo}${this.deFora.has(bot) ? `\n${Object.values(f.secoes).join('\n')}` : ''}`))) {
           await this.o.comando.principal.podeCriar([f.titulo, ...Object.values(f.secoes)].join('\n'));
           await this.o.oficina!.salvarBot(f, s.bot.nome);
           this.o.comando.aoMudarTime(bot, await this.o.comando.principal.botCriado(bot, f, f.titulo));
@@ -501,7 +502,10 @@ export class PortaDeFerramentas {
       case 'estudo_pronto': return texto(await this.o.estudo!.pronto(bot, a as Resposta));
       case 'garimpo_ver': return texto(this.o.garimpo!.resumo(typeof a.quantas === 'number' ? a.quantas : 15, t('assunto', 100), { ...(t('pais', 2) ? { pais: t('pais', 2).toUpperCase() } : {}), ...(t('lingua', 2) ? { lingua: t('lingua', 2).toLowerCase() } : {}), brasileiros: a.brasileiros === true }));
       case 'garimpo_comecar': {
-        const g = this.o.garimpo!.comecar({ assunto: t('assunto', 200), buscas: Math.min(15, typeof a.buscas === 'number' ? a.buscas : 6), para: bot, ...(Array.isArray(a.paises) && a.paises.length ? { paises: a.paises.map((x: unknown) => String(x).toUpperCase()).slice(0, 6) } : {}) });
+        const assunto = t('assunto', 200);
+        const paises = Array.isArray(a.paises) && a.paises.length ? a.paises.map((x: unknown) => String(x).trim().toUpperCase()).slice(0, 6) : ['BR'];
+        const assuntos = await assuntosPorPais(assunto, paises, a.assuntos, this.o.perguntar);
+        const g = this.o.garimpo!.comecar({ assunto, assuntos, paises, buscas: Math.min(15, typeof a.buscas === 'number' ? a.buscas : 6), para: bot });
         return texto(`Começou: ${g.total} buscas (${g.fila.join(', ')}). O resultado chega para você quando acabar; o Joel vê a tela ao vivo em Garimpo.`);
       }
       case 'painel_ligar': {

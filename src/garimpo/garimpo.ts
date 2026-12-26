@@ -5,9 +5,9 @@
 // verificação e não volta sozinho. Quem decide continuar é a pessoa, e entrar no Facebook é escolha dela.
 import type { Page } from 'playwright-core';
 import { Guarda } from '../casa/guarda.ts';
-import { abreBusca, buscasFora, nomeDaLingua, PAISES, precoFora } from './fora.ts';
+import { abreBusca, buscasFora, juntaBusca, nomeDaLingua, PAISES, precoFora } from './fora.ts';
 import { bloqueou, doJson, doTexto, FUNIS, precos, type Anuncio } from './ler.ts';
-import { limpar, mercado, ofertas, PADRAO, regua, termos, type Mercado, type Oferta, type PaginaLida, type Perfil } from './nota.ts';
+import { chavePagina, limpar, mercado, ofertas, PADRAO, porPais, regua, termos, type Mercado, type Oferta, type PaginaLida, type Perfil } from './nota.ts';
 
 /** A janela dele no navegador do DarkLune: perfil próprio, separado dos bots. */
 export const JANELA = 'garimpo';
@@ -35,6 +35,11 @@ export interface OpcoesDoGarimpo {
 const NOVO: Andamento = { fase: 'novo', texto: '', termo: '', feitas: 0, total: 0, achados: 0, em: null, fila: [], assunto: '', para: null };
 const reais = (n: number) => `R$ ${n.toFixed(2).replace('.', ',').replace(',00', '')}`;
 
+export function paraAbrir(l: Oferta[]): Oferta[] {
+  return l.filter((o) => o.passou && !o.paginaAberta && !abreBusca(o.chave).termo.startsWith('pagina:') && /^https?:/.test(o.link))
+    .sort((a, b) => Number(b.rodada) - Number(a.rodada)).slice(0, PAGINAS_POR_VEZ);
+}
+
 export class Garimpo {
   private readonly g: Guarda<Guardado>; private readonly r: Ritmo;
   private fim: AbortController | null = null; private rodando: Promise<void> | null = null;
@@ -50,7 +55,7 @@ export class Garimpo {
 
   ver(): { perfil: Perfil; andamento: Andamento; ofertas: Oferta[]; mercado: Mercado | null; anuncios: number; buscas: number; pronto: boolean } {
     const x = this.g.ler(); const l = ofertas(x.anuncios, x.perfil, x.paginas, this.agora());
-    return { perfil: x.perfil, andamento: x.andamento, ofertas: l.slice(0, 60), mercado: mercado(l), anuncios: x.anuncios.length, buscas: Object.keys(x.lidos).length, pronto: this.o.disponivel() };
+    return { perfil: x.perfil, andamento: x.andamento, ofertas: l, mercado: mercado(l), anuncios: x.anuncios.length, buscas: Object.keys(x.lidos).length, pronto: this.o.disponivel() };
   }
   mudarPerfil(p: Record<string, unknown>): void { this.g.mudar((x) => { x.perfil = limpar({ ...x.perfil, ...p }); }); this.o.aoMudar?.(); }
   limparTudo(): void { if (this.fim) throw new Error('pare o garimpo antes'); this.g.mudar((x) => { x.anuncios = []; x.paginas = {}; x.lidos = {}; x.andamento = { ...NOVO }; }); this.o.aoMudar?.(); }
@@ -59,11 +64,18 @@ export class Garimpo {
     if (this.fim) throw new Error('já tem um garimpo andando');
     if (!this.o.disponivel()) throw new Error('não achei Edge nem Chrome neste computador: instale um dos dois');
     const x = this.g.ler(); const n = Math.min(MAX_BUSCAS, Math.max(1, Math.round(p.buscas ?? 8)));
-    const lidos = new Set(Object.keys(x.lidos)); const onde = [...new Set(p.paises?.length ? p.paises : ['BR'])]; for (const c of onde) if (!PAISES[c]) throw new Error(`não conheço o país ${c}`);
+    const lidos = new Set(Object.keys(x.lidos));
+    const onde = [...new Set((p.paises?.length ? p.paises : ['BR']).map((c) => c.trim().toUpperCase()))];
+    for (const c of onde) if (!Object.hasOwn(PAISES, c)) throw new Error(`não conheço o país ${c}`);
+    if (n < onde.length) throw new Error(`escolha pelo menos ${onde.length} buscas para consultar todos os países`);
     // Um país de cada vez, revezando: se parar no meio, já viu um pouco de todos.
-    const filas = onde.map((c) => (c === 'BR' ? termos(p.assunto ?? '', x.perfil, n, lidos) : buscasFora(c, p.assuntos?.[c] ?? p.assunto ?? '', lidos))); const fila: string[] = [];
+    const filas = onde.map((c) => {
+      const assunto = p.assuntos?.[c] ?? p.assunto ?? '';
+      return c === 'BR' ? termos(assunto, x.perfil, n, lidos) : buscasFora(c, assunto, lidos);
+    }); const fila: string[] = [];
     for (let i = 0; fila.length < n && filas.some((f) => i < f.length); i++) for (const f of filas) if (f[i] !== undefined && fila.length < n) fila.push(f[i]!);
     if (!fila.length) throw new Error('não sobrou busca nova: escreva um assunto');
+    this.g.mudar((x) => { for (const a of x.anuncios) delete a.rodada; });
     return this.soltar({ ...NOVO, fila, total: fila.length, assunto: (p.assunto ?? '').trim().slice(0, 200), para: p.para ?? null });
   }
   /** Segue de onde parou, só quando a pessoa manda. */
@@ -132,8 +144,14 @@ export class Garimpo {
   private guardar(l: Anuncio[], termo: string): number {
     let novos = 0; const { pais } = abreBusca(termo);
     this.g.mudar((x) => {
-      const m = new Map(x.anuncios.map((a) => [a.id, a]));
-      for (const a of l) { const v = m.get(a.id); if (!v) novos++; m.delete(a.id); m.set(a.id, { ...a, variacoes: Math.max(a.variacoes, v?.variacoes ?? 1), termos: [...new Set([...(v?.termos ?? []), termo])], paises: [...new Set([...(v ? v.paises ?? ['BR'] : []), pais])] }); }
+      const m = new Map<string, Anuncio>();
+      for (const a of x.anuncios.flatMap(porPais)) m.set(juntaBusca(a.paises![0]!, a.id), a);
+      for (const a of l) {
+        const k = juntaBusca(pais, a.id); const v = m.get(k);
+        if (!v) novos++;
+        m.delete(k);
+        m.set(k, { ...a, rodada: true, variacoes: Math.max(a.variacoes, v?.variacoes ?? 1), termos: [...new Set([...(v?.termos ?? []), termo])], paises: [pais] });
+      }
       x.anuncios = [...m.values()].slice(-MAX_ANUNCIOS);
     });
     return novos;
@@ -141,7 +159,7 @@ export class Garimpo {
 
   /** A página de venda das melhores, uma vez cada: preço, se cobra todo mês e o caminho da venda. */
   private async abrirPaginas(sinal: AbortSignal): Promise<void> {
-    const x = this.g.ler(); const l = ofertas(x.anuncios, x.perfil, x.paginas, this.agora()).filter((o) => o.passou && !o.paginaAberta && !o.chave.startsWith('pagina:') && /^https?:/.test(o.link)).slice(0, PAGINAS_POR_VEZ);
+    const x = this.g.ler(); const l = paraAbrir(ofertas(x.anuncios, x.perfil, x.paginas, this.agora()));
     if (l.length) this.anda({ fase: 'paginas', texto: `Abrindo ${l.length} páginas de venda para ver o preço` });
     for (const o of l) {
       if (sinal.aborted) return;
@@ -152,14 +170,18 @@ export class Garimpo {
         const rastro = await p.evaluate(`({ lang: document.documentElement.lang || '', hosts: [...document.querySelectorAll('a[href],script[src],iframe[src],form[action]')].map((x) => { try { return new URL(x.href || x.src || x.action).hostname } catch { return '' } }) })`) as { lang: string; hosts: string[] };
         return { texto: t.slice(0, 7000), final: p.url(), preco: v.principal, recorrente: v.recorrente, lang: String(rastro.lang).slice(0, 12), hosts: [...new Set(rastro.hosts.filter(Boolean))].slice(0, 60), em: this.hoje() };
       }, sinal).catch(() => null);
-      if (lida) { this.g.mudar((y) => { y.paginas[o.chave] = lida; }); this.o.aoMudar?.(); }
+      if (lida) { this.g.mudar((y) => { y.paginas[chavePagina(o.paises[0]!, o.link)] = lida; }); this.o.aoMudar?.(); }
     }
   }
 
   /** Para os bots: o que foi achado, em texto. O que veio de anúncio é dado de terceiro. */
   resumo(quantas = 15, assunto = '', so: { pais?: string; lingua?: string; brasileiros?: boolean } = {}): string {
-    const v = this.ver(); const q = assunto.toLowerCase().trim();
-    const l = v.ofertas.filter((o) => (!so.pais || o.paises.includes(so.pais)) && (!so.lingua || o.lingua === so.lingua) && (!so.brasileiros || o.brasileiro)).filter((o) => !q || `${o.nome} ${o.titulo} ${o.texto} ${o.termos.join(' ')}`.toLowerCase().includes(q)).slice(0, Math.min(30, Math.max(1, quantas)));
+    const x = this.g.ler();
+    const q = assunto.toLowerCase().trim();
+    const todas = ofertas(x.anuncios, x.perfil, x.paginas, this.agora());
+    const filtradas = todas.filter((o) => (!so.pais || o.paises.includes(so.pais)) && (!so.lingua || o.lingua === so.lingua) && (!so.brasileiros || o.brasileiro)).filter((o) => !q || `${o.nome} ${o.titulo} ${o.texto} ${o.termos.join(' ')}`.toLowerCase().includes(q));
+    const l = filtradas.slice(0, Math.min(30, Math.max(1, quantas)));
+    const v = { perfil: x.perfil, anuncios: x.anuncios.length, buscas: Object.keys(x.lidos).length, mercado: mercado(filtradas) };
     if (!l.length && (so.pais || so.lingua || so.brasileiros)) return `Nada assim no que já foi garimpado${so.brasileiros ? '. A pista de brasileiro só aparece fora do Brasil, e quase sempre depois de abrir a página' : ''}.`;
     if (!l.length) return q ? `Nada sobre "${assunto}" no que já foi garimpado.` : 'Nenhuma oferta garimpada ainda.';
     const m = v.mercado; const g = regua(v.perfil);

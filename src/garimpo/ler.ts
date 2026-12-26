@@ -9,6 +9,7 @@ export interface Anuncio {
   inicio: number | null; variacoes: number; titulo: string; texto: string; link: string; dominio: string; img: string; video: boolean; termos: string[];
   /** Em que países foi visto; sem isto, Brasil. */
   paises?: string[];
+  rodada?: boolean;
 }
 const conta = (t: string, r: RegExp) => (t.match(new RegExp(r.source, 'gi')) ?? []).length;
 

@@ -1,7 +1,7 @@
 // Adaptado de Garimpo de Ofertas (c) 2026 thallisribeiro, licença MIT: ver LICENCA-garimpo-de-ofertas.txt.
 // Junta os anúncios em ofertas, mede a prova, dá a nota pelo que a pessoa procura (com o motivo escrito) e mostra o que
 // todo mundo repete e o que quase ninguém usa. Tempo no ar é sinal de venda, não prova.
-import { linguaDe, nomeDaLingua, PAISES, pareceBrasil, parecidos, pistasDeBrasil, precoFora, tipoFora } from './fora.ts';
+import { abreBusca, juntaBusca, linguaDe, moedaDe, nomeDaLingua, PAISES, pareceBrasil, parecidos, pistasDeBrasil, precoFora, tipoFora } from './fora.ts';
 import { ANGULOS, AREAS, FUNIS, angulos, areaDe, funil, gancho, palavrasDe, precos, tipo, type Anuncio, type Tipo } from './ler.ts';
 
 const uma = (id: string, titulo: string, opcoes: [string, string, string?][]) => ({ id, varias: false, titulo, opcoes });
@@ -72,7 +72,7 @@ export interface Oferta {
   chave: string; nome: string; titulo: string; texto: string; link: string; dominio: string; anuncioId: string; img: string;
   dias: number | null; anuncios: number; variacoes: number; novos30: number; tipo: Tipo; area: string; preco: number | null; recorrente: boolean; precoDe: 'página' | 'anúncio' | '';
   angulos: string[]; funil: string; gancho: string; termos: string[]; notas: Notas; nota: number; motivos: ['+' | '-', string][]; passou: boolean; paginaAberta: boolean;
-  paises: string[]; moeda: string; lingua: string; pistas: string[]; brasileiro: boolean; iguais: { chave: string; nome: string; paises: string[] }[];
+  paises: string[]; tambemEm: string[]; rodada: boolean; moeda: string; lingua: string; pistas: string[]; brasileiro: boolean; iguais: { chave: string; nome: string; paises: string[] }[];
 }
 
 function estimar(o: Oferta, vizinhos: number, prova: number): Notas {
@@ -101,31 +101,70 @@ function avaliar(o: Oferta, r: Perfil): void {
   o.nota = lim(nota);
 }
 
+export const chavePagina = (pais: string, link: string) => `${pais}|${link}`;
+
+export function porPais(a: Anuncio): Anuncio[] {
+  const paises = a.paises?.length ? a.paises : ['BR'];
+  return [...new Set(paises)].map((pais) => ({
+    ...a, paises: [pais],
+    termos: paises.length === 1 ? a.termos : a.termos.filter((t) => abreBusca(t).pais === pais),
+  }));
+}
+
 /** Os anúncios viram ofertas (página e site do mesmo vendedor), já com a nota da pessoa, da melhor para a pior. */
 export function ofertas(anuncios: Anuncio[], perfil: Perfil, paginas: Record<string, PaginaLida> = {}, agora = Date.now()): Oferta[] {
   const quem = (a: Anuncio) => a.paginaId || a.pagina.toLowerCase(); const porPagina = new Map<string, Anuncio[]>();
-  for (const a of anuncios) porPagina.set(quem(a), [...(porPagina.get(quem(a)) ?? []), a]);
+  for (const original of anuncios) for (const a of porPais(original)) {
+    const pg = juntaBusca(a.paises![0]!, quem(a));
+    if (!porPagina.has(pg)) porPagina.set(pg, []);
+    porPagina.get(pg)!.push(a);
+  }
   const G = new Map<string, Anuncio[]>();
-  for (const [pg, l] of porPagina) {
+  const onde = new Map<string, Set<string>>();
+  for (const l of porPagina.values()) {
+    const pais = l[0]!.paises![0]!;
     const proprios = [...new Set(l.map((a) => a.dominio).filter((d) => d && !DIVIDIDO.test(d)))];
-    for (const a of l) { const k = a.dominio && !DIVIDIDO.test(a.dominio) ? a.dominio : proprios.length === 1 ? proprios[0]! : `pagina:${pg}`; G.set(k, [...(G.get(k) ?? []), a]); }
+    for (const a of l) {
+      const k = a.dominio && !DIVIDIDO.test(a.dominio) ? a.dominio : proprios.length === 1 ? proprios[0]! : `pagina:${quem(a)}`;
+      const chave = juntaBusca(pais, k);
+      if (!G.has(chave)) G.set(chave, []);
+      G.get(chave)!.push(a);
+      if (!onde.has(k)) onde.set(k, new Set());
+      onde.get(k)!.add(pais);
+    }
   }
   const g = regua(perfil); const r: Oferta[] = [];
   for (const [chave, l] of G) {
+    const pais = l[0]!.paises![0]!;
+    const base = pais === 'BR' ? chave : chave.slice(3);
+    const tambemEm = [...onde.get(base)!].filter((c) => c !== pais).sort();
     const idades = l.flatMap((a) => (a.inicio === null ? [] : [Math.max(0, Math.floor((agora - a.inicio) / 864e5))])); const dias = idades.length ? Math.max(...idades) : null;
     const variacoes = l.reduce((s, a) => s + a.variacoes, 0); const forte = [...l].sort((a, b) => b.variacoes - a.variacoes || (a.inicio ?? agora) - (b.inicio ?? agora))[0]!;
-    const tudo = [...new Set(l.map((a) => `${a.titulo} ${a.texto}`))].slice(0, 12).join('\n').slice(0, 15000); const p = paginas[chave];
-    const paises = [...new Set(l.flatMap((a) => a.paises ?? ['BR']))]; const fora = !paises.includes('BR'); const moeda = fora ? PAISES[paises[0]!]?.moeda ?? '€' : 'R$'; const doAd = fora ? precoFora(tudo, moeda) : precos(tudo);
-    const rastro = pistasDeBrasil({ texto: `${tudo}\n${p?.texto ?? ''}`, dominio: forte.dominio, hosts: p?.hosts ?? [], lang: p?.lang ?? '' }, fora ? paises[0]! : 'BR'); const termos = [...new Set(l.flatMap((a) => a.termos))];
-    const preco = p?.preco ?? doAd.principal; const link = mais(l.map((a) => a.link));
+    const tudo = [...new Set(l.map((a) => `${a.titulo} ${a.texto}`))].slice(0, 12).join('\n').slice(0, 15000);
+    const paises = [pais]; const fora = pais !== 'BR'; const moeda = moedaDe(pais);
+    const link = mais(l.map((a) => a.link));
+    const atual = paginas[chavePagina(pais, link)];
+    // O cache antigo não diz de qual país veio. Não o espalhe pelos outros mercados.
+    const antigo = !fora || !tambemEm.length ? paginas[link] ?? paginas[base] : undefined;
+    const p = atual ?? (antigo && fora ? { ...antigo, preco: precoFora(antigo.texto, moeda).principal } : antigo);
+    const doAd = fora ? precoFora(tudo, moeda) : precos(tudo);
+    const rastro = pistasDeBrasil({ texto: `${tudo}\n${p?.texto ?? ''}`, dominio: forte.dominio, hosts: p?.hosts ?? [], lang: p?.lang ?? '' }, pais);
+    const termos = [...new Set(l.flatMap((a) => a.termos))];
+    const preco = p?.preco ?? doAd.principal;
     r.push({
       chave, nome: mais(l.map((a) => a.pagina)) || chave, titulo: SEM_TITULO.test(forte.titulo.trim()) ? '' : forte.titulo, texto: forte.texto, link, dominio: forte.dominio, anuncioId: forte.id, img: forte.img || l.find((a) => a.img)?.img || '',
-      dias, anuncios: l.length, variacoes, novos30: idades.filter((d) => d <= 30).length, tipo: fora ? tipoFora(tudo) : tipo(tudo, forte.dominio), area: areaDe(termos, `${forte.pagina} ${tudo}`), preco, recorrente: p ? p.recorrente : doAd.recorrente, precoDe: preco === null ? '' : p?.preco ? 'página' : 'anúncio',
+      dias, anuncios: l.length, variacoes, novos30: idades.filter((d) => d <= 30).length, tipo: fora ? tipoFora(tudo) : tipo(tudo, forte.dominio), area: areaDe(termos, `${forte.pagina} ${tudo}`), preco, recorrente: p?.preco != null ? p.recorrente : doAd.recorrente, precoDe: preco === null ? '' : p?.preco != null ? 'página' : 'anúncio',
       angulos: angulos(tudo), funil: funil(link, forte.dominio, p ?? null), gancho: gancho(forte.texto || forte.titulo), termos, notas: { prova: forca(dias ?? 0, variacoes, new Set(l.map((a) => a.texto.slice(0, 120))).size) }, nota: 0, motivos: [], passou: (dias ?? 0) >= g.dias && variacoes >= g.variacoes, paginaAberta: Boolean(p),
-      paises, moeda, lingua: linguaDe(tudo), pistas: rastro.map((x) => x.texto), brasileiro: pareceBrasil(rastro), iguais: [],
+      paises, tambemEm, rodada: l.some((a) => a.rodada), moeda, lingua: linguaDe(tudo), pistas: rastro.map((x) => x.texto), brasileiro: pareceBrasil(rastro), iguais: [],
     });
   }
-  const por = new Map(r.map((o) => [o.chave, o])); for (const [k, l] of parecidos(r.map((o) => ({ chave: o.chave, texto: `${o.titulo} ${o.texto}` })))) por.get(k)!.iguais = l.map((c) => { const o = por.get(c)!; return { chave: c, nome: o.nome, paises: o.paises }; });
+  const por = new Map(r.map((o) => [o.chave, o]));
+  for (const [k, l] of parecidos(r.map((o) => ({ chave: o.chave, texto: `${o.titulo} ${o.texto}` })))) {
+    const o = por.get(k)!;
+    o.iguais = l.filter((c) => abreBusca(c).termo !== abreBusca(k).termo).map((c) => {
+      const outro = por.get(c)!; return { chave: c, nome: outro.nome, paises: outro.paises };
+    });
+  }
   // Vizinhos: quantas ofertas com prova aparecem na mesma busca. Uma busca só, sem comparação, fica no meio.
   const cheio = new Map<string, number>(); for (const o of r) if ((o.dias ?? 0) >= 30 && o.variacoes >= 3) for (const t of o.termos) cheio.set(t, (cheio.get(t) ?? 0) + 1);
   for (const o of r) { o.notas = estimar(o, o.termos.length ? Math.min(...o.termos.map((t) => cheio.get(t) ?? 1)) : 4, o.notas.prova!); avaliar(o, perfil); }
@@ -139,7 +178,7 @@ export function mercado(l: Oferta[]): Mercado | null {
   const L = l.filter((o) => o.passou && o.paises.includes('BR') && (!o.lingua || o.lingua === 'pt')); const n = L.length; if (n < 5) return null;
   const a = Object.entries(ANGULOS).map(([k, [nome]]) => ({ nome, usam: L.filter((o) => o.angulos.includes(k)).length }));
   const ps = L.flatMap((o) => (o.preco === null ? [] : [o.preco])).sort((x, y) => x - y);
-  return { n, repetido: a.filter((x) => x.usam >= 3 && x.usam / n >= 0.3).sort((x, y) => y.usam - x.usam), livre: a.filter((x) => x.usam / n < 0.1 || (n >= 10 && x.usam < 2)).sort((x, y) => x.usam - y.usam), precoDoMeio: ps[Math.floor(ps.length / 2)] ?? null, precosLidos: ps.length, mensais: L.filter((o) => o.recorrente).length, funil: FUNIS[mais(L.map((o) => o.funil))] ?? '' };
+  return { n, repetido: a.filter((x) => x.usam >= 3 && x.usam / n >= 0.3).sort((x, y) => y.usam - x.usam), livre: a.filter((x) => x.usam / n < 0.1 || (n >= 10 && x.usam < 2)).sort((x, y) => x.usam - y.usam), precoDoMeio: ps.length ? (ps[Math.floor((ps.length - 1) / 2)]! + ps[Math.floor(ps.length / 2)]!) / 2 : null, precosLidos: ps.length, mensais: L.filter((o) => o.recorrente).length, funil: FUNIS[mais(L.map((o) => o.funil))] ?? '' };
 }
 
 const JUNTO: Record<string, string[]> = { arquivo: ['pdf', 'planilha', 'kit', 'modelos prontos'], app: ['aplicativo', 'sistema'], curso: ['curso online'], servico: ['consultoria'], fisico: ['frete grátis'] };

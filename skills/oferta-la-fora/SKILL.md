@@ -5,16 +5,16 @@ description: Use quando pedirem para achar oferta que vende em outros países, o
 
 # Oferta lá fora
 
-Oferta que já atravessou de país mostra duas coisas: a ideia vende em mais de um lugar, e alguém já provou que dá para adaptar.
+Anúncios semelhantes em mais de um país mostram que alguém tentou adaptar a oferta. Para afirmar que vende ou que a adaptação deu certo, faltam dados de vendas.
 
 ## 1. Garimpe
-- `garimpo_ver` primeiro, com `pais` ou `brasileiros`. Faltou? `garimpo_comecar` com `paises`, de 2 a 4 por vez, e o assunto na língua de lá.
+- Consulte `garimpo_ver` primeiro, com `pais` ou `brasileiros`. Se faltar, use `garimpo_comecar` com `paises`. Agrupe apenas países que aceitem o mesmo assunto na mesma língua. Para línguas diferentes, faça rodadas separadas e espere o fim de uma antes de começar a próxima. Use pelo menos uma busca por país. Registre as buscas efetivamente concluídas.
 - **Fuja do filtro que todo mundo usa.** Procurar só "por apenas 9,90" e "garantia de 7 dias" traz as mesmas ofertas para todo mundo. Metade das buscas é pelo que a pessoa recebe ou pela dor dela ("fichas para imprimir", "bebê não dorme"), com as palavras de quem compra lá.
 - Mesma busca no Brasil e fora: é assim que o par aparece.
 
 ## 2. Ache os pares
 O programa já marca quem roda quase o mesmo texto **na mesma língua**. Entre línguas, quem compara é você. É a mesma oferta quando batem pelo menos três: a promessa, o que a pessoa recebe (e quanto tem dentro), o mecanismo, a ordem da página, a escada de preço, a cena do criativo.
-Mostre assim: original, clones e países, quem começou antes (dias no ar), e o que cada um mudou.
+Mostre as ofertas semelhantes, os países, o anúncio mais antigo observado e o que cada um mudou. Só identifique original e cópia quando houver prova independente. A idade dos anúncios ativos não estabelece autoria.
 
 ## 3. "Parece de brasileiro"
 O garimpo mostra as pistas: pagamento por plataforma daqui, site .br, preço em real que sobrou, português perdido no texto. Diga "parece", com a pista ao lado. Pista fraca sozinha não basta. Fale da oferta e da página; não procure quem é a pessoa por trás, nem exponha ninguém.

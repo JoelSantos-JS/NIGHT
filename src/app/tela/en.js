@@ -1,5 +1,9 @@
 // A tela em inglês. Frase que não está aqui sai em português. ¤ = o que muda; ‹s› = plural quando o português tem.
 export const FRASES = {
+  "Todos os países": "All countries",
+  "Todas as línguas": "All languages",
+  "País": "Country",
+  "Língua": "Language",
   "Este navegador não oferece avisos em segundo plano.": "This browser doesn't support background notifications.",
   "O serviço de avisos não iniciou.": "The notification service didn't start.",
   "Aparelho cadastrado. Pedi um aviso de teste. Confira se chegou.": "Device registered. I requested a test notification. Check if it arrived.",
@@ -1046,6 +1050,8 @@ export const FRASES = {
   "Tokens são os pedaços de texto que a IA lê e escreve. Veja quanto do plano você usou e se houve cobrança extra.": "Tokens are the pieces of text AI reads and writes. See how much of your plan you've used and whether there were extra charges.",
 };
 export const MODELOS = [
+  ["Também em ¤.", "Also in ¤."],
+  ["¤ está fora do time e não vai responder: ¤. Peça ao Dr. Lune para arrumar, ou abra a página da Equipe.", "¤ is off the team and will not reply: ¤. Ask Dr. Lune to fix it, or open the Team page."],
   ["Não consegui cadastrar os avisos em segundo plano. ¤", "I couldn't set up background notifications. ¤"],
   ["Aparelho cadastrado, mas o teste falhou. ¤", "Device registered, but the test failed. ¤"],
   ["Acesso pelo celular indisponível. ¤.", "Phone access is unavailable. ¤."],
