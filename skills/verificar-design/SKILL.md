@@ -28,6 +28,9 @@ O script falha (código 1) quando:
 O script abre a página em 390 × 844 e 1440 × 900, rola até o fim e conta botões e links de ação. Ele não clica em
 link externo nem em checkout.
 
+É um programa, e não só uma página? O print não basta. Use como quem comprou: abra num navegador limpo, faça o caminho até o ponto antes de
+pagar, aperte o botão principal e confira se o resultado usa o que você digitou.
+
 ## Prova
 Grava em `<subpasta>/verificacao/`:
 - `print-390.png` e `print-1440.png` (página inteira);

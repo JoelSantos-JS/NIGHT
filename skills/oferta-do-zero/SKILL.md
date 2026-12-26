@@ -18,13 +18,15 @@ País e língua: os dela, até ela dizer outra coisa. O que ela já contou, não
 - Fique com oferta barata, de entrega digital, que vende **sem depender do rosto de alguém famoso**: se tirar a pessoa a venda some, não serve de modelo.
 - Mostre de 3 a 5, uma linha cada: o que é, preço, dias no ar, quantos anúncios, quem aparece. Diga a sua escolha e siga.
 
+- Quer vender fora, ou o Brasil já está cheio? Siga a habilidade oferta-la-fora.
+
 ## 3. Confira se está crescendo, pelo endereço do site
 Procure o domínio dela na Biblioteca e anote: quantos anúncios ativos, há quantos dias roda o mais antigo e se entrou anúncio novo nas últimas duas semanas. Os três bons: segue. Só um bom: volte e pegue a próxima. Tempo no ar é sinal de que vende, não é número de vendas.
 
 ## 4. Faça a nossa (habilidade modelar-oferta)
 - **Ângulo novo:** escreva de 5 a 10 (outro público, outro momento, outra dor) e escolha o que tem pessoa clara e problema que dói hoje.
 - **Preço:** menor que o da original quando der, porque quem chega depois paga mais caro pelo mesmo clique.
-- **Entregável melhor que PDF:** algo que a pessoa usa. Uma ferramenta que abre no navegador, planilha pronta, gerador, checklist que marca. Faça de verdade e dê endereço com `app_no_ar`: ela experimenta antes de decidir.
+- **Entregável melhor que PDF:** algo que a pessoa usa. Uma ferramenta que abre no navegador, planilha pronta, gerador, checklist que marca. Faça de verdade e dê endereço com `app_no_ar`: ela experimenta antes de decidir. Quer renda todo mês, ou o entregável vai fazer o trabalho por quem compra? Siga transformar-em-webapp.
 - **Depois da compra:** um extra no pagamento e uma oferta maior em seguida. É daí que costuma vir o lucro, porque a primeira venda às vezes só paga o anúncio.
 
 ## 5. Página e criativos

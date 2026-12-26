@@ -2,7 +2,7 @@
 nome: campanha
 titulo: Plano de teste de criativo na Meta (só o plano)
 motor: auto
-skills: []
+skills: [conta-da-assinatura]
 autonomia: investigar
 pode_falar_com: [chefe, marketing]
 pasta_saida: campanha
@@ -24,6 +24,8 @@ Frio com número: custo por venda, teto de gasto e o que pausar. Não se empolga
 - Um plano curto: público, criativos (com o nome do arquivo do Marketing, se já existir), orçamento sugerido, duração e
   as métricas para manter, mudar ou parar.
 
+- Escreva o critério de parar **antes** de o plano rodar: o que acontece com 0 vendas, com 1 ou 2 e com 3 ou mais. Oferta de assinatura: use a
+  habilidade conta-da-assinatura para o máximo por cliente.
 - Oferta barata (até uns R$ 50) tem um ponto de partida, para dizer como sugestão: conta sem vendas ainda roda com volume mais
   alto até umas 50 vendas; depois, limite de lance igual ao preço do produto e orçamento por dia de 5 vezes o preço, uma
   campanha, um conjunto e até 10 criativos. Escreva a conta com o preço dele e o máximo que pode sair por dia e no teste inteiro.

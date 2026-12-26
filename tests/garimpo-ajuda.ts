@@ -14,9 +14,14 @@ export const OFERTAS: O[] = [
   ['Sono de Anjo', '', 'Seu bebê acorda toda hora?\nGuia em PDF com rotina de sono passo a passo. Garantia de 7 dias.', 58, 3, 4, 'Por R$ 37,00'],
   ['Novato Kit', 'Kit que chegou agora', 'Kit digital de atividades prontas para imprimir.', 6, 1, 1, 'Por R$ 19,90'],
 ];
+/** As de fora: a segunda é quase a primeira, e a primeira vende por uma plataforma do Brasil. */
+export const LA_FORA: O[] = [
+  ['Ricette Subito', 'Ricette pronte', 'Tuo figlio non mangia le verdure? Scopri 120 ricette facili e veloci per bambini, con lista della spesa pronta da stampare.', 74, 4, 8, 'Invece di 97,00 € solo 19,90 € <a href="https://pay.cakto.com.br/abc">Compra</a>'],
+  ['Mamma Facile', 'Ricette per bimbi', 'Tuo figlio non mangia le verdure? Scopri 300 ricette facili per bambini, con lista della spesa pronta da stampare.', 41, 3, 6, 'Solo 14,90 € <a href="https://buy.stripe.com/x">Compra</a>'],
+];
 const no = (dias: number) => Math.floor(Date.now() / 1000) - dias * 86400;
 const anuncios = (base: string, l: O[]) => l.flatMap(([nome, titulo, texto, dias, n, vari], i) => Array.from({ length: n }, (_, k) => ({
-  node: { collated_results: [{ ad_archive_id: String(700000000 + OFERTAS.findIndex((o) => o[0] === nome) * 100 + k), page_id: String(9000 + i), collation_count: vari, start_date: no(Math.max(3, dias - k * 9)), snapshot: { page_name: nome, page_like_count: 1200, title: titulo || '{{product.name}}', body: { text: texto }, link_url: `${base}/venda/${encodeURIComponent(nome)}`.replace('127.0.0.1', `${nome.toLowerCase().replace(/[^a-z]/g, '')}.localhost`), images: [], cards: [], videos: [] } }] },
+  node: { collated_results: [{ ad_archive_id: String(700000000 + [...OFERTAS, ...LA_FORA].findIndex((o) => o[0] === nome) * 100 + k), page_id: String(9000 + i), collation_count: vari, start_date: no(Math.max(3, dias - k * 9)), snapshot: { page_name: nome, page_like_count: 1200, title: titulo || '{{product.name}}', body: { text: texto }, link_url: `${base}/venda/${encodeURIComponent(nome)}`.replace('127.0.0.1', `${nome.toLowerCase().replace(/[^a-z]/g, '')}.localhost`), images: [], cards: [], videos: [] } }] },
 })));
 const pagina = (l: object[], mais: boolean) => JSON.stringify({ data: { ad_library_main: { search_results_connection: { edges: l, page_info: { has_next_page: mais } } } } });
 
@@ -25,10 +30,11 @@ export async function biblioteca() {
   const s = createServer((q, r) => {
     const u = new URL(q.url!, 'http://x'); const base = `http://127.0.0.1:${(s.address() as AddressInfo).port}`; const termo = u.searchParams.get('q') ?? '';
     r.setHeader('content-type', 'text/html; charset=utf-8');
-    if (u.pathname.startsWith('/venda/')) { const o = OFERTAS.find((x) => x[0] === decodeURIComponent(u.pathname.slice(7)))!; pedidos.push(`venda:${o[0]}`); return r.end(`<title>${o[0]}</title><h1>${o[1]}</h1><p>${o[2]}</p><p>${o[6]}</p>`); }
+    if (u.pathname.startsWith('/venda/')) { const o = [...OFERTAS, ...LA_FORA].find((x) => x[0] === decodeURIComponent(u.pathname.slice(7)))!; pedidos.push(`venda:${o[0]}`); return r.end(`<title>${o[0]}</title><h1>${o[1]}</h1><p>${o[2]}</p><p>${o[6]}</p>`); }
     if (u.pathname === '/api/graphql/') { r.setHeader('content-type', 'application/json'); return r.end(pagina(anuncios(base, OFERTAS.slice(4)), false)); }
     if (u.pathname !== '/ads/library/') { r.statusCode = 404; return r.end(); }
-    pedidos.push(termo);
+    const pais = u.searchParams.get('country') ?? 'BR'; pedidos.push(pais === 'BR' ? termo : `${pais}:${termo}`);
+    if (pais === 'IT') return r.end(`<h1>Biblioteca</h1><script type="application/json">${pagina(anuncios(base, LA_FORA), false)}</script>`);
     if (/barrado/.test(termo)) return r.end('<h1>Confirme que é você</h1><p>Você precisa fazer login para continuar.</p>');
     if (/vazio/.test(termo)) return r.end('<h1>Biblioteca de Anúncios</h1><p>Nenhum anúncio corresponde. Remova ou ajuste os filtros.</p>');
     if (/tela/.test(termo)) return r.end(`<pre>Identificação da biblioteca: 555\nVeiculação iniciada em 30 de jul de 2026\n3 anúncios usam esse criativo e esse texto\nVer detalhes do anúncio\nLoja da Tela\nPatrocinado\nPlanilha pronta por R$ 29\nLOJADATELA.COM.BR\nPlanilha da Tela\nSaiba mais</pre>`);

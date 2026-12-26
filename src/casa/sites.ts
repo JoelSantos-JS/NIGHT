@@ -7,11 +7,11 @@ import path from 'node:path';
 import { Guarda } from './guarda.ts';
 import { escreverZip } from './zip.ts';
 
-export interface Site { nome: string; bot: string; pasta: string; em: string; url: string | null; siteId: string | null; publicadoEm: string | null; mudou: boolean }
+export interface Site { nome: string; bot: string; pasta: string; em: string; url: string | null; siteId: string | null; publicadoEm: string | null; mudou: boolean; /** O endereço da internet abriu e mostrou este app. */ abriu?: boolean }
 export const CHAVE = 'netlify:token';
 const API = 'https://api.netlify.com/api/v1'; const MAX_ARQUIVOS = 500; const MAX_BYTES = 40 * 1024 * 1024;
 const SERVE = /\.(html?|css|m?js|json|svg|png|jpe?g|gif|webp|avif|ico|woff2?|ttf|otf|mp3|wav|ogg|mp4|webm|txt|webmanifest|xml|pdf|wasm|csv|glb)$/i;
-export interface OpcoesDosSites { pasta: string; token: () => string | null; api?: string; aoMudar?: () => void; agora?: () => Date; esperaMs?: number }
+export interface OpcoesDosSites { pasta: string; token: () => string | null; api?: string; aoMudar?: () => void; agora?: () => Date; esperaMs?: number; /** Só nos testes: abre um endereço. */ abrir?: (url: string) => Promise<{ ok: boolean; texto: string }> }
 
 export class Sites {
   private readonly g: Guarda<{ sites: Site[] }>;
@@ -63,7 +63,18 @@ export class Sites {
     for (let i = 0; i < 60 && d.state !== 'ready'; i++) { if (d.state === 'error') throw new Error('a Netlify não conseguiu pôr no ar'); await new Promise((ok) => setTimeout(ok, this.o.esperaMs ?? 2000)); d = await this.pedir(`/deploys/${encodeURIComponent(d.id)}`, { method: 'GET' }); }
     if (d.state !== 'ready') throw new Error('a Netlify ainda está preparando; olhe de novo em alguns minutos');
     const url = String(d.ssl_url ?? d.url ?? ''); if (!/^https:\/\//.test(url)) throw new Error('a Netlify não disse o endereço');
-    return this.mudar(nome, { url, publicadoEm: (this.o.agora?.() ?? new Date()).toISOString(), mudou: false });
+    const abriu = await this.conferirNoAr(url, readFileSync(path.join(raiz, 'index.html'), 'utf8'));
+    return this.mudar(nome, { url, abriu, publicadoEm: (this.o.agora?.() ?? new Date()).toISOString(), mudou: false });
+  }
+  /** Abre o endereço como qualquer pessoa e vê se é mesmo este app: a Netlify dizer que recebeu não basta. */
+  private async conferirNoAr(url: string, index: string): Promise<boolean> {
+    const abrir = this.o.abrir ?? (async (u: string) => { const r = await fetch(u, { signal: AbortSignal.timeout(20_000), headers: { 'Cache-Control': 'no-cache' } }); return { ok: r.ok, texto: (await r.text()).slice(0, 2_000_000) }; });
+    const junto = (t: string) => t.replace(/<(script|style)[\s\S]*?<\/\1>|<[^>]*>/gi, ' ').replace(/\s+/g, ' ').trim(); const titulo = (t: string) => /<title[^>]*>([\s\S]*?)<\/title>/i.exec(t)?.[1]?.trim() ?? '';
+    for (let i = 0; i < 6; i++) {
+      const r = await abrir(url).catch(() => null); if (r?.ok && titulo(r.texto) === titulo(index) && r.texto.length > 0 && junto(r.texto).startsWith(junto(index).slice(0, 80))) return true;
+      await new Promise((ok) => setTimeout(ok, this.o.esperaMs ?? 3000));
+    }
+    return false;
   }
   async tirarDoAr(nome: string): Promise<void> { const s = this.achar(nome); if (!s?.siteId) return; await this.pedir(`/sites/${encodeURIComponent(s.siteId)}`, { method: 'DELETE' }); this.mudar(nome, { url: null, siteId: null, publicadoEm: null, mudou: false }); }
   tirar(nome: string): void { const s = this.achar(nome); if (!s) return; if (s.siteId) throw new Error('tire da internet primeiro'); rmSync(this.onde(nome), { recursive: true, force: true }); this.g.mudar((x) => { x.sites = x.sites.filter((y) => y.nome !== nome); }); this.o.aoMudar?.(); }
