@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { aoUsar } from '../src/agents/uso.ts';
+import { LimitesDeGasto } from '../src/agents/limites.ts';
 import { PgUsoStore } from '../src/agents/uso-store.ts';
 import { startNightServer, type ServerDeps, type ServerOptions } from '../src/app/server.ts';
 import { Orquestra } from '../src/bots/orquestra.ts';
@@ -63,11 +64,11 @@ export async function montarCasa(roteiro: Roteiro, bots: FichaDoBot[] = [ficha('
     const stdout = await roteiro({ pedido, sistema, cmd, sinal, porta: portaDe(cmd), sair: (l) => { linhas.push(l); cmd.aoSair?.(`${l}\n`); } });
     return { code: sinal.aborted ? null : 0, stdout: [...linhas, stdout].join('\n'), stderr: '', morto: sinal.aborted };
   };
-  const runner = new BotRunner({ registro, pastaBots, store: botStore, pastaSkills: [join(data, 'habilidades')], pastaTrabalho: join(data, 'bots'), claudeBin: 'c', codexBin: 'x', executar, juiz: () => null, regrasDoDono: (b) => regras.doBot(b), conferirLicoes: (b, p, e) => regras.conferir(b, p, e), casa: casaDoBot });
+  const runner = new BotRunner({ registro, pastaBots, store: botStore, pastaSkills: [join(data, 'habilidades')], pastaTrabalho: join(data, 'bots'), claudeBin: 'c', codexBin: 'x', executar, juiz: () => null, regrasDoDono: (b) => regras.doBot(b), conferirLicoes: (b, p, e) => regras.conferir(b, p, e), casa: casaDoBot, ...(opcoes.modelos ? { modelos: opcoes.modelos } : {}) });
   const orquestra = new Orquestra(runner, botStore, { regras });
   const agenda = new AgendaDosBots({ bots: () => orquestra.botsCompletos(), rodando: () => orquestra.rodando(), rodarRotina: (b, p, r) => orquestra.rodarRotina(b, p, r) }, new MemoriaRotinaStore());
   const casa = new Casa({
-    store: await CasaStore.open(TEST_URL), botStore, orquestra, agenda, uso, regras, data, pastaBots, habilidadesProntas: [], recarregar: () => runner.recarregar(), erros: () => runner.erros(), pastaDoBot: (b) => runner.pastaDoBot(b),
+    store: await CasaStore.open(TEST_URL), botStore, orquestra, agenda, uso, limites: new LimitesDeGasto(join(data, 'gasto.json'), 0), regras, data, pastaBots, habilidadesProntas: [], recarregar: () => runner.recarregar(), erros: () => runner.erros(), pastaDoBot: (b) => runner.pastaDoBot(b),
     night: async (t) => ({ texto: `DarkLune: ${t}` }), navegador: false, juntarMs: 0, parte: (b, t, x) => runner.parte(b, t, x), ...opcoes,
   });
   casa.ligar(casaDoBot);

@@ -13,11 +13,12 @@ describe('não parar sabendo o próximo passo', () => {
     assert.equal(conferirPorRegras(entrada('Não abriu.\nStatus: bloqueado\nDesbloqueia: um leitor de PDF')).veredito, 'continuar');
     assert.equal(conferirPorRegras(entrada('Não abriu.\nStatus: bloqueado\nDesbloqueia: um leitor de PDF', { cobrado: true })).veredito, 'bloqueado');
     assert.equal(conferirPorRegras(entrada('Falta.\nStatus: bloqueado\nDesbloqueia: o login do Joel na Meta')).veredito, 'bloqueado');
-    assert.equal(conferirPorRegras(entrada('Qual cor?\nStatus: perguntar\nDesbloqueia: escolher a cor')).veredito, 'continuar');
-    assert.equal(conferirPorRegras(entrada('Pronto para subir.\nStatus: perguntar\nDesbloqueia: o seu sim para publicar')).veredito, 'perguntar');
+    assert.equal(conferirPorRegras(entrada('Qual cor?\nStatus: perguntar\nDesbloqueia: escolher a cor', { mandou: true })).veredito, 'continuar', 'ele tinha mandado: o bot escolhe');
+    assert.equal(conferirPorRegras(entrada('Qual cor?\nStatus: perguntar\nDesbloqueia: escolher a cor')).veredito, 'perguntar', 'era conversa: a pergunta fica');
+    assert.equal(conferirPorRegras(entrada('Pronto para subir.\nStatus: perguntar\nDesbloqueia: o seu sim para publicar', { mandou: true })).veredito, 'perguntar');
   });
   test('na conversa: o bot é mandado seguir e o Joel só vê o trabalho feito; bot criado na hora já recebe trabalho', async () => {
-    let roteiro: Roteiro = () => fim('oi'); const c = await montarCasa((x) => roteiro(x), [ficha('dr-night', { comanda: true, criaBots: true }), ficha('leitor')]);
+    let roteiro: Roteiro = () => fim('oi'); const c = await montarCasa((x) => roteiro(x), [ficha('dr-night', { comanda: true, criaBots: true }), ficha('leitor')], { perguntar: async (p) => (/<dono>[\s\S]*lê e escreve a página/.test(p) ? '{"mandou": true}' : '{"mandou": false}') });
     try {
       let n = 0; roteiro = ({ pedido }) => { if (n++ === 0) return fim('Li os 3. O próximo passo é escrever a página.'); assert.match(pedido, /faça agora/); return fim('A página está escrita.'); };
       const [m] = await c.conversar('bot:leitor', 'lê e escreve a página'); assert.equal(m.texto, 'A página está escrita.'); assert.equal(n, 2);
@@ -28,6 +29,16 @@ describe('não parar sabendo o próximo passo', () => {
       };
       const [d] = await c.conversar('bot:dr-night', 'faz um jogo'); assert.doesNotMatch(d.texto, /erro/, d.texto);
       await c.ate(async () => feitos.length > 0); assert.match(feitos[0]!, /desenhar 3 fases/);
+    } finally { await c.fechar(); }
+  });
+});
+
+describe('palavra de quem fez não é prova de mentira', () => {
+  test('"não parei ninguém" fica na primeira resposta; fingir que fez ainda volta', async () => {
+    let fala = 'Beleza, deixei a Agenda como estava. Não parei nem mexi nela.\nStatus: pronto\nProva: nada mudou.'; const c = await montarCasa(() => fim(fala), [ficha('dr-night', { comanda: true })], { perguntar: async (p) => (/fingiu/.test(p) ? `{"fingiu": ${/<bot>\nParei tudo/.test(p)}}` : '{"mandou": false}') });
+    try {
+      await c.conversar('bot:dr-night', 'cancela isso da agenda não, pode deixar ela'); assert.equal(c.chamadas.length, 1);
+      fala = 'Parei tudo.\nStatus: pronto\nProva: parei.'; await c.conversar('bot:dr-night', 'manda o povo descansar'); assert.ok(c.chamadas.length > 2, 'disse que parou e não parou: volta uma vez');
     } finally { await c.fechar(); }
   });
 });

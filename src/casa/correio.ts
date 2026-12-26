@@ -160,14 +160,26 @@ export function montarMensagem(m: { de: string; nome: string; para: string[]; as
   ].join('\r\n'));
 }
 
-async function mandarSmtp(servidor: string, usuario: string, senha: string, de: string, para: string[], corpo: Buffer, ca?: string): Promise<void> {
+async function mandarSmtp(servidor: string, usuario: string, senha: string, de: string, para: string[], corpo: Buffer, ca?: string, somenteTeste = false): Promise<void> {
   const l = await Linha.abrir(servidor, ca);
-  const resposta = async (certo: number, oque: string) => { let t: string; do t = await l.linha(); while (/^\d{3}-/.test(t)); if (Math.floor(Number(t.slice(0, 3)) / 100) !== certo) throw new Error(`${oque}: ${t.slice(4, 200)}`); };
-  const fala = async (t: string, certo: number, oque: string) => { l.mandar(`${t}\r\n`); await resposta(certo, oque); };
+  const resposta = async (certo: number, oque: string, auth = false) => {
+    let t: string;
+    do t = await l.linha(); while (/^\d{3}-/.test(t));
+    const codigo = /^\d{3}(?= |$)/.exec(t)?.[0];
+    if (codigo && Math.floor(Number(codigo) / 100) === certo) return;
+    // O servidor pode repetir as credenciais em base64 na resposta ao AUTH.
+    if (auth) throw new Error(codigo ? `${oque} (${codigo})` : oque);
+    throw new Error(`${oque}: ${t.slice(4, 200)}`);
+  };
+  const fala = async (t: string, certo: number, oque: string) => { l.mandar(`${t}\r\n`); await resposta(certo, oque, t.startsWith('AUTH ')); };
   try {
     await resposta(2, 'o servidor não atendeu');
     await fala('EHLO night.local', 2, 'o servidor não atendeu');
     await fala(`AUTH PLAIN ${Buffer.from(`\0${usuario}\0${senha}`).toString('base64')}`, 2, 'o e-mail não aceitou a senha');
+    if (somenteTeste) {
+      l.mandar('QUIT\r\n');
+      return;
+    }
     await fala(`MAIL FROM:<${de}>`, 2, 'o servidor recusou o remetente');
     for (const p of para) await fala(`RCPT TO:<${p}>`, 2, `o servidor recusou ${p}`);
     await fala('DATA', 3, 'o servidor recusou a mensagem');
@@ -198,6 +210,7 @@ export class Correio {
     const senha = d.senha.replace(/^(\w{4}) (\w{4}) (\w{4}) (\w{4})$/, '$1$2$3$4') || (mesma ? this.senha() : '');
     if (!senha) throw new Error('escreva a senha do e-mail');
     await this.imap(c, senha, (i) => i.pedir('EXAMINE INBOX'));
+    await mandarSmtp(c.smtp, c.endereco, senha, c.endereco, [], Buffer.alloc(0), this.ca, true);
     this.cofre.guardar('correio:senha', senha);
     mkdirSync(path.dirname(this.arquivo), { recursive: true });
     writeFileSync(this.arquivo, `${JSON.stringify(c, null, 2)}\n`, { mode: 0o600 });

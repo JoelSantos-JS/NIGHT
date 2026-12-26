@@ -124,7 +124,32 @@ export const dia = (iso) => { const d = new Date(iso); const hoje = new Date(); 
 export const tamanho = (b) => (b < 1024 ? `${b} B` : b < 1048576 ? `${Math.round(b / 1024)} KB` : `${(b / 1048576).toFixed(1).replace('.', ',')} MB`);
 export const mil = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1).replace('.', ',')} mi` : n >= 1000 ? `${Math.round(n / 1000)} mil` : String(n));
 export const duracao = (desde) => { const s = Math.max(0, Math.floor((Date.now() - new Date(desde)) / 1000)); return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`; };
-export async function copiar(t, b) { try { await navigator.clipboard.writeText(t); } catch { const a = h('textarea', { value: t }); document.body.append(a); a.select(); document.execCommand('copy'); a.remove(); } if (b) { b.classList.add('feito'); setTimeout(() => b.classList.remove('feito'), 1200); } }
+export async function copiar(t, b) {
+  try {
+    await navigator.clipboard.writeText(t);
+  } catch {
+    const a = h('textarea', { value: t });
+    const onde = b?.closest('dialog') || document.body;
+    onde.append(a);
+    let copiou = false;
+    try {
+      a.select();
+      copiou = document.execCommand('copy');
+    } catch {
+      copiou = false;
+    } finally {
+      a.remove();
+    }
+    if (!copiou) {
+      recado('Não consegui copiar. Selecione o texto e copie manualmente.', true);
+      return;
+    }
+  }
+  if (b) {
+    b.classList.add('feito');
+    setTimeout(() => b.classList.remove('feito'), 1200);
+  }
+}
 
 // ---------- Markdown: vira elementos, nunca HTML ----------
 const RE = /(`+)([^`]|[^`][\s\S]*?[^`])\1(?!`)|\*\*(?=\S)([\s\S]*?\S)\*\*|(?<![\w*])\*(?=[^\s*])([^*\n]*?[^\s*])\*(?!\w)|(?<!\w)_(?=[^\s_])([^_\n]*?[^\s_])_(?!\w)|~~(?=\S)([\s\S]*?\S)~~|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|\[\[([^\]\n]{1,120})\]\]|(https?:\/\/[^\s<>"')\]]*[^\s<>"')\].,;:!?])|(?<![\w/.])@([a-z][a-z0-9-]{1,30})/g;

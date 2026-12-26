@@ -55,9 +55,8 @@ describe('porta de ferramentas do bot', () => {
   /** Roda uma conversa em que o bot faz `f` com a porta. */
   const comPorta = async (bot: string, f: (p: Parameters<Roteiro>[0]) => Promise<unknown>) => { let saiu: any; roteiro = async (x) => { saiu = await f(x); return fim('feito'); }; const [m] = await c.conversar(`bot:${bot}`, 'vai'); assert.equal(m.estado, 'feita', m.texto); return saiu; };
 
-  test('montar bot: só com cria_bots; cada criação espera o sim, erro volta, e o criador já pode pedir trabalho ao novo', async () => {
+  test('montar bot: sem um pedido claro do dono, cada criação espera o sim; erro volta, e o criador já pode pedir trabalho ao novo', async () => {
     const novo = { nome: 'copy', titulo: 'Copy longa', papel: 'Você escreve páginas.', entradas: '- A oferta.', saida: '- copy.md', pronto_quando: '- Lido.', nunca: '- Inventar prova.', autonomia: 'rascunho', skills: ['blocos'], pesquisa_na_internet: true };
-    assert.ok((await comPorta('escritor', ({ porta }) => porta.pedir('tools/list'))).result.tools.every((t: any) => t.name !== 'bot_criar'));
     assert.ok((await comPorta('escritor', ({ porta }) => porta.usar('bot_criar', novo))).erro);
     await c.fazer('bot-salvar', { ficha: ficha('montador', { autonomia: 'investigar', criaBots: true, podeFalarCom: ['leitor'] }) });
     const responder = async (sim: boolean) => { const p = await c.ate(async () => (await c.ler('inicio')).aprovacoes.find((x: any) => x.bot === 'montador')); await c.fazer('aprovar', { id: p.id, sim }); return p; };

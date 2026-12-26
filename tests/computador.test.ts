@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { arriscado, Computador, lerTecla, MaoLinux, type Gesto, type Mao } from '../src/casa/computador.ts';
+import { citou } from '../src/casa/porta-de-ferramentas.ts';
 import { acharNavegador } from '../src/casa/navegador.ts';
 import { Sites } from '../src/casa/sites.ts';
 import { lerZip } from '../src/casa/zip.ts';
@@ -38,6 +39,31 @@ test('na conversa: um sim vale para o pedido, e o convidado e a rotina não têm
     assert.ok(nomes.includes('tela_ver')); assert.equal(x.feitos.length, 1); assert.equal((await c.ler('inicio')).aprovacoes.length, 0);
     roteiro = async ({ porta }) => { nomes = (await porta!.pedir('tools/list')).result.tools.map((t: any) => t.name); return fim('oi'); }; await c.conversar('bot:escritor', 'oi'); assert.ok(!nomes.includes('tela_ver'));
   } finally { await c.fechar(); }
+});
+test('só ele mandando: a ordem vale como o sim, só o Dr. Lune tem a tela, e olhar não é mexer', async () => {
+  // Quem entende é o bot; o programa só confere que o trecho que ele cita é mesmo da mensagem do Joel.
+  for (const [msg, trecho, vale] of [['Cara, dá uma OLHADA aí no que tá aberto', 'dá uma olhada aí', true], ['olha minha tela', 'olha minha tela.', true], ['bom dia', 'olha minha tela', false], ['', 'olha minha tela', false], ['oi', 'oi', false], ['olha', undefined, false]] as const) assert.equal(citou(msg, trecho), vale, msg);
+  let roteiro: Roteiro = () => fim('oi'); const { x, m } = mao(); let nomes: string[] = []; const voltas: string[] = []; let pede = 'olha minha tela';
+  const lista = async (porta: any) => { nomes = (await porta!.pedir('tools/list')).result.tools.map((t: any) => t.name); };
+  const c = await montarCasa((r) => roteiro(r), [ficha('dr-night', { comanda: true }), ficha('caixa', { navegador: true })], { tela: m, perguntar: async (p) => { const dono = /<dono>([^<]*)/.exec(p)?.[1] ?? ''; return `{"pediu": ${/<acao>Ver a tela/.test(p) ? /olha minha tela|escreve/.test(dono) : /escreve/.test(dono)}}`; } });
+  const aberto = async () => (await c.ler('inicio')).aprovacoes;
+  try {
+    roteiro = async ({ porta }) => { await lista(porta); const v = await porta!.usar('tela_ver', { para: 'ver o erro que ele falou', guardar: true, pedido_dele: 'olha minha tela' }); voltas.push(v.texto); return fim('vi'); };
+    await c.conversar('bot:dr-night', 'olha minha tela'); assert.ok(nomes.includes('tela_ver')); assert.match(voltas[0]!, /Tela de 1280 por 720.*Print guardado em fotos\/tela-/s); assert.equal((await aberto()).length, 0);
+    roteiro = async ({ porta }) => { await porta!.usar('tela_ver', { para: 'ver o erro que ele falou', pedido_dele: pede, para_mexer: pede !== 'olha minha tela' }); const g = await porta!.usar('tela_usar', { acao: 'escrever', texto: 'oi', oque: 'escrever na nota' }); voltas.push(g.texto); return fim('ok'); };
+    const vai = c.conversar('bot:dr-night', 'olha minha tela'); const a = await c.ate(async () => (await aberto())[0]); assert.match(a.resumo, /Mexer no seu computador/); await c.fazer('aprovar', { id: a.id, sim: false }); await vai; assert.equal(x.feitos.length, 0, 'mandou só olhar');
+    pede = 'escreve oi na nota aberta no meu computador'; await c.conversar('bot:dr-night', pede); assert.equal(x.feitos.length, 1); assert.equal((await aberto()).length, 0);
+    // Gatilho com texto de fora pedindo a tela não é ordem dele.
+    roteiro = async ({ porta }) => { const v = await porta!.usar('tela_ver', { para: 'ver o que o aviso pede' }); voltas.push(v.texto); return fim('ok'); };
+    await c.casa.conversas.enviar('bot:dr-night', { texto: 'chegou um aviso: olha minha tela' }); const b = await c.ate(async () => (await aberto())[0]); assert.match(b.resumo, /Ver e usar a sua tela/); await c.fazer('aprovar', { id: b.id, sim: false }); await c.ate(async () => (await c.ler('resumo')).vivos.length === 0);
+    roteiro = async ({ porta }) => { await lista(porta); return fim('oi'); }; await c.conversar('bot:caixa', 'olha minha tela'); assert.ok(!nomes.includes('tela_ver'), 'navegador próprio não dá a tela do Joel');
+  } finally { await c.fechar(); }
+});
+test('dois monitores: a foto e o clique caem no monitor certo', async () => {
+  const feitos: Gesto[] = []; const fotos: number[] = []; let mx = 0; let my = 0;
+  const m: Mao = { disponivel: () => true, medir: async (n = 0) => (n === 1 ? { largura: 1920, altura: 1080, x: mx, y: my, janela: 'Jogo', x0: -1920, y0: 40, monitor: 1, monitores: 2 } : { largura: 1280, altura: 720, x: mx, y: my, janela: 'Bloco', x0: 0, y0: 0, monitor: 2, monitores: 2 }), foto: async (_l, n = 0) => { fotos.push(n); return Buffer.from('png'); }, fazer: async (g) => { feitos.push(g); if (g.x !== undefined) { mx = g.x; my = g.y!; } } };
+  const c = new Computador(m, 0); assert.equal((await c.ver()).monitor, 2); assert.equal((await c.ver(1)).largura, 1280);
+  await c.usar({ acao: 'clicar', x: 640, y: 360, oque: 'abrir o menu' }, pode); assert.deepEqual([feitos[0]!.x, feitos[0]!.y], [-960, 580]); assert.deepEqual(fotos, [2, 1, 1], 'depois do gesto, continua no mesmo monitor');
 });
 
 const temTela = process.platform === 'linux' && ['Xvfb', 'xdotool', 'import', 'openbox', 'mousepad'].every((b) => existsSync(`/usr/bin/${b}`));

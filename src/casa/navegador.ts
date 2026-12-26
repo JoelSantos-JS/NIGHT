@@ -83,6 +83,8 @@ export interface OpcoesDosNavegadores {
   aoMudar?: (bot: string) => void;
   binario?: string | null;
   permitido?: (url: string) => Promise<string | null>;
+  /** App que um bot da casa fez e pôs no ar aqui (nome.localhost): ele abre para conferir. O painel continua fora. */
+  daCasa?: (url: string) => boolean;
 }
 
 export class Navegadores {
@@ -94,7 +96,7 @@ export class Navegadores {
     this.relogio.unref();
   }
 
-  private permitido(url: string) { return (this.o.permitido ?? enderecoPermitido)(url); }
+  private async permitido(url: string) { return this.o.daCasa?.(url) ? null : (this.o.permitido ?? enderecoPermitido)(url); }
   private bin(): string | null { return this.o.binario === undefined ? acharNavegador() : this.o.binario; }
   /** Há um navegador neste computador? */
   disponivel(): boolean { return this.bin() !== null; }

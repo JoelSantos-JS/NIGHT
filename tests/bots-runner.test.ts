@@ -30,8 +30,10 @@ function falso(saida: (cmd: Comando) => Partial<Saida>) {
 function montar(executar: (cmd: Comando) => Promise<Saida>, codexBin: string | null = 'codex-falso', juiz: Juiz | null = null) {
   const store = new MemoriaBotStore();
   const trabalho = mkdtempSync(join(tmpdir(), 'night-bots-'));
+  // A página é do ChatGPT; aqui se testa a rodada no Claude, com o motor escrito na ficha.
+  const registro = carregarBots(join(RAIZ, 'bots'), SKILLS); const design = registro.bots.get('design')!; registro.bots.set('design', { ...design, motor: 'claude', auto: false });
   const runner = new BotRunner({
-    registro: carregarBots(join(RAIZ, 'bots'), SKILLS), store, pastaSkills: SKILLS, pastaTrabalho: trabalho,
+    registro, store, pastaSkills: SKILLS, pastaTrabalho: trabalho,
     claudeBin: 'claude-falso', codexBin, executar, juiz: () => juiz, raizNight: RAIZ,
   });
   return { runner, store, trabalho };

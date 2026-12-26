@@ -84,9 +84,13 @@ function linhasJson(saida: string, t: Transcricao): Record<string, any>[] {
 /** Saída do `claude -p --output-format stream-json --verbose`. */
 export function lerStreamClaude(saida: string): Transcricao {
   const t = nova();
+  /** Uso de cada resposta: só serve se a rodada foi cortada antes do total do fim. */
+  const parciais = new Map<string, Tokens>();
   const porId = new Map<string, UsoDeFerramenta>();
   for (const ev of linhasJson(saida, t)) {
     if (ev.type === 'assistant' && Array.isArray(ev.message?.content)) {
+      const p = ev.message.usage;
+      if (p && typeof ev.message.id === 'string') parciais.set(ev.message.id, { entrada: num(p.input_tokens) + num(p.cache_creation_input_tokens), saida: num(p.output_tokens), cache: num(p.cache_read_input_tokens) });
       for (const parte of ev.message.content) {
         if (parte?.type === 'text' && typeof parte.text === 'string' && parte.text.trim()) {
           t.mensagens.push(corta(parte.text.trim(), LIMITE_MENSAGEM));
@@ -125,6 +129,8 @@ export function lerStreamClaude(saida: string): Transcricao {
       };
     }
   }
+  // Parou no meio: gastou do mesmo jeito, e conta o que as respostas já tinham informado.
+  if (!t.tokens && parciais.size) t.tokens = [...parciais.values()].reduce((a, p) => ({ entrada: a.entrada + p.entrada, saida: a.saida + p.saida, cache: a.cache + p.cache }));
   if (!t.resultado && t.mensagens.length) t.resultado = t.mensagens[t.mensagens.length - 1]!;
   return t;
 }

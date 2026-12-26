@@ -58,10 +58,12 @@ describe('caixa de e-mail dos bots', () => {
       s.write(`${tag} OK\r\n`);
     });
   });
+  let repetirAuth = false;
   const smtp = createServer({ key: KEY, cert: CERT }, (s) => {
     s.write('220 oi\r\n'); let m = { para: [] as string[], corpo: '' }; let dados = false;
     linhas(s, (l) => {
       if (dados) { if (l === '.') { dados = false; saiu.push(m); m = { para: [], corpo: '' }; s.write('250 ok\r\n'); } else m.corpo += `${l.replace(/^\./, '')}\r\n`; return; }
+      if (l.startsWith('AUTH') && repetirAuth) return void s.write(`535 ${l}\r\n`);
       if (l.startsWith('EHLO')) s.write('250-night\r\n250 AUTH PLAIN\r\n'); else if (l.startsWith('AUTH')) s.write(Buffer.from(l.slice(11), 'base64').toString().endsWith('\0abcdabcdabcdabcd') ? '235 ok\r\n' : '535 senha\r\n');
       else if (l.startsWith('RCPT')) { m.para.push(l); s.write('250 ok\r\n'); } else if (l === 'DATA') { dados = true; s.write('354 vai\r\n'); } else s.write('250 ok\r\n');
     });
@@ -70,6 +72,18 @@ describe('caixa de e-mail dos bots', () => {
   let c: Awaited<ReturnType<typeof montarCasa>>; let roteiro: Roteiro = () => fim('oi'); let conta: Record<string, unknown>;
   before(async () => { conta = { endereco: 'bot@night.test', nome: 'Loja', senha: 'abcd abcd abcd abcd', imap: await sobe(imap), smtp: await sobe(smtp), bots: ['escritor'] }; c = await montarCasa((x) => roteiro(x), [ficha('escritor'), ficha('leitor')], { correioCa: CERT }); });
   after(async () => { await c.fechar(); imap.close(); smtp.close(); });
+
+  test('AUTH recusado mostra o código sem repetir as credenciais', async () => {
+    repetirAuth = true;
+    try {
+      await assert.rejects(c.fazer('correio-salvar', conta), (e: Error) => {
+        assert.match(e.message, /o e-mail não aceitou a senha \(535\)/);
+        assert.doesNotMatch(e.message, /AUTH|PLAIN/);
+        assert.ok(!e.message.includes(Buffer.from('\0bot@night.test\0abcdabcdabcdabcd').toString('base64')));
+        return true;
+      });
+    } finally { repetirAuth = false; }
+  });
   const comPorta = async (bot: string, f: (p: Parameters<Roteiro>[0]['porta']) => Promise<unknown>) => { let r: any; roteiro = async ({ porta }) => { r = await f(porta); return fim('feito'); }; const [m] = await c.conversar(`bot:${bot}`, 'vai'); assert.equal(m.estado, 'feita', m.texto); return r; };
 
   test('só conecta com a senha certa; a senha não fica no arquivo nem volta para a tela; trocar o servidor pede a senha de novo', async () => {

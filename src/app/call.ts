@@ -1,148 +1,426 @@
-// A ligação com o time: a pessoa fala com o bot que ouve (o principal, ou o bot que ela ligou), chama um, vários ou todos,
-// conversa com cada um na voz dele e desliga. O que foi dito fica escrito na conversa. O que acontece depois de
-// desligar (continuar só se houver assunto, e cada um fazer o que combinou) está em src/casa/reunioes.ts.
-//
-// Como a voz da OpenAI não troca de voz no meio da sessão, cada bot chamado ganha uma sessão que só fala; quem ouve é
-// uma só. Cada uma gasta a cota de voz do ChatGPT: abre quando o bot entra e fecha quando ele sai.
+// O modelo entende o pedido. A ligação cuida das vozes e dos participantes.
+// Só o atalho de parar passa antes do modelo.
 
 import { FALA_PRINCIPAL, ID_PRINCIPAL, nomeDoBot } from '../core/nome.ts';
 import type { RespostaNight, VozAoVivo } from './voz-ao-vivo.ts';
 import { regraDoFalante, type BotComVoz } from './voz-bots.ts';
 
 export const MAX_NA_CALL = 6;
-const semAcento = (s: string) => s.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
-const TODOS = /\b(todo mundo|todos( os bots)?|o time( todo| inteiro)?|a equipe( toda| inteira)?|a galera)\b/;
-const CHAMAR = /\b(chama|chame|chamar|traz|traga|adiciona|adicione|bota|coloca|coloque|convida|liga pro|liga para o|quero falar com|entra)\b/;
-const TIRAR = /\b(tira|tire|tirar|dispensar|liberar|dispensa|dispense|libera|libere|pode sair|manda embora)\b/;
-const SAIR = /^\s*(tchau|encerra\w*|desliga\w*|pode desligar|acabou|fim)\b.{0,40}$|\b(encerra|desliga|termina|fecha)\w*\b.{0,20}\b(call|ligacao|chamada|reuniao)\b/;
-/** Despedida no fim da frase: ninguém trabalha para responder "tchau". O que ele combinou já está anotado. */
-const DESPEDIDA = /\b(tchau|ate mais|ate logo|falo com voces depois|valeu pessoal|boa noite pessoal)\b[\s,.!]*(pessoal|gente|galera|todos)?[\s,.!]*$/;
-const PEDE = /\b(faz|faca|facam|fazer|manda|mandem|mandar|escrev\w+|cri[ae]\w*|pesquis\w+|levant\w+|mud\w+|verific\w+|confer\w+|quero|preciso|pode\w*|peg\w+|mont\w+|termin\w+|corrig\w+|melhor\w+|prepar\w+)\b/;
-const VOCATIVO = (n: string) => new RegExp(`(^|[,.;!?]\\s*|\\be (ai )?|\\bfala,? |\\b(pergunta|fala|pede) (pro|pra|para o|para a|ao|a|com o|com a) )(o |a )?${n}\\b`);
+
+export interface AcaoDaLigacao {
+  acao: 'ver' | 'trazer' | 'tirar' | 'encerrar';
+  bots?: string[];
+}
+
+export interface ControleDaLigacao {
+  mexer(pedido: AcaoDaLigacao): Promise<string>;
+  presentes(): string[];
+  aberta(): boolean;
+}
 
 export interface DepsDaCall {
   bot(nome: string): BotComVoz | null;
   bots(): BotComVoz[];
   principal: VozAoVivo;
   novaVoz(): VozAoVivo;
-  /** Quem ouve e responde quando ninguém é chamado pelo nome. */
   lead: string;
-  /** Já entram junto, sem precisar chamar (ligação aberta num grupo). */
   comecaCom?: string[];
-  /** Abre a conversa escrita desta ligação. */
   abrir(presentes: string[]): Promise<{ canal: string; desde: number }>;
-  /** Um bot responde o que foi dito. */
-  responder(canal: string, texto: string, bots: string[], presentes: string[], aoFalar: (bot: string, texto: string) => void): Promise<void>;
-  /** Todo mundo saiu. */
+  responder(
+    canal: string,
+    texto: string,
+    bots: string[],
+    presentes: string[],
+    aoFalar: (bot: string, texto: string) => void,
+    controle: ControleDaLigacao,
+  ): Promise<void>;
+  parar?(texto: string, canal: string | null): Promise<{ texto: string; resto: string } | null>;
   acabou(canal: string, presentes: string[], desde: number): void;
+  /** Evita desligar outra chamada que já tomou o lugar desta. */
+  aindaAtual?(): boolean;
+}
+
+const normalizar = (s: string): string =>
+  s.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+
+function lista(ns: string[]): string {
+  const x = ns.map((n) => nomeDoBot(n));
+  return x.length <= 1 ? (x[0] ?? '') : `${x.slice(0, -1).join(', ')} e ${x.at(-1)}`;
+}
+
+/** Só localiza nomes inteiros entre os presentes. Não interpreta pedidos. */
+function citados(texto: string, presentes: string[]): string[] {
+  const fala = ` ${normalizar(texto)} `;
+  const achados: { nome: string; pos: number; tamanho: number }[] = [];
+
+  for (const nome of presentes) {
+    const formas = new Set([nome, nomeDoBot(nome)]);
+    if (nome === ID_PRINCIPAL) formas.add(FALA_PRINCIPAL);
+
+    for (const forma of formas) {
+      const chave = normalizar(forma);
+      if (!chave) continue;
+      const pos = fala.indexOf(` ${chave} `);
+      if (pos >= 0) achados.push({ nome, pos, tamanho: chave.length });
+    }
+  }
+
+  achados.sort((a, b) => a.pos - b.pos || b.tamanho - a.tamanho);
+  const nomes: string[] = [];
+  let fim = -1;
+
+  for (const a of achados) {
+    if (a.pos < fim || nomes.includes(a.nome)) continue;
+    nomes.push(a.nome);
+    fim = a.pos + a.tamanho;
+  }
+
+  return nomes;
 }
 
 export class CallComBots {
   private dentro: string[] = [];
   private readonly vozes = new Map<string, VozAoVivo>();
-  private fila: Promise<unknown> = Promise.resolve();
-  private conversa: Promise<{ canal: string; desde: number }> | null = null;
-  /** Todos que passaram pela ligação (quem saiu antes também combinou coisa). */
   private readonly passaram = new Set<string>();
-  /** Com quem a pessoa está falando agora: segue com ele até chamar outro. */
-  private com: string;
+  private readonly entradas = new Map<string, number>();
+  private fila: Promise<void> = Promise.resolve();
+  private conversa: Promise<{ canal: string; desde: number }> | null = null;
   private aberta = true;
+  private calado = 0;
+  private sequencia = 0;
+  private fechando: Promise<void> | null = null;
+  private desligarPrincipal = false;
+  private respostasEmCurso = 0;
+  private fimAvisado = false;
+  /** Com quem ele está falando: segue com esse até dizer outro nome. */
+  private com: string;
 
-  constructor(private readonly o: DepsDaCall) { this.com = o.lead; this.passaram.add(o.lead); }
+  constructor(private readonly o: DepsDaCall) {
+    this.passaram.add(o.lead);
+    this.com = o.lead;
+  }
 
   get convidados(): string[] { return [...this.dentro]; }
   get emAndamento(): boolean { return this.aberta; }
 
-  /** A voz de quem ouve abriu: entram os que já estavam no grupo. */
-  comecar(): void { if (this.o.comecaCom?.length) this.entrar(this.o.comecaCom); }
+  private presentes(): string[] {
+    return [this.o.lead, ...this.dentro];
+  }
+
+  comecar(): void {
+    if (this.aberta && this.o.comecaCom?.length) {
+      this.entrar(this.o.comecaCom);
+    }
+  }
+
+  private anunciar(): void {
+    this.o.principal.anunciar({ tipo: 'chamar', bots: [...this.dentro] });
+  }
 
   private entrar(nomes: string[]): string[] {
-    const novos = nomes.filter((n) => n !== this.o.lead && !this.dentro.includes(n) && this.o.bot(n)).slice(0, MAX_NA_CALL - this.dentro.length);
-    if (novos.length) { this.dentro.push(...novos); for (const n of novos) this.passaram.add(n); this.o.principal.anunciar({ tipo: 'chamar', bots: this.dentro }); }
+    const novos: string[] = [];
+
+    for (const n of new Set(nomes)) {
+      if (this.dentro.length >= MAX_NA_CALL) break;
+      if (n === this.o.lead || this.dentro.includes(n) || !this.o.bot(n)) continue;
+      this.dentro.push(n);
+      this.passaram.add(n);
+      this.entradas.set(n, ++this.sequencia);
+      novos.push(n);
+    }
+
+    if (novos.length) this.anunciar();
     return novos;
   }
-  private sair(nomes: string[]): void {
-    this.dentro = this.dentro.filter((n) => !nomes.includes(n));
-    if (nomes.includes(this.com)) this.com = this.o.lead;
-    this.fila = this.fila.then(async () => { for (const n of nomes) { await this.vozes.get(n)?.pararTudo().catch(() => {}); this.vozes.delete(n); } });
-    this.o.principal.anunciar({ tipo: 'chamar', bots: this.dentro });
+
+  private async sair(nomes: string[]): Promise<void> {
+    const tirar = new Set(nomes);
+    const fechar: Promise<void>[] = [];
+
+    this.dentro = this.dentro.filter((n) => !tirar.has(n));
+
+    for (const n of tirar) {
+      this.entradas.delete(n);
+      const voz = this.vozes.get(n);
+      this.vozes.delete(n);
+      if (voz) fechar.push(voz.pararTudo().catch(() => {}));
+    }
+
+    this.anunciar();
+    await Promise.all(fechar);
   }
 
-  /** O que a pessoa falou. */
-  async pedir(texto: string): Promise<RespostaNight> {
-    const t = semAcento(texto);
-    if (!this.aberta) return { texto: 'A ligação já acabou.' };
-    if ((SAIR.test(t) && t.split(/\s+/).length <= 8) || (DESPEDIDA.test(t) && !PEDE.test(t) && !t.includes('?'))) {
+  /** A ferramenta recebe identificadores do catálogo, nunca a fala do dono. */
+  async mexer(pedido: AcaoDaLigacao): Promise<string> {
+    if (!this.aberta) return 'A ligação já acabou.';
+    if (!pedido || typeof pedido !== 'object') return 'Pedido de ligação inválido.';
+
+    const { acao, bots } = pedido;
+    const disponiveis = [...new Set(this.o.bots().map((b) => b.nome))]
+      .filter((n) => n !== this.o.lead && this.o.bot(n));
+
+    if (acao === 'ver') {
+      const fora = disponiveis.filter((n) => !this.dentro.includes(n));
+      return [
+        `Quem atende: ${nomeDoBot(this.o.lead)}.`,
+        `Na ligação: ${lista(this.presentes())}.`,
+        `Disponíveis para entrar: ${fora.join(', ') || 'ninguém'}.`,
+        `Vagas: ${MAX_NA_CALL - this.dentro.length} de ${MAX_NA_CALL}.`,
+      ].join(' ');
+    }
+
+    if (acao === 'encerrar') {
+      this.desligarPrincipal = true;
       await this.encerrar();
-      // Dá tempo de dizer "até mais" e desliga a voz principal também: aberta, ela continua gastando a cota.
-      setTimeout(() => { void this.o.principal.pararTudo().catch(() => {}); }, 3500).unref();
-      return { texto: 'Até mais.' };
+      return 'Ligação encerrada.';
     }
-    const todosOsBots = this.o.bots().map((b) => b.nome).filter((n) => n !== this.o.lead);
-    const citados = todosOsBots.filter((n) => new RegExp(`(^|[^a-z0-9-])${n.replace(/-/g, '[- ]')}([^a-z0-9-]|$)`).test(t)).sort((a, b) => t.indexOf(a) - t.indexOf(b));
-    const todos = TODOS.test(t);
-    if (TIRAR.test(t) && (citados.length || todos)) {
-      const quais = (todos ? [...this.dentro] : citados).filter((n) => this.dentro.includes(n));
-      if (quais.length) { this.sair(quais); return { texto: `${lista(quais)} saiu${quais.length > 1 ? 'ram' : ''}.` }; }
+
+    if (acao !== 'trazer' && acao !== 'tirar') return 'Ação de ligação inválida.';
+    if (!Array.isArray(bots) || !bots.length ||
+        bots.some((b) => typeof b !== 'string' || !b.trim())) {
+      return 'Informe os nomes dos bots ou ["todos"].';
     }
-    if (CHAMAR.test(t) && (citados.length || todos)) {
-      const novos = this.entrar(todos ? todosOsBots : citados);
-      const cabem = todos && todosOsBots.length > this.dentro.length ? ` Cabem ${MAX_NA_CALL} por vez.` : '';
-      if (citados.length === 1) this.com = citados[0]!;
-      // "Chama o radar e pergunta o que ele achou do preço": o pedido segue junto. "Chama o radar" só chama.
-      if (!/\b(pergunt\w*|quero saber|o que|qual|como|por que|sobre)\b/.test(t)) return { texto: novos.length ? `${lista(novos)} ${novos.length > 1 ? 'entraram' : 'entrou'}.${cabem} Pode falar.` : 'Já está aqui.' };
+
+    const catalogo = new Map<string, string>();
+    for (const n of [...disponiveis, ...this.presentes()]) {
+      catalogo.set(normalizar(n), n);
+      catalogo.set(normalizar(nomeDoBot(n)), n);
     }
-    const leadChamado = VOCATIVO(this.o.lead.replace(/-/g, '[- ]')).test(t) || (this.o.lead === ID_PRINCIPAL && new RegExp(`\\b(${FALA_PRINCIPAL}|doutor)\\b`).test(t));
-    const chamados = citados.filter((n) => VOCATIVO(n.replace(/-/g, '[- ]')).test(t));
-    // Falar o nome de quem não está na ligação já traz o bot.
-    this.entrar(chamados);
-    let quem: string[];
-    if (todos || /\b(voces|cada um)\b/.test(t)) quem = this.dentro.length ? [...this.dentro] : [this.o.lead];
-    else if (chamados.length) quem = chamados.filter((n) => this.dentro.includes(n));
-    else quem = [leadChamado ? this.o.lead : this.dentro.includes(this.com) ? this.com : this.o.lead];
-    if (!quem.length) quem = [this.o.lead];
-    this.com = quem.length === 1 ? quem[0]! : this.o.lead;
-    this.conversa ??= this.o.abrir([this.o.lead, ...this.dentro]);
-    const { canal } = await this.conversa;
-    let doLead = '';
-    const pronto = this.o.responder(canal, texto, quem, [this.o.lead, ...this.dentro], (bot, fala) => { if (bot === this.o.lead) doLead = fala; else this.dizer(bot, fala); });
-    if (quem.length === 1 && quem[0] === this.o.lead) { await pronto; return { texto: doLead || 'Não consegui responder agora.' }; }
-    // Quem responde é outro bot, na voz dele. Se der errado, quem ouve conta.
-    return { texto: quem.length === 1 ? `${nome(quem[0]!)}, é com você.` : 'Vai lá, um de cada vez.', depois: pronto.then(() => this.fila).then(() => '', (err: Error) => `Não deu: ${err.message}`) };
+
+    const pedidos = [...new Set(bots.map((b) => b.trim()))];
+    const nomes = new Set<string>();
+    const desconhecidos: string[] = [];
+    const resposta: string[] = [];
+
+    for (const b of pedidos) {
+      if (b === 'todos') {
+        for (const n of acao === 'trazer' ? disponiveis : this.dentro) nomes.add(n);
+        continue;
+      }
+      const n = catalogo.get(normalizar(b));
+      if (n) nomes.add(n);
+      else desconhecidos.push(b);
+    }
+
+    if (nomes.delete(this.o.lead)) {
+      resposta.push(`${nomeDoBot(this.o.lead)} atende esta ligação e permanece nela.`);
+    }
+
+    const quais = [...nomes];
+
+    if (acao === 'trazer') {
+      const antigos = quais.filter((n) => this.dentro.includes(n));
+      const novos = this.entrar(quais);
+      const fora = quais.filter((n) => !this.dentro.includes(n));
+
+      if (novos.length) resposta.push(`${lista(novos)} ${novos.length === 1 ? 'entrou' : 'entraram'}.`);
+      if (antigos.length) resposta.push(`${lista(antigos)} já ${antigos.length === 1 ? 'está' : 'estão'} aqui.`);
+      if (fora.length) resposta.push(`Cabem ${MAX_NA_CALL} convidados. Ficaram de fora: ${lista(fora)}.`);
+    } else {
+      const saem = quais.filter((n) => this.dentro.includes(n));
+      const ausentes = quais.filter((n) => !this.dentro.includes(n));
+
+      if (saem.length) {
+        await this.sair(saem);
+        resposta.push(`${lista(saem)} ${saem.length === 1 ? 'saiu' : 'saíram'}.`);
+      }
+      if (ausentes.length) resposta.push(`Já estavam fora: ${lista(ausentes)}.`);
+    }
+
+    if (desconhecidos.length) resposta.push(`Não encontrei: ${desconhecidos.join(', ')}.`);
+    return resposta.join(' ') || 'Não há outros bots para essa ação.';
   }
 
-  /** Uma voz de cada vez, na ordem em que as respostas chegam. */
-  private dizer(bot: string, texto: string): void {
+  /** A capacidade só vale durante a resposta a esta fala. Ele completar a frase não cancela a primeira: só "para" ou desligar. */
+  private controle(vez: number): ControleDaLigacao & { fechar(): void } {
+    let ativo = true;
+    const vale = () => ativo && this.aberta &&
+      vez === this.calado && (this.o.aindaAtual?.() ?? true);
+
+    return {
+      mexer: (pedido) => vale()
+        ? this.mexer(pedido)
+        : Promise.resolve('Esta fala já terminou ou foi interrompida.'),
+      presentes: () => vale() ? this.presentes() : [],
+      aberta: vale,
+      fechar: () => { ativo = false; },
+    };
+  }
+
+  async pedir(texto: string): Promise<RespostaNight> {
+    if (!this.aberta) return { texto: 'A ligação já acabou.' };
+
+    const vez = this.calado;
+    const canalAtual = this.conversa ? (await this.conversa.catch(() => null))?.canal ?? null : null;
+    const parou = await this.o.parar?.(texto, canalAtual);
+
+    if (parou) {
+      this.calado++;
+      if (!parou.resto) return { texto: parou.texto };
+      const r = await this.pedir(parou.resto);
+      return { ...r, texto: `${parou.texto} ${r.texto}` };
+    }
+
+    if (!this.aberta || vez !== this.calado) return { texto: '' };
+
+    const presentes = this.presentes();
+    const chamados = citados(texto, presentes);
+    const quem = chamados.length ? chamados : [presentes.includes(this.com) ? this.com : this.o.lead];
+    this.com = quem.length === 1 ? quem[0]! : this.o.lead;
+
+    this.conversa ??= this.o.abrir(presentes).catch((erro) => {
+      this.conversa = null;
+      throw erro;
+    });
+
+    const { canal } = await this.conversa;
+    if (!this.aberta || vez !== this.calado) return { texto: '' };
+
+    const controle = this.controle(vez);
+    const entradas = new Map(this.entradas);
+    let doLead = '';
+
+    this.respostasEmCurso++;
+
+    const pronto = (async () => {
+      try {
+        await this.o.responder(canal, texto, quem, presentes, (bot, fala) => {
+          if (vez !== this.calado) return;
+          if (bot === this.o.lead) {
+            doLead = fala;
+          } else {
+            // Quem entrou no meio desta resposta também fala; quem saiu e voltou não herda a fala de antes.
+            const entrada = this.entradas.get(bot);
+            if (entrada !== undefined && (!entradas.has(bot) || entradas.get(bot) === entrada)) this.dizer(bot, fala, vez, entrada);
+          }
+        }, controle);
+      } finally {
+        controle.fechar();
+        this.respostasEmCurso--;
+        if (!this.aberta) await this.avisarFim();
+      }
+    })();
+
+    if (quem.includes(this.o.lead)) {
+      await pronto;
+      if (vez !== this.calado) return { texto: '' };
+      if (!this.aberta) return { texto: doLead || 'Até mais.' };
+      return { texto: doLead || 'Não consegui responder agora.' };
+    }
+
+    return {
+      texto: quem.length === 1 ? `${nomeDoBot(quem[0]!)}, é com você.` : 'Um de cada vez.',
+      depois: pronto.then(async () => {
+        await this.fila;
+        if (vez !== this.calado) return '';
+        return doLead;
+      }).catch((erro: unknown) => {
+        if (vez !== this.calado || !this.aberta) return '';
+        return `Não deu: ${erro instanceof Error ? erro.message : String(erro)}`;
+      }),
+    };
+  }
+
+  private dizer(bot: string, texto: string, vez: number, entrada: number): void {
+    const vale = () => this.aberta && vez === this.calado && this.entradas.get(bot) === entrada;
+
     this.fila = this.fila.then(async () => {
-      if (!this.aberta || !texto.trim()) return;
+      if (!vale() || !texto.trim()) return;
       const voz = this.vozes.get(bot);
-      if (voz?.ativa && await voz.dizer(texto)) { this.o.principal.anunciar({ tipo: 'transcricao', papel: 'night', texto, quem: bot }); return; }
-      await this.o.principal.dizer(`${nome(bot)} disse: ${texto}`);
+
+      if (voz?.ativa && await voz.dizer(texto)) {
+        if (vale()) this.o.principal.anunciar({ tipo: 'transcricao', papel: 'night', texto, quem: bot });
+        return;
+      }
+
+      if (vale()) await this.o.principal.dizer(`${nomeDoBot(bot)} disse: ${texto}`);
     }).catch(() => {});
   }
 
   async abrirFalante(bot: string, sdp: string): Promise<{ sessionId: string; sdp: string }> {
-    if (!this.dentro.includes(bot)) throw new Error(`o bot ${bot} não está nesta ligação`);
-    const b = this.o.bot(bot)!;
-    await this.vozes.get(bot)?.pararTudo();
+    const entrada = this.entradas.get(bot);
+    const b = this.o.bot(bot);
+
+    if (!this.aberta || entrada === undefined || !b) {
+      throw new Error(`o bot ${bot} não está nesta ligação`);
+    }
+
+    const anterior = this.vozes.get(bot);
     const voz = this.o.novaVoz();
     this.vozes.set(bot, voz);
-    return voz.iniciar(sdp, { voz: b.voz, regra: regraDoFalante(b), quem: bot, ouvir: false });
-  }
-  vozDaSessao(id: string): string | null { for (const v of this.vozes.values()) { const x = v.vozDaSessao(id); if (x) return x; } return null; }
-  manterVivas(): void { for (const v of this.vozes.values()) v.manterViva(); }
 
-  /** A pessoa saiu: as vozes fecham já, e o resto segue por escrito. Só vale uma vez. */
-  async encerrar(): Promise<void> {
-    if (!this.aberta) return;
-    this.aberta = false;
-    this.o.principal.anunciar({ tipo: 'chamar', bots: [] });
-    for (const v of this.vozes.values()) await v.pararTudo().catch(() => {});
-    this.vozes.clear();
+    const vale = () => this.aberta && this.entradas.get(bot) === entrada &&
+      this.vozes.get(bot) === voz;
+
+    try {
+      await anterior?.pararTudo();
+      if (!vale()) throw new Error(`o bot ${bot} saiu da ligação`);
+      const sessao = await voz.iniciar(sdp, {
+        voz: b.voz, regra: regraDoFalante(b), quem: bot, ouvir: false,
+      });
+      if (!vale()) throw new Error(`o bot ${bot} saiu da ligação`);
+      return sessao;
+    } catch (erro) {
+      if (this.vozes.get(bot) === voz) this.vozes.delete(bot);
+      await voz.pararTudo().catch(() => {});
+      throw erro;
+    }
+  }
+
+  vozDaSessao(id: string): string | null {
+    for (const v of this.vozes.values()) {
+      const x = v.vozDaSessao(id);
+      if (x) return x;
+    }
+    return null;
+  }
+
+  canalDesde(n: number) {
+    return [...this.vozes.values()].flatMap((v) => v.canalDesde(n));
+  }
+
+  receberCanal(id: string, eventos: Record<string, unknown>[]): boolean {
+    return [...this.vozes.values()].some((v) => v.receberCanal(id, eventos));
+  }
+
+  manterVivas(): void {
+    for (const v of this.vozes.values()) v.manterViva();
+  }
+
+  private async avisarFim(): Promise<void> {
+    if (this.fimAvisado || this.respostasEmCurso) return;
+    this.fimAvisado = true;
+
     const c = await this.conversa?.catch(() => null);
     if (c) this.o.acabou(c.canal, [...this.passaram], c.desde);
   }
-}
 
-const nome = nomeDoBot;
-function lista(ns: string[]): string { const x = ns.map(nome); return x.length <= 1 ? (x[0] ?? '') : `${x.slice(0, -1).join(', ')} e ${x.at(-1)}`; }
+  encerrar(): Promise<void> {
+    if (this.fechando) return this.fechando;
+    this.aberta = false;
+    this.dentro = [];
+    this.entradas.clear();
+    this.anunciar();
+
+    const vozes = [...this.vozes.values()];
+    this.vozes.clear();
+
+    this.fechando = (async () => {
+      await Promise.all(vozes.map((v) => v.pararTudo().catch(() => {})));
+
+      if (this.desligarPrincipal) {
+        const timer = setTimeout(() => {
+          if (this.o.aindaAtual?.() ?? true) {
+            void this.o.principal.pararTudo().catch(() => {});
+          }
+        }, 3500);
+        timer.unref();
+      }
+
+      await this.avisarFim();
+    })();
+
+    return this.fechando;
+  }
+}

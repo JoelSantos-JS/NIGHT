@@ -31,11 +31,15 @@ export interface RespostaNight { texto: string; depois?: Promise<string> }
 export interface VozAoVivoDeps {
   pedir(texto: string): Promise<RespostaNight>;
   /** Cria o processo do Codex (o de verdade ou um falso nos testes). */
-  criarCliente?: () => RpcCliente;
+  criarCliente?: () => RpcCliente | null;
   /** Voz da OpenAI (cove, marin, ember...). Vazio = a OpenAI escolhe. */
   voz?: string;
   /** O que se sabe das vozes e a troca na conta (Codex 0.174+). Sem isto, os bots falam com a voz da conta. */
   vozes?: Vozes;
+  /** Ordem de parar ouvida na própria transcrição: cumprida já, sem esperar a voz repassar. null = não é ordem. */
+  ehParar?: (texto: string) => boolean;
+  /** Quanto espera a voz repassar a ordem de parar antes de o programa contar que parou. */
+  contarParadaMs?: number;
   /** Quanto a ponte espera o DarkLune antes de dizer "ainda estou trabalhando". */
   esperaMs?: number;
   /** Quanto espera a OpenAI responder a oferta. */
@@ -85,8 +89,19 @@ export interface RpcCliente {
   /** 'notificacao' (msg sem id), 'pedido' (o Codex pedindo algo a nós) e 'saiu'. */
   on(evento: 'notificacao' | 'pedido', fn: (m: RpcMensagem) => void): void;
   on(evento: 'saiu', fn: (motivo: string) => void): void;
+  /** Só na voz direta: o que o navegador deve pôr no canal de dados da ligação. */
+  on(evento: 'canal', fn: (e: Record<string, unknown>) => void): void;
   parar(): void;
+  /** Voz ligada direto na conta (src/app/voz-direta.ts): sem ponte, e a regra vai já na abertura. */
+  readonly direta?: boolean;
+  readonly voz?: string | null;
+  preparar?(regra: string): void;
+  doNavegador?(e: Record<string, unknown>): void;
 }
+
+/** Toca quando alguma voz tem novidade: o painel espera por ela em vez de perguntar a cada segundo. */
+export const sino = new EventEmitter().setMaxListeners(0);
+let nDoCanal = 0;
 
 export class CodexRpc extends EventEmitter implements RpcCliente {
   private proc: ChildProcess | null = null;
@@ -240,12 +255,24 @@ interface Sessao {
   voz: string | null;
   /** Quem espera a fala atual acabar (dizer). */
   fimDaFala: (() => void) | null;
+  /** O que ela disse há pouco, para o microfone não devolver como se fosse a pessoa. */
+  disse: { texto: string; em: number }[];
+  /** A última ordem de parar já cumprida e o que foi respondido. */
+  parou: { em: number; frase: string; texto: Promise<string>; dito: boolean } | null;
+}
+
+const soPalavras = (t: string) => t.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+/** O microfone pegou a caixa de som: quase as mesmas palavras do que um bot acabou de dizer. */
+export function pareceEco(ouvido: string, ditas: readonly string[]): boolean {
+  const o = soPalavras(ouvido); if (o.length < 4) return false;
+  return ditas.some((d) => { const s = new Set(soPalavras(d)); return o.filter((p) => s.has(p)).length / o.length >= 0.85; });
 }
 
 export class VozAoVivo {
   private sessao: Sessao | null = null;
   private eventos: EventoVoz[] = [];
   private n = 0;
+  private canal: { n: number; s: string; e: Record<string, unknown> }[] = [];
 
   constructor(private readonly deps: VozAoVivoDeps) {}
 
@@ -262,7 +289,21 @@ export class VozAoVivo {
 
   /** Evento que não vem desta voz (a reunião chamando bots, a fala de outro bot): aparece no painel. */
   anunciar(e: { tipo: 'chamar'; bots: string[] } | { tipo: 'transcricao'; papel: 'night'; texto: string; quem: string }): void {
-    if (this.sessao?.viva) this.registrar(e);
+    if (!this.sessao?.viva) return;
+    if (e.tipo === 'transcricao') this.lembrar(this.sessao, e.texto);
+    this.registrar(e);
+  }
+  private lembrar(s: Sessao, texto: string): void { s.disse = [...s.disse.filter((d) => Date.now() - d.em < 20_000), { texto, em: Date.now() }].slice(-8); }
+  private eco(s: Sessao, texto: string): boolean { return pareceEco(texto, s.disse.filter((d) => Date.now() - d.em < 20_000).map((d) => d.texto)); }
+
+  /** O que esta voz tem para o navegador pôr no canal da ligação, depois do número `desde`. */
+  canalDesde(desde: number): { n: number; s: string; e: Record<string, unknown> }[] { return this.canal.filter((c) => c.n > desde); }
+  /** O navegador conta o que passou no canal da ligação. false = não é desta voz. */
+  receberCanal(sessionId: string, eventos: Record<string, unknown>[]): boolean {
+    const s = this.sessao; if (!s?.viva || s.id !== sessionId) return false;
+    s.batida = Date.now();
+    for (const e of eventos) s.rpc.doNavegador?.(e);
+    return true;
   }
 
   /**
@@ -298,13 +339,14 @@ export class VozAoVivo {
   private registrar(e: DistEventoVoz): void {
     this.eventos.push({ ...e, n: ++this.n } as EventoVoz);
     if (this.eventos.length > MAX_EVENTOS) this.eventos = this.eventos.slice(-MAX_EVENTOS);
+    sino.emit('novo');
   }
 
   /** Abre a voz com a oferta do navegador; devolve a resposta SDP. Uma sessão por vez: a nova fecha a antiga. */
   async iniciar(sdpOferta: string, opcoes: OpcoesDaSessao = {}): Promise<{ sessionId: string; sdp: string }> {
     if (this.sessao) await this.parar(this.sessao.id);
     // Sessão nova começa limpa: o "fim" da anterior não pode derrubar o painel que acabou de ligar.
-    this.eventos = [];
+    this.eventos = []; this.canal = [];
     const pasta = mkdtempSync(path.join(tmpdir(), 'night-voz-'));
     let rpc: RpcCliente;
     try {
@@ -313,7 +355,7 @@ export class VozAoVivo {
       apagarPasta(pasta);
       throw err;
     }
-    const s: Sessao = { id: randomUUID(), rpc, pasta, threadId: null, viva: true, fila: Promise.resolve(), pedidos: [], batida: Date.now(), opcoes, voz: null, fimDaFala: null };
+    const s: Sessao = { id: randomUUID(), rpc, pasta, threadId: null, viva: true, fila: Promise.resolve(), pedidos: [], batida: Date.now(), opcoes, voz: null, fimDaFala: null, disse: [], parou: null };
     this.sessao = s;
 
     let entregarSdp!: (sdp: string) => void;
@@ -323,6 +365,7 @@ export class VozAoVivo {
 
     rpc.on('saiu', (motivo) => { falharSdp(new Error(motivo)); this.encerrar(s, `A voz caiu: ${motivo}`); });
     rpc.on('pedido', (m) => this.atenderPedido(s, m));
+    rpc.on('canal', (e) => { this.canal = [...this.canal, { n: ++nDoCanal, s: s.id, e }].slice(-MAX_EVENTOS); sino.emit('novo'); });
     rpc.on('notificacao', (m) => {
       if (!m.method?.startsWith('thread/realtime/') || m.params?.threadId !== s.threadId) return;
       const p = m.params ?? {};
@@ -332,12 +375,16 @@ export class VozAoVivo {
       else if (m.method === 'thread/realtime/transcript/done' && typeof p.text === 'string' && p.text.trim()) {
         if (p.role === 'assistant') s.fimDaFala?.();
         // Voz que só fala (bot na reunião) não mostra o que ouviu: o painel já tem a fala do Joel pela voz principal.
-        if (p.role === 'user' && s.opcoes.ouvir !== false) this.registrar({ tipo: 'transcricao', papel: 'voce', texto: p.text.trim() });
-        else if (p.role === 'assistant') this.registrar({ tipo: 'transcricao', papel: 'night', texto: p.text.trim(), ...(s.opcoes.quem ? { quem: s.opcoes.quem } : {}) });
+        if (p.role === 'user' && s.opcoes.ouvir !== false) {
+          if (this.eco(s, p.text)) return;
+          this.registrar({ tipo: 'transcricao', papel: 'voce', texto: p.text.trim() });
+          if (this.deps.ehParar?.(p.text)) this.pararJa(s, p.text.trim());
+        } else if (p.role === 'assistant') { this.lembrar(s, p.text); this.registrar({ tipo: 'transcricao', papel: 'night', texto: p.text.trim(), ...(s.opcoes.quem ? { quem: s.opcoes.quem } : {}) }); }
       }
     });
 
     try {
+      rpc.preparar?.(comONome(opcoes.regra ?? REGRA_VOZ));
       rpc.iniciar();
       const inicio = await rpc.pedir('initialize', { clientInfo: { name: 'night-voz', title: 'DarkLune voz ao vivo', version: '0.1.0' }, capabilities: { experimentalApi: true } });
       rpc.avisar('initialized');
@@ -393,6 +440,8 @@ export class VozAoVivo {
       } else {
         s.voz = await this.vozQueVale(rpc, pedida, String(inicio.userAgent ?? ''));
         resposta = await abrir(s.voz);
+        if (rpc.voz && s.voz && rpc.voz !== s.voz) this.registrar({ tipo: 'aviso', texto: `A sua conta não tem a voz ${s.voz}: falei com a ${rpc.voz}.` });
+        s.voz = rpc.voz ?? s.voz;
       }
       await rpc.pedir('thread/realtime/appendText', { threadId, text: comONome(opcoes.regra ?? REGRA_VOZ), role: 'user' });
       s.batida = Date.now();
@@ -480,6 +529,13 @@ export class VozAoVivo {
     const args = (p.arguments ?? {}) as { pedido?: unknown };
     const texto = typeof args.pedido === 'string' ? limparDelegacao(args.pedido) : '';
     if (!texto) { s.rpc.responder(id, resultado(false, 'O pedido veio vazio.')); return; }
+    if (this.eco(s, texto)) { s.rpc.responder(id, resultado(false, 'Isso foi a caixa de som, não a pessoa. Fique em silêncio.')); return; }
+    // A ordem de parar já foi cumprida pela transcrição: aqui só volta o que foi feito.
+    if (s.parou && Date.now() - s.parou.em < 12_000 && this.deps.ehParar?.(texto)) {
+      const p = s.parou; const ja = p.dito; p.dito = true;
+      void p.texto.then((t) => { if (s.viva) s.rpc.responder(id, resultado(true, ja ? 'Você já contou isso. Fique em silêncio.' : paraVoz(t))); });
+      return;
+    }
     const recusa = this.excesso(s, texto);
     if (recusa) { s.rpc.responder(id, resultado(false, recusa)); return; }
     this.registrar({ tipo: 'pedido', texto });
@@ -488,10 +544,23 @@ export class VozAoVivo {
     });
   }
 
+  /** Mandou parar: cumpre na hora em que a frase acaba. Se a voz também repassar o pedido, ela recebe este resultado. */
+  private pararJa(s: Sessao, texto: string): void {
+    // A mesma frase de novo é repetição. Outra ordem ("para o radar"... "para tudo") cumpre, e só conta se parou mais alguém.
+    const antes = s.parou && Date.now() - s.parou.em < 3_000 ? s.parou : null;
+    if (antes?.frase === texto) return;
+    const feito = Promise.resolve().then(() => (s.opcoes.pedir ?? this.deps.pedir)(texto)).then((r) => { this.anotar(s, r.texto); this.seguir(s, r.depois); return r.texto; }, (err: Error) => `Não consegui parar: ${err.message}`);
+    const minha = { em: Date.now(), frase: texto, texto: feito, dito: false };
+    s.parou = minha;
+    if (antes) void feito.then((t) => { if (!/^Parei/.test(t) && s.parou === minha) s.parou = antes; });
+    // A voz não repassou o pedido: quem conta que parou é o programa.
+    void feito.then((t) => { setTimeout(() => { if (!s.viva || minha.dito || (antes && !/^Parei/.test(t))) return; minha.dito = true; this.falar(s, t); }, this.deps.contarParadaMs ?? 2_000).unref(); });
+  }
+
   private async repassar(s: Sessao, id: number | string, texto: string): Promise<void> {
     const trabalho = Promise.resolve().then(() => (s.opcoes.pedir ?? this.deps.pedir)(texto));
     let timer: NodeJS.Timeout | undefined;
-    const demorou = new Promise<null>((ok) => { timer = setTimeout(() => ok(null), this.deps.esperaMs ?? 45_000); });
+    const demorou = new Promise<null>((ok) => { timer = setTimeout(() => ok(null), this.deps.esperaMs ?? (s.rpc.direta ? 7_000 : 45_000)); });
     let r: RespostaNight | null;
     try {
       r = await Promise.race([trabalho, demorou]);
@@ -503,7 +572,7 @@ export class VozAoVivo {
     clearTimeout(timer);
     if (!s.viva) return;
     if (r === null) {
-      s.rpc.responder(id, resultado(true, 'O DarkLune ainda está trabalhando nisso. A resposta vai ser falada quando chegar.'));
+      s.rpc.responder(id, resultado(true, s.rpc.direta ? 'Só um instante, estou vendo isso.' : 'O DarkLune ainda está trabalhando nisso. A resposta vai ser falada quando chegar.'));
       trabalho.then((tarde) => { this.anotar(s, tarde.texto); this.falar(s, tarde.texto); this.seguir(s, tarde.depois); },
         (err: Error) => this.falar(s, `O pedido falhou: ${err.message}`));
       return;
@@ -544,11 +613,11 @@ export async function vozesDaConta(criar?: () => RpcCliente): Promise<{ escolhid
   let rpc: RpcCliente | null = null;
   try {
     if (!criar && !bin) throw new Error('Codex não encontrado neste computador');
-    rpc = criar?.() ?? new CodexRpc(bin!, pasta);
-    rpc.iniciar();
-    await rpc.pedir('initialize', { clientInfo: { name: 'night-voz', title: 'DarkLune voz ao vivo', version: '0.1.0' }, capabilities: { experimentalApi: true } });
-    rpc.avisar('initialized');
-    return await lerDaConta(rpc);
+    const c: RpcCliente = criar?.() ?? new CodexRpc(bin!, pasta); rpc = c;
+    c.iniciar();
+    await c.pedir('initialize', { clientInfo: { name: 'night-voz', title: 'DarkLune voz ao vivo', version: '0.1.0' }, capabilities: { experimentalApi: true } });
+    c.avisar('initialized');
+    return await lerDaConta(c);
   } finally { rpc?.parar(); apagarPasta(pasta); }
 }
 

@@ -129,6 +129,8 @@ export interface PortaoOptions {
   rodarRevisor: (pedido: string, dados: string) => Promise<string>;
   /** ffmpeg para tirar os quadros do vídeo. */
   executar: Executar;
+  /** Quando o Joel mandou parar tudo pela última vez (ms). As peças que faltam não começam depois disso. */
+  paradoEm?: () => number;
 }
 
 export class PortaoDeRevisao {
@@ -163,7 +165,9 @@ export class PortaoDeRevisao {
   /** Revisa as peças sem revisão para o hash de agora. Uma de cada vez. Devolve uma linha por peça. */
   async revisar(draft: CampaignDraft): Promise<string[]> {
     const linhas: string[] = [];
+    const inicio = Date.now();
     for (const p of await this.hashes(draft)) {
+      if ((this.o.paradoEm?.() ?? 0) >= inicio) { linhas.push('Parei aqui porque você mandou parar.'); break; }
       const ja = await this.o.store.achar(p.hash);
       if (ja) { linhas.push(`Peça ${p.i + 1}: ${ja.veredito} (já revisada).`); continue; }
       const curto = p.hash.slice(0, 12);

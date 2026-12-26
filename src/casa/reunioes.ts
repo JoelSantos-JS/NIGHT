@@ -97,7 +97,7 @@ export class Reunioes {
     if (!this.o.perguntar) return TEM_ASSUNTO.test(dele) ? { assunto: corta(conversa.findLast((c) => c.quem === VOCE && TEM_ASSUNTO.test(simples(c.texto)))!.texto, 160), motivo: 'o Joel falou disso na ligação e ainda não ficou decidido', bots: outros } : null;
     const texto = conversa.map((c) => `${c.quem === VOCE ? 'Joel' : c.quem}: ${corta(c.texto, 700)}`).join('\n').slice(-9000).replace(/<\/?conversa>/gi, '');
     const r = await this.o.perguntar(`Uma ligação entre o Joel e os bots dele acabou de terminar. Decida se vale a pena os bots continuarem conversando sozinhos. Reunião gasta dinheiro dele.
-Vale SÓ se ficou algo concreto por decidir que precisa de mais de um bot: algo novo para implementar, um bot novo, uma mudança no jeito de trabalhar, um problema sem solução. Não vale: papo, pergunta já respondida, pedido que um bot faz sozinho, trabalho já combinado.
+Vale SÓ se ficou algo concreto por decidir que precisa de mais de um bot: algo novo para implementar, um bot novo, uma mudança no jeito de trabalhar, um problema sem solução. Não vale: papo, pergunta já respondida, pedido que um bot faz sozinho, trabalho já combinado, algo que ele só comentou sem pedir, nem nada que o Joel disse que não quer.
 Bots na ligação:
 ${outros.map((b) => `- ${b}: ${this.o.bot(b)!.titulo}`).join('\n')}
 
@@ -123,9 +123,11 @@ Responda só com JSON: {"assunto": null} ou {"assunto": "o que decidir, em uma f
    */
   async depoisDaCall(canal: string, presentes: string[], desde: number): Promise<FimDaCall> {
     const todas = (await this.o.store.mensagens(canal, { limite: 200 })).filter((m) => m.seq >= desde && m.texto);
-    const conversa = todas.filter((m) => m.estado === 'feita').map((m) => ({ quem: m.autor, texto: m.texto }));
-    const combinados = todas.filter((m) => typeof m.meta.combinado === 'string' && this.o.bot(m.autor)).map((m) => ({ bot: m.autor, o: String(m.meta.combinado) }));
-    const assunto = await this.vale(conversa, presentes);
+    const conversa = todas.filter((m) => m.estado === 'feita').map((m) => ({ quem: m.autor, texto: m.texto, antes: Date.parse(m.criadoEm) <= this.o.conversas.paradoEm }));
+    // Quem ouviu o pedido anota o combinado ("Depois da call:"). Sem fala do dono, ou só com o que veio antes de "para tudo", nada começa.
+    const pediu = conversa.some((c) => c.quem === VOCE && !c.antes);
+    const combinados = todas.filter((m) => pediu && typeof m.meta.combinado === 'string' && Date.parse(m.criadoEm) > this.o.conversas.paradoEm && this.o.bot(m.autor)).map((m) => ({ bot: m.autor, o: String(m.meta.combinado) }));
+    const assunto = pediu && !todas.some((m) => Date.parse(m.criadoEm) <= this.o.conversas.paradoEm) ? await this.vale(conversa, presentes) : null;
     const barrado = assunto ? await this.motivoParaNao(assunto) : null;
     const reuniao = barrado ? null : assunto;
     const trabalhar = async (): Promise<void> => {

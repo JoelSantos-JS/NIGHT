@@ -62,6 +62,7 @@ export class Meet {
       .finally(async () => { this.fim = null; const e = this.ver(); await this.o.fechar().catch(() => undefined); this.o.aoTerminar(e, this.falas); });
     return this.ver();
   }
+  get andando(): boolean { return this.fim !== null; }
   sair(): void { this.fim?.abort(); }
 
   private async rodar(link: string, sinal: AbortSignal): Promise<void> {

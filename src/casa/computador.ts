@@ -12,10 +12,11 @@ import { PERIGO } from './navegador.ts';
 const LARGURA = 1280;
 export type Acao = 'clicar' | 'duplo' | 'direito' | 'arrastar' | 'escrever' | 'tecla' | 'rolar';
 export interface Gesto { acao: Acao; x?: number; y?: number; ate_x?: number; ate_y?: number; texto?: string; tecla?: string; para?: 'baixo' | 'cima'; oque: string; muda_fora?: boolean }
-export interface Tela { png: Buffer; largura: number; altura: number; janela: string }
-interface Medida { largura: number; altura: number; x: number; y: number; janela: string }
+export interface Tela { png: Buffer; largura: number; altura: number; janela: string; monitor: number; monitores: number }
+/** x e y são do mouse, na área inteira; x0 e y0, onde o monitor começa nela. */
+interface Medida { largura: number; altura: number; x: number; y: number; janela: string; x0?: number; y0?: number; monitor?: number; monitores?: number }
 /** A mão: o que muda de um sistema para outro. */
-export interface Mao { disponivel(): boolean; medir(): Promise<Medida>; foto(largura: number): Promise<Buffer>; fazer(g: Gesto): Promise<void> }
+export interface Mao { disponivel(): boolean; medir(monitor?: number): Promise<Medida>; foto(largura: number, monitor?: number): Promise<Buffer>; fazer(g: Gesto): Promise<void> }
 
 const SEM_SINAIS = /^[a-z0-9]+$/;
 const TECLAS: Record<string, [linux: string, windows: number]> = { enter: ['Return', 13], tab: ['Tab', 9], esc: ['Escape', 27], espaco: ['space', 32], apagar: ['BackSpace', 8], delete: ['Delete', 46], cima: ['Up', 38], baixo: ['Down', 40], esquerda: ['Left', 37], direita: ['Right', 39], home: ['Home', 36], end: ['End', 35], pageup: ['Prior', 33], pagedown: ['Next', 34], ctrl: ['ctrl', 17], shift: ['shift', 16], alt: ['alt', 18], win: ['super', 91] };
@@ -86,9 +87,10 @@ public static class M {
  public static void Letra(char c) { foreach (uint f in new uint[] { 4, 6 }) { var i = new I(); i.type = 1; i.u.k.scan = c; i.u.k.flags = f; Manda(i); } }
 }
 '@
-[void][M]::SetProcessDPIAware(); $b=[Windows.Forms.Screen]::PrimaryScreen.Bounds
+[void][M]::SetProcessDPIAware(); $p=New-Object M+P; [void][M]::GetCursorPos([ref]$p); $ts=@([Windows.Forms.Screen]::AllScreens | Sort-Object {$_.Bounds.X},{$_.Bounds.Y})
+$q=[int]$g.monitor; if ($q -lt 1 -or $q -gt $ts.Count) { $f=[Windows.Forms.Screen]::FromPoint((New-Object Drawing.Point $p.X,$p.Y)).DeviceName; $q=1; for ($k=0; $k -lt $ts.Count; $k++) { if ($ts[$k].DeviceName -eq $f) { $q=$k+1 } } }; $b=$ts[$q-1].Bounds
 switch ($g.acao) {
- 'medir' { $p=New-Object M+P; [void][M]::GetCursorPos([ref]$p); Sai (@{largura=$b.Width;altura=$b.Height;x=$p.X;y=$p.Y;janela=[M]::Janela()} | ConvertTo-Json -Compress) }
+ 'medir' { Sai (@{x0=$b.X;y0=$b.Y;monitor=$q;monitores=$ts.Count;largura=$b.Width;altura=$b.Height;x=$p.X;y=$p.Y;janela=[M]::Janela()} | ConvertTo-Json -Compress) }
  'foto' { $i=New-Object Drawing.Bitmap $b.Width,$b.Height; $d=[Drawing.Graphics]::FromImage($i); $d.CopyFromScreen($b.Location,[Drawing.Point]::Empty,$b.Size); $l=[Math]::Min($g.max,$b.Width); $r=New-Object Drawing.Bitmap $l,([int]($b.Height*$l/$b.Width)); $e=[Drawing.Graphics]::FromImage($r); $e.InterpolationMode='HighQualityBicubic'; $e.DrawImage($i,0,0,$r.Width,$r.Height); $m=New-Object IO.MemoryStream; $r.Save($m,[Drawing.Imaging.ImageFormat]::Png); Sai ([Convert]::ToBase64String($m.ToArray())) }
  'escrever' { foreach ($c in $g.texto.ToCharArray()) { if ($c -eq [char]10) { [M]::Tecla(13,$false); [M]::Tecla(13,$true) } elseif ($c -ne [char]13) { [M]::Letra($c) }; Start-Sleep -Milliseconds 8 } }
  'tecla' { foreach ($k in $g.codigos) { [M]::Tecla($k,$false) }; $v=@($g.codigos); [Array]::Reverse($v); foreach ($k in $v) { [M]::Tecla($k,$true) } }
@@ -106,8 +108,8 @@ switch ($g.acao) {
 export class MaoWindows implements Mao {
   disponivel(): boolean { return process.platform === 'win32'; }
   private ps(g: object): Promise<Buffer> { return rodar('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(WINDOWS, 'utf16le').toString('base64')], JSON.stringify(g)); }
-  async medir(): Promise<Medida> { return JSON.parse(String(await this.ps({ acao: 'medir' }))) as Medida; }
-  async foto(max: number): Promise<Buffer> { return Buffer.from(String(await this.ps({ acao: 'foto', max })).trim(), 'base64'); }
+  async medir(monitor = 0): Promise<Medida> { return JSON.parse(String(await this.ps({ acao: 'medir', monitor }))) as Medida; }
+  async foto(max: number, monitor = 0): Promise<Buffer> { return Buffer.from(String(await this.ps({ acao: 'foto', max, monitor })).trim(), 'base64'); }
   async fazer(g: Gesto): Promise<void> { await this.ps({ ...g, ...(g.acao === 'tecla' ? { codigos: lerTecla(g.tecla!).map((t) => t[1]) } : {}) }); }
 }
 
@@ -116,16 +118,17 @@ export const arriscado = (g: Gesto): boolean => g.muda_fora === true || PERIGO.t
 
 /** Um pedido usando a tela. Nasce com o sim da pessoa e morre no fim da resposta. */
 export class Computador {
-  private escala = 1; private onde: { x: number; y: number } | null = null; private limite = { l: 0, a: 0 };
+  private escala = 1; private onde: { x: number; y: number } | null = null; private limite = { l: 0, a: 0, x0: 0, y0: 0 }; private monitor = 0;
   constructor(private readonly mao: Mao, private readonly espera = 700) {}
-  async ver(): Promise<Tela> {
-    const m = await this.mao.medir(); this.escala = Math.max(1, m.largura / LARGURA); this.limite = { l: Math.min(m.largura, LARGURA), a: Math.round(m.altura / this.escala) }; this.onde = { x: m.x, y: m.y };
-    return { png: await this.mao.foto(LARGURA), largura: this.limite.l, altura: this.limite.a, janela: m.janela };
+  /** Sem `monitor`, segue no de antes; na primeira vez, o que está com o mouse. */
+  async ver(monitor?: number): Promise<Tela> {
+    const m = await this.mao.medir(monitor ?? this.monitor); this.monitor = m.monitor ?? 1; this.escala = Math.max(1, m.largura / LARGURA); this.limite = { l: Math.min(m.largura, LARGURA), a: Math.round(m.altura / this.escala), x0: m.x0 ?? 0, y0: m.y0 ?? 0 }; this.onde = { x: m.x, y: m.y };
+    return { png: await this.mao.foto(LARGURA, this.monitor), largura: this.limite.l, altura: this.limite.a, janela: m.janela, monitor: this.monitor, monitores: m.monitores ?? 1 };
   }
   /** x e y vêm na medida da foto; na tela, voltam ao tamanho de verdade. */
   private ponto(x: unknown, y: unknown): { x: number; y: number } {
     if (typeof x !== 'number' || typeof y !== 'number' || !(x >= 0 && y >= 0 && x < this.limite.l && y < this.limite.a)) throw new Error(`diga x (0 a ${this.limite.l - 1}) e y (0 a ${this.limite.a - 1}), na medida da última foto`);
-    return { x: Math.round(x * this.escala), y: Math.round(y * this.escala) };
+    return { x: this.limite.x0 + Math.round(x * this.escala), y: this.limite.y0 + Math.round(y * this.escala) };
   }
   /** `permitir` pergunta à pessoa o que é arriscado; null = pode. */
   async usar(g: Gesto, permitir: () => Promise<string | null>): Promise<Tela | { recusa: string }> {
@@ -136,7 +139,7 @@ export class Computador {
     if (g.acao === 'arrastar') { const f = this.ponto(g.ate_x, g.ate_y); real.ate_x = f.x; real.ate_y = f.y; }
     if (g.acao === 'escrever' && !g.texto) throw new Error('falta o texto'); if (g.acao === 'tecla') lerTecla(g.tecla ?? '');
     if (arriscado(g)) { const r = await permitir(); if (r) return { recusa: r }; }
-    const m = await this.mao.medir();
+    const m = await this.mao.medir(this.monitor);
     if (Math.abs(m.x - this.onde.x) > 6 || Math.abs(m.y - this.onde.y) > 6) { this.onde = null; return { recusa: 'a pessoa mexeu no mouse, e nada foi feito. Veja a tela de novo (tela_ver) antes de continuar; se ela estiver usando o computador, pare e pergunte' }; }
     await this.mao.fazer(real); await new Promise((ok) => setTimeout(ok, this.espera));
     return this.ver();

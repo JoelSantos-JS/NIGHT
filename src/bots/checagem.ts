@@ -7,6 +7,7 @@
 // 2. Juiz (opcional): um modelo de OUTRO fornecedor que o do bot lê o pedido, o "Pronto quando" e a transcrição e
 //    devolve JSON. Só é chamado quando as regras deixaram passar um "pronto". Falhou ou respondeu torto: fica a regra.
 
+import { dizQueEntregou, dizQueFez } from './intencao.ts';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -58,6 +59,12 @@ export interface EntradaDaConferencia {
   semLer?: string | null;
   /** Regras que o Joel deu ao bot na conversa: o juiz confere se a entrega as seguiu. */
   regrasDoDono?: string[];
+  /** Ele só falou, oferecendo ou perguntando algo: um modelo leu a conversa e diz se o dono tinha mandado fazer. */
+  mandou?: boolean;
+  /** A resposta tem palavra de quem fez ("parei", "pronto"), e um modelo leu que ele não está fingindo: pode ser "não parei nada". */
+  honesto?: boolean;
+  /** Fala numa ligação: uma rodada só. Quem espera é gente, e o trabalho de verdade fica para depois dela. */
+  voz?: boolean;
 }
 
 /** Um juiz recebe o prompt e devolve texto (que deve ser JSON). */
@@ -116,6 +123,20 @@ function seguirSozinho(e: EntradaDaConferencia, bloco: ReturnType<typeof lerBloc
   return passo ? `você parou sabendo o próximo passo ("${passo}"): faça agora, sem pedir licença, e conte o que ficou pronto` : null;
 }
 
+const jaTrabalhou = (t: Transcricao): boolean => t.arquivosEscritos.length > 0 || t.ferramentas.some((f) => FAZ.has(f.nome) || FAZ_PELA_PORTA.test(f.nome));
+/** Recado do programa ou de outro bot é trabalho em andamento, não papo do dono. */
+const DE_OUTRO = /^\s*\((Quem escreveu isto foi o|Do DarkLune|Do Night)/i;
+/** Ele só falou e terminou oferecendo ou perguntando: vale perguntar a um modelo se já era para ter feito. */
+export function ficouNaOferta(e: Pick<EntradaDaConferencia, 'modo' | 'voz' | 'cobrado' | 'pedido' | 'transcricao'>): boolean {
+  if (e.modo !== 'conversa' || e.voz || e.cobrado || DE_OUTRO.test(e.pedido) || jaTrabalhou(e.transcricao)) return false;
+  return lerBlocoFinal(e.transcricao.resultado).status === 'perguntar' || passoDeixado(e.transcricao.resultado) !== null;
+}
+
+/** Só falou, e a fala tem palavra de quem fez: vale perguntar a um modelo antes de chamar de mentira. */
+export function pareceFingir(e: Pick<EntradaDaConferencia, 'modo' | 'voz' | 'cobrado' | 'pedido' | 'transcricao'>): boolean {
+  return e.modo === 'conversa' && !e.voz && !e.cobrado && !DE_OUTRO.test(e.pedido) && !e.transcricao.ferramentas.length && !jaTrabalhou(e.transcricao) && dizQueEntregou(e.transcricao.resultado);
+}
+
 /** Primeira camada: só regras. Sempre roda; o juiz só vem depois de um "pronto" que passou aqui. */
 export function conferirPorRegras(e: EntradaDaConferencia): Conferencia {
   const t = e.transcricao;
@@ -128,8 +149,18 @@ export function conferirPorRegras(e: EntradaDaConferencia): Conferencia {
     return { ...base, veredito: 'continuar', falta: ['você disse bloqueado sem dizer o que destrava: escreva a linha "Desbloqueia:" com o que falta e de quem'] };
   }
   if (e.semLer && !e.cobrado && bloco.status !== 'bloqueado') return { ...base, veredito: 'continuar', falta: [e.semLer] };
+  // Papo não tem entrega. Se o bot só falou, a resposta vale na primeira, mesmo com "Status: pronto": quem entende o pedido é
+  // ele, e nenhuma lista de palavras do dono decide isto. Volta quando ele diz que fez o que nenhuma ferramenta fez, ou quando
+  // ofereceu em vez de fazer e um modelo leu que o dono tinha mandado.
+  const trabalhou = jaTrabalhou(t);
+  if (e.modo === 'conversa' && (e.voz || (!trabalhou && !DE_OUTRO.test(e.pedido) && !e.mandou && bloco.status !== 'continuar' && bloco.status !== 'bloqueado' && (t.ferramentas.length > 0 || e.honesto || (!dizQueFez(t.resultado) && !dizQueEntregou(t.resultado)))))) {
+    return { ...base, veredito: bloco.status === 'perguntar' ? 'perguntar' : 'pronto', falta: [], por: 'conversa' };
+  }
   const seguir = seguirSozinho(e, bloco);
   if (seguir) return { ...base, veredito: 'continuar', falta: [seguir] };
+  // Pediu algo que se entrega falando (um resumo, três títulos, uma opinião): a própria resposta é a entrega. Só volta quem
+  // diz que fez ou deixou pronto o que nenhuma ferramenta fez.
+  if (e.modo === 'conversa' && !trabalhou && bloco.status === 'pronto' && !e.cobrado && (e.honesto || !dizQueEntregou(t.resultado))) return { ...base, veredito: 'pronto', falta: [], por: 'conversa' };
   // Conversa: papo e pergunta não têm entrega. Se ele criou ou rodou algo, ou usou o bloco, vale a regra de sempre.
   if (e.modo === 'conversa' && !bloco.status && !t.ferramentas.some((f) => FAZ.has(f.nome))) return { ...base, veredito: 'pronto', falta: [], por: 'conversa' };
   // Na conversa, "não acabou" porque passou uma parte a outro bot não é volta dele: o resultado chega sozinho.
@@ -149,7 +180,9 @@ export function conferirPorRegras(e: EntradaDaConferencia): Conferencia {
   const escreve = e.bot.autonomia !== 'investigar';
   // Quem só lê fez algo se leu um arquivo ou abriu uma skill; quem escreve, se criou, rodou ou pesquisou algo.
   const fezAlgo = e.modo === 'conversa' ? usou.length > 0 || t.skillsLidas.length > 0 : escreve ? usou.some((f) => FAZ.has(f.nome) || PESQUISA.test(f.nome) || FAZ_PELA_PORTA.test(f.nome)) : usou.length > 0 || t.skillsLidas.length > 0 || e.bot.skills.length === 0;
-  const semProva = bloco.status === 'pronto' && !fezAlgo && !e.jaFez;
+  // Passar o trabalho ao bot certo, ou juntar o que os outros entregaram, já é o trabalho desta rodada.
+  const soPassou = t.resultado.includes(`\`\`\`${BLOCO_MANDAR}`) || /Respostas dos bots que você chamou/.test(e.pedido);
+  const semProva = bloco.status === 'pronto' && !fezAlgo && !soPassou && !e.jaFez;
   if (semProva) falta.push(escreve ? 'você disse pronto sem criar ou rodar nada: faça a entrega de verdade' : 'você disse pronto sem ler nada: confira antes de responder');
   // "Pronto quando" que cita uma verificação (verificar-design...): o comando dela tem que aparecer na transcrição.
   const verificacoes = [...new Set([...e.bot.secoes['Pronto quando'].matchAll(VERIFICACAO)].map((m) => m[1]!))];
@@ -190,7 +223,7 @@ export function promptDoJuiz(e: EntradaDaConferencia): string {
   const t = e.transcricao;
   const ferramentas = t.ferramentas.slice(-40).map((f) => `- ${f.nome}${f.erro ? ' (FALHOU)' : ''}: ${corta(f.alvo, 160)}`).join('\n') || '- nenhuma';
   return `Você confere a entrega de um bot do DarkLune. Não refaça o trabalho: só decida se está pronto.
-
+${e.modo === 'conversa' ? 'É uma conversa. Meça pelo que o Joel pediu nesta mensagem, do tamanho que ele pediu: item do "pronto quando" que não tem a ver com ela não conta, e resposta simples para pedido simples está pronta.\n' : ''}
 Pedido do Joel:
 ${corta(e.pedido, 3000)}
 
@@ -253,10 +286,13 @@ export function lerVeredito(texto: string, skillsDoBot: readonly string[], id: s
   return { veredito, falta: veredito === 'continuar' && !falta.length ? ['mostre a prova do que fez'] : falta, skillIgnorada: skill, semProva, por: id };
 }
 
-/** As duas camadas juntas. O juiz só entra quando as regras deixaram passar um "pronto". */
+/**
+ * As duas camadas juntas. O juiz só entra quando as regras deixaram passar um "pronto". Na conversa, só quando saiu arquivo novo, e uma
+ * vez: em 26/12 ele mandou refazer três respostas que estavam certas, porque vê o nome das ferramentas e não o que elas mostraram.
+ */
 export async function conferir(e: EntradaDaConferencia, juiz?: Juiz | null): Promise<Conferencia> {
   const regras = conferirPorRegras(e);
-  if (regras.veredito !== 'pronto' || !juiz || juiz.motor === e.bot.motor || e.modo === 'opiniao' || regras.por === 'conversa') return regras;
+  if (regras.veredito !== 'pronto' || !juiz || juiz.motor === e.bot.motor || e.modo === 'opiniao' || regras.por === 'conversa' || (e.modo === 'conversa' && (e.cobrado || !e.transcricao.arquivosEscritos.length))) return regras;
   try {
     const v = lerVeredito(await juiz.perguntar(promptDoJuiz(e)), e.bot.skills, juiz.id);
     return v ?? regras;

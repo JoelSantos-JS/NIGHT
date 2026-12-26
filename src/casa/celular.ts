@@ -20,6 +20,8 @@ export class Celular {
   private readonly donos: string;
   private aberto: { ip: string; fechar: () => Promise<void> } | null = null;
   private convite: string | null = null;
+  private geracao = 0;
+  private fila: Promise<void> = Promise.resolve();
   private erro: string | null = null;
   constructor(pasta: string, private readonly subir: (ip: string, porta: Porta) => Promise<() => Promise<void>>, private readonly numero: () => number, private readonly redes: () => string[] = doTailscaleAqui) {
     this.arquivo = path.join(pasta, 'celular.json');
@@ -32,31 +34,63 @@ export class Celular {
   /** Ao abrir o DarkLune: volta como estava. O Tailscale desligado não impede o resto de abrir. */
   async abrir(): Promise<void> { if (this.querLigado()) await this.comecar(); }
   private async comecar(): Promise<void> {
-    if (this.aberto) return;
+    const geracao = ++this.geracao;
     const ip = this.ip();
+    if (this.aberto && this.aberto.ip === ip) {
+      this.erro = null;
+      return;
+    }
+    if (this.aberto) {
+      const anterior = this.aberto;
+      this.aberto = null;
+      await anterior.fechar();
+      if (geracao !== this.geracao) return;
+    }
     if (!ip) { this.erro = 'o Tailscale não está ligado neste computador'; return; }
-    try { this.aberto = { ip, fechar: await this.subir(ip, this.porta) }; this.erro = null; } catch (e) { this.erro = `não consegui abrir em ${ip}: ${(e as Error).message}`; }
+    try {
+      const fechar = await this.subir(ip, this.porta);
+      if (geracao !== this.geracao || !this.querLigado()) {
+        await fechar();
+        return;
+      }
+      this.aberto = { ip, fechar };
+      this.erro = null;
+    } catch (e) {
+      if (geracao === this.geracao) this.erro = `não consegui abrir em ${ip}: ${(e as Error).message}`;
+    }
   }
   async ligar(sim: boolean): Promise<void> {
     mkdirSync(path.dirname(this.arquivo), { recursive: true });
     writeFileSync(this.arquivo, JSON.stringify({ ligado: sim }));
-    if (sim) { await this.comecar(); return; }
+    // Uma abertura por vez: duas juntas brigam pela mesma porta e sobra desligado.
+    if (sim) { this.fila = this.fila.catch(() => {}).then(() => (this.querLigado() ? this.comecar() : undefined)); await this.fila; return; }
+    this.geracao++;
+    this.erro = null;
     const a = this.aberto;
     this.aberto = null;
     // Quem desligou pode estar no próprio celular: responde antes de fechar a porta dele.
-    if (a) setTimeout(() => { void a.fechar(); }, 300);
+    if (a) this.fila = Promise.all([this.fila.catch(() => {}), new Promise((ok) => setTimeout(ok, 300)).then(() => a.fechar())]).then(() => {});
   }
-  async fechar(): Promise<void> { await this.aberto?.fechar(); this.aberto = null; }
+  async fechar(): Promise<void> {
+    this.geracao++;
+    const a = this.aberto;
+    this.aberto = null;
+    await a?.fechar();
+  }
   /** Esqueceu a senha: apaga a senha e tira todos os aparelhos; o próximo link cria outra. */
   esquecerSenha(): void { rmSync(this.donos, { force: true }); this.convite = null; }
 
-  entrada(): { porta: Porta; endereco: string } | null { return this.aberto ? { porta: this.porta, endereco: `http://${this.aberto.ip}:${this.numero()}` } : null; }
+  entrada(): { porta: Porta; endereco: string } | null { return this.aberto && this.aberto.ip === this.ip() ? { porta: this.porta, endereco: `http://${this.aberto.ip}:${this.numero()}` } : null; }
 
   estado(): EstadoDoCelular {
-    const endereco = this.aberto ? `http://${this.aberto.ip}:${this.numero()}` : null;
+    const ip = this.ip();
+    const endereco = this.aberto && this.aberto.ip === ip ? `http://${this.aberto.ip}:${this.numero()}` : null;
+    const erroAtual = this.querLigado() && !endereco
+      ? (!ip ? 'o Tailscale não está ligado neste computador' : this.erro || 'o endereço mudou. Tente de novo')
+      : this.erro;
     const temSenha = this.porta.temDono();
     if (endereco && !temSenha && !(this.convite && this.porta.conviteVale(this.convite))) this.convite = this.porta.convidar();
     const abrir = endereco ? (temSenha ? `${endereco}/painel` : `${endereco}/entrar?convite=${this.convite}`) : null;
-    return { rede: this.ip() !== null, ligado: this.querLigado(), endereco, temSenha, abrir, desenho: abrir ? qr(abrir).map((l) => l.map((c) => (c ? '1' : '0')).join('')) : null, erro: this.erro };
+    return { rede: this.ip() !== null, ligado: this.querLigado(), endereco, temSenha, abrir, desenho: abrir ? qr(abrir).map((l) => l.map((c) => (c ? '1' : '0')).join('')) : null, erro: erroAtual };
   }
 }

@@ -18,6 +18,21 @@ export interface UsoStore {
   resumo(dias: number): Promise<LinhaDeUso[]>;
 }
 
+/** O dia de hoje explicado: de onde veio o gasto e quais pedidos pesaram. Tudo em tokens novos (sem o que veio do cache). */
+export interface GastoDeHoje {
+  hoje: number;
+  ontem: number;
+  /** Lido do cache hoje: o plano conta bem menos. */
+  reaproveitado: number;
+  /** Rotina, gatilho e vigia: rodou sem ele pedir na hora. */
+  sozinho: number;
+  /** O programa mandou o bot refazer, ou outra IA conferiu a entrega. */
+  conferencias: number;
+  /** O resto: o que ele pediu, e a conversa. */
+  pedido: number;
+  maiores: { bot: string; texto: string; tokens: number; vezes: number; em: string }[];
+}
+
 export interface UsoNoDia extends LinhaDeUso { dia: string; modelo: string }
 
 /**
@@ -83,6 +98,27 @@ export class PgUsoStore implements UsoStore {
       `SELECT to_char(criado_em AT TIME ZONE $2, 'YYYY-MM-DD') AS dia, origem, modelo, count(*)::int AS chamadas, sum(entrada)::bigint AS entrada, sum(saida)::bigint AS saida, sum(cache)::bigint AS cache
        FROM uso_tokens WHERE criado_em > now() - make_interval(days => $1) GROUP BY 1, 2, 3 ORDER BY 1`, [dias, fuso]);
     return rows.map((r) => ({ dia: r.dia, origem: r.origem, modelo: r.modelo, chamadas: r.chamadas, entrada: Number(r.entrada), saida: Number(r.saida), cache: Number(r.cache) }));
+  }
+  async hoje(fuso = Intl.DateTimeFormat().resolvedOptions().timeZone): Promise<GastoDeHoje> {
+    const dia = `date_trunc('day', now() AT TIME ZONE $1) AT TIME ZONE $1`;
+    const novos = `GREATEST(entrada - cache, 0) + saida`;
+    const { rows: [t] } = await this.pool.query(
+      `SELECT COALESCE(sum(${novos}) FILTER (WHERE criado_em >= ${dia}), 0)::bigint AS hoje, COALESCE(sum(${novos}) FILTER (WHERE criado_em < ${dia}), 0)::bigint AS ontem,
+              COALESCE(sum(cache) FILTER (WHERE criado_em >= ${dia}), 0)::bigint AS cache, COALESCE(sum(${novos}) FILTER (WHERE criado_em >= ${dia} AND origem IN ('juiz', 'leitor')), 0)::bigint AS juiz
+       FROM uso_tokens WHERE criado_em >= (${dia}) - interval '1 day'`, [fuso]);
+    // As rodadas dizem o que as medidas não dizem: qual pedido foi, e se era repetição. tokens_entrada já vem sem o cache.
+    const { rows } = await this.pool.query(
+      `SELECT COALESCE(tarefa_id, id) AS k, min(bot) AS bot, (array_agg(left(pedido, 1500) ORDER BY inicio))[1] AS texto, count(*)::int AS vezes, min(inicio) AS em,
+              COALESCE(sum(COALESCE(tokens_entrada, 0) + COALESCE(tokens_saida, 0)), 0)::bigint AS n, COALESCE(sum(COALESCE(tokens_entrada, 0) + COALESCE(tokens_saida, 0)) FILTER (WHERE volta > 0), 0)::bigint AS refeito
+       FROM bots_rodadas WHERE inicio >= ${dia} GROUP BY 1 ORDER BY n DESC`, [fuso]);
+    const hoje = Number(t.hoje); const doPrograma = (x: string) => /^(⚡|Rotina "|\(Quem escreveu isto foi)/.test(x);
+    const refeito = rows.reduce((a, r) => a + Number(r.refeito), 0);
+    const sozinho = Math.min(hoje, rows.filter((r) => doPrograma(r.texto)).reduce((a, r) => a + Number(r.n) - Number(r.refeito), 0));
+    const conferencias = Math.min(hoje - sozinho, refeito + Number(t.juiz));
+    return {
+      hoje, ontem: Number(t.ontem), reaproveitado: Number(t.cache), sozinho, conferencias, pedido: hoje - sozinho - conferencias,
+      maiores: rows.filter((r) => Number(r.n) > 0).slice(0, 5).map((r) => ({ bot: r.bot, texto: ((x: string) => { const o = /^Pedido do bot (\S+)[\s\S]*?\nObjetivo: (.+)/.exec(x); return o ? `Pedido pelo ${o[1]}: ${o[2]}` : x; })(r.texto).replace(/\s+/g, ' ').trim().slice(0, 140), tokens: Number(r.n), vezes: r.vezes, em: new Date(r.em).toISOString() })),
+    };
   }
   /** Tokens novos de uma origem desde o dia 1 deste mês. */
   async doMes(origem: string): Promise<number> {

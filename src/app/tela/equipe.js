@@ -31,7 +31,7 @@ function trazer() {
 }
 
 /** O arquivo quebra a linha no meio da frase; na tela o parágrafo corre inteiro. */
-const corrido = (t) => t.replace(/([^\n])\n(?!\s*(?:\n|[-*#]|\d+[.)]))/g, '$1 ');
+const corrido = (t) => t.replace(/([^\n])\n(?!\s*(?:\n|[-*#]|\d+[.)]))[ \t]*/g, '$1 ');
 
 const VAZIA = { nome: '', titulo: '', motor: 'auto', modelo: '', provedor: '', reserva: '', autonomia: 'rascunho', voz: '', skills: [], podeFalarCom: [], conectores: [], web: false, criaBots: false, navegador: false, limiteMes: null, cor: '', icone: '', secoes: { Papel: '', Personalidade: '', Entradas: '- O pedido do Joel, como ele escreveu.', 'Saída': '- O que foi pedido, com o caminho de cada arquivo.', 'Pronto quando': '- O pedido foi atendido inteiro e conferido.', Pode: '', 'Pergunta antes': '', Nunca: '- Gastar dinheiro, publicar ou mandar mensagem sem o sim do Joel.\n- Inventar número ou resultado.', Rotinas: '' } };
 

@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import path from 'node:path';
 import type { Cofre } from './cofre.ts';
 import { ClienteComando, ClienteHttp, PrecisaEntrar, type ClienteMcp, type FerramentaMcp, type RespostaMcp } from './mcp-cliente.ts';
-import { OAuthMcp } from './oauth-mcp.ts';
+import { clientePublico, OAuthMcp } from './oauth-mcp.ts';
 
 export interface Conector {
   id: string;
@@ -30,7 +30,7 @@ export interface DoCatalogo { id: string; nome: string; para: string; url?: stri
 /** Servidores oficiais mais usados. Só o endereço público de cada um; nada é ligado sem o Joel. */
 export const CATALOGO: DoCatalogo[] = [
   { id: 'elevenlabs', nome: 'ElevenLabs', para: 'voz, efeitos, música e vídeo', url: 'https://api.elevenlabs.io/v1/mcp', entrada: 'conta', dica: 'Entre com a sua conta do ElevenLabs. Cada geração gasta créditos da sua conta, por isso o bot mostra antes e espera o seu sim.' },
-  { id: 'elevenlabs-chave', nome: 'ElevenLabs com chave', para: 'o mesmo, pela chave, se a entrada com conta não abrir', comando: 'uvx', args: ['elevenlabs-mcp'], entrada: 'token', campo: 'ELEVENLABS_API_KEY', dica: 'Precisa do programa uv instalado neste computador. A chave fica em elevenlabs.io, no seu perfil, em API Keys. Gerar gasta créditos.' },
+  { id: 'elevenlabs-chave', nome: 'ElevenLabs', para: 'voz, efeitos e música, com a chave da sua conta', comando: 'uvx', args: ['elevenlabs-mcp'], entrada: 'token', campo: 'ELEVENLABS_API_KEY', dica: 'Precisa do programa uv instalado neste computador. A chave fica em elevenlabs.io, no seu perfil, em API Keys. Gerar gasta créditos.' },
   { id: 'higgsfield', nome: 'Higgsfield', para: 'imagem e vídeo com vários modelos', url: 'https://mcp.higgsfield.ai/mcp', entrada: 'conta', dica: 'Entre com a sua conta do Higgsfield (precisa de plano pago). Toda geração por aqui gasta créditos, mesmo em plano ilimitado, então o bot mostra antes e espera o seu sim.' },
   { id: 'canva', nome: 'Canva', para: 'artes e apresentações do Canva', url: 'https://mcp.canva.com/mcp', entrada: 'conta', dica: 'Entre com a sua conta do Canva.' },
   { id: 'notion', nome: 'Notion', para: 'páginas e bancos do Notion', url: 'https://mcp.notion.com/mcp', entrada: 'conta', dica: 'Entre com a sua conta do Notion.' },
@@ -43,8 +43,22 @@ export const CATALOGO: DoCatalogo[] = [
   { id: 'composio', nome: 'Composio (Gmail, Drive, Agenda, Instagram e outros)', para: 'mais de cem apps de uma vez', entrada: 'token', campo: 'x-api-key', dica: 'No site do Composio, conecte os apps, copie o endereço MCP e a chave, e cole os dois aqui.' },
 ];
 
+/**
+ * O que aparece em "Conectar em um passo". O ElevenLabs só deixa entrar com a conta um programa que tem um endereço público
+ * (NIGHT_CLIENTE_MCP); sem ele o botão só daria erro, então fica a entrada pela chave.
+ */
+export const catalogoDeAgora = (): DoCatalogo[] => CATALOGO.filter((c) => c.id !== (clientePublico() ? 'elevenlabs-chave' : 'elevenlabs'));
+
+/** O programa do ElevenLabs abre com qualquer chave e só falha na hora de usar: a chave é conferida no próprio serviço. */
+async function conferirChave(c: Conector, chave: string | null, pedir: typeof fetch): Promise<void> {
+  if (c.campo !== 'ELEVENLABS_API_KEY' || !c.args?.includes('elevenlabs-mcp') || !chave) return;
+  const r = await pedir('https://api.elevenlabs.io/v1/user', { headers: { 'xi-api-key': chave }, redirect: 'error', signal: AbortSignal.timeout(15_000) }).catch(() => null);
+  // Chave boa sem permissão de ler a conta também responde 401, com outro motivo: só recusa o que é chave errada.
+  if (r?.status === 401 && /invalid_api_key/.test(await r.text().catch(() => ''))) throw new Error('o ElevenLabs não aceitou a chave');
+}
+
 const partes = (nome: string) => nome.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase().split(/[^a-z0-9]+/);
-const MEXE = new Set('create creates generate send delete remove publish buy pay purchase checkout order post upload update edit cancel transfer subscribe book invite share clone dub make run write'.split(' '));
+const MEXE = new Set('create creates generate send delete remove publish buy pay purchase checkout order post upload update edit cancel transfer subscribe book invite share clone dub make run write render upscale animate compose charge refund deploy process'.split(' '));
 const GERA = new Set('generate generation speech tts sfx sound music video image images dub dubbing clone upscale animate render credits compose voiceover motion'.split(' '));
 /** Só lê, segundo o servidor, e o nome não diz o contrário: roda direto. O resto espera o sim. */
 export const precisaDoSim = (f: FerramentaMcp): boolean => f.annotations?.readOnlyHint !== true || partes(f.name).some((p) => MEXE.has(p));
@@ -53,7 +67,7 @@ export const podeGastar = (f: FerramentaMcp): boolean => precisaDoSim(f) && part
 
 const ID = /^[a-z][a-z0-9-]{1,30}$/;
 
-export interface EstadoDoConector extends Conector { pronto: boolean; falta: string | null; ferramentas: number | null }
+export interface EstadoDoConector extends Conector { pronto: boolean; temAcesso: boolean; falta: string | null; ferramentas: number | null }
 
 export class Conectores {
   private readonly arquivo: string;
@@ -61,9 +75,10 @@ export class Conectores {
   private readonly listas = new Map<string, { em: number; lista: FerramentaMcp[] }>();
   private readonly erros = new Map<string, string>();
   private readonly www = new Map<string, string>();
+  private readonly geracoes = new Map<string, number>();
   readonly oauth: OAuthMcp;
 
-  constructor(pasta: string, private readonly cofre: Cofre) {
+  constructor(pasta: string, private readonly cofre: Cofre, private readonly pedir: typeof fetch = fetch) {
     this.arquivo = path.join(pasta, 'conectores.json');
     this.oauth = new OAuthMcp(cofre);
   }
@@ -78,13 +93,15 @@ export class Conectores {
   /** Os outros campos com segredo, prontos para mandar. */
   private outros(c: Conector): Record<string, string> { return Object.fromEntries((c.campos ?? []).flatMap((x) => { const v = this.cofre.ler(this.doCampo(c.id, x)); return v ? [[x, v]] : []; })); }
   achar(id: string): Conector | null { return this.ler().find((c) => c.id === id) ?? null; }
+  chaveDoElevenLabs(): string | null { const c = this.ler().find((x) => x.campo === 'ELEVENLABS_API_KEY'); return c ? this.cofre.ler(`conector:${c.id}:token`) : null; }
   ids(): string[] { return this.ler().map((c) => c.id); }
 
   listar(): EstadoDoConector[] {
     return this.ler().map((c) => {
-      const falta = c.entrada === 'conta' && !this.oauth.entrou(c.id) ? 'entre com a conta'
-        : c.entrada === 'token' && !(c.campo && this.cofre.ler(`conector:${c.id}:token`)) && !(c.campos ?? []).some((x) => this.cofre.ler(this.doCampo(c.id, x))) ? 'falta o token' : this.erros.get(c.id) ?? null;
-      return { ...c, pronto: falta === null, falta, ferramentas: this.listas.get(c.id)?.lista.length ?? null };
+      const semAcesso = c.entrada === 'conta' && !this.oauth.entrou(c.id) ? 'entre com a conta'
+        : c.entrada === 'token' && !(c.campo && this.cofre.ler(`conector:${c.id}:token`)) && !((c.campos ?? []).length && (c.campos ?? []).every((x) => this.cofre.ler(this.doCampo(c.id, x)))) ? 'falta o token' : null;
+      const falta = semAcesso ?? this.erros.get(c.id) ?? null;
+      return { ...c, pronto: falta === null, temAcesso: semAcesso === null, falta, ferramentas: this.listas.get(c.id)?.lista.length ?? null };
     });
   }
 
@@ -94,8 +111,8 @@ export class Conectores {
     if (d.id === 'night') throw new Error('esse nome é do próprio DarkLune');
     const nome = d.nome.trim().slice(0, 80) || d.id;
     if (d.entrada !== 'nenhuma' && d.entrada !== 'token' && d.entrada !== 'conta') throw new Error('entrada inválida');
-    const url = d.url?.trim();
-    const comando = d.comando?.trim();
+    const url = d.url?.trim() || undefined;
+    const comando = d.comando?.trim() || undefined;
     if (Boolean(url) === Boolean(comando)) throw new Error('ponha um endereço ou um programa');
     if (url) {
       const u = new URL(url);
@@ -105,18 +122,23 @@ export class Conectores {
     if (comando && d.entrada === 'conta') throw new Error('programa local não entra com conta');
     const campo = d.campo?.trim() || (url ? 'Authorization' : '');
     if (d.entrada === 'token' && (campo || !Object.keys(d.segredos ?? {}).length) && !/^[A-Za-z][A-Za-z0-9_-]{0,60}$/.test(campo)) throw new Error('diga em que campo o token vai');
-    const segredos = Object.entries(d.segredos ?? {}).filter(([k, v]) => typeof v === 'string' && v.trim()).slice(0, 20);
+    const segredos = Object.entries(d.segredos ?? {}).filter(([, v]) => typeof v === 'string' && v.trim());
+    if (segredos.length > 20) throw new Error('Este app tem mais de 20 campos preenchidos. Confira a configuração.');
+    if ((d.args ?? []).length > 40) throw new Error('Este programa tem mais de 40 argumentos. Confira a configuração.');
     for (const [k] of segredos) if (!/^[A-Za-z][A-Za-z0-9_-]{0,60}$/.test(k)) throw new Error(`o campo "${k.slice(0, 40)}" tem um nome inválido`);
     const antes = this.achar(d.id);
-    const mesmo = antes !== null && antes.url === url && antes.comando === comando;
+    const mesmo = antes !== null
+      && antes.url === url
+      && antes.comando === comando
+      && (!comando || JSON.stringify(antes.args ?? []) === JSON.stringify(d.args ?? []));
     const campos = [...new Set([...(mesmo ? antes.campos ?? [] : []), ...segredos.map(([k]) => k)])];
     const c: Conector = {
       id: d.id, nome, tipo: url ? 'endereco' : 'programa', ...(url ? { url } : {}), ...(comando ? { comando, args: (d.args ?? []).map(String).slice(0, 40) } : {}),
       entrada: d.entrada, ...(d.entrada === 'token' ? { campo } : {}), ...(campos.length ? { campos } : {}),
       // Mudou para onde fala: o que estava liberado de vez não vale para o novo.
-      sempre: antes && antes.url === url && antes.comando === comando ? antes.sempre : [],
+      sempre: mesmo ? antes.sempre : [],
     };
-    if (antes && (antes.url !== url || antes.comando !== comando)) { this.limpar(antes); }
+    if (antes && !mesmo) this.limpar(antes);
     if (d.token?.trim()) this.cofre.guardar(`conector:${c.id}:token`, d.token.trim());
     for (const [k, v] of segredos) this.cofre.guardar(this.doCampo(c.id, k), v.trim());
     this.gravar([...this.ler().filter((x) => x.id !== c.id), c]);
@@ -126,6 +148,7 @@ export class Conectores {
   private limpar(c: Conector): void {
     this.cofre.tirar(`conector:${c.id}:token`);
     for (const x of c.campos ?? []) this.cofre.tirar(this.doCampo(c.id, x));
+    this.www.delete(c.id);
     this.oauth.sair(c.id);
   }
   tirar(id: string): void {
@@ -138,12 +161,19 @@ export class Conectores {
   async abrirSemConta(id: string): Promise<number | null> {
     const c = this.achar(id);
     if (c?.entrada !== 'conta') return null;
+    if (this.oauth.entrou(id)) return null;
     const lista = await this.ferramentas(id, true).catch(() => null);
     if (!lista) return null;
     this.gravar(this.ler().map((x) => (x.id === id ? { ...x, entrada: 'nenhuma' } : x)));
     return lista.length;
   }
-  private esquecer(id: string): void { this.clientes.get(id)?.fechar(); this.clientes.delete(id); this.listas.delete(id); this.erros.delete(id); }
+  private esquecer(id: string): void {
+    this.geracoes.set(id, (this.geracoes.get(id) ?? 0) + 1);
+    this.clientes.get(id)?.fechar();
+    this.clientes.delete(id);
+    this.listas.delete(id);
+    this.erros.delete(id);
+  }
 
   liberar(id: string, chave: string, sim: boolean): void {
     this.gravar(this.ler().map((c) => (c.id === id ? { ...c, sempre: sim ? [...new Set([...c.sempre, chave])] : c.sempre.filter((s) => s !== chave) } : c)));
@@ -171,14 +201,22 @@ export class Conectores {
     if (!c) throw new Error(`a ferramenta ${id} não está cadastrada`);
     const g = this.listas.get(id);
     if (g && !novo && Date.now() - g.em < 600_000) return g.lista;
+    const cliente = this.cliente(c);
     try {
-      const lista = await this.cliente(c).listar();
+      if (novo) {
+        await conferirChave(c, this.cofre.ler(`conector:${c.id}:token`), this.pedir);
+        if (this.clientes.get(id) !== cliente) throw new Error('Esta conexão foi encerrada.');
+      }
+      const lista = await cliente.listar();
+      if (this.clientes.get(id) !== cliente) throw new Error('Esta conexão foi encerrada.');
       this.listas.set(id, { em: Date.now(), lista });
       this.erros.delete(id);
       return lista;
     } catch (err) {
-      this.clientes.get(id)?.fechar();
+      if (this.clientes.get(id) !== cliente) throw err;
+      cliente.fechar();
       this.clientes.delete(id);
+      this.listas.delete(id);
       if (err instanceof PrecisaEntrar) this.www.set(id, err.www);
       this.erros.set(id, err instanceof PrecisaEntrar ? (c.entrada === 'token' ? 'o token não foi aceito' : 'entre com a conta') : (err as Error).message.slice(0, 200));
       throw err;
@@ -187,11 +225,21 @@ export class Conectores {
   async chamar(id: string, ferramenta: string, args: Record<string, unknown>): Promise<RespostaMcp> {
     const c = this.achar(id);
     if (!c) throw new Error(`a ferramenta ${id} não está cadastrada`);
+    const cliente = this.cliente(c);
     try {
-      return await this.cliente(c).chamar(ferramenta, args);
+      const r = await cliente.chamar(ferramenta, args);
+      if (this.clientes.get(id) === cliente) this.erros.delete(id);
+      return r;
     } catch (err) {
-      this.clientes.get(id)?.fechar();
+      if (this.clientes.get(id) !== cliente) throw err;
+      cliente.fechar();
       this.clientes.delete(id);
+      // Um pedido errado do bot não quer dizer que o app caiu: só o acesso recusado marca o app.
+      if (err instanceof PrecisaEntrar) {
+        this.listas.delete(id);
+        this.www.set(id, err.www);
+        this.erros.set(id, c.entrada === 'token' ? 'o token não foi aceito' : 'entre com a conta');
+      }
       throw err;
     }
   }
@@ -199,7 +247,14 @@ export class Conectores {
   async entrar(id: string, volta: string): Promise<string> {
     const c = this.achar(id);
     if (!c?.url) throw new Error('essa ferramenta não entra com conta');
-    if (!this.www.has(id)) await this.cliente(c).listar().catch((e) => { if (e instanceof PrecisaEntrar) this.www.set(id, e.www); });
+    if (!this.www.has(id)) {
+      const geracao = this.geracoes.get(id);
+      const cliente = this.cliente(c);
+      const erro = await cliente.listar().then(() => null, (e) => e);
+      if (geracao !== this.geracoes.get(id) || this.clientes.get(id) !== cliente) throw new Error('Esta tentativa de entrada foi cancelada.');
+      if (erro instanceof PrecisaEntrar) this.www.set(id, erro.www);
+    }
+    this.clientes.get(id)?.fechar();
     this.clientes.delete(id);
     return this.oauth.comecar(id, c.url, volta, this.www.get(id) ?? '');
   }

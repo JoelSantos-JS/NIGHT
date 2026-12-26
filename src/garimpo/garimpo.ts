@@ -73,6 +73,7 @@ export class Garimpo {
     this.rodando = this.rodar(this.fim.signal).catch((e: Error) => { this.acaba({ fase: 'erro', texto: `Parei: ${e.message.split('\n')[0]!.slice(0, 200)}` }); }).finally(() => { this.fim = null; this.rodando = null; this.o.aoMudar?.(); });
     return r;
   }
+  get andando(): boolean { return this.rodando !== null; }
   async parar(): Promise<void> { this.fim?.abort(); await this.rodando; }
   private acaba(m: Partial<Andamento> & { texto: string }): void { const a = this.anda({ ...m, termo: '' }); this.o.aoTerminar?.(a, this.resumo(10)); }
   private espera(ms: number, sinal: AbortSignal): Promise<void> { return new Promise((ok) => { if (sinal.aborted) return ok(); const t = setTimeout(fim, ms); function fim() { clearTimeout(t); sinal.removeEventListener('abort', fim); ok(); } sinal.addEventListener('abort', fim); }); }

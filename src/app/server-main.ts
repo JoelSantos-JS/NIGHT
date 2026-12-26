@@ -1,6 +1,7 @@
 // `pnpm night:servidor`: o DarkLune sem voz e sem terminal, só para as telas do OpenBot e o painel.
 // Se a voz ou o terminal já estiver aberto, quem sobe o servidor é ele (a janela com a trava).
 import { createNight } from './bootstrap.ts';
+import { Reabrir } from './reabrir.ts';
 import { startNightServerFor } from './server-start.ts';
 
 /** Quando quem abriu foi o app de computador, conta para ele como foi. */
@@ -31,17 +32,23 @@ console.log('Ctrl+C para fechar.');
 avisarApp({ tipo: 'pronto', painelUrl: server.painelUrl });
 
 let fechando = false;
-const fechar = async () => {
+const fechar = async (codigo = 0) => {
   if (fechando) return;
   fechando = true;
   await server.close();
   await tasks.shutdown(); // mata agentes vivos antes de soltar a trava
   await close();
   await memory.close();
-  process.exit(0);
+  process.exit(codigo);
 };
-process.on('SIGINT', fechar);
-process.on('SIGTERM', fechar);
+process.on('SIGINT', () => { void fechar(); });
+process.on('SIGTERM', () => { void fechar(); });
+// Mudança no próprio código: fecha quando ninguém estiver trabalhando, e o sempre-aberto.mjs abre de novo.
+if (casa) {
+  const c = casa;
+  const reabrir = new Reabrir({ pode: process.env.NIGHT_REABRE === '1', ocupado: () => c.ocupada(), fechar: (x) => { void fechar(x); }, avisar: (x) => console.log(x) });
+  c.reabrir = (porque) => reabrir.pedir(porque);
+}
 // Dentro do app: ele pede para fechar com calma (no Windows matar o processo não avisa), e se ele cair, o servidor sai junto.
 if (process.send) {
   process.on('message', (m) => { if (m === 'fechar') void fechar(); });

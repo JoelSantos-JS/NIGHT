@@ -16,14 +16,18 @@ import { generoPelaDescricao, generoPeloTom } from '../bots/genero.ts';
 import { AUTONOMIAS, MOTORES, vozesAceitas } from '../bots/registry.ts';
 import { TODOS } from '../bots/regras-do-dono.ts';
 import { MAX_ANEXO, tipoDe } from './arquivos.ts';
+import { VOCE } from './conversas.ts';
 import type { Casa } from './casa.ts';
 import { buscarApps } from './apps.ts';
-import { CATALOGO, precisaDoSim } from './conectores.ts';
+import { nomeDoBot } from '../core/nome.ts';
+import { catalogoDeAgora, precisaDoSim } from './conectores.ts';
 import { docEmPdf, docEmWord } from './exportar.ts';
 import type { FichaDoBot } from './equipe.ts';
 import { fichaDe } from './equipe.ts';
 import type { Evento } from './eventos.ts';
 import { IAS } from './provedores.ts';
+import { OPCOES } from '../agents/modelos.ts';
+import type { Contas } from '../agents/contas.ts';
 import { chaveDoServidor, inscricaoValida } from './push.ts';
 import { paginaDoCliente } from './pagina-cliente.ts';
 import type { Anexo, Peca } from './store.ts';
@@ -135,7 +139,11 @@ export async function rotaDeFora(casa: Casa, req: IncomingMessage, res: ServerRe
       if (!estado || !codigo) throw new Error(url.searchParams.get('error') === 'access_denied' ? 'você não autorizou' : 'o serviço não mandou o código');
       const id = await casa.conectores.voltou(estado, codigo);
       casa.eventos.emitir({ tipo: 'mudou', o: 'conectores' });
-      await casa.conectores.ferramentas(id).catch(() => undefined);
+      try {
+        await casa.conectores.ferramentas(id, true);
+      } catch (e) {
+        recado = `A conta entrou, mas o app não respondeu. ${(e as Error).message.slice(0, 200)}. Volte a Ferramentas para tentar novamente.`;
+      }
       casa.eventos.emitir({ tipo: 'mudou', o: 'conectores' });
     } catch (err) { recado = `Não entrou: ${(err as Error).message}. Volte ao DarkLune e tente de novo.`; }
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'", 'Referrer-Policy': 'no-referrer' });
@@ -246,16 +254,21 @@ async function ler(casa: Casa, oque: string, q: URLSearchParams): Promise<unknow
     case 'habilidades': return { habilidades: casa.habilidades.listar(), usos: Object.fromEntries(bots.flatMap((b) => b.skills.map((x) => [x, b.nome] as const)).reduce((m, [k, v]) => m.set(k, [...(m.get(k) ?? []), v]), new Map<string, string[]>())) };
     case 'habilidade': return casa.habilidades.ler(g('nome'));
     case 'correio': { const x = casa.correio.caixa(); return { caixa: x, bots: bots.map((b) => ({ nome: b.nome, titulo: b.titulo })) }; }
-    case 'conectores': return { conectores: casa.conectores.listar(), catalogo: CATALOGO, usos: Object.fromEntries(casa.conectores.ids().map((id) => [id, bots.filter((b) => b.conectores.includes(id)).map((b) => b.nome)])), aprovacoes: await store.aprovacoes(undefined, 30) };
+    case 'conectores': return { conectores: casa.conectores.listar(), catalogo: catalogoDeAgora(), usos: Object.fromEntries(casa.conectores.ids().map((id) => [id, bots.filter((b) => b.conectores.includes(id)).map((b) => b.nome)])), aprovacoes: await store.aprovacoes(undefined, 30) };
     case 'ferramentas': return (await casa.conectores.ferramentas(g('id'), true)).map((f) => ({ nome: f.name, para: f.description?.slice(0, 200) ?? '', leitura: !precisaDoSim(f) }));
     case 'apps-buscar': return (casa.o.buscarApps ?? buscarApps)(g('q'));
     case 'ajustes': return { ias: casa.provedores.listar(), iasProntas: IAS, cofre: casa.cofre.listar(), aparelhos: (await store.aparelhos()).length, push: chaveDoServidor(casa.cofre).publica, bots: bots.map((b) => b.nome), navegador: casa.navegadores?.disponivel() ?? false };
+    case 'contas': { const c = o.contasDeIA; return { contas: c ? await c.listar() : [], modelos: o.modelos?.ver() ?? null, opcoes: OPCOES }; }
+    case 'conta-login': return { estado: o.contasDeIA?.andamento(g('id')) ?? { erro: 'esse login não está aberto' } };
     case 'pessoas': { const e = casa.entrada?.() ?? null; return { pode: e !== null && e.porta.temDono(), pessoas: e?.porta.pessoas() ?? [], grupos: (await store.canais()).filter((c) => c.tipo === 'grupo' && !c.arquivado).map((c) => ({ id: c.id, nome: c.nome, bots: c.bots })) }; }
     case 'celular': return casa.celular?.estado() ?? null;
+    case 'consumo': return o.consumo ? await o.consumo.ver(g('atualizar') === '1') : [];
+    case 'gasto-hoje': return { ...(await o.uso.hoje()), teto: o.limites?.tetoDia ?? 0 };
     case 'gasto': return o.uso.porDia(Math.min(90, Math.max(1, Number(g('dias')) || 30)));
     case 'procurar': { const t = g('q').trim(); return t.length < 2 ? null : { ...(await store.procurar(t)), arquivos: casa.arquivos.listar(bots.map((b) => b.nome), 5000).filter((a) => a.caminho.toLowerCase().includes(t.toLowerCase())).slice(0, 12), bots: bots.filter((b) => `${b.nome} ${b.titulo}`.toLowerCase().includes(t.toLowerCase())).map((b) => ({ nome: b.nome, titulo: b.titulo })) }; }
     case 'melhorias': return { lista: casa.melhorias?.listar() ?? [], impede: casa.melhorias ? casa.melhorias.impede() : 'não' };
     case 'vozes': return {
+      direta: casa.contaDaVoz.entrou, entrando: casa.contaDaVoz.noMeio,
       trocar: casa.vozes.trocarNaConta, vozes: vozesAceitas().map((v) => ({ voz: v, ...(casa.vozes.de(v) ?? { genero: null }) })),
       bots: bots.map((b) => ({ nome: b.nome, voz: b.voz, genero: casa.vozes.de(b.voz)?.genero ?? null, divide: b.voz ? bots.filter((x) => x.voz === b.voz && x.nome !== b.nome).map((x) => x.nome) : [] })),
     };
@@ -274,11 +287,14 @@ function amostraDaOpenAI(url: string): boolean {
 }
 
 /** O que o Joel faz na tela. Cada ação devolve { texto } ou dados. */
+const contasDe = (o: { contasDeIA?: Contas }): Contas => { if (!o.contasDeIA) throw new Recusa(400, 'aqui não dá para conectar conta'); return o.contasDeIA; };
 async function fazer(casa: Casa, acao: string, d: D, endereco: string, local: boolean): Promise<unknown> {
   const { store, o, conversas, eventos } = casa;
   const mudou = (x: 'canais' | 'avisos' | 'tarefas' | 'bots' | 'docs' | 'arquivos' | 'conectores' | 'rotinas' | 'memorias') => eventos.emitir({ tipo: 'mudou', o: x });
   const janelaDe = () => (d.bot === JANELA || d.bot === JANELA_MEET ? d.bot : bot());
   const bot = (k = 'bot') => { const n = s(d, k, 40); if (!casa.bot(n)) throw new Recusa(400, 'esse bot não existe'); return n; };
+  /** Uma tarefa pode ser do próprio dono: nenhum bot começa. */
+  const donoDaTarefa = () => (d.dono === VOCE ? VOCE : bot('dono'));
   const ok = { texto: 'Pronto.' };
   /** Deixa a ferramenta ligada só nestes bots. */
   const ligarEm = async (id: string, quem: string[]) => {
@@ -289,6 +305,9 @@ async function fazer(casa: Casa, acao: string, d: D, endereco: string, local: bo
     // Primeiro uso
     case 'comeco-nome': return { nome: casa.comeco.salvarNome(d.nome) };
     case 'melhoria-desfazer': { if (!casa.melhorias) throw new Recusa(400, 'não há melhoria para desfazer'); await casa.melhorias.desfazer(s(d, 'id', 20)).catch((e: Error) => { throw new Recusa(400, e.message); }); return { texto: 'Voltou ao que era. Feche e abra o DarkLune.' }; }
+    case 'gasto-teto': { if (!o.limites) throw new Recusa(409, 'o limite por dia não está ligado nesta janela'); const n = Number(d.tokens); try { o.limites.guardar(n); } catch (e) { throw new Recusa(400, (e as Error).message); } return { texto: n ? 'Limite guardado. O que você pede continua rodando.' : 'Sem limite por dia.' }; }
+    case 'voz-entrar': { const r = await casa.contaDaVoz.entrar().catch((e: Error) => { throw new Recusa(409, e.message); }); void r.fim.then((ok) => { if (ok) mudou('bots'); }); return { url: r.url }; }
+    case 'voz-sair': casa.contaDaVoz.sair(); return ok;
     case 'vozes-trocar': casa.vozes.trocarNaConta = d.sim === true; return ok;
     case 'voz-genero': {
       const v = s(d, 'voz', 32); if (!vozesAceitas().includes(v)) throw new Recusa(400, 'essa voz não existe');
@@ -318,9 +337,10 @@ async function fazer(casa: Casa, acao: string, d: D, endereco: string, local: bo
     // Conversas
     case 'enviar': {
       const anexos = lerAnexos(casa, d.anexos);
-      const r = await conversas.enviar(precisa(s(d, 'canal'), 'a conversa'), { texto: String(d.texto ?? ''), fio: s(d, 'fio') || null, anexos });
+      const r = await conversas.enviar(precisa(s(d, 'canal'), 'a conversa'), { texto: String(d.texto ?? ''), fio: s(d, 'fio') || null, anexos, digitou: true });
       return { id: r.mensagem.id, quem: r.quem };
     }
+    case 'parar-tudo': return conversas.pararTudo();
     case 'parar-mensagem': return { texto: await conversas.pararMensagem(s(d, 'id')) };
     case 'responder-perguntas': await conversas.responderPerguntas(s(d, 'id'), Array.isArray(d.respostas) ? d.respostas.map((x) => String(x ?? '')) : []); return ok;
     case 'mudar-no-meio': return { texto: await conversas.mudarNoMeio(s(d, 'id'), s(d, 'texto', 2000)) };
@@ -368,6 +388,15 @@ async function fazer(casa: Casa, acao: string, d: D, endereco: string, local: bo
       // Com alguém no comando, criar é uma conversa: ele escreve, o bot já existe e dá para ajustar falando.
       const p = casa.principal.bot();
       if (p) { const canal = `bot:${p.nome}`; await conversas.enviar(canal, { texto: `Crie um bot: ${precisa(s(d, 'descricao', 3000), 'dizer o que o bot faz')}` }); return { texto: '', canal }; } if (!o.criarBot) throw new Recusa(400, 'criar por descrição não está ligado'); return { texto: await o.criarBot(precisa(s(d, 'descricao', 3000), 'dizer o que o bot faz')) }; }
+    // Uma voz para cada bot: pedir a de outro troca as duas.
+    case 'bot-voz': {
+      const nome = bot(); const v = s(d, 'voz', 32); if (!vozesAceitas().includes(v)) throw new Recusa(400, 'essa voz não existe');
+      const f = casa.equipe.ficha(nome)!; if (f.voz === v) return ok;
+      const dono = o.orquestra.botsCompletos().find((b) => b.voz === v && b.nome !== nome); const antes = f.voz;
+      await casa.salvarBot({ ...f, voz: v });
+      if (dono) try { await casa.salvarBot({ ...casa.equipe.ficha(dono.nome)!, voz: antes }); } catch (err) { await casa.salvarBot({ ...casa.equipe.ficha(nome)!, voz: antes }).catch(() => undefined); throw err; }
+      return { texto: dono ? `${nomeDoBot(nome)} ficou com a voz ${v}, e ${nomeDoBot(dono.nome)} com a ${antes || 'padrão'}.` : `${nomeDoBot(nome)} agora fala com a voz ${v}.` };
+    }
     case 'bot-guardar': { const l = await casa.guardarBot(bot()); return { texto: `Tirei da equipe e guardei a pasta dele.${l.length ? ` Também tirei o contato dele em: ${l.join(', ')}.` : ''}` }; }
     case 'bot-voltar-versao': { const b = casa.equipe.voltar(bot(), s(d, 'id', 60)); await o.botStore.registrar(b); mudou('bots'); return { texto: 'Voltei a versão.' }; }
     case 'regra-por': return { texto: o.regras.adicionar(d.todos === true ? TODOS : bot(), s(d, 'texto', 600)) };
@@ -378,12 +407,12 @@ async function fazer(casa: Casa, acao: string, d: D, endereco: string, local: bo
     case 'memoria-mudar': await store.mudarMemoria(s(d, 'id'), precisa(s(d, 'texto', 500), 'o texto')); mudou('memorias'); return ok;
     case 'memoria-tirar': await store.esquecer(s(d, 'id')); mudou('memorias'); return { texto: 'Esqueci.' };
     // Tarefas
-    case 'tarefa-nova': { const t = await o.botStore.criarTarefa({ titulo: precisa(s(d, 'titulo', 300), 'o título'), detalhe: s(d, 'detalhe', 8000), dono: bot('dono') }); mudou('tarefas'); return { id: t.tarefa.id }; }
+    case 'tarefa-nova': { const t = await o.botStore.criarTarefa({ titulo: precisa(s(d, 'titulo', 300), 'o título'), detalhe: s(d, 'detalhe', 8000), dono: donoDaTarefa() }); mudou('tarefas'); return { id: t.tarefa.id }; }
     case 'tarefa-mudar': {
       const t = await o.botStore.tarefa(s(d, 'id'));
       if (!t) throw new Recusa(404, 'essa tarefa não existe mais');
       if (t.estado === 'working' && d.dono) throw new Recusa(400, 'o bot está nela agora; pare antes de passar para outro');
-      await o.botStore.mudarTarefa(t.id, { ...(s(d, 'titulo', 300) ? { titulo: s(d, 'titulo', 300) } : {}), ...(typeof d.detalhe === 'string' ? { detalhe: s(d, 'detalhe', 8000) } : {}), ...(d.dono ? { dono: bot('dono') } : {}) });
+      await o.botStore.mudarTarefa(t.id, { ...(s(d, 'titulo', 300) ? { titulo: s(d, 'titulo', 300) } : {}), ...(typeof d.detalhe === 'string' ? { detalhe: s(d, 'detalhe', 8000) } : {}), ...(d.dono ? { dono: donoDaTarefa() } : {}) });
       const para = s(d, 'estado', 20) as EstadoTarefa;
       if (para && para !== t.estado) {
         if (!ESTADOS_TAREFA.includes(para)) throw new Recusa(400, 'coluna inválida');
@@ -498,13 +527,17 @@ async function fazer(casa: Casa, acao: string, d: D, endereco: string, local: bo
     case 'pacote-ler': return casa.lerPacote(s(d, 'nome', 200), readFileSync(casa.arquivos.caminhoDoAnexo(s(d, 'arquivo', 300))));
     // Ferramentas conectadas
     case 'conector-salvar': {
+      if (d.criar === true && casa.conectores.achar(s(d, 'id', 31))) {
+        throw new Recusa(409, 'Já existe um app com esse nome. Escolha outro nome ou edite o app existente.');
+      }
       const c = casa.conectores.salvar({ id: s(d, 'id', 31), nome: s(d, 'nome', 80), url: s(d, 'url', 500), comando: s(d, 'comando', 300), args: Array.isArray(d.args) ? d.args.map(String) : [], entrada: s(d, 'entrada', 10), campo: s(d, 'campo', 60), token: s(d, 'token', 5000), ...(d.segredos && typeof d.segredos === 'object' ? { segredos: Object.fromEntries(Object.entries(d.segredos as object).filter(([, v]) => typeof v === 'string' && v.length <= 5000)) as Record<string, string> } : {}) });
       if (Array.isArray(d.bots)) await ligarEm(c.id, d.bots.map(String));
-      const aberto = c.entrada === 'conta' ? await casa.conectores.abrirSemConta(c.id) : null;
+      const jaEntrou = c.entrada === 'conta' && casa.conectores.oauth.entrou(c.id);
+      const aberto = c.entrada === 'conta' && !jaEntrou ? await casa.conectores.abrirSemConta(c.id) : null;
       let recado = aberto !== null ? `Conectou sem precisar de conta: ${aberto} ferramenta${aberto === 1 ? '' : 's'}.` : 'Falta entrar com a conta.';
-      if (c.entrada !== 'conta') recado = await casa.conectores.ferramentas(c.id, true).then((f) => `Conectou: ${f.length} ferramenta${f.length === 1 ? '' : 's'}.`, (e: Error) => `Cadastrada, mas não respondeu: ${e.message.slice(0, 200)}`);
+      if (c.entrada !== 'conta' || jaEntrou) recado = await casa.conectores.ferramentas(c.id, true).then((f) => `Conectou: ${f.length} ferramenta${f.length === 1 ? '' : 's'}.`, (e: Error) => `Cadastrada, mas não respondeu: ${e.message.slice(0, 200)}`);
       mudou('conectores');
-      return { texto: recado, id: c.id, falta: aberto === null && c.entrada === 'conta' };
+      return { texto: recado, id: c.id, falta: aberto === null && c.entrada === 'conta' && !jaEntrou };
     }
     case 'conector-entrar': return { abrir: await casa.conectores.entrar(s(d, 'id', 31), `${endereco}/conector/volta`) };
     case 'conector-tirar': {
@@ -517,7 +550,14 @@ async function fazer(casa: Casa, acao: string, d: D, endereco: string, local: bo
     case 'conector-bots': await ligarEm(s(d, 'id', 31), Array.isArray(d.bots) ? d.bots.map(String) : []); mudou('conectores'); return { texto: 'Pronto.' };
     case 'conector-perguntar': casa.conectores.liberar(s(d, 'id', 31), s(d, 'chave', 200), false); mudou('conectores'); return { texto: 'Volta a perguntar.' };
     // Ajustes
-    case 'ia-salvar': casa.provedores.salvar({ id: s(d, 'id', 31), nome: s(d, 'nome', 80), url: s(d, 'url', 300), modelo: s(d, 'modelo', 80), chave: s(d, 'chave', 500), reforca: d.reforca === true }); return { texto: d.reforca === true ? 'IA salva. Os bots já podem pedir a ela versões mais fortes da copy.' : 'IA salva. Escolha ela na página do bot.' };
+    case 'ia-salvar': if (d.criar === true && casa.provedores.listar().some((p) => p.id === s(d, 'id', 31))) throw new Recusa(409, 'Já existe uma IA com esse nome. Escolha outro nome ou edite a existente.'); casa.provedores.salvar({ id: s(d, 'id', 31), nome: s(d, 'nome', 80), url: s(d, 'url', 300), modelo: s(d, 'modelo', 80), chave: s(d, 'chave', 500), reforca: d.reforca === true }); {
+      const id = s(d, 'id', 31);
+      const p = casa.provedores.listar().find((x) => x.id === id);
+      if (!p?.temChave) return { texto: 'IA cadastrada. Falta guardar a chave para usar.' };
+      const ativa = casa.provedores.reforco();
+      if (d.reforca === true && ativa?.id !== id) return { texto: `IA salva. O reforço atual continua com ${ativa?.nome ?? 'outra IA'}.` };
+      return { texto: d.reforca === true ? 'IA salva e selecionada para reforçar a copy. Use Salvar e testar para conferir a conexão.' : 'IA salva. Use Salvar e testar para conferir a conexão.' };
+    }
     case 'ia-testar': return { texto: await casa.provedores.testar(s(d, 'id', 31)) };
     case 'ia-tirar': {
       const usa = o.orquestra.botsCompletos().filter((b) => b.provedor === s(d, 'id', 31)).map((b) => b.nome);
@@ -562,12 +602,37 @@ async function fazer(casa: Casa, acao: string, d: D, endereco: string, local: bo
     case 'site-conta': { const t = s(d, 'token', 300); if (t) casa.cofre.guardar(CHAVE, t); else casa.cofre.tirar(CHAVE); mudou('conectores'); return { texto: t ? 'Conta guardada no cofre.' : 'Conta desconectada.' }; }
     case 'site-publicar': { const x = await casa.sites.publicar(s(d, 'nome', 40)); return { texto: `No ar em ${x.url}` }; }
     case 'site-tirar': { const n = s(d, 'nome', 40); if (casa.sites.achar(n)?.siteId) { await casa.sites.tirarDoAr(n); return { texto: 'Saiu da internet. Aqui ele continua.' }; } casa.sites.tirar(n); return { texto: 'Tirei. A pasta do bot continua como estava.' }; }
+    // Contas do Claude e do ChatGPT: login de verdade no navegador do dono, feito pelo programa de cada um. Nenhuma chave passa por aqui.
+    case 'conta-entrar': { if (!local) throw new Recusa(403, 'Entre na conta pelo computador em que o DarkLune está.'); const ia = s(d, 'ia', 10); if (ia !== 'claude' && ia !== 'codex') throw new Recusa(400, 'escolha Claude ou ChatGPT'); return contasDe(o).entrar(ia, s(d, 'id', 60) || undefined); }
+    case 'conta-codigo': await contasDe(o).codigo(s(d, 'id', 60), s(d, 'codigo', 8192)); return { texto: 'Conferindo o código.' };
+    case 'conta-cancelar': contasDe(o).cancelar(s(d, 'id', 60)); return { texto: 'Login cancelado.' };
+    case 'conta-mudar': contasDe(o).mudar(s(d, 'id', 60), { ...(typeof d.nome === 'string' ? { nome: s(d, 'nome', 80) } : {}), ...(typeof d.ligada === 'boolean' ? { ligada: d.ligada } : {}), ...(typeof d.antes === 'string' ? { antes: s(d, 'antes', 60) } : {}) }); return { texto: 'Mudado: vale no próximo pedido.' };
+    case 'conta-tirar': contasDe(o).tirar(s(d, 'id', 60)); return { texto: 'Saiu da lista. O login dela continua guardado no computador.' };
+    case 'modelo-escolher': {
+      if (!o.modelos) throw new Recusa(400, 'aqui não dá para escolher o modelo');
+      const ia = s(d, 'ia', 10); const nivel = s(d, 'nivel', 10); if ((ia !== 'claude' && ia !== 'codex') || (nivel !== 'leve' && nivel !== 'forte')) throw new Recusa(400, 'escolha a IA e o nível');
+      o.modelos.escolher(ia, nivel, s(d, 'modelo', 60)); return { texto: 'Trocado: vale no próximo pedido.' };
+    }
     case 'navegador-fechar': await casa.navegadores?.fechar(janelaDe()); return { texto: 'Navegador fechado.' };
     default: throw new Recusa(404, 'ação desconhecida');
   }
 }
 
 function pastaDoLink(link: string): string { const [, , , , ...r] = new URL(link).pathname.split('/').filter(Boolean).map(decodeURIComponent); return new URL(link).pathname.includes('/blob/') ? r.slice(0, -1).join('/') : r.join('/'); }
+
+/** O painel na mão do bot principal: as mesmas leituras e ações da tela, menos o que é falar no lugar da pessoa. */
+export function rotasDoLider(casa: Casa): { ler(oque: string, q: URLSearchParams): Promise<unknown>; fazer(acao: string, d: Record<string, unknown>): Promise<unknown> } {
+  return {
+    ler: (oque, q) => ler(casa, oque, q),
+    fazer: async (acao, d) => {
+      if (acao !== 'enviar') return fazer(casa, acao, d, '', false);
+      const canal = await casa.store.canal(s(d, 'canal', 80)); const eu = casa.principal.bot()?.nome;
+      if (!canal || !eu) throw new Recusa(404, 'essa conversa não existe');
+      if (casa.entrada?.()?.porta.pessoas().some((p) => p.canais.includes(canal.id))) throw new Recusa(403, 'tem convidado nesta conversa: quem escreve lá é o Joel');
+      await casa.conversas.dizer(canal.id, eu, s(d, 'texto', 8000)); return { texto: 'Escrito lá, no seu nome.' };
+    },
+  };
+}
 
 /** Rotas com login (modo servidor) ou só deste computador. true = já respondeu. */
 export async function rotaDaCasa(casa: Casa, req: IncomingMessage, res: ServerResponse, url: URL, o: { tokenVale: (t: string | null) => boolean; endereco: string }): Promise<boolean> {

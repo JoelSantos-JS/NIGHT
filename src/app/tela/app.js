@@ -18,7 +18,7 @@ export const app = { resumo: { canais: [], bots: [], vivos: [], avisosNovos: 0, 
 
 /** Convidado só tem as conversas dos grupos dele; o servidor recusa o resto de qualquer jeito. */
 const soConversa = () => Boolean(app.resumo.pessoa);
-const TELAS = { inicio, comeco, conversa: (v, a) => conversa(v, a[0], a[1]), conversas: telaDeConversas, equipe, bot: (v, a) => paginaDoBot(v, a[0], a[1]), 'novo-bot': novoBot, tarefas, rotinas, arquivos, arquivo: (v, a) => arquivo(v, a[0], a.slice(1).join('/')), garimpo, docs, doc: (v, a) => doc(v, a[0]), ferramentas, navegador: (v, a) => navegador(v, a[0]), habilidades, gasto, ajustes, avisos, mais: telaMais };
+const TELAS = { inicio, comeco, conversa: (v, a) => conversa(v, a[0], a[1]), conversas: telaDeConversas, equipe, bot: (v, a) => paginaDoBot(v, a[0], a[1]), 'novo-bot': novoBot, tarefas, rotinas, arquivos, arquivo: (v, a) => arquivo(v, a[0], a.slice(1).join('/')), garimpo, docs, doc: (v, a) => doc(v, a[0]), ferramentas, navegador: (v, a) => (a[0] ? navegador(v, a[0]) : ferramentas(v)), habilidades, gasto, ajustes, avisos, mais: telaMais };
 const MENU = [['inicio', 'Início'], ['tarefas', 'Tarefas'], ['rotinas', 'Rotinas'], ['arquivos', 'Arquivos'], ['docs', 'Documentos', 'Textos seus que os bots leem e escrevem']];
 const MAIS = [['garimpo', 'Garimpo', 'O que parece vender bem nos anúncios'], ['equipe', 'Equipe', 'Quem está no time, e criar um bot'], ['habilidades', 'Habilidades', 'O que os bots sabem fazer passo a passo'], ['ferramentas', 'Ferramentas', 'Contas e programas que eles podem usar'], ['gasto', 'Gasto', 'Quanto cada um usou do seu plano'], ['ajustes', 'Ajustes', 'Seu nome, contas, avisos e celular']];
 
@@ -50,8 +50,11 @@ export async function desenhar() {
   const palco = h('div.palco', { class: `t-${nome}` });
   trocar(v, palco);
   lado();
+  // Computador ocupado: melhor dizer que está abrindo do que deixar a tela preta.
+  const demora = setTimeout(() => { if (atual === minha && !palco.childElementCount) palco.append(h('p.sub.abrindo', { role: 'status' }, 'Abrindo…')); }, 350);
   try {
-    const r = await fn(palco, args);
+    // Tela que desenha na hora não devolve promessa: o await cobre as duas.
+    let r; try { r = await fn(palco, args); } finally { clearTimeout(demora); }
     if (atual === minha && r) Object.assign(minha, r); else r?.sair?.();
   } catch (e) { if (atual === minha) trocar(palco, h('div.vazio', h('p.vazio-t', 'Não abriu.'), h('p.sub', e.message), h('div.acoes', acao('b', 'Tentar de novo', desenhar), h('a.b', { href: '#/inicio' }, 'Ir para o Início')))); }
 }
@@ -171,6 +174,7 @@ function ligarEventos() {
   es.onerror = () => { caiu = true; document.body.classList.add('sem-conexao'); if (es.readyState === 2) setTimeout(ligarEventos, 3000); };
   es.onmessage = (m) => {
     const e = JSON.parse(m.data);
+    if (e.tipo === 'ligar') return void import('./voz.js').then((x) => x.tocar(e));
     if (e.tipo === 'mensagem' || (e.tipo === 'mudou' && ['canais', 'avisos', 'aprovacoes', 'bots', 'tarefas', 'sugestoes'].includes(e.o))) resumo().catch(() => {});
     if (e.tipo === 'mudou' && e.o === 'avisos') avisoDaAba().catch(() => {});
     atual?.ouvir?.(e);

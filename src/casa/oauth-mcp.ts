@@ -21,10 +21,12 @@ const seguro = (url: unknown, oque: string): string => {
 };
 
 /** Alguns serviços só aceitam quem se apresenta por um endereço público (CIMD). Quando o DarkLune tiver um, vai aqui. */
-const CLIENTE_PUBLICO = (): string | null => { const u = process.env.NIGHT_CLIENTE_MCP?.trim(); return u?.startsWith('https://') ? u : null; };
+export const clientePublico = (): string | null => { const u = process.env.NIGHT_CLIENTE_MCP?.trim(); return u?.startsWith('https://') ? u : null; };
 
 export class OAuthMcp {
   private readonly pendentes = new Map<string, Pendente>();
+  private readonly geracoes = new Map<string, number>();
+  private geracao(id: string): number { return this.geracoes.get(id) ?? 0; }
   constructor(private readonly cofre: Cofre, private readonly agora: () => number = Date.now) {}
   private chave(conector: string) { return `conector:${conector}:oauth`; }
 
@@ -40,7 +42,7 @@ export class OAuthMcp {
       if (!tenta) continue;
       try {
         const m = await json(seguro(tenta, 'entrada'));
-        if (Array.isArray(m.authorization_servers) && m.authorization_servers[0]) base = String(m.authorization_servers[0]);
+        if (Array.isArray(m.authorization_servers) && m.authorization_servers[0]) base = seguro(m.authorization_servers[0], 'entrada');
         if (typeof m.resource === 'string') recurso = m.resource;
         if (Array.isArray(m.scopes_supported)) escopo = m.scopes_supported.join(' ');
         break;
@@ -60,11 +62,18 @@ export class OAuthMcp {
 
   /** Devolve o endereço para o Joel abrir. `volta` é a página do DarkLune que recebe o código. */
   async comecar(conector: string, url: string, volta: string, www = ''): Promise<string> {
+    const geracao = this.geracao(conector) + 1;
+    this.geracoes.set(conector, geracao);
+    for (const [k, p] of this.pendentes) {
+      if (p.conector === conector) this.pendentes.delete(k);
+    }
     const d = await this.descobrir(url, www);
-    const publico = d.porEndereco ? CLIENTE_PUBLICO() : null;
+    if (geracao !== this.geracao(conector)) throw new Error('Esta tentativa de entrada foi cancelada.');
+    const publico = d.porEndereco ? clientePublico() : null;
     if (!d.registrar && !publico) throw new Error('esse serviço ainda não deixa o DarkLune entrar pela conta; conecte com a chave');
     const c = publico ? { client_id: publico } as any : await json(d.registrar!, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ client_name: 'DarkLune', redirect_uris: [volta], grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: 'none' }) });
     if (typeof c.client_id !== 'string') throw new Error('o serviço não aceitou o cadastro do DarkLune');
+    if (geracao !== this.geracao(conector)) throw new Error('Esta tentativa de entrada foi cancelada.');
     const estado = b64(randomBytes(24));
     const verificador = b64(randomBytes(48));
     for (const [k, p] of this.pendentes) if (p.ate < this.agora()) this.pendentes.delete(k);
@@ -79,27 +88,43 @@ export class OAuthMcp {
     const p = this.pendentes.get(estado);
     this.pendentes.delete(estado);
     if (!p || p.ate < this.agora()) throw new Error('esse pedido de entrada venceu; comece de novo em Ferramentas');
+    // Uma renovação da conta antiga que ainda está no caminho não pode gravar por cima desta.
+    this.geracoes.set(p.conector, this.geracao(p.conector) + 1);
     await this.trocar(p.conector, p, { grant_type: 'authorization_code', code: codigo, redirect_uri: p.volta, code_verifier: p.verificador });
     return p.conector;
   }
 
   private async trocar(conector: string, p: Pick<Pendente, 'cliente' | 'segredo' | 'tokenUrl' | 'recurso'>, corpo: Record<string, string>, renovaVelho?: string): Promise<Entrada> {
+    const geracao = this.geracao(conector);
     const t = await json(p.tokenUrl, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ ...corpo, client_id: p.cliente, resource: p.recurso, ...(p.segredo ? { client_secret: p.segredo } : {}) }).toString() });
     if (typeof t.access_token !== 'string') throw new Error('o serviço não deu o acesso');
     const e: Entrada = { cliente: p.cliente, ...(p.segredo ? { segredo: p.segredo } : {}), tokenUrl: p.tokenUrl, recurso: p.recurso, acesso: t.access_token, ...(t.refresh_token ?? renovaVelho ? { renova: t.refresh_token ?? renovaVelho } : {}), vence: this.agora() + (Number(t.expires_in) > 0 ? Number(t.expires_in) : 3600) * 1000 };
+    if (geracao !== this.geracao(conector)) throw new Error('Esta conexão foi encerrada.');
     this.cofre.guardar(this.chave(conector), JSON.stringify(e));
     return e;
   }
 
-  entrou(conector: string): boolean { return this.cofre.ler(this.chave(conector)) !== null; }
-  sair(conector: string): void { this.cofre.tirar(this.chave(conector)); }
+  entrou(conector: string): boolean {
+    const g = this.cofre.ler(this.chave(conector));
+    if (!g) return false;
+    const e = JSON.parse(g) as Entrada;
+    return !!e.acesso && (e.vence > this.agora() || !!e.renova);
+  }
+  sair(conector: string): void {
+    this.geracoes.set(conector, this.geracao(conector) + 1);
+    for (const [estado, p] of this.pendentes) {
+      if (p.conector === conector) this.pendentes.delete(estado);
+    }
+    this.cofre.tirar(this.chave(conector));
+  }
 
   /** O acesso de agora, renovado quando está para vencer. null = não entrou. */
   async acesso(conector: string): Promise<string | null> {
     const g = this.cofre.ler(this.chave(conector));
     if (!g) return null;
     const e = JSON.parse(g) as Entrada;
-    if (e.vence - 60_000 > this.agora() || !e.renova) return e.acesso;
+    if (!e.renova) return e.vence > this.agora() ? e.acesso : null;
+    if (e.vence - 60_000 > this.agora()) return e.acesso;
     return (await this.trocar(conector, e, { grant_type: 'refresh_token', refresh_token: e.renova }, e.renova)).acesso;
   }
 }

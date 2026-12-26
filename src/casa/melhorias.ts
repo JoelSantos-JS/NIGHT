@@ -3,7 +3,8 @@
 // - a cópia passa no verificador de tipos e nos testes que tocam o que ele mudou, e os testes que já existiam têm que
 //   ser os mesmos: ele soma teste, não troca;
 // - o que guarda o sim do dono, as permissões dos bots, os instaladores e as dependências não pode mudar por aqui;
-// - o dono vê o que muda, linha por linha, e só o sim dele no cartão põe no lugar. O que entra é o que foi mostrado;
+// - o dono pediu na conversa: entra depois de conferido (decisão do Joel, 26/12). Ideia do próprio bot, ou mudança que toca
+//   senha, internet, outros programas ou o que apaga: ele vê linha por linha e decide;
 // - os arquivos de antes ficam guardados: ele desfaz com um toque, e se o programa não abrir, volta sozinho
 //   (src/app/melhoria-guarda.mjs).
 import { spawn } from 'node:child_process';
@@ -21,12 +22,16 @@ const PODE = /^(src|tests|docs)\//;
 const TRAVADO = [
   'src/casa/aprovacoes.ts', 'src/casa/melhorias.ts', 'src/app/melhoria-guarda.mjs', 'src/casa/porta-de-ferramentas.ts', 'src/casa/cofre.ts', 'src/casa/conectores.ts',
   'src/bots/runner.ts', 'src/bots/dr/aplicar.ts', 'src/agents/env.ts', 'src/app/server-main.ts', 'src/app/porta.ts',
+  'src/casa/painel-do-lider.ts', 'src/agents/contas.ts', 'src/app/reabrir.ts', 'src/app/sempre-aberto.mjs',
 ];
 /** O que merece um olhar a mais do dono: aparece dito no cartão. */
 const ATENCAO: [RegExp, string][] = [
   [/child_process|\bspawn\(|\bexec(File)?(Sync)?\(/, 'abre outros programas'], [/https?:\/\/(?!127\.0\.0\.1|localhost)|\bfetch\(/, 'fala com a internet'],
   [/\brm(Sync)?\(|\bunlink|DROP TABLE|DELETE FROM/i, 'apaga coisas'], [/process\.env|cofre|token|senha/i, 'mexe com configuração ou senha'], [/aprovac|precisaDoSim|pedirSim/i, 'mexe perto do seu sim'],
 ];
+
+/** Daqui sai quem mandou o quê, e o que o navegador abre: mudança nestes sempre passa pelo dono. */
+const DE_ORIGEM = new Set(['src/casa/conversas.ts', 'src/casa/casa.ts', 'src/casa/http.ts', 'src/casa/navegador.ts', 'src/casa/convidado.ts', 'src/casa/arquivos.ts', 'src/app/server.ts', 'src/app/bootstrap.ts', 'src/app/call.ts', 'src/bots/orquestra.ts', 'src/bots/intencao.ts']);
 
 export interface ArquivoMudado { caminho: string; novo: boolean; hash: string }
 export interface Melhoria {
@@ -152,6 +157,7 @@ export class Melhorias {
       if (novo && existsSync(path.join(this.o.raiz, caminho))) problemas.push(`${caminho} já existe no DarkLune`);
       const d = diferencaDeTexto(novo ? '' : readFileSync(path.join(this.o.raiz, caminho), 'utf8'), readFileSync(path.join(copia, caminho), 'utf8'));
       partes.push(`### ${caminho}${novo ? ' (novo)' : ''}\n${d}`);
+      if (DE_ORIGEM.has(caminho)) atencao.add(`${caminho} decide quem manda no quê`);
       if (!caminho.startsWith('tests/') && !caminho.startsWith('docs/')) for (const l of d.split('\n')) if (l[0] === '+') for (const [re, o] of ATENCAO) if (re.test(l)) atencao.add(`${caminho} ${o}`);
     }
     if (!arquivos.length) problemas.push('nada mudou na cópia');

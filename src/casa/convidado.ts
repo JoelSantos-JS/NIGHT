@@ -31,7 +31,7 @@ export async function rotaDoConvidado(casa: Casa, quem: Pessoa, req: IncomingMes
     if (req.method === 'GET') {
       const g = (k: string) => url.searchParams.get(k) ?? '';
       switch (oque) {
-        case 'eventos': return abrirEventos(casa, req, res, (e: Evento) => (e.tipo === 'mudou' ? e.o === 'canais' : quem.canais.includes(e.canal)));
+        case 'eventos': return abrirEventos(casa, req, res, (e: Evento) => (e.tipo === 'ligar' ? false : e.tipo === 'mudou' ? e.o === 'canais' : quem.canais.includes(e.canal)));
         case 'resumo': {
           const cs = await meus(); const nomes = new Set(cs.flatMap((c) => c.bots));
           return json(res, 200, {

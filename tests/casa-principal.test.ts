@@ -8,6 +8,8 @@ import { DONO_DO_TIPO, escolherIA, tiposDoTrabalho } from '../src/bots/quem-faz.
 import { ficha, fim, linha, montarCasa, usou, type Porta, type Roteiro } from './casa-ajuda.ts';
 
 const mandar = (l: object[]) => `\n\`\`\`night_mandar\n${JSON.stringify(l)}\n\`\`\``;
+/** Só a fala de agora: o pedido traz também a conversa de antes. */
+const falaDe = (pedido: string) => /Pedido do Joel:\n([^\n]*)/.exec(pedido)?.[1] ?? '';
 const quemE = (sistema: string) => /Você é (?:o bot |[^(]+\(id )"([\w-]+)"/.exec(sistema)![1]!;
 const pronto = (t: string, bloco = '') => `${usou('Read', { file_path: 'x.md' })}\n${fim(`${t}\n\nStatus: pronto\nProva: li o arquivo${bloco}`)}`;
 /** O Codex de mentira: escreve a última mensagem no arquivo do -o. */
@@ -144,7 +146,12 @@ describe('o principal no comando', () => {
     const ordem: string[] = []; juizo = '{"assunto": "ter um checklist antes de publicar anúncio", "motivo": "marketing e design erram em pontos diferentes", "bots": ["marketing", "design"]}'; perguntas.length = 0;
     roteiro = async ({ sistema, pedido, porta }) => {
       const eu = quemE(sistema);
-      if (/ligação de voz/.test(pedido)) { ordem.push(`call:${eu}`); return fim(eu === 'radar' ? 'Vou levantar os cinco concorrentes.\nDepois da call: planilha com 5 concorrentes de inglês e preço' : `${eu} aqui, falta um checklist.`); }
+      if (/ligação de voz/.test(pedido)) {
+        // O bot entende a fala e mexe na ligação com a ferramenta; aqui o roteiro faz o papel dele.
+        const quer = /\[(trazer|todos)\]/.exec(falaDe(pedido))?.[1];
+        if (quer) return fim((await porta.usar('ligacao', { acao: 'trazer', bots: quer === 'todos' ? ['todos'] : ['radar'] })).texto);
+        if (/pessoal, vocês/.test(falaDe(pedido)) && !ordem.includes('passou')) { ordem.push('passou'); return fim('Boa. Cada um diz o seu. @marketing @design @video'); }
+        ordem.push(`call:${eu}`); return fim(eu === 'radar' ? 'Vou levantar os cinco concorrentes.\nDepois da call: planilha com 5 concorrentes de inglês e preço' : `${eu} aqui, falta um checklist.`); }
       if (/reunião rápida do time/.test(pedido)) { ordem.push(`reunião:${eu}`); return fim(`${eu}: checklist com preço e link.`); }
       if (/Feche a reunião/.test(pedido)) { ordem.push('decide'); await porta.usar('bot_mudar', { bot: 'marketing', resumo: 'confere preço e link antes de entregar', motivo: 'decidido na reunião', pronto_quando: '- Preço e link conferidos.' }); return `${usou('Read', { file_path: 'a' })}\n${fim(`Decidido.\n\nStatus: pronto\nProva: mudei a ficha${mandar([{ para: 'design', objetivo: 'conferir o checklist visual' }, { para: 'marketing', objetivo: 'conferir o anúncio com o checklist' }])}`)}`; }
       if (/Respostas dos bots que você chamou/.test(pedido)) { ordem.push('fecha'); return pronto('**Ficou decidido:** checklist antes de publicar. O design fez, o marketing usou.'); }
@@ -154,12 +161,12 @@ describe('o principal no comando', () => {
     };
     const ab = await voz('iniciar', { sdp: 'v=0 o', bot: 'dr-night' }); assert.equal(ab.status, 200); const dr = rpcs.at(-1)!;
     assert.equal(dr.chamadas.find((x) => x.m === 'thread/realtime/start')!.p.voice, 'cove');
-    await falar(dr, 'chama o radar'); assert.equal((await voz('falante', { sdp: 'v=0 o', bot: 'radar' })).status, 200); const vozDoRadar = rpcs.at(-1)!;
+    await falar(dr, 'cara, bota o cara do mercado aqui [trazer]'); assert.equal((await voz('falante', { sdp: 'v=0 o', bot: 'radar' })).status, 200); const vozDoRadar = rpcs.at(-1)!;
     await falar(dr, 'radar, levanta os concorrentes de inglês');
     await c.ate(() => vozDoRadar.falas().length === 1); assert.deepEqual(vozDoRadar.falas(), ['Vou levantar os cinco concorrentes.'], 'fala na voz dele, sem a linha do combinado');
-    await falar(dr, 'chama todo mundo');
-    await falar(dr, 'pessoal, todo mundo, a gente publica anúncio com erro toda semana, o que falta implementar aqui?');
-    await c.ate(() => ordem.filter((x) => x.startsWith('call:')).length === 6);
+    await falar(dr, 'traz os time aí [todos]');
+    await falar(dr, 'pessoal, vocês, a gente publica anúncio com erro toda semana, o que falta implementar aqui?');
+    await c.ate(() => ordem.filter((x) => x.startsWith('call:')).length === 4);
     await voz('parar', { sessionId: ab.corpo.sessionId });
     await c.ate(() => ordem.includes('combinado:radar') && ordem.includes('fecha') && !c.orquestra.rodando().length, 15_000);
     assert.equal(perguntas.length, 1, 'uma pergunta pequena decide se tem assunto');
@@ -169,23 +176,26 @@ describe('o principal no comando', () => {
     const canais = (await c.ler('resumo')).canais; const reuniao = canais.find((x: any) => x.nome.startsWith('Reunião')); assert.deepEqual(reuniao.bots, ['dr-night', 'marketing', 'design']);
     const ms = (await c.ler('mensagens', { canal: reuniao.id })).mensagens; assert.match(ms.map((x: any) => x.texto).join('\n'), /Vamos decidir: ter um checklist[\s\S]*design entregou\.[\s\S]*/); assert.match(ms.map((x: any) => x.texto).join('\n'), /Ficou decidido/);
     assert.match(readFileSync(join(c.pastaBots, 'marketing', 'BOT.md'), 'utf8'), /Preço e link conferidos/);
-    const call = canais.find((x: any) => x.nome.startsWith('Ligação')); assert.ok((await c.ler('mensagens', { canal: call.id })).mensagens.some((x: any) => x.autor === 'radar' && /Planilha com 5/.test(x.texto)));
+    assert.ok((await c.ler('mensagens', { canal: 'bot:dr-night' })).mensagens.some((x: any) => x.autor === 'radar' && /Planilha com 5/.test(x.texto)));
     const avisos = (await c.ler('avisos')).map((a: any) => a.titulo).join('|'); assert.match(avisos, /Reunião decidida/); assert.match(avisos, /Saiu da ligação/);
   });
 
   test('call com cinco bots e sem assunto: todos saem na hora, ninguém roda e nada é gasto', async () => {
-    roteiro = () => fim('Tudo certo por aqui.'); perguntas.length = 0;
+    juizo = '{"assunto": null}'; roteiro = async ({ pedido, porta }) => {
+      const quer = /\[(todos|radar|sair)\]/.exec(falaDe(pedido))?.[1];
+      return fim(!quer ? 'Tudo certo por aqui.' : (await porta.usar('ligacao', quer === 'sair' ? { acao: 'encerrar' } : { acao: 'trazer', bots: [quer] })).texto);
+    }; perguntas.length = 0;
     const ab = await voz('iniciar', { sdp: 'v=0 o', bot: 'dr-night' }); const dr = rpcs.at(-1)!;
-    await falar(dr, 'chama todo mundo'); const antesDeFalar = c.chamadas.length;
+    await falar(dr, 'chama os outros aí [todos]'); const antesDeFalar = c.chamadas.length;
     await falar(dr, 'oi pessoal'); await falar(dr, 'radar, tudo bem?'); await c.ate(() => c.chamadas.length === antesDeFalar + 2 && !c.orquestra.rodando().length);
     const antes = c.chamadas.length; const canais = (await c.ler('resumo')).canais.length;
-    await falar(dr, 'era só pra ver se estava todo mundo aí, falo com vocês depois, tchau'); await c.ate(async () => (await voz('eventos', { desde: 0 })).corpo.ativa === false);
+    await falar(dr, 'era só pra ver se estava todo mundo aí, falo com vocês depois, valeu [sair]'); await c.ate(async () => (await voz('eventos', { desde: 0 })).corpo.ativa === false);
     await new Promise((ok) => setTimeout(ok, 400));
-    assert.equal(c.chamadas.length, antes, 'nenhum bot rodou depois'); assert.equal(perguntas.length, 0, 'papo curto nem pergunta'); assert.equal((await c.ler('resumo')).canais.length, canais, 'nenhuma reunião aberta');
-    // Conversa longa, mas já resolvida: uma pergunta pequena e fim.
-    juizo = '{"assunto": null}'; const ab2 = await voz('iniciar', { sdp: 'v=0 o', bot: 'dr-night' }); const dr2 = rpcs.at(-1)!; await falar(dr2, 'chama o radar');
-    await falar(dr2, 'radar, me explica de novo por que a oferta de inglês vende mais em janeiro do que em julho'); await c.ate(() => c.chamadas.length === antes + 1 && !c.orquestra.rodando().length);
-    await voz('parar', { sessionId: ab2.corpo.sessionId }); await c.ate(() => perguntas.length === 1); await new Promise((ok) => setTimeout(ok, 200)); assert.equal(c.chamadas.length, antes + 1);
+    assert.equal(c.chamadas.length, antes + 1, 'só quem desligou; nenhum bot rodou depois'); assert.equal((await c.ler('resumo')).canais.length, canais, 'nenhuma reunião aberta');
+    // Conversa longa sem pedido de trabalho: acaba ali.
+    const ab2 = await voz('iniciar', { sdp: 'v=0 o', bot: 'dr-night' }); const dr2 = rpcs.at(-1)!; await falar(dr2, 'traz ele [radar]'); const comRadar = c.chamadas.length;
+    await falar(dr2, 'radar, me explica de novo por que a oferta de inglês vende mais em janeiro do que em julho'); await c.ate(() => c.chamadas.length === comRadar + 1 && !c.orquestra.rodando().length);
+    await voz('parar', { sessionId: ab2.corpo.sessionId }); await new Promise((ok) => setTimeout(ok, 400)); assert.ok(perguntas.length <= 2, 'no máximo uma pergunta pequena por ligação'); assert.equal(c.chamadas.length, comRadar + 1, 'ele só perguntou: ninguém se reúne nem trabalha depois');
   });
 
   test('reunião pedida sem motivo é recusada sem acordar ninguém; assunto repetido no dia também', async () => {

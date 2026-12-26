@@ -76,7 +76,7 @@ export class ClienteHttp extends Base {
     this.sessao = r.headers.get('mcp-session-id') ?? this.sessao;
     if (r.status === 401) { await r.body?.cancel(); throw new PrecisaEntrar(r.headers.get('www-authenticate') ?? ''); }
     if (msg.id === undefined) { await r.body?.cancel(); return undefined; }
-    if (!r.ok) throw new Error(`o servidor respondeu ${r.status}: ${(await r.text()).slice(0, 200)}`);
+    if (!r.ok) { const x = (await r.text()).trim().slice(0, 200); throw new Error(r.status === 403 ? 'o serviço não deu permissão a esta conta ou chave' : r.status === 404 || r.status === 410 ? 'não há nenhum app nesse endereço' : r.status >= 500 ? 'o serviço está com problema agora; tente mais tarde' : `o serviço recusou o pedido (${r.status})${x ? `: ${x}` : ''}`); }
     if (!(r.headers.get('content-type') ?? '').includes('text/event-stream')) return await r.json() as Resp;
     // SSE: a resposta é o evento com o nosso id; o resto (avisos do servidor) não interessa.
     let resto = '';
@@ -119,8 +119,10 @@ export class ClienteComando extends Base {
   private abrir(): ChildProcessWithoutNullStreams {
     if (this.filho) return this.filho;
     // No Windows, npx e uvx são .cmd: só abrem pelo shell. Os argumentos vêm do cadastro feito pelo Joel no painel.
-    const win = process.platform === 'win32';
-    const f = spawn(this.comando, win ? this.args.map((a) => (/[\s"&|<>^]/.test(a) ? `"${a.replace(/"/g, '\\"')}"` : a)) : this.args, { env: { ...agentEnv(), ...rede(), ...this.env }, cwd: this.pasta, stdio: 'pipe', windowsHide: true, shell: win }) as ChildProcessWithoutNullStreams;
+    // Programa de verdade (.exe) abre direto; e caminho com espaço (C:\\Program Files) vai entre aspas.
+    const win = process.platform === 'win32' && !/\.exe$/i.test(this.comando);
+    const aspas = (a: string) => (/[\s"&|<>^]/.test(a) ? `"${a.replace(/"/g, '\\"')}"` : a);
+    const f = spawn(win ? aspas(this.comando) : this.comando, win ? this.args.map(aspas) : this.args, { env: { ...agentEnv(), ...rede(), ...this.env }, cwd: this.pasta, stdio: 'pipe', windowsHide: true, shell: win }) as ChildProcessWithoutNullStreams;
     this.filho = f;
     const cair = (motivo: string) => {
       this.filho = null;

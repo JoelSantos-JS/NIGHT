@@ -17,7 +17,7 @@ describe('liberdade: o bot faz, e só para no que é do dono', () => {
     assert.deepEqual(erros, []);
     for (const b of bots.values()) {
       const p = promptDoBot(b, { pasta: '/x', skills: [] });
-      assert.match(p, /# Liberdade[\s\S]*Só quatro coisas esperam o sim dele: gastar, publicar ou mandar para fora, apagar o que é dele, e instalar programa de terceiros/, b.nome);
+      assert.match(p, /# Liberdade[\s\S]*Só quatro coisas esperam o sim dele: gastar, publicar ou mandar para fora, apagar de vez o que é dele, e instalar programa de terceiros/, b.nome);
       assert.match(p, /Estudar um app é trabalho normal/); assert.match(p, new RegExp(`Você roda no ${b.motor === 'codex' ? 'ChatGPT' : 'Claude'}`)); assert.doesNotMatch(p, /Na dúvida, pare/);
     }
   });

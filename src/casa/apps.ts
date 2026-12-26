@@ -22,7 +22,7 @@ export function quemPublicou(nome: string): string {
 export const idDoApp = (nome: string): string => nome.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^[^a-z]+|-+$/g, '').slice(0, 30) || 'app';
 
 const campos = (l: unknown): CampoDoApp[] => (Array.isArray(l) ? l : []).filter((x) => typeof x?.name === 'string' && /^[A-Za-z][A-Za-z0-9_-]{0,60}$/.test(x.name))
-  .map((x) => ({ nome: x.name, para: String(x.description ?? '').replace(/\s+/g, ' ').slice(0, 200), segredo: x.isSecret === true, obrigatorio: x.isRequired === true })).slice(0, 12);
+  .map((x) => ({ nome: x.name, para: String(x.description ?? '').replace(/\s+/g, ' ').slice(0, 200), segredo: x.isSecret === true, obrigatorio: x.isRequired === true }));
 
 /** Uma entrada do registro vira algo que dá para conectar; null = só roda de um jeito que o DarkLune não abre (docker). */
 export function lerServidor(e: any): AppAchado | null {

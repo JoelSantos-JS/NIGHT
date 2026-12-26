@@ -1,6 +1,9 @@
 // Fase 8 (economia de tokens), passo 1: medir. Cada chamada às CLIs conta quantos tokens gastou e quanto veio do
 // cache. Quem grava (o banco) se inscreve com aoUsar; sem inscrito, a contagem não vai a lugar nenhum.
 
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+
 export interface UsoDeTokens {
   /** chat, pesquisa, pesquisa-pc, bot:<nome>, juiz, transcricao, resumo-conversa... */
   origem: string;
@@ -53,4 +56,28 @@ export function usoDoCodex(stdout: string): Omit<UsoDeTokens, 'origem' | 'modelo
     } catch { /* linha que não é JSON */ }
   }
   return achou ? t : null;
+}
+
+interface Contas { entrada: number; saida: number; cache: number }
+
+/**
+ * Numa conversa retomada, o `turn.completed` do Codex traz o total desde o começo dela, e não o da fala (medido em 26/12:
+ * 19.570, 39.339 e 59.308 em três "alô" seguidos). Aqui fica o último total de cada conversa, em arquivo, para contar só
+ * a diferença. Total menor que o anterior quer dizer que ele passou a informar por fala: vale como veio.
+ */
+export class TotaisDoCodex {
+  private m: Map<string, Contas> | null = null;
+  constructor(private readonly arquivo: string) {}
+  desta(sessao: string, total: Contas, retomada: boolean): Contas {
+    this.m ??= this.ler();
+    const antes = retomada ? this.m.get(sessao) : undefined;
+    this.m.delete(sessao); this.m.set(sessao, { entrada: total.entrada, saida: total.saida, cache: total.cache });
+    while (this.m.size > 3000) this.m.delete(this.m.keys().next().value!);
+    try { mkdirSync(path.dirname(this.arquivo), { recursive: true }); writeFileSync(this.arquivo, JSON.stringify([...this.m])); } catch { /* medir nunca derruba a rodada */ }
+    if (!antes || total.saida < antes.saida || total.entrada + total.cache < antes.entrada + antes.cache) return total;
+    return { entrada: Math.max(0, total.entrada - antes.entrada), saida: total.saida - antes.saida, cache: Math.max(0, total.cache - antes.cache) };
+  }
+  private ler(): Map<string, Contas> {
+    try { return new Map(JSON.parse(readFileSync(this.arquivo, 'utf8')) as [string, Contas][]); } catch { return new Map(); }
+  }
 }

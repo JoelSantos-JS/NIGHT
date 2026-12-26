@@ -24,11 +24,13 @@ import type { Casa } from '../casa/casa.ts';
 import { Celular } from '../casa/celular.ts';
 import { rotaDoConvidado } from '../casa/convidado.ts';
 import { rotaDaCasa, rotaDeFora, rotaDoSite } from '../casa/http.ts';
-import { VozAoVivo, vozesDaConta, type OpcoesDaSessao, type RespostaNight, type RpcCliente } from './voz-ao-vivo.ts';
+import { sino, VozAoVivo, vozesDaConta, type OpcoesDaSessao, type RespostaNight, type RpcCliente } from './voz-ao-vivo.ts';
 import type { TranscricoesLike } from '../transcricao/servico.ts';
 import { CallComBots } from './call.ts';
 import { generoPeloTom } from '../bots/genero.ts';
-import { REGRA_DA_CALL, regraDoBot, type BotComVoz } from './voz-bots.ts';
+import { DO_NAVEGADOR, VozDireta } from './voz-direta.ts';
+import { ordemDeParar } from '../bots/intencao.ts';
+import { REGRA_DA_CALL, REGRA_DIRETA, regraDoBot, type BotComVoz } from './voz-bots.ts';
 import type { EstadoOpenBot } from '../openbot/tipos.ts';
 
 /** Uma tela por agente no OpenBot; cada uma tem a sua conversa no DarkLune. */
@@ -688,13 +690,30 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
    */
   async function pedirPorVoz(texto: string): Promise<RespostaNight> {
     falar('night', { quem: 'voce', texto: `🎙 ${texto}` });
+    const parou = await deps.casa?.pararPorVoz(texto);
+    if (parou) {
+      falar('night', { quem: 'night', texto: parou.texto });
+      if (!parou.resto) return { texto: parou.texto };
+      texto = parou.resto;
+    }
     const r = await coord('voz').handle(texto, undefined, { origem: 'voz', painelUrl: painelUrl() });
     falar('night', { quem: 'night', texto: textoDe(r) });
     const paraVoz = (x: Reply) => (x.detail ? `${x.text} O detalhe está no painel.` : x.text);
     const depois = r.followUp?.then((tarde) => { falar('night', { quem: 'night', texto: textoDe(tarde) }); return paraVoz(tarde); });
     return { texto: paraVoz(r), depois };
   }
-  const voz = new VozAoVivo({ pedir: pedirPorVoz, criarCliente: opts.criarClienteVoz, voz: process.env.NIGHT_VOZ_LIVE_VOICE, ...(deps.casa ? { vozes: deps.casa.vozes } : {}) });
+  // Com a conta do ChatGPT ligada no DarkLune, a voz vai direto, com a voz de cada bot. Sem ela, segue pelo Codex.
+  const vozDireta = (): boolean => !opts.criarClienteVoz && (deps.casa?.contaDaVoz.entrou ?? false);
+  const criarClienteVoz = (): RpcCliente | null => opts.criarClienteVoz?.() ?? (vozDireta() ? new VozDireta(deps.casa!.contaDaVoz) : null);
+  const nomesDosBots = (): string[] => deps.bots?.comVoz?.().map((b) => b.nome) ?? [];
+  const ehParar = (t: string): boolean => ordemDeParar(t, nomesDosBots()) !== null;
+  const voz = new VozAoVivo({ pedir: pedirPorVoz, criarCliente: criarClienteVoz, ...(deps.casa ? { ehParar } : {}), voz: process.env.NIGHT_VOZ_LIVE_VOICE, ...(deps.casa ? { vozes: deps.casa.vozes } : {}) });
+  if (deps.casa) deps.casa.pararDeFora = async () => {
+    const vivos = [...await deps.memory.listJobs({ kind: 'radar' }), ...await deps.memory.listJobs({ kind: 'video' })].filter((j) => !FINAL_JOB_STATUSES.includes(j.status));
+    const out: string[] = [];
+    for (const j of vivos) { const r = await coord('painel').decidir({ tipo: 'cancelar-trabalho', kind: j.kind as 'radar' | 'video', numero: j.number }); out.push(textoDe(r).replace(/\.$/, '')); }
+    return out;
+  };
   if (deps.casa) deps.casa.lerVozesDaConta = () => vozesDaConta(opts.criarClienteVoz);
 
   // ---------- Voz por bot: chat de voz com um bot e reunião de voz com o Dr. Lune ----------
@@ -714,21 +733,26 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
       const b = botComVoz(lead);
       if (!b) return `Não tenho o bot ${lead}.`;
       // Sem a casa (só nos testes do servidor), a fala vai pelo mesmo caminho de "bot <nome>, ..." digitado.
-      if (!casa) return { voz: b.voz, regra: regraDoBot(b), quem: b.nome, pedir: (t) => pedirPorVoz(`bot ${b.nome}, ${t}`) };
+      if (!casa) return { voz: b.voz, regra: regraDoBot(b, '', vozDireta()), quem: b.nome, pedir: (t) => pedirPorVoz(`bot ${b.nome}, ${t}`) };
       const convidados = Array.isArray(dados.com) ? dados.com.filter((x): x is string => typeof x === 'string') : [];
       const minha = new CallComBots({
         bot: botComVoz, bots: () => deps.bots?.comVoz?.() ?? [], principal: voz, lead, comecaCom: convidados,
         // A voz de quem foi chamado só fala: não tem para onde mandar pedido.
-        novaVoz: () => new VozAoVivo({ pedir: async () => ({ texto: '' }), criarCliente: opts.criarClienteVoz, ...(casa ? { vozes: casa.vozes } : {}) }),
+        novaVoz: () => new VozAoVivo({ pedir: async () => ({ texto: '' }), criarCliente: criarClienteVoz, ...(casa ? { vozes: casa.vozes } : {}) }),
         abrir: (presentes) => casa.abrirCall(presentes, typeof dados.canal === 'string' ? dados.canal : null),
-        responder: (canal, texto, quem, presentes, aoFalar) => casa.falarNaCall(canal, texto, quem, presentes, aoFalar),
-        acabou: (canal, presentes, desde) => { void casa.acabouCall(canal, presentes, desde).catch((err: Error) => console.error(`[call] ${err.message}`)); },
+        responder: (canal, texto, quem, _presentes, aoFalar, controle) => casa.falarNaCall(canal, texto, quem, aoFalar, controle),
+        aindaAtual: () => ligacao.atual === minha,
+        parar: (texto, canal) => casa.pararPorVoz(texto, canal),
+        acabou: (canal, presentes, desde) => { if (ligacao.atual === minha) casa.ligacao = null; void casa.acabouCall(canal, presentes, desde).catch((err: Error) => console.error(`[call] ${err.message}`)); },
       });
       ligacao.atual = minha;
-      return { voz: b.voz, regra: regraDoBot(b, REGRA_DA_CALL), quem: b.nome, pedir: (t) => minha.pedir(t), aoFechar: () => { void minha.encerrar(); } };
+      casa.ligacao = { aberta: () => (minha.emAndamento ? [lead, ...minha.convidados] : null), mexer: (p) => minha.mexer(p) };
+      return { voz: b.voz, regra: regraDoBot(b, REGRA_DA_CALL, vozDireta()), quem: b.nome, pedir: (t) => minha.pedir(t), aoFechar: () => { void minha.encerrar(); } };
     }
-    return {};
+    return vozDireta() ? { regra: REGRA_DIRETA } : {};
   }
+
+  if (deps.casa) deps.casa.contaDaVoz.aoSair = () => { void ligacao.atual?.encerrar().catch(() => {}); void voz.pararTudo().catch(() => {}); };
 
   async function rotaVoz(rota: string, dados: Record<string, unknown>): Promise<{ status: number; corpo: object }> {
     const sdp = typeof dados.sdp === 'string' ? dados.sdp : '';
@@ -762,6 +786,12 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
       await voz.parar(id);
       return { status: 200, corpo: { ok: true } };
     }
+    // Voz direta: o navegador conta o que passou no canal da ligação (o pedido, a fala que acabou).
+    if (rota === '/api/voz/canal') {
+      const id = typeof dados.sessionId === 'string' ? dados.sessionId : '';
+      const eventos = (Array.isArray(dados.eventos) ? dados.eventos : []).filter((e): e is Record<string, unknown> => !!e && typeof e === 'object' && DO_NAVEGADOR.includes(String((e as { type?: unknown }).type))).slice(0, 20);
+      return { status: 200, corpo: { ok: voz.receberCanal(id, eventos) || (ligacao.atual?.receberCanal(id, eventos) ?? false) } };
+    }
     // O painel ouviu a voz e mediu o tom: é o som que diz se ela é feminina ou masculina.
     if (rota === '/api/voz/tom') {
       const id = typeof dados.sessionId === 'string' ? dados.sessionId : '';
@@ -771,8 +801,18 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
       return { status: 200, corpo: { ok: true, voz: qual, anotou } };
     }
     const desde = typeof dados.desde === 'number' ? dados.desde : 0;
-    ligacao.atual?.manterVivas();
-    return { status: 200, corpo: { ativa: voz.ativa, eventos: voz.eventosDesde(desde) } };
+    const desdeCanal = typeof dados.desdeCanal === 'number' ? dados.desdeCanal : 0;
+    const ver = () => {
+      ligacao.atual?.manterVivas();
+      return { ativa: voz.ativa, eventos: voz.eventosDesde(desde), canal: [...voz.canalDesde(desdeCanal), ...(ligacao.atual?.canalDesde(desdeCanal) ?? [])].sort((a, b) => a.n - b.n) };
+    };
+    let r = ver();
+    // Espera longa: a novidade chega na hora, em vez de no próximo segundo.
+    if (dados.esperar === true && r.ativa && !r.eventos.length && !r.canal.length) {
+      await new Promise<void>((ok) => { const fim = () => { clearTimeout(t); sino.off('novo', fim); ok(); }; const t = setTimeout(fim, 5_000); sino.on('novo', fim); });
+      r = ver();
+    }
+    return { status: 200, corpo: r };
   }
 
   // ---------- HTTP ----------
@@ -833,7 +873,7 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
     if (deps.casa && await rotaDaCasa(deps.casa, req, res, url, { tokenVale: (t) => tokenConfere(t, token), endereco: host.startsWith('localhost') ? `http://${host}` : endereco })) return;
     if (url.pathname === '/icone.svg' && req.method === 'GET') return enviar(res, 200, 'image/svg+xml', ICONE_NIGHT);
     if (url.pathname === '/api/estado' && req.method === 'GET') return enviar(res, 200, 'application/json', comONome(JSON.stringify(await estadoPainel())));
-    const rotasComToken = ['/api/pedir', '/api/decidir', '/api/voz/iniciar', '/api/voz/parar', '/api/voz/eventos', '/api/voz/falante', '/api/voz/tom', '/api/openbot/responder'];
+    const rotasComToken = ['/api/pedir', '/api/decidir', '/api/voz/iniciar', '/api/voz/parar', '/api/voz/eventos', '/api/voz/falante', '/api/voz/tom', '/api/voz/canal', '/api/openbot/responder'];
     if (rotasComToken.includes(url.pathname) && req.method === 'POST') {
       // Só do próprio painel (Origin) e com o token deste início do servidor.
       if (origin === undefined) return enviarJson(res, 403, { texto: 'origem ausente' });

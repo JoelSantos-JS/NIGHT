@@ -170,7 +170,8 @@ export async function avaliar(o: OpcoesDaAvaliacao): Promise<Placar> {
             const registroBots = carregarBots(path.join(mundo, 'bots'), [path.join(mundo, 'skills'), path.join(mundo, 'openbot', 'skills')]);
             const bot = registroBots.bots.get(caso.bot);
             if (!bot) throw new Error(`o bot ${caso.bot} não carregou na versão ${rotulo}: ${registroBots.erros.join(' | ')}`);
-            registroBots.bots.set(caso.bot, { ...bot, motor });
+            // "auto" escolheria a IA de novo por cima da que está em teste.
+            registroBots.bots.set(caso.bot, { ...bot, motor, auto: false });
             const runner = new BotRunner({
               registro: registroBots, store: new MemoriaBotStore(), pastaSkills: [path.join(mundo, 'skills'), path.join(mundo, 'openbot', 'skills')],
               pastaTrabalho: trabalho, executar: o.executar, claudeBin: o.claudeBin, codexBin: o.codexBin, juiz: () => null, raizNight: o.raiz, maxVoltas: o.maxVoltas ?? 0,

@@ -2,7 +2,7 @@
 // com as versões anteriores guardadas. Nenhum caminho sai da pasta certa, e o que o navegador abre vai com o tipo certo.
 
 import { createHash, randomUUID } from 'node:crypto';
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Anexo } from './store.ts';
 
@@ -56,6 +56,27 @@ export class Arquivos {
     return p;
   }
   doBot(bot: string, caminho: string): string { return this.dentro(this.raiz(bot), caminho); }
+  private lixeira(bot: string): string { return path.join(this.pasta, 'lixeira', bot); }
+  /** Tira o arquivo da pasta do bot. Fica na lixeira, e volta inteiro: por isso não pede licença. */
+  apagar(bot: string, caminho: string): void {
+    // Cada exclusão tem a sua pasta: apagar de novo um arquivo com o mesmo nome não destrói o anterior.
+    const de = this.doBot(bot, caminho); const vez = path.join(this.lixeira(bot), `${String(Date.now()).padStart(15, '0')}-${randomUUID().slice(0, 8)}`);
+    mkdirSync(path.dirname(path.join(vez, caminho)), { recursive: true }); renameSync(de, path.join(vez, caminho));
+  }
+  recuperar(bot: string, caminho: string): void {
+    const raiz = this.raiz(bot); const lixo = this.lixeira(bot);
+    const vez = (existsSync(lixo) ? readdirSync(lixo) : []).sort().reverse().find((d) => { try { this.dentro(path.join(lixo, d), caminho); return true; } catch { return false; } });
+    if (!vez) throw new Error('esse arquivo não está na lixeira');
+    const de = this.dentro(path.join(lixo, vez), caminho); const para = path.join(raiz, caminho);
+    // A pasta de destino pode ter virado um atalho para fora depois: confere a parte que já existe antes de criar o resto.
+    let existe = path.dirname(para); while (!existsSync(existe)) existe = path.dirname(existe);
+    const real = realpathSync(existe); const base = realpathSync(raiz);
+    if (real !== base && !real.startsWith(base + path.sep)) throw new Error('caminho fora da pasta');
+    if (existsSync(para)) throw new Error('já existe um arquivo com esse nome na pasta: mude o nome dele antes');
+    mkdirSync(path.dirname(para), { recursive: true });
+    // O link falha se outro programa criou o arquivo neste meio-tempo; mudar o nome trocaria o dele.
+    if (statSync(de).isFile()) { linkSync(de, para); unlinkSync(de); } else renameSync(de, para);
+  }
 
   listar(bots: string[], limite = 400): ArquivoDoBot[] {
     const out: ArquivoDoBot[] = [];

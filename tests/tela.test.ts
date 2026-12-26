@@ -24,6 +24,11 @@ test('cada módulo importa só o que o outro exporta', () => {
   for (const [n, c] of Object.entries(js)) for (const m of c.matchAll(/import \{([^}]*)\} from '\.\/([\w.-]+)'/g)) for (const x of m[1]!.split(',').map((y) => y.trim())) assert.ok(exporta(m[2]!).has(x), `${n}: ${x} não sai de ${m[2]}`);
 });
 
+// Em 26/12 a tela Mais parou de abrir: ela desenha na hora, não devolve promessa, e o app fazia fn(...).finally.
+test('abrir uma tela não supõe que ela devolve promessa', () => {
+  assert.match(js['app.js']!, /await fn\(palco, args\)/); assert.doesNotMatch(js['app.js']!, /\bfn\(palco, args\)\s*\./);
+});
+
 test('texto do servidor nunca entra como HTML', () => {
   for (const [n, c] of Object.entries(js)) assert.equal([...c.matchAll(/innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function/g)].length, n === 'nucleo.js' ? 1 : 0, n);
   assert.match(js['nucleo.js']!, /t\.innerHTML = `<svg[^`]*\$\{I\[n\] \|\| ''\}<\/svg>`/);

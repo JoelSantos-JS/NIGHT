@@ -79,6 +79,8 @@ kbd { font: 11px var(--letra); color: var(--tinta3); }
 .topo.fina h1 { font-size: 17px; letter-spacing: -.01em; } .topo.fina .av { width: 40px; height: 40px; font-size: 17px; }
 .palco:not(.t-conversa) > .topo.fina { position: sticky; top: 0; z-index: 3; background: var(--mesa); margin: 0 calc(-1 * clamp(20px, 3.4vw, 48px)) 18px; padding: 11px clamp(20px, 3.4vw, 48px); max-width: none; }
 .topo-t { flex: 1; min-width: 0; } .ib.so-cel { display: none; }
+.tocando { display: grid; justify-items: center; gap: 12px; padding: 12px 0; text-align: center; }
+.conta .lin-t { gap: 6px; } .conta .acoes { gap: 8px 12px; } .modelos { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
 .acoes { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; } .acoes.fim { justify-content: flex-end; }
 
 /* Botões e campos */
@@ -290,3 +292,197 @@ dialog { color: var(--tinta); } .janela { border: 1px solid var(--linha2); borde
 .garimpo-pe { margin-top: 26px; max-width: 75ch; }
 @media (max-width: 760px) { .garimpar { grid-template-columns: minmax(0, 1fr); } .garimpar select { width: 100%; } .garimpo-vivo { margin-bottom: 14px; grid-template-columns: minmax(0, 1fr); } .garimpo-tela { width: 100%; } .garimpo-mais, .fracas .garimpo-mais { padding-inline: 16px; } }
 section.quadro.solto { margin-top: 14px; }
+
+/* Vozes do time e parar tudo */
+.vozes { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr)); }
+.voz-bot { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1.4fr); align-items: center; gap: 10px; min-width: 0; }
+.voz-bot strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.voz-bot select { min-width: 0; width: 100%; }
+.aviso-voz { border: 1px solid var(--linha); border-radius: var(--r2); padding: 12px 14px; display: grid; gap: 10px; }
+/* Gasto: o dia primeiro. */ .gasto-sec { margin-top: 30px; } .gasto-sec > h2 { margin-bottom: 10px; } .gasto-sec .campo { max-width: 420px; }
+.gasto-hoje .partes { display: flex; gap: 3px; height: 14px; margin: 14px 0 12px; } .partes i { min-width: 4px; border-radius: 4px; } .p1 { background: var(--acento); } .p2 { background: var(--anda); } .p3 { background: var(--pede); }
+.legenda-g { list-style: none; padding: 0; margin: 0 0 12px; display: grid; gap: 6px; max-width: 420px; } .legenda-g li { display: grid; grid-template-columns: 12px 1fr auto 44px; align-items: center; gap: 10px; } .legenda-g i { width: 12px; height: 12px; border-radius: 3px; } .legenda-g b, .legenda-g small, .dir-g { font-variant-numeric: tabular-nums; } .legenda-g small { text-align: right; color: var(--tinta2); }
+.gasto-cab { display: flex; align-items: center; justify-content: space-between; gap: 12px; } .gasto-cab select { width: auto; } .dir-g { margin-left: auto; display: grid; text-align: right; flex: none; } .dir-g small { color: var(--tinta2); }
+
+/* ---------- Qualquer tela: do celular ao monitor grande (desenho do Codex, 26/12) ---------- */
+/* 1. Estrutura intermediária */
+@media (min-width: 761px) and (max-width: 1100px) {
+  :root { --lado: clamp(244px, 29vw, 280px); }
+  .lado { padding-inline: 8px; }
+  .conv { column-gap: 8px; padding-inline: 7px; }
+  .nav { font-size: 10.5px; padding-inline: 0; }
+  .palco:not(.t-conversa) { padding-inline: 20px; }
+  .palco:not(.t-conversa) > .topo.fina {
+    margin-inline: -20px; padding-inline: 20px;
+  }
+}
+@media (min-width: 1101px) and (max-width: 1440px) {
+  .app.com-fio { grid-template-columns: 272px minmax(0, 1fr) 340px; }
+}
+
+/* 2. Monitores grandes */
+@media (min-width: 1441px) {
+  .palco:not(.t-conversa) > :not(.topo.fina, .estreita, .vazio, .kanban) {
+    max-width: clamp(1180px, 76vw, 1680px);
+    margin-inline: auto;
+  }
+  .palco:not(.t-conversa) > :is(.estreita, .vazio) { margin-inline: auto; }
+  .palco:not(.t-conversa):has(> .estreita) > .topo:not(.fina) { width: 100%; max-width: 760px; }
+  .palco > .kanban { max-width: 1840px; margin-inline: auto; }
+}
+
+/* 3. Espaço disponível dentro do painel */
+@media all {
+  .palco:not(.t-conversa) { container: palco / inline-size; }
+  .cartao, .col, .tar, .garimpar, .pedir, .escreve { min-width: 0; }
+  .garimpar, .chips { flex-wrap: wrap; }
+  .garimpar > *, .escreve > * { min-width: 0; }
+  .palco { scroll-padding-block: 84px 24px; }
+  .lista :focus-visible, .barra :focus-visible { outline-offset: -3px; }
+}
+
+/* 4. Garimpo e grades estreitas */
+@container palco (max-width: 720px) {
+  .garimpar { display: flex; flex-wrap: wrap; gap: 8px; }
+  .garimpar > :is(input, textarea, label, .escreve) {
+    flex: 1 1 100%; width: 100%; box-sizing: border-box;
+  }
+  .garimpar :is(input, textarea) { min-width: 0; max-width: 100%; }
+  .duas, .duas.larga { grid-template-columns: minmax(0, 1fr); }
+  .acoes { max-width: 100%; }
+  .quadro { padding-inline: 14px; }
+}
+
+/* 5. Tarefas primeiro, etapas vazias depois */
+@container palco (max-width: 987px) {
+  .kanban {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+    overflow-x: visible; scroll-snap-type: none;
+    margin-inline: 0; padding-inline: 0; gap: 10px;
+  }
+  .kanban > .col { min-height: 0; scroll-snap-align: none; }
+  .kanban > .col:not(:has(.tar)) { order: 1; min-height: 84px; }
+}
+@container palco (max-width: 509px) {
+  .kanban { grid-template-columns: minmax(0, 1fr); }
+  .kanban > .col { padding: 10px; }
+}
+
+/* 6. Toque e teclado */
+@media (max-width: 760px), (pointer: coarse) {
+  .b, .b.p, .ib, .lado-t .ib, .msg-a .ib, .barra a, .nav,
+  .abas a, .tar-t, .chips button, .lin-a, .lin:is(a, button),
+  .palco:not(.t-conversa) > .topo.fina .acoes .b {
+    min-width: 40px; min-height: 40px; box-sizing: border-box;
+  }
+  .barra a { align-content: center; }
+  .janela { max-height: calc(100dvh - 16px); overflow-y: auto; }
+  .escreve:focus-within { scroll-margin-block: 12px 24px; }
+  .palco :is(input, textarea, select) { scroll-margin-block: 16px; }
+}
+
+/* 7. Celular deitado */
+@media (max-height: 479px) and (orientation: landscape) {
+  .topo, .topo.fina, .t-bot > .topo { padding-block: 6px; }
+  .palco:not(.t-conversa) > .topo.fina {
+    position: static; padding-block: 6px; margin-bottom: 8px;
+  }
+  .barra { padding-block: 2px max(2px, env(safe-area-inset-bottom)); }
+  .pedir { padding-block: 10px; }
+  .escreve { margin-block: 2px max(4px, env(safe-area-inset-bottom)); }
+  .lado { padding-block: 4px; gap: 4px; }
+  .janela { max-height: 96dvh; overflow-y: auto; }
+}
+
+/* A marca do serviço divide o nome com a marca da barra e os pontos das imagens. */
+span.marca.servico {
+  position: static; translate: none; display: inline-grid; place-items: center; flex: none;
+  width: 34px; height: 34px; box-sizing: border-box; gap: 0; padding: 0;
+  border: 1px solid var(--linha); border-radius: 10px; background: var(--alto);
+  color: var(--cor, var(--tinta)); font: 600 15px/1 var(--letra); letter-spacing: normal;
+  vertical-align: middle; overflow: hidden; pointer-events: none;
+}
+:root[data-tema=claro] span.marca.servico { color: var(--cor-clara, var(--tinta)); }
+span.marca.servico > svg { display: block; width: 21px; height: 21px; fill: currentColor; stroke: none; }
+span.marca.servico.letra { color: var(--tinta2); }
+:root[data-tema=claro] span.marca.servico.letra { color: var(--tinta2); }
+.chip > span.marca.servico, .b > span.marca.servico {
+  width: 21px; height: 21px; border: 0; border-radius: 6px; background: transparent; font-size: 12px;
+}
+.chip > span.marca.servico > svg, .b > span.marca.servico > svg { width: 17px; height: 17px; }
+.cartao > span.marca.servico { margin-bottom: 5px; }
+.titulo-servico { display: flex; align-items: center; gap: 10px; min-width: 0; overflow-wrap: anywhere; }
+.marca-estado { position: relative; display: inline-grid; width: 34px; height: 34px; flex: none; }
+.marca-estado > .estado {
+  position: absolute; right: -2px; bottom: -2px; width: 11px; height: 11px;
+  box-sizing: border-box; border-width: 2px; box-shadow: 0 0 0 2px var(--folha);
+}
+.marca-estado > .estado.falta { background: var(--folha); }
+.lin.com-marca > .lin-t { min-width: 0; overflow-wrap: anywhere; }
+.lin.com-marca > .acoes { min-width: 0; flex-wrap: wrap; }
+@media (max-width: 760px) {
+  .lin.rot.com-marca { column-gap: 10px; row-gap: 9px; }
+  .lin.rot.com-marca > .lin-t { flex: 1 1 calc(100% - 44px); }
+  .lin.rot.com-marca > .acoes { margin-left: 44px; flex: 1 1 calc(100% - 44px); max-width: calc(100% - 44px); }
+  .quadro-t:has(.titulo-servico), .quadro-t:has(.b > .marca.servico) { flex-wrap: wrap; }
+}
+@media (max-width: 380px) {
+  .lin.rot.com-marca > .acoes { margin-left: 0; flex-basis: 100%; max-width: 100%; }
+}
+
+.consumo-contas { display: grid; gap: 12px; margin: 0 0 28px; min-width: 0; }
+.consumo-contas .gasto-cab { flex-wrap: wrap; }
+.consumo-contas .b:disabled { opacity: .55; cursor: wait; }
+.consumo-estado:empty { display: none; }
+.consumo-grade { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 12px; min-width: 0; }
+.consumo-conta { gap: 16px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.consumo-nome { display: flex; align-items: center; gap: 10px; min-width: 0; flex-wrap: wrap; }
+.consumo-nome > :first-child { flex: none; }
+.consumo-nome .lin-t { flex: 1 1 110px; }
+.consumo-nome .lin-t strong { font-size: 16px; font-weight: 600; }
+.consumo-nome .selo { max-width: 100%; white-space: normal; }
+.consumo-linha { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; min-width: 0; }
+.consumo-linha b { margin-left: auto; font-weight: 600; text-align: right; }
+.consumo-janela { display: grid; gap: 5px; --cor-consumo: var(--ok); }
+.consumo-janela.atencao { --cor-consumo: var(--pede); }
+.consumo-janela.alto { --cor-consumo: var(--ruim); }
+.consumo-janela .consumo-linha { font-size: 14px; }
+.consumo-janela .consumo-linha b { color: var(--cor-consumo); }
+.consumo-janela .medida { height: 6px; }
+.consumo-janela .medida i { background: var(--cor-consumo); }
+.consumo-janela small { justify-self: end; }
+.consumo-tokens { display: grid; gap: 7px; padding-top: 12px; border-top: 1px solid var(--linha); }
+.consumo-dias { margin: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.consumo-dias > div { min-width: 0; display: grid; gap: 2px; align-content: start; }
+.consumo-dias dt { font-size: 12.5px; color: var(--tinta2); }
+.consumo-dias dd { margin: 0; font-size: clamp(13px, 1.1vw, 16px); font-weight: 600; letter-spacing: -.02em; overflow-wrap: anywhere; }
+.consumo-creditos { display: grid; gap: 5px; }
+.consumo-extra { display: grid; gap: 4px; padding: 10px 12px; border-radius: var(--r); background: var(--pede-veu); }
+.consumo-extra strong, .consumo-extra small { color: var(--pede); }
+.consumo-extra b { font-size: 14px; }
+.consumo-aviso { color: var(--pede); font-size: 13px; }
+.consumo-vazio, .consumo-espera { grid-column: 1 / -1; justify-items: start; }
+.consumo-espera i { display: block; width: 100%; max-width: 420px; height: 6px; border-radius: 99px; background: var(--alto); }
+.consumo-espera i:last-child { width: 65%; }
+@media (max-width: 760px) {
+  .consumo-grade { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .consumo-conta { padding: 14px; gap: 13px; }
+  .consumo-contas { margin-bottom: 22px; }
+  .consumo-contas .gasto-cab .b { min-height: 44px; padding-inline: 14px; }
+  .consumo-dias dd { font-size: 14px; }
+}
+@media (max-width: 380px) {
+  .consumo-dias { grid-template-columns: minmax(0, 1fr); gap: 5px; }
+  .consumo-dias > div { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+  .consumo-dias dd { text-align: right; }
+}
+
+.barras > div {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.barras > div:last-child > :is(b, small) {
+  justify-self: end;
+  text-align: right;
+  white-space: nowrap;
+}

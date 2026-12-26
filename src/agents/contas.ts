@@ -1,0 +1,794 @@
+import { spawn, type ChildProcessWithoutNullStreams, type SpawnOptionsWithoutStdio } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import {
+  existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync,
+  statSync, unlinkSync, writeFileSync,
+} from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
+import { agentEnv } from './env.ts';
+import { findClaudeBin, findCodexBin } from './research.ts';
+
+export type Ia = 'claude' | 'codex';
+export type EstadoConta = 'pronto' | 'sem-login' | 'erro' | 'nao-instalado';
+
+export interface Conta {
+  id: string;
+  ia: Ia;
+  nome: string;
+  pasta: string | null;
+  estado: EstadoConta;
+  plano: string | null;
+  email: string | null;
+  versao: string | null;
+  padrao: boolean;
+  ligada: boolean;
+  limiteAte: string | null;
+}
+
+type Cadastro = Pick<Conta, 'id' | 'ia' | 'nome' | 'pasta' | 'ligada' | 'limiteAte'>;
+type Situacao = Pick<Conta, 'estado' | 'plano' | 'email' | 'versao'>;
+
+export type AbrirConta = (
+  bin: string,
+  args: string[],
+  opcoes: SpawnOptionsWithoutStdio,
+) => ChildProcessWithoutNullStreams;
+
+export interface OpcoesContas {
+  arquivo: string;
+  raiz: string;
+  abrir?: AbrirConta;
+  claudeBin?: string | null;
+  codexBin?: string | null;
+  agora?: () => number;
+}
+
+export interface InicioLogin {
+  id: string;
+  url: string;
+  pedeCodigo: boolean;
+}
+
+export type Andamento = 'esperando' | 'pronto' | { erro: string };
+
+interface Login {
+  conta: Cadastro;
+  nova: boolean;
+  processo: ChildProcessWithoutNullStreams;
+  inicio: Promise<InicioLogin>;
+  enviado: boolean;
+  terminar: (erro?: string) => void;
+}
+
+interface Resposta {
+  code: number | null;
+  stdout: string;
+  stderr: string;
+  falta: boolean;
+}
+
+const CACHE = 60_000;
+const PRAZO = 10 * 60_000;
+const HORA = 3_600_000;
+const PORTA = 'A porta 1455 está ocupada. Termine o outro login do ChatGPT ou da voz e tente de novo.';
+const FALHA = 'Não consegui concluir o login. Tente de novo.';
+const TITULO = { claude: 'Claude', codex: 'Codex' };
+const VARIAVEL = { claude: 'CLAUDE_CONFIG_DIR', codex: 'CODEX_HOME' };
+
+const vazio = (estado: EstadoConta = 'erro'): Situacao => ({
+  estado, plano: null, email: null, versao: null,
+});
+
+function conferirIa(ia: Ia): void {
+  if (ia !== 'claude' && ia !== 'codex') throw new Error('IA desconhecida.');
+}
+
+function nomeValido(nome: string): string {
+  if (typeof nome !== 'string' || !nome.trim() || nome.trim().length > 80) {
+    throw new Error('Escolha um nome de até 80 caracteres.');
+  }
+  return nome.trim();
+}
+
+function padrao(ia: Ia): Cadastro {
+  return {
+    id: `${ia}-padrao`, ia, nome: 'Padrão do computador',
+    pasta: null, ligada: true, limiteAte: null,
+  };
+}
+
+function pastaPadrao(ia: Ia): string {
+  const env = agentEnv();
+  const chave = Object.keys(env).find((k) => k.toUpperCase() === VARIAVEL[ia]);
+  return resolve((chave && env[chave]) || join(homedir(), ia === 'codex' ? '.codex' : '.claude'));
+}
+
+function caminho(pasta: string): string {
+  let p = resolve(pasta);
+  try { p = realpathSync.native(p); } catch { /* A pasta pode ainda não existir. */ }
+  return process.platform === 'win32' ? p.toLowerCase() : p;
+}
+
+function ambienteDa(c: Cadastro): Record<string, string> {
+  return c.pasta === null ? {} : { [VARIAVEL[c.ia]]: c.pasta };
+}
+
+function ambienteCli(c: Cadastro): NodeJS.ProcessEnv {
+  const env = agentEnv();
+  if (c.pasta !== null) {
+    for (const k of Object.keys(env)) {
+      if (k.toUpperCase() === VARIAVEL[c.ia]) delete env[k];
+    }
+  }
+  return { ...env, ...ambienteDa(c), BROWSER: 'none' };
+}
+
+function emailValido(v: unknown): string | null {
+  return typeof v === 'string' && v.length <= 254 && /^[^\s@]+@[^\s@]+$/.test(v) ? v : null;
+}
+
+function planoValido(v: unknown): string | null {
+  return typeof v === 'string' && /^[\p{L}\d _+-]{1,48}$/u.test(v) ? v : null;
+}
+
+// Só para exibição. Quem confirma o login é a CLI.
+function dadosCodex(pasta: string | null): Pick<Conta, 'email' | 'plano'> {
+  try {
+    const arquivo = join(pasta ?? pastaPadrao('codex'), 'auth.json');
+    const json = JSON.parse(readFileSync(arquivo, 'utf8'));
+    const token = json?.tokens?.id_token ?? json?.id_token;
+    if (typeof token !== 'string') throw new Error();
+    const partes = token.split('.');
+    if (partes.length !== 3) throw new Error();
+    const claims = JSON.parse(Buffer.from(partes[1]!, 'base64url').toString('utf8'));
+    return {
+      email: emailValido(claims?.email),
+      plano: planoValido(claims?.['https://api.openai.com/auth']?.chatgpt_plan_type),
+    };
+  } catch {
+    return { email: null, plano: null };
+  }
+}
+
+function urlLogin(ia: Ia, saida: string): string | null {
+  const inicio = ia === 'codex'
+    ? 'https://auth.openai.com/oauth/authorize?'
+    : 'https://claude.com/cai/oauth/authorize?';
+
+  const pos = saida.indexOf(inicio);
+  if (pos < 0) return null;
+  const trecho = saida.slice(pos).split(/[\s<>"']/, 1)[0];
+  if (!trecho || trecho.length <= inicio.length || trecho.length > 16_384) return null;
+
+  try {
+    const url = new URL(trecho);
+    const esperado = new URL(inicio);
+    if (url.origin !== esperado.origin || url.pathname !== esperado.pathname
+      || url.username || url.password || url.hash) return null;
+    return url.href;
+  } catch {
+    return null;
+  }
+}
+
+// Interpreta apenas a saída das CLIs.
+export function lerLimite(texto: string, agora = new Date()): Date | null {
+  const s = stripVTControlCharacters(texto).slice(-16_384);
+
+  const iso = s.match(
+    /(?:resets?|retry|try again|available again|volta|reinicia)[^\n]{0,80}?(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2}))/i,
+  );
+  if (iso) {
+    const d = new Date(iso[1]!);
+    return d > agora ? d : null;
+  }
+
+  const relativo = s.match(
+    /(?:try again in|retry in|resets? in|tente novamente em|volta em)\s*(?:(\d+)\s*(?:hours?|hrs?|h|horas?)\s*)?(?:(\d+)\s*(?:minutes?|mins?|m|minutos?)\s*)?(?:(\d+)\s*(?:seconds?|secs?|s|segundos?))?/i,
+  );
+  if (relativo) {
+    const ms = Number(relativo[1] || 0) * HORA
+      + Number(relativo[2] || 0) * 60_000
+      + Number(relativo[3] || 0) * 1000;
+    if (ms > 0 && Number.isFinite(ms) && ms <= 365 * 24 * HORA) {
+      return new Date(agora.getTime() + ms);
+    }
+  }
+
+  const m = s.match(
+    /(?:resets?|try again|retry|available again|volta|reinicia)\s*(?:at|after|às|em|:)?\s*(?:on\s+)?(?:(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+(\d{1,2})(?:,\s*(\d{4}))?,?\s*(?:at\s*)?)?(\d{1,2})(?::(\d{2}))?(?:\s*(am|pm))?(?:\s*\(([A-Za-z_+-]+(?:\/[A-Za-z_+-]+)*)\)|\s+(UTC|GMT))?/i,
+  );
+  if (!m || (!m[5] && !m[6])) return null;
+
+  let hora = Number(m[4]);
+  const minuto = Number(m[5] || 0);
+  const periodo = m[6]?.toLowerCase();
+  if (minuto > 59 || hora > 23 || (periodo && (hora < 1 || hora > 12))) return null;
+  if (periodo) hora = hora % 12 + (periodo === 'pm' ? 12 : 0);
+
+  const fuso = m[7] || m[8];
+  try {
+    const formato = new Intl.DateTimeFormat('en-GB', {
+      timeZone: fuso || undefined, hourCycle: 'h23',
+      year: 'numeric', month: 'numeric', day: 'numeric',
+      hour: 'numeric', minute: 'numeric', second: 'numeric',
+    });
+
+    const local = (data: Date) => {
+      const p = Object.fromEntries(
+        formato.formatToParts(data).filter((x) => x.type !== 'literal').map((x) => [x.type, Number(x.value)]),
+      );
+      return Date.UTC(p.year!, p.month! - 1, p.day!, p.hour!, p.minute!, p.second!);
+    };
+
+    const hoje = new Date(local(agora));
+    const meses = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+    const mes = m[1] ? meses.indexOf(m[1].slice(0, 3).toLowerCase()) : hoje.getUTCMonth();
+    const dia = m[2] ? Number(m[2]) : hoje.getUTCDate();
+    const ano = m[3] ? Number(m[3]) : hoje.getUTCFullYear();
+    const alvo = new Date(Date.UTC(ano, mes, dia, hora, minuto));
+
+    if (alvo.getUTCDate() !== dia || alvo.getUTCMonth() !== mes) return null;
+    if (alvo <= hoje) {
+      if (m[3]) return null;
+      if (m[1]) alvo.setUTCFullYear(ano + 1);
+      else alvo.setUTCDate(dia + 1);
+    }
+
+    let t = alvo.getTime();
+    for (let i = 0; i < 3; i++) t += alvo.getTime() - local(new Date(t));
+    const volta = new Date(t);
+    return volta > agora && local(volta) === alvo.getTime() ? volta : null;
+  } catch {
+    return null;
+  }
+}
+
+export class Contas {
+  private readonly arquivo: string;
+  private readonly raiz: string;
+  private readonly abrir: AbrirConta;
+  private readonly agora: () => number;
+  private readonly bins: Record<Ia, string | null>;
+  private registros: Cadastro[];
+  private situacoes = new Map<string, Situacao>();
+  private logins = new Map<string, Login>();
+  private resultados = new Map<string, Andamento>();
+  private cache?: { em: number; promessa: Promise<Conta[]> };
+  private geracao = 0;
+
+  constructor(o: OpcoesContas) {
+    this.arquivo = resolve(o.arquivo);
+    this.raiz = resolve(o.raiz);
+    this.abrir = o.abrir ?? ((bin, args, opcoes) => spawn(bin, args, opcoes));
+    this.agora = o.agora ?? Date.now;
+    this.bins = {
+      claude: o.claudeBin === undefined ? findClaudeBin() : o.claudeBin,
+      codex: o.codexBin === undefined ? findCodexBin() : o.codexBin,
+    };
+    this.registros = this.carregar();
+  }
+
+  private carregar(): Cadastro[] {
+    if (!existsSync(this.arquivo)) return [padrao('claude'), padrao('codex')];
+    try {
+      const dados: unknown = JSON.parse(readFileSync(this.arquivo, 'utf8'));
+      if (!Array.isArray(dados)) throw new Error();
+
+      const lista: Cadastro[] = [];
+      const ids = new Set<string>();
+      const pastas = new Set<string>();
+
+      for (const r of dados) {
+        conferirIa(r.ia);
+        if (typeof r.id !== 'string' || !/^[a-z0-9-]{1,100}$/.test(r.id)
+          || !r.id.startsWith(`${r.ia}-`) || ids.has(r.id)
+          || typeof r.ligada !== 'boolean') throw new Error();
+
+        const base = r.id === padrao(r.ia).id;
+        if (base ? r.pasta !== null : typeof r.pasta !== 'string' || !isAbsolute(r.pasta)) {
+          throw new Error();
+        }
+
+        const pasta = base ? null : resolve(r.pasta);
+        const chave = caminho(pasta ?? pastaPadrao(r.ia));
+        if (pastas.has(chave)) throw new Error();
+        pastas.add(chave);
+        ids.add(r.id);
+
+        lista.push({
+          id: r.id, ia: r.ia, pasta, nome: nomeValido(r.nome), ligada: r.ligada,
+          limiteAte: typeof r.limiteAte === 'string' && Number.isFinite(Date.parse(r.limiteAte))
+            ? new Date(r.limiteAte).toISOString() : null,
+        });
+      }
+
+      for (const ia of ['claude', 'codex'] as const) {
+        const c = padrao(ia);
+        if (!ids.has(c.id)) {
+          if (pastas.has(caminho(pastaPadrao(ia)))) throw new Error();
+          lista.push(c);
+        }
+      }
+      return lista;
+    } catch {
+      throw new Error('Não consegui ler a lista de contas. Confira o arquivo antes de continuar.');
+    }
+  }
+
+  private invalidar(): void {
+    this.geracao++;
+    this.cache = undefined;
+  }
+
+  private salvar(lista: Cadastro[]): void {
+    const temporario = `${this.arquivo}.${randomUUID()}.tmp`;
+    try {
+      mkdirSync(dirname(this.arquivo), { recursive: true, mode: 0o700 });
+      const dados = lista.map(({ id, ia, nome, pasta, ligada, limiteAte }) => ({
+        id, ia, nome, pasta, ligada, limiteAte,
+      }));
+      writeFileSync(temporario, JSON.stringify(dados, null, 2), {
+        encoding: 'utf8', flag: 'wx', mode: 0o600, flush: true,
+      });
+      renameSync(temporario, this.arquivo);
+    } catch {
+      try { unlinkSync(temporario); } catch { /* Só o temporário desta gravação. */ }
+      throw new Error('Não consegui salvar a lista de contas.');
+    }
+    this.registros = lista;
+    this.invalidar();
+  }
+
+  private registro(id: string): Cadastro {
+    const c = this.registros.find((x) => x.id === id);
+    if (!c) throw new Error('Conta não encontrada.');
+    return c;
+  }
+
+  private conta(c: Cadastro): Conta {
+    return {
+      ...c,
+      ...this.situacoes.get(c.id) ?? vazio(),
+      padrao: c.pasta === null,
+      limiteAte: c.limiteAte && Date.parse(c.limiteAte) > this.agora() ? c.limiteAte : null,
+    };
+  }
+
+  private perguntar(c: Cadastro, args: string[]): Promise<Resposta> {
+    const bin = this.bins[c.ia];
+    const falha = (falta = false): Resposta => ({ code: null, stdout: '', stderr: '', falta });
+    if (!bin) return Promise.resolve(falha(true));
+
+    return new Promise((ok) => {
+      let filho: ChildProcessWithoutNullStreams;
+      try {
+        filho = this.abrir(bin, args, { env: ambienteCli(c), windowsHide: true });
+      } catch (e) {
+        ok(falha((e as NodeJS.ErrnoException).code === 'ENOENT'));
+        return;
+      }
+
+      let stdout = '';
+      let stderr = '';
+      let acabou = false;
+
+      const fim = (r: Resposta) => {
+        if (acabou) return;
+        acabou = true;
+        clearTimeout(timer);
+        ok(r);
+      };
+
+      const timer = setTimeout(() => {
+        fim(falha());
+        try { filho.kill(); } catch { /* Já saiu. */ }
+      }, 15_000);
+      timer.unref();
+
+      filho.stdout.setEncoding('utf8');
+      filho.stderr.setEncoding('utf8');
+      filho.stdout.on('data', (d) => { stdout = (stdout + d).slice(-32_768); });
+      filho.stderr.on('data', (d) => { stderr = (stderr + d).slice(-32_768); });
+      filho.stdin.on('error', () => {});
+      filho.stdin.end();
+      filho.once('error', (e: NodeJS.ErrnoException) => fim(falha(e.code === 'ENOENT')));
+      filho.once('close', (code) => fim({
+        code, stdout: stripVTControlCharacters(stdout),
+        stderr: stripVTControlCharacters(stderr), falta: false,
+      }));
+    });
+  }
+
+  private async consultar(c: Cadastro, versao?: Promise<Resposta>): Promise<Situacao> {
+    const v = await (versao ?? this.perguntar(c, ['--version']));
+    if (v.falta) return vazio('nao-instalado');
+
+    const info = vazio();
+    info.versao = `${v.stdout}\n${v.stderr}`.match(/\b\d+\.\d+\.\d+\b/)?.[0] ?? null;
+
+    if (c.pasta !== null) {
+      try {
+        if (!statSync(c.pasta).isDirectory()) return info;
+      } catch { return info; }
+    }
+
+    const r = await this.perguntar(c, c.ia === 'claude' ? ['auth', 'status'] : ['login', 'status']);
+    if (r.falta) return vazio('nao-instalado');
+
+    if (c.ia === 'claude') {
+      for (const saida of [r.stdout, r.stderr]) {
+        try {
+          const json = JSON.parse(saida.trim());
+          if (typeof json?.loggedIn !== 'boolean') continue;
+          if (!json.loggedIn) return { ...info, estado: 'sem-login' };
+          if (r.code !== 0) return info;
+          return {
+            ...info, estado: 'pronto',
+            email: emailValido(json.email), plano: planoValido(json.subscriptionType),
+          };
+        } catch { /* A outra saída pode conter o JSON. */ }
+      }
+      return info;
+    }
+
+    const saida = `${r.stdout}\n${r.stderr}`;
+    if (/\bnot logged in\b/i.test(saida)) return { ...info, estado: 'sem-login' };
+    if (r.code === 0 && /\blogged in using chatgpt\b/i.test(saida)) {
+      return { ...info, estado: 'pronto', ...dadosCodex(c.pasta) };
+    }
+    return info;
+  }
+
+  async listar(modo?: 'consumo'): Promise<Conta[]> {
+    // O consumo consulta a própria CLI. Evita abrir outra rodada de processos de login e versão.
+    if (modo === 'consumo') {
+      return this.registros.filter((c) => !this.logins.has(c.id)).map((c) => this.conta(c));
+    }
+    const agora = this.agora();
+    if (!this.cache || agora - this.cache.em >= CACHE || agora < this.cache.em) {
+      const geracao = this.geracao;
+      const registros = [...this.registros];
+      const versoes = new Map<Ia, Promise<Resposta>>();
+
+      const promessa = Promise.all(registros.map(async (c) => {
+        let v = versoes.get(c.ia);
+        if (!v) {
+          v = this.perguntar(padrao(c.ia), ['--version']);
+          versoes.set(c.ia, v);
+        }
+        return [c.id, await this.consultar(c, v)] as const;
+      })).then((situacoes) => {
+        if (geracao !== this.geracao) return this.listar();
+        this.situacoes = new Map(situacoes);
+        return this.registros.map((c) => this.conta(c));
+      });
+
+      this.cache = { em: agora, promessa };
+    }
+
+    await this.cache.promessa;
+    return this.registros.map((c) => this.conta(c));
+  }
+
+  escolher(ia: Ia, preferida?: string | null): Conta | null {
+    conferirIa(ia);
+    const serve = (c: Cadastro) => c.ia === ia && c.ligada
+      && this.situacoes.get(c.id)?.estado === 'pronto'
+      && !this.logins.has(c.id)
+      && (!c.limiteAte || Date.parse(c.limiteAte) <= this.agora());
+
+    const c = (preferida && this.registros.find((x) => x.id === preferida && serve(x)))
+      || this.registros.find(serve);
+    return c ? this.conta(c) : null;
+  }
+
+  ambiente(id: string): Record<string, string> {
+    return ambienteDa(this.registro(id));
+  }
+
+  pasta(id: string): string {
+    const c = this.registro(id);
+    return c.pasta ?? pastaPadrao(c.ia);
+  }
+
+  processo(id: string, args: string[], cwd: string): ChildProcessWithoutNullStreams {
+    const c = this.registro(id);
+    const bin = this.bins[c.ia];
+    if (!bin || !c.ligada || this.logins.has(c.id)) throw new Error('Conta indisponível.');
+    return this.abrir(bin, args, { cwd, env: ambienteCli(c), windowsHide: true });
+  }
+
+  limite(id: string, ate?: Date): void {
+    this.registro(id);
+    const t = ate === undefined ? this.agora() + HORA : ate.getTime();
+    if (!Number.isFinite(t)) throw new Error('Horário de limite inválido.');
+    const limiteAte = t > this.agora() ? new Date(t).toISOString() : null;
+    this.salvar(this.registros.map((c) => c.id === id ? { ...c, limiteAte } : c));
+  }
+
+  lerLimite(texto: string): Date | null {
+    return lerLimite(texto, new Date(this.agora()));
+  }
+
+  mudar(id: string, opcoes: { nome?: string; ligada?: boolean; antes?: string }): void {
+    const c = this.registro(id);
+    if (opcoes.ligada !== undefined && typeof opcoes.ligada !== 'boolean') {
+      throw new Error('Escolha se a conta pode ser usada.');
+    }
+
+    const nova = {
+      ...c,
+      nome: opcoes.nome === undefined ? c.nome : nomeValido(opcoes.nome),
+      ligada: opcoes.ligada ?? c.ligada,
+    };
+    const lista = this.registros.map((x) => x.id === id ? nova : x);
+
+    if (opcoes.antes !== undefined && opcoes.antes !== id) {
+      const outra = this.registro(opcoes.antes);
+      if (outra.ia !== c.ia) throw new Error('Escolha outra conta da mesma IA.');
+      lista.splice(lista.indexOf(nova), 1);
+      lista.splice(lista.findIndex((x) => x.id === outra.id), 0, nova);
+    }
+
+    this.salvar(lista);
+  }
+
+  tirar(id: string): void {
+    const c = this.registro(id);
+    if (c.pasta === null) throw new Error('A conta padrão fica sempre na lista.');
+    this.cancelar(id);
+    this.salvar(this.registros.filter((x) => x.id !== id));
+    this.situacoes.delete(id);
+    this.resultados.delete(id);
+  }
+
+  private conferirPasta(pasta: string): void {
+    const p = caminho(pasta);
+    const usada = this.registros.some((c) => caminho(c.pasta ?? pastaPadrao(c.ia)) === p)
+      || [...this.logins.values()].some((l) => l.conta.pasta && caminho(l.conta.pasta) === p);
+    if (usada) throw new Error('Essa pasta já está em uso.');
+  }
+
+  async cadastrar(ia: Ia, nome: string, pasta: string): Promise<Conta> {
+    conferirIa(ia);
+    const rotulo = nomeValido(nome);
+    let p: string;
+    try {
+      if (typeof pasta !== 'string' || !pasta.trim() || !statSync(pasta).isDirectory()) {
+        throw new Error();
+      }
+      p = realpathSync.native(pasta);
+    } catch {
+      throw new Error('A pasta da conta não existe.');
+    }
+
+    this.conferirPasta(p);
+    const c: Cadastro = {
+      ia, nome: rotulo, id: `${ia}-${randomUUID()}`,
+      pasta: p, ligada: true, limiteAte: null,
+    };
+
+    const situacao = await this.consultar(c);
+    if (situacao.estado !== 'pronto') {
+      throw new Error('Não encontrei um login ativo da assinatura nessa pasta.');
+    }
+
+    this.conferirPasta(p);
+    this.salvar([...this.registros, c]);
+    this.situacoes.set(c.id, situacao);
+    return this.conta(c);
+  }
+
+  private criar(ia: Ia): Cadastro {
+    try {
+      mkdirSync(this.raiz, { recursive: true, mode: 0o700 });
+      for (let n = 1; n <= 100_000; n++) {
+        const id = `${ia}-${n}`;
+        if (this.registros.some((c) => c.id === id) || this.logins.has(id)) continue;
+        const pasta = join(this.raiz, id);
+        // Sobrou vazia de um login que não terminou: serve de novo. Com qualquer coisa dentro, não se mexe.
+        const vazia = existsSync(pasta) && !readdirSync(pasta).length;
+        if (existsSync(pasta) && !vazia) continue;
+        this.conferirPasta(pasta);
+        if (vazia) return { id, ia, nome: `${TITULO[ia]} ${n}`, pasta, ligada: true, limiteAte: null };
+        try {
+          mkdirSync(pasta, { mode: 0o700 });
+        } catch (e) {
+          if ((e as NodeJS.ErrnoException).code === 'EEXIST') continue;
+          throw e;
+        }
+        return { id, ia, nome: `${TITULO[ia]} ${n}`, pasta, ligada: true, limiteAte: null };
+      }
+    } catch {
+      throw new Error('Não consegui criar a pasta da conta.');
+    }
+    throw new Error('Não encontrei uma pasta livre para a conta.');
+  }
+
+  async entrar(ia: Ia, id?: string): Promise<InicioLogin> {
+    conferirIa(ia);
+    const bin = this.bins[ia];
+    if (!bin) throw new Error(`${TITULO[ia]} não está instalado neste computador.`);
+
+    const atual = [...this.logins.values()].find((l) =>
+      l.conta.ia === ia && (id === undefined ? l.nova : l.conta.id === id));
+    if (atual) return atual.inicio;
+
+    if (ia === 'codex' && [...this.logins.values()].some((l) => l.conta.ia === ia)) {
+      throw new Error(PORTA);
+    }
+
+    const c = id === undefined ? this.criar(ia) : this.registro(id);
+    if (c.ia !== ia) throw new Error('Essa conta pertence a outra IA.');
+
+    if (c.pasta !== null) {
+      try {
+        if (!statSync(c.pasta).isDirectory()) throw new Error();
+      } catch {
+        throw new Error('A pasta da conta não existe.');
+      }
+    }
+
+    let filho: ChildProcessWithoutNullStreams;
+    try {
+      filho = this.abrir(bin, ia === 'claude' ? ['auth', 'login', '--claudeai'] : ['login'], {
+        env: ambienteCli(c), windowsHide: true,
+      });
+    } catch {
+      throw new Error(`Não consegui abrir o ${TITULO[ia]}.`);
+    }
+
+    let resolver!: (r: InicioLogin) => void;
+    let rejeitar!: (e: Error) => void;
+    const inicio = new Promise<InicioLogin>((ok, erro) => {
+      resolver = ok;
+      rejeitar = erro;
+    });
+
+    let terminou = false;
+    let recebeuUrl = false;
+    let ocupada = false;
+    let stdout = '';
+    let stderr = '';
+    let pausa: NodeJS.Timeout | undefined;
+
+    const terminar = (erro?: string) => {
+      if (terminou) return;
+      terminou = true;
+      clearTimeout(timer);
+      clearTimeout(pausa);
+      this.logins.delete(c.id);
+      stdout = '';
+      stderr = '';
+
+      if (!erro && !recebeuUrl) erro = FALHA;
+      if (!erro) {
+        try {
+          if (id === undefined) this.salvar([...this.registros, c]);
+          else this.invalidar();
+          this.situacoes.set(c.id, vazio('pronto'));
+        } catch {
+          erro = 'O login terminou, mas não consegui salvar a conta.';
+        }
+      }
+
+      if (erro) {
+        if (!recebeuUrl) rejeitar(new Error(erro));
+        this.resultados.set(c.id, { erro });
+        if (id !== undefined) this.situacoes.delete(c.id);
+        this.invalidar();
+        try { filho.kill(); } catch { /* Já saiu. */ }
+      } else {
+        this.resultados.set(c.id, 'pronto');
+      }
+
+      while (this.resultados.size > 100) {
+        const antiga = this.resultados.keys().next().value;
+        if (antiga === undefined) break;
+        this.resultados.delete(antiga);
+      }
+    };
+
+    const timer = setTimeout(() => terminar('O login venceu. Abra o login de novo.'), PRAZO);
+    timer.unref();
+
+    this.resultados.delete(c.id);
+    this.logins.set(c.id, {
+      conta: c, nova: id === undefined, processo: filho, inicio, enviado: false, terminar,
+    });
+    this.invalidar();
+
+    const publicarUrl = () => {
+      if (terminou || recebeuUrl || ocupada) return;
+      const url = urlLogin(ia, stdout) ?? urlLogin(ia, stderr);
+      if (!url) return;
+      recebeuUrl = true;
+      resolver({ id: c.id, url, pedeCodigo: ia === 'claude' });
+      stdout = '';
+      stderr = '';
+    };
+
+    const ler = (canal: 'stdout' | 'stderr', dado: string) => {
+      if (terminou) return;
+      if (canal === 'stdout') stdout = (stdout + dado).slice(-32_768);
+      else stderr = (stderr + dado).slice(-32_768);
+
+      const saida = stripVTControlCharacters(canal === 'stdout' ? stdout : stderr);
+      if (canal === 'stdout') stdout = saida;
+      else stderr = saida;
+
+      if (ia === 'codex' && /EADDRINUSE|address already in use|port 1455 (?:is )?(?:already )?in use|os error (?:98|10048)\b/i.test(saida)) {
+        ocupada = true;
+        terminar(PORTA);
+        return;
+      }
+
+      if (recebeuUrl) return;
+      const url = urlLogin(ia, saida);
+      if (!url) return;
+
+      clearTimeout(pausa);
+      const pos = saida.indexOf('https://');
+      if (pos >= 0 && /\s/.test(saida.slice(pos))) publicarUrl();
+      else {
+        // Algumas versões escrevem a URL sem quebra de linha.
+        pausa = setTimeout(publicarUrl, 600);
+        pausa.unref();
+      }
+    };
+
+    filho.stdout.setEncoding('utf8');
+    filho.stderr.setEncoding('utf8');
+    filho.stdout.on('data', (d: string) => ler('stdout', d));
+    filho.stderr.on('data', (d: string) => ler('stderr', d));
+    filho.stdin.on('error', () => terminar('Não consegui entregar o código. Abra o login de novo.'));
+    filho.once('error', (e: NodeJS.ErrnoException) => {
+      terminar(e.code === 'ENOENT' ? `${TITULO[ia]} não está instalado neste computador.` : FALHA);
+    });
+    filho.once('close', (code) => {
+      if (terminou) return;
+      if (code === 0) publicarUrl();
+      terminar(ocupada ? PORTA : code === 0 ? undefined : FALHA);
+    });
+
+    return inicio;
+  }
+
+  async codigo(id: string, texto: string): Promise<void> {
+    const login = this.logins.get(id);
+    if (!login || login.conta.ia !== 'claude') {
+      throw new Error('Não há um login do Claude esperando código.');
+    }
+    if (login.enviado) throw new Error('O código já foi enviado.');
+    if (typeof texto !== 'string' || !texto.trim() || texto.length > 8192 || /[\r\n\0]/.test(texto)) {
+      throw new Error('Cole o código em uma única linha.');
+    }
+
+    login.enviado = true;
+    await new Promise<void>((ok, falha) => {
+      const erro = () => {
+        login.terminar('Não consegui entregar o código. Abra o login de novo.');
+        falha(new Error('Não consegui entregar o código. Abra o login de novo.'));
+      };
+      try {
+        login.processo.stdin.write(`${texto.trim()}\n`, (e) => e ? erro() : ok());
+      } catch {
+        erro();
+      }
+    });
+  }
+
+  andamento(id: string): Andamento {
+    if (this.logins.has(id)) return 'esperando';
+    const r = this.resultados.get(id);
+    if (typeof r === 'object') return { ...r };
+    return r ?? { erro: 'Login não encontrado. Abra o login de novo.' };
+  }
+
+  cancelar(id: string): void {
+    this.logins.get(id)?.terminar('Login cancelado.');
+  }
+}

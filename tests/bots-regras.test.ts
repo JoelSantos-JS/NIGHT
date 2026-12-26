@@ -120,7 +120,7 @@ describe('regras duras (fase 6): no runner', () => {
     };
     const runner = new BotRunner({
       registro: carregarBots(join(RAIZ, 'bots'), SKILLS), store: new MemoriaBotStore(), pastaSkills: SKILLS,
-      pastaTrabalho: mkdtempSync(join(tmpdir(), 'night-rr-')), claudeBin: 'c', executar, juiz: () => null, raizNight: RAIZ,
+      pastaTrabalho: mkdtempSync(join(tmpdir(), 'night-rr-')), claudeBin: 'c', codexBin: null, executar, juiz: () => null, raizNight: RAIZ,
     });
     return { runner, pedidos };
   }

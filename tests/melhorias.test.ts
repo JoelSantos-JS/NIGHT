@@ -62,18 +62,21 @@ test('a melhoria não deixa o programa abrir: ele volta sozinho na abertura segu
   assert.throws(abrirPrograma); const s = abrirPrograma(); assert.match(s, /Voltei ao que era antes/); assert.match(s, /abriu 1\.3/); assert.match(ler('src/conta.ts'), /3;/); assert.match(m.achar(x.id).motivo!, /não abriu/);
 });
 
-test('na casa: só quem comanda tem as ferramentas, e o não do dono não muda nada', async () => {
+test('na casa: só quem comanda tem as ferramentas, e o não do dono não muda nada; o que ele pediu entra direto e reabre', async () => {
   const { raiz, por, ler } = programa(); let roteiro: Roteiro = () => fim('oi');
-  const c = await montarCasa((x) => roteiro(x), [ficha('dr-night', { comanda: true, criaBots: true }), ficha('design')], { raizDoPrograma: raiz });
+  const c = await montarCasa((x) => roteiro(x), [ficha('dr-night', { comanda: true, criaBots: true }), ficha('design')], { raizDoPrograma: raiz, perguntar: async (p) => `{"pediu": ${/<acao>Mudar o código/.test(p) && /<dono>vai/.test(p)}}` });
   try {
-    const usar = async (nome: string, args: Record<string, unknown>) => { let saiu: { texto: string; erro: boolean } | null = null; roteiro = async (x) => { const r = await x.porta!.usar(nome, args); saiu = { texto: r.texto, erro: r.erro }; return fim('feito'); }; await c.conversar('bot:dr-night', 'vai'); return saiu as { texto: string; erro: boolean } | null; };
+    const usar = async (nome: string, args: Record<string, unknown>, dele = true) => { let saiu: { texto: string; erro: boolean } | null = null; roteiro = async (x) => { const r = await x.porta!.usar(nome, args); saiu = { texto: r.texto, erro: r.erro }; return fim('feito'); }; if (dele) await c.conversar('bot:dr-night', 'vai'); else { await c.casa.conversas.enviar('bot:dr-night', { texto: 'chegou um aviso' }); await c.ate(() => saiu !== null, 30_000); } return saiu as { texto: string; erro: boolean } | null; };
     const a = await usar('codigo_copiar', { pedido: 'a metade de um número sai errada' }); const id = /Cópia (m\w+) pronta em (\S+)\. /.exec(a!.texto)!;
     por('src/conta.ts', CERTO, id[2]!); por('tests/metade.test.ts', TESTE, id[2]!);
-    const pedido = usar('codigo_entregar', { id: id[1], resumo: 'A metade sai certa', motivo: 'Dividia por 3' });
+    // Sem fala do dono (um aviso, uma rotina), a mudança mostra o cartão.
+    const pedido = usar('codigo_entregar', { id: id[1], resumo: 'A metade sai certa', motivo: 'Dividia por 3' }, false);
     const cartao = await c.ate(async () => c.casa.aprovacoes.doBot('dr-night')[0]); assert.match(cartao!.detalhe, /Dividia por 3[\s\S]*passaram[\s\S]*\+export const meia/);
     await c.fazer('aprovar', { id: cartao!.id, sim: false }); assert.match((await pedido)!.texto, /disse não/); assert.match(ler('src/conta.ts'), /3;/);
-    const outra = usar('codigo_entregar', { id: id[1], resumo: 'A metade sai certa', motivo: 'Dividia por 3' }); const c2 = await c.ate(async () => c.casa.aprovacoes.doBot('dr-night')[0]);
-    await c.fazer('aprovar', { id: c2!.id, sim: true }); assert.match((await outra)!.texto, /Está no lugar/); assert.match(ler('src/conta.ts'), /2;/);
+    // Pedido dele nesta conversa: entra sem cartão, e o programa é chamado para reabrir.
+    const reabriu: string[] = []; c.casa.reabrir = (x) => { reabriu.push(x); return true; };
+    const outra = await usar('codigo_entregar', { id: id[1], resumo: 'A metade sai certa', motivo: 'Dividia por 3' });
+    assert.match(outra!.texto, /Está no lugar\. O programa reabre sozinho/); assert.deepEqual(reabriu, ['A metade sai certa']); assert.match(ler('src/conta.ts'), /2;/); assert.equal(c.casa.aprovacoes.doBot('dr-night').length, 0);
     const l = await c.ler('melhorias') as { lista: { id: string; estado: string }[] }; assert.equal(l.lista[0]!.estado, 'no-ar'); await c.fazer('melhoria-desfazer', { id: l.lista[0]!.id }); assert.match(ler('src/conta.ts'), /3;/);
     roteiro = async (x) => { const r = await x.porta!.usar('codigo_copiar', { pedido: 'quero mudar o programa' }); assert.ok(r.erro); return fim('ok'); }; await c.conversar('bot:design', 'tenta');
   } finally { await c.fechar(); }

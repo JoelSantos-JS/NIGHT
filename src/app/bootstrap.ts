@@ -19,6 +19,9 @@ import type { CodingAgent, Memory } from '../core/interfaces.ts';
 import type { AgentName, Job } from '../core/types.ts';
 import { CredentialStore } from '../jobs/credentials.ts';
 import { JobRunner } from '../jobs/runner.ts';
+import { Consumo } from '../agents/consumo.ts';
+import { Contas } from '../agents/contas.ts';
+import { Modelos } from '../agents/modelos.ts';
 import { avisoDasConexoes, conexoesComCache } from '../agents/conexoes.ts';
 import { classificadorDaAssinatura } from '../router/classificador.ts';
 import { PgMemory } from '../memory/pg-memory.ts';
@@ -47,6 +50,7 @@ import { carregarBots } from '../bots/registry.ts';
 import { BotRunner, executarDeVerdade } from '../bots/runner.ts';
 import { PgTranscricaoStore } from '../transcricao/store.ts';
 import { aoUsar } from '../agents/uso.ts';
+import { LimitesDeGasto } from '../agents/limites.ts';
 import { motivoDoTeto, PgUsoStore } from '../agents/uso-store.ts';
 import { TranscricaoServico } from '../transcricao/servico.ts';
 import { WhisperDoNight } from '../transcricao/stt.ts';
@@ -258,6 +262,10 @@ export async function createNight(opts: CreateNightOptions = {}) {
   const pastasSkills = [...habilidadesProntas, join(nightPaths().data, 'habilidades')];
   const casaDosBots: CasaDoBot = {};
   const regrasDosBots = new RegrasDoDono(join(nightPaths().data, 'bots-regras.json'));
+  const modelos = new Modelos(join(nightPaths().data, 'modelos.json'));
+  // As contas do Claude e do Codex que atendem os bots: login de verdade, pelo programa de cada um.
+  const contasDeIA = new Contas({ arquivo: join(nightPaths().data, 'contas.json'), raiz: join(nightPaths().data, 'contas') });
+  const consumo = new Consumo({ contas: contasDeIA, dados: nightPaths().data, outras: () => casa?.contasComChave() ?? [] });
   const bots = new BotRunner({
     registro: carregarBots(join(equipe, 'bots'), pastasSkills),
     pastaBots: join(equipe, 'bots'),
@@ -269,6 +277,7 @@ export async function createNight(opts: CreateNightOptions = {}) {
     casa: casaDosBots,
     claudeModelo: process.env.NIGHT_BOTS_CLAUDE_MODEL ?? '',
     codexModelo: process.env.NIGHT_BOTS_CODEX_MODEL ?? '',
+    modelos,
   });
   await bots.registrarTodos();
   // Fase 3: o pedido passa pela orquestra, que acorda os bots que o primeiro chamar e junta tudo no fim.
@@ -304,6 +313,7 @@ export async function createNight(opts: CreateNightOptions = {}) {
   });
   // Fase 8: toda chamada às CLIs conta os tokens; o banco guarda (uso_tokens). Medir nunca derruba a chamada.
   const usoStore = await PgUsoStore.open();
+  const limites = new LimitesDeGasto(join(nightPaths().data, 'gasto.json'));
   const pararDeMedir = aoUsar((u) => { usoStore.gravar(u).catch(() => {}); });
   // Transcrição de vídeos (fase 7): legendas pelo yt-dlp, resumo pelo Claude (haiku) da assinatura, base no Postgres.
   const transcricaoStore = await PgTranscricaoStore.open();
@@ -332,7 +342,7 @@ export async function createNight(opts: CreateNightOptions = {}) {
         void casa?.contarFim(r.bot, texto, { rotina: r.id }).catch(() => undefined);
       },
       // Lista do DougBot, item 9: o teto só para o que roda sem o Joel (as rotinas).
-      teto: () => motivoDoTeto(usoStore, Number(process.env.NIGHT_TETO_TOKENS_DIA ?? 0)),
+      teto: () => motivoDoTeto(usoStore, limites.tetoDia),
     },
   );
   const rotinas = {
@@ -502,6 +512,7 @@ export async function createNight(opts: CreateNightOptions = {}) {
         baixar: (url) => baixarHttps(url),
         pastaDoRevisor: join(nightPaths().data, 'bots', 'revisor'),
         rodarRevisor: (pedido, dados) => orquestra.rodarComDados('revisor', pedido, dados),
+        paradoEm: () => orquestra.paradoEm,
         executar: executarDeVerdade(10 * 60_000),
       }),
       writer: process.env.NIGHT_META_TOKEN?.trim() && process.env.NIGHT_META_WRITER !== 'mcp'
@@ -521,7 +532,7 @@ export async function createNight(opts: CreateNightOptions = {}) {
   const textoInteiro = (r: { text: string; detail?: string }) => (r.detail ? `${r.text}\n\n${r.detail}` : r.text);
   const quemEscolhe = new JuizClaude(process.env.NIGHT_ESCOLHA_MODEL ?? 'haiku', undefined, 40_000, 'escolha');
   casa = new Casa({
-    store: await CasaStore.open(), botStore, orquestra, agenda: agendaDosBots, uso: usoStore, regras: regrasDosBots,
+    store: await CasaStore.open(), botStore, orquestra, agenda: agendaDosBots, uso: usoStore, limites, regras: regrasDosBots,
     data: nightPaths().data, pastaBots: join(equipe, 'bots'), habilidadesProntas, raizDoPrograma: raizNight, videos: transcricoes,
     recarregar: () => bots.recarregar(), erros: () => bots.erros(), pastaDoBot: (b) => bots.pastaDoBot(b),
     night: async (texto) => {
@@ -530,11 +541,13 @@ export async function createNight(opts: CreateNightOptions = {}) {
     },
     criarBot: (d) => drNight.criarBot(d),
     // Sem resposta da CLI ("erro"), conta como ligada: quem diz que não está é o próprio pedido.
-    contas: async () => { const c = await verClis(); const tem = (a: 'claude' | 'codex') => { const x = c.find((y) => y.agente === a); return !x || x.estado === 'pronto' || x.estado === 'erro'; }; return { claude: tem('claude'), codex: tem('codex') }; },
+    contas: async () => { const l = await contasDeIA.listar().catch(() => []); const tem = (ia: 'claude' | 'codex') => { const x = l.filter((c) => c.ia === ia); return !x.length || x.some((c) => c.ligada && (c.estado === 'pronto' || c.estado === 'erro')); }; return { claude: tem('claude'), codex: tem('codex') }; },
     parte: (b, tipo, pedido) => bots.parte(b, tipo, pedido),
+    juntas: (b, pergunta) => bots.juntas(b, pergunta),
+    modelos, contasDeIA, consumo,
     leitor: (p: string) => new JuizClaude(undefined, undefined, 120_000, 'leitor').perguntar(p),
     ...(process.env.NIGHT_ESCOLHA === 'off' ? {} : { perguntar: (p: string) => quemEscolhe.perguntar(p) }),
-    teto: () => motivoDoTeto(usoStore, Number(process.env.NIGHT_TETO_TOKENS_DIA ?? 0)),
+    teto: () => motivoDoTeto(usoStore, limites.tetoDia),
     ...(process.env.NIGHT_ENDERECO?.startsWith('https:') ? { contato: process.env.NIGHT_ENDERECO } : {}),
   });
   casa.ligar(casaDosBots);
