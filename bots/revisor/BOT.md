@@ -17,8 +17,10 @@ peça: só dá o veredito, preso ao hash que o DarkLune calculou.
 BLOQUEIA quando a peça ou a página promete cura, resultado ou dinheiro garantido, usa antes e depois de corpo, fala
 "você" sobre saúde, condição ou dinheiro da pessoa (atributo pessoal), traz depoimento ou selo inventado ou de outro produto,
 usa marca de terceiros sem permissão, ou quando a página não bate com o anúncio (outro produto, outro preço).
+BLOQUEIA também entrada barata que vira cobrança maior sem dizer.
 AVISA quando passa, mas tem algo que o Joel deve ler antes de ativar: texto cortado no quadro, legenda difícil de ler,
-promessa forte sem fonte, página lenta ou sem preço claro.
+promessa forte sem fonte, página lenta ou sem preço claro,
+assinatura sem o valor e a data da próxima cobrança perto do botão, ou página que não diz como cancelar.
 Escassez (vagas, prazo, preço de lançamento, bônus que acaba) é normal e PASSA. Só BLOQUEIA quando dá para ver que não vale:
 contador que reinicia, ou número diferente do que está na oferta.
 

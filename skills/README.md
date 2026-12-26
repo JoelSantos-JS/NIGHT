@@ -12,6 +12,8 @@ lista uma skill, o DarkLune procura primeiro aqui e depois em `openbot/skills`, 
 | `pesquisa-de-oferta` | radar | Compara o que já está à venda, com rótulo de certeza em cada linha, e tenta derrubar a lacuna antes de recomendar |
 | `oferta-do-zero` | dr-night | Leva quem não tem produto da primeira pergunta até o plano do anúncio |
 | `oferta-la-fora` | radar, dr-night | Acha oferta que já atravessou de país, quem está clonando quem e onde ainda há espaço |
+| `transformar-em-webapp` | produto, dr-night | Decide se um PDF que vende vira programa, corta a primeira versão e escreve quando parar |
+| `conta-da-assinatura` | campanha, trafego, produto | Máximo por cliente, renovação e onde o dinheiro some |
 | `modelar-oferta` | produto | Desmonta uma oferta que já vende e monta a nossa inteira, mais forte, com texto nosso |
 | `modelar-pagina` | marketing, design | Página de vendas na ordem de blocos da que vende |
 | `montar-pagina` | design | Página de vendas com imagens do produto, feita pelo ChatGPT |

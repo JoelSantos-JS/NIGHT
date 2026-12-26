@@ -2,7 +2,7 @@
 nome: trafego
 titulo: Lê os resultados dos anúncios na Meta (só lê)
 motor: auto
-skills: [ler-resultados]
+skills: [ler-resultados, conta-da-assinatura]
 autonomia: investigar
 pode_falar_com: [chefe, campanha]
 pasta_saida: trafego

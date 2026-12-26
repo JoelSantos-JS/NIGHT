@@ -5,7 +5,7 @@
 // verificação e não volta sozinho. Quem decide continuar é a pessoa, e entrar no Facebook é escolha dela.
 import type { Page } from 'playwright-core';
 import { Guarda } from '../casa/guarda.ts';
-import { abreBusca, buscasFora, PAISES, precoFora } from './fora.ts';
+import { abreBusca, buscasFora, nomeDaLingua, PAISES, precoFora } from './fora.ts';
 import { bloqueou, doJson, doTexto, FUNIS, precos, type Anuncio } from './ler.ts';
 import { limpar, mercado, ofertas, PADRAO, regua, termos, type Mercado, type Oferta, type PaginaLida, type Perfil } from './nota.ts';
 
@@ -156,14 +156,14 @@ export class Garimpo {
   }
 
   /** Para os bots: o que foi achado, em texto. O que veio de anúncio é dado de terceiro. */
-  resumo(quantas = 15, assunto = '', so: { pais?: string; brasileiros?: boolean } = {}): string {
+  resumo(quantas = 15, assunto = '', so: { pais?: string; lingua?: string; brasileiros?: boolean } = {}): string {
     const v = this.ver(); const q = assunto.toLowerCase().trim();
-    const l = v.ofertas.filter((o) => (!so.pais || o.paises.includes(so.pais)) && (!so.brasileiros || o.brasileiro)).filter((o) => !q || `${o.nome} ${o.titulo} ${o.texto} ${o.termos.join(' ')}`.toLowerCase().includes(q)).slice(0, Math.min(30, Math.max(1, quantas)));
-    if (!l.length && (so.pais || so.brasileiros)) return `Nada assim no que já foi garimpado${so.brasileiros ? '. A pista de brasileiro só aparece fora do Brasil, e quase sempre depois de abrir a página' : ''}.`;
+    const l = v.ofertas.filter((o) => (!so.pais || o.paises.includes(so.pais)) && (!so.lingua || o.lingua === so.lingua) && (!so.brasileiros || o.brasileiro)).filter((o) => !q || `${o.nome} ${o.titulo} ${o.texto} ${o.termos.join(' ')}`.toLowerCase().includes(q)).slice(0, Math.min(30, Math.max(1, quantas)));
+    if (!l.length && (so.pais || so.lingua || so.brasileiros)) return `Nada assim no que já foi garimpado${so.brasileiros ? '. A pista de brasileiro só aparece fora do Brasil, e quase sempre depois de abrir a página' : ''}.`;
     if (!l.length) return q ? `Nada sobre "${assunto}" no que já foi garimpado.` : 'Nenhuma oferta garimpada ainda.';
     const m = v.mercado; const g = regua(v.perfil);
     return [`${v.anuncios} anúncios lidos em ${v.buscas} buscas. Régua: ${g.dias} dias no ar e ${g.variacoes} variações. A nota é estimada pelo texto e pelos números; tempo no ar é sinal de venda, não prova.`,
-      ...l.map((o, i) => `${i + 1}. ${o.nome} | nota ${o.nota} | ${o.passou ? 'passou na régua' : 'pouca prova'} | ${o.dias ?? '?'} dias no ar, ${o.variacoes} variações, ${o.novos30} anúncios novos em 30 dias | ${o.preco === null ? 'preço não achado' : `${o.moeda === 'R$' ? reais(o.preco) : `${o.moeda} ${o.preco}`}${o.recorrente ? ' por mês' : ''} (lido ${o.precoDe === 'página' ? 'na página' : 'no anúncio'})`} | ${FUNIS[o.funil] ?? ''}\n   Primeira frase: "${o.gancho}"\n   Por quê: ${o.motivos.map(([s, t]) => `${s} ${t}`).join('; ')}${o.paises.join() === 'BR' ? '' : `\n   Onde vi: ${o.paises.map((c) => PAISES[c]?.nome ?? c).join(', ')}${o.pistas.length ? `. ${o.brasileiro ? 'Parece de brasileiro' : 'Pista fraca de brasileiro'}: ${o.pistas.join('; ')}` : ''}`}${o.iguais.length ? `\n   Quase o mesmo texto: ${o.iguais.slice(0, 8).map((x) => `${x.nome} (${x.paises.join(', ')})`).join('; ')}` : ''}\n   Anúncio: https://www.facebook.com/ads/library/?id=${o.anuncioId}${o.link ? `\n   Página: ${o.link}` : ''}`),
+      ...l.map((o, i) => `${i + 1}. ${o.nome} | nota ${o.nota} | ${o.passou ? 'passou na régua' : 'pouca prova'} | ${o.dias ?? '?'} dias no ar, ${o.variacoes} variações, ${o.novos30} anúncios novos em 30 dias | ${o.lingua ? `em ${nomeDaLingua(o.lingua)}` : 'língua não vista'} | ${o.preco === null ? 'preço não achado' : `${o.moeda === 'R$' ? reais(o.preco) : `${o.moeda} ${o.preco}`}${o.recorrente ? ' por mês' : ''} (lido ${o.precoDe === 'página' ? 'na página' : 'no anúncio'})`} | ${FUNIS[o.funil] ?? ''}\n   Primeira frase: "${o.gancho}"\n   Por quê: ${o.motivos.map(([s, t]) => `${s} ${t}`).join('; ')}${o.paises.join() === 'BR' ? '' : `\n   Onde vi: ${o.paises.map((c) => PAISES[c]?.nome ?? c).join(', ')}${o.pistas.length ? `. ${o.brasileiro ? 'Parece de brasileiro' : 'Pista fraca de brasileiro'}: ${o.pistas.join('; ')}` : ''}`}${o.iguais.length ? `\n   Quase o mesmo texto: ${o.iguais.slice(0, 8).map((x) => `${x.nome} (${x.paises.join(', ')})`).join('; ')}` : ''}\n   Anúncio: https://www.facebook.com/ads/library/?id=${o.anuncioId}${o.link ? `\n   Página: ${o.link}` : ''}`),
       m ? `Mercado (${m.n} ofertas com prova). Todo mundo repete: ${m.repetido.map((x) => `${x.nome} (${x.usam})`).join(', ') || 'nada passou de 3 em cada 10'}. Quase ninguém usa: ${m.livre.map((x) => `${x.nome} (${x.usam})`).join(', ') || 'nada sobrando'}. Preço do meio: ${m.precoDoMeio === null ? 'não achado' : reais(m.precoDoMeio)}, lido em ${m.precosLidos}.` : 'Ainda não há 5 ofertas com prova para comparar o mercado.'].join('\n');
   }
 }

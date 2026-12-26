@@ -2,7 +2,7 @@
 nome: produto
 titulo: Produto low-ticket (estrutura, PDFs e bônus)
 motor: auto
-skills: [modelar-oferta]
+skills: [modelar-oferta, transformar-em-webapp, conta-da-assinatura]
 autonomia: rascunho
 pode_falar_com: [chefe, design, marketing]
 web: sim

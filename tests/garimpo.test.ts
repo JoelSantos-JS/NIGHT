@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { test } from 'node:test';
-import { abreBusca, buscasFora, pareceBrasil, pistasDeBrasil, precoFora } from '../src/garimpo/fora.ts';
+import { abreBusca, buscasFora, linguaDe, pareceBrasil, pistasDeBrasil, precoFora } from '../src/garimpo/fora.ts';
 import { doJson, doTexto, precos, type Anuncio } from '../src/garimpo/ler.ts';
 import { limpar, mercado, ofertas, termos } from '../src/garimpo/nota.ts';
 import { ficha, fim, montarCasa, type Roteiro } from './casa-ajuda.ts';
@@ -89,4 +89,10 @@ test('garimpo em dois países num navegador de verdade: reveza, pede o país cer
     const o = (n: string) => v.ofertas.find((x: any) => x.nome === n); assert.deepEqual(o('Ricette Subito').paises, ['IT']); assert.equal(o('Ricette Subito').preco, 19.9); assert.equal(o('Ricette Subito').moeda, '€'); assert.equal(o('Ricette Subito').brasileiro, true); assert.match(o('Ricette Subito').pistas.join(), /cakto/);
     assert.equal(o('Mamma Facile').iguais[0].nome, 'Ricette Subito'); assert.equal(o('Mamma Facile').brasileiro, false);
   } finally { await c.fechar(); await lib.fechar(); }
+});
+
+test('anúncio em outra língua perde nota e não entra na conta do mercado', () => {
+  assert.equal(linguaDe('Você ainda monta orçamento no papel e perde a noite? Aplicativo para eletricista, com garantia.'), 'pt'); assert.equal(linguaDe('Tu hijo no come verduras? Descubre las recetas fáciles para niños con la lista del mercado y sin estrés.'), 'es');
+  assert.equal(linguaDe('Dein Kind isst nicht? Die besten Rezepte für die Familie, mit Einkaufsliste und ohne Stress.'), 'de'); assert.equal(linguaDe('Get the guide for your kids and cook without stress. This is the easy way to start.'), 'en'); assert.equal(linguaDe('Kit digital PDF'), '');
+  const [o] = ofertas([ad({ titulo: '', texto: 'Dein Kind isst nicht? Die besten Rezepte für die Familie, mit Einkaufsliste und ohne Stress.' })], limpar(), {}, HOJE); assert.equal(o!.lingua, 'de'); assert.ok(o!.motivos.some(([s, t]) => s === '-' && /alemão/.test(t)));
 });

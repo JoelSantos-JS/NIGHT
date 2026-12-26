@@ -20,6 +20,17 @@ const FRASES: Record<string, string> = {
 };
 const JUNTO: Record<string, string[]> = { pt: ['pdf', 'modelos prontos', 'ebook'], es: ['pdf', 'plantillas', 'ebook'], it: ['pdf', 'modelli', 'ebook'], fr: ['pdf', 'modèles', 'ebook'], de: ['pdf', 'vorlagen', 'ebook'], en: ['pdf', 'templates', 'ebook'] };
 
+const COMUNS: Record<string, string> = {
+  pt: 'você não com uma para seu sua que mais são do da em ou os', es: 'el los las con una para tu su que más del en y es sin', it: 'il gli di con una per tuo tua che più della non e è senza',
+  fr: 'le les des avec une pour votre vous que plus du est et sans', de: 'der die das mit eine für dein ihr und ist nicht sie ohne zu', en: 'the with your you and for is of to without this get',
+};
+/** A língua do anúncio, pelas palavras miúdas. Texto curto ou empate fica sem resposta. */
+export function linguaDe(t: string): string {
+  const w = t.slice(0, 4000).toLowerCase().split(/[^\p{L}]+/u); const n = Object.entries(COMUNS).map(([l, c]) => { const s = new Set(c.split(' ')); return [l, w.filter((x) => s.has(x)).length] as const; }).sort((a, b) => b[1] - a[1]);
+  return n[0]![1] >= 3 && n[0]![1] >= n[1]![1] * 1.3 ? n[0]![0] : '';
+}
+export const nomeDaLingua = (l: string): string => (l === 'pt' ? 'português' : LINGUAS[l] ?? '');
+
 /** Uma busca é "termo" no Brasil e "IT|termo" fora: o que já foi salvo antes continua valendo. */
 export const juntaBusca = (pais: string, termo: string): string => (pais === 'BR' ? termo : `${pais}|${termo}`);
 export function abreBusca(b: string): { pais: string; termo: string } { const m = /^([A-Z]{2})\|(.*)$/s.exec(b); return m && PAISES[m[1]!] ? { pais: m[1]!, termo: m[2]! } : { pais: 'BR', termo: b }; }

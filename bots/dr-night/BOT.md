@@ -2,7 +2,7 @@
 nome: dr-night
 titulo: Comanda o time inteiro e resolve qualquer pedido
 motor: auto
-skills: [dr-leitura, oferta-do-zero, oferta-la-fora, criar-bot, verificar-night, melhorar-o-darklune]
+skills: [dr-leitura, oferta-do-zero, oferta-la-fora, transformar-em-webapp, criar-bot, verificar-night, melhorar-o-darklune]
 autonomia: rascunho
 pode_falar_com: []
 web: sim

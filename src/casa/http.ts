@@ -568,7 +568,7 @@ async function fazer(casa: Casa, acao: string, d: D, endereco: string, local: bo
     case 'ensinar': { if (!casa.navegadores) throw new Recusa(400, 'sem navegador'); await casa.navegadores.ensinar(s(d, 'bot', 40)); return { texto: 'Pode começar. Faça a tarefa do seu jeito.' }; }
     case 'ensinar-pronto': { const q = s(d, 'oque', 200); if (!q) throw new Recusa(400, 'diga o que você ensinou'); await casa.ensinou(s(d, 'bot', 40), q); return { texto: 'Ele está escrevendo a habilidade. A resposta aparece na conversa.' }; }
     case 'site-conta': { const t = s(d, 'token', 300); if (t) casa.cofre.guardar(CHAVE, t); else casa.cofre.tirar(CHAVE); mudou('conectores'); return { texto: t ? 'Conta guardada no cofre.' : 'Conta desconectada.' }; }
-    case 'site-publicar': { const x = await casa.sites.publicar(s(d, 'nome', 40)); return { texto: `No ar em ${x.url}` }; }
+    case 'site-publicar': { const x = await casa.sites.publicar(s(d, 'nome', 40)); return { texto: x.abriu ? `No ar em ${x.url}` : `A Netlify recebeu, mas ${x.url} ainda não abriu. Tente de novo em alguns minutos.` }; }
     case 'site-tirar': { const n = s(d, 'nome', 40); if (casa.sites.achar(n)?.siteId) { await casa.sites.tirarDoAr(n); return { texto: 'Saiu da internet. Aqui ele continua.' }; } casa.sites.tirar(n); return { texto: 'Tirei. A pasta do bot continua como estava.' }; }
     case 'navegador-fechar': await casa.navegadores?.fechar(janelaDe()); return { texto: 'Navegador fechado.' };
     default: throw new Recusa(404, 'ação desconhecida');

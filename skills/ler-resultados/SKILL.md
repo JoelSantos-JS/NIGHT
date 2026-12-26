@@ -22,6 +22,10 @@ estão no bloco e não batem, diga as duas e a diferença. Sem o arquivo, diga q
 A tabela já marca fadiga: frequência de 3 ou mais em 7 dias, ou CTR de ontem mais de 30% abaixo da semana (com pelo
 menos 1000 impressões ontem). Só fale de fadiga onde a tabela marcou.
 
+## Onde está o buraco
+Leia na ordem e pare no primeiro degrau ruim: custo de mil impressões, clique, pagamento aberto, venda. Muito pagamento aberto e pouca
+venda é página de pagamento, preço ou garantia: diga que o anúncio funcionou e não sugira pausar. Campo "não lido"? A leitura para ali.
+
 ## Sugestões
 - No máximo 3, cada uma com o número que a sustenta ("anúncio X gastou R$ 48,00 em 7 dias sem compra").
 - Sempre "sugiro", nunca "pausei" ou "aumentei": quem decide é o Joel, no Gerenciador.

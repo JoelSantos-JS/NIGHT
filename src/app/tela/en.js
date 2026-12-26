@@ -975,6 +975,8 @@ export const MODELOS = [
   ["Sobrou português no texto: ¤", "Portuguese left in the text: ¤"],
   ["Quase o mesmo texto: ¤.", "Almost the same text: ¤."],
   ["Mais ¤ anunciantes rodam quase o mesmo texto", "¤ other advertisers run almost the same text"],
+  ["Os anúncios estão em ¤: não prova venda nesse país", "The ads are in ¤: that does not prove sales in that country"],
+  ["A Netlify recebeu, mas ¤ ainda não abriu. Tente de novo em alguns minutos.", "Netlify received it, but ¤ has not opened yet. Try again in a few minutes."],
   ["¤ respondeu. Está ligado.", "¤ answered. It is connected."],
   ["¤ O uso é cobrado na sua conta nesse serviço, fora dos seus planos do Claude e do ChatGPT.", "¤ Usage is charged to your account in that service, outside your Claude and ChatGPT plans."],
   ["¤ aparelho¤ recebendo", "¤ device‹s› receiving"],

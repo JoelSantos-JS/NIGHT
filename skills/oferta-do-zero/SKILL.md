@@ -26,7 +26,7 @@ Procure o domínio dela na Biblioteca e anote: quantos anúncios ativos, há qua
 ## 4. Faça a nossa (habilidade modelar-oferta)
 - **Ângulo novo:** escreva de 5 a 10 (outro público, outro momento, outra dor) e escolha o que tem pessoa clara e problema que dói hoje.
 - **Preço:** menor que o da original quando der, porque quem chega depois paga mais caro pelo mesmo clique.
-- **Entregável melhor que PDF:** algo que a pessoa usa. Uma ferramenta que abre no navegador, planilha pronta, gerador, checklist que marca. Faça de verdade e dê endereço com `app_no_ar`: ela experimenta antes de decidir.
+- **Entregável melhor que PDF:** algo que a pessoa usa. Uma ferramenta que abre no navegador, planilha pronta, gerador, checklist que marca. Faça de verdade e dê endereço com `app_no_ar`: ela experimenta antes de decidir. Quer renda todo mês, ou o entregável vai fazer o trabalho por quem compra? Siga transformar-em-webapp.
 - **Depois da compra:** um extra no pagamento e uma oferta maior em seguida. É daí que costuma vir o lucro, porque a primeira venda às vezes só paga o anúncio.
 
 ## 5. Página e criativos
