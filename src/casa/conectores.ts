@@ -83,8 +83,16 @@ export class Conectores {
     this.oauth = new OAuthMcp(cofre);
   }
 
-  private ler(): Conector[] { return existsSync(this.arquivo) ? JSON.parse(readFileSync(this.arquivo, 'utf8')) as Conector[] : []; }
-  private gravar(v: Conector[]): void {
+  // O id reservado não passa pela validação de apps e nunca entra na lista de servidores MCP.
+  telasLiberadas(): string[] { return this.registros().find((c) => c.id === '@tela')?.sempre ?? []; }
+  liberarTela(bot: string, sim: boolean): void {
+    const outros = this.telasLiberadas().filter((b) => b !== bot);
+    this.gravar(this.ler(), sim ? [...outros, bot] : outros);
+  }
+  private ler(): Conector[] { return this.registros().filter((c) => c.id !== '@tela'); }
+  private registros(): Conector[] { return existsSync(this.arquivo) ? JSON.parse(readFileSync(this.arquivo, 'utf8')) as Conector[] : []; }
+  private gravar(v: Conector[], telas = this.telasLiberadas()): void {
+    if (telas.length) v.push({ id: '@tela', nome: 'Tela', tipo: 'programa', entrada: 'nenhuma', sempre: telas });
     mkdirSync(path.dirname(this.arquivo), { recursive: true });
     writeFileSync(`${this.arquivo}.novo`, `${JSON.stringify(v, null, 2)}\n`);
     renameSync(`${this.arquivo}.novo`, this.arquivo);

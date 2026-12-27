@@ -6,6 +6,7 @@
 // de segurança: o Codex roda com o sandbox dele (workspace-write) e o Claude só com ferramentas listadas.
 
 import { spawnSync, type ChildProcess } from 'node:child_process';
+import { matarArvore } from './matar.ts';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
@@ -53,13 +54,6 @@ ${context}
 </contexto_night>`;
 }
 
-function killTree(pid: number): boolean {
-  if (process.platform === 'win32') {
-    return spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }).status === 0;
-  }
-  try { process.kill(-pid, 'SIGKILL'); return true; } catch { return false; }
-}
-
 abstract class CliCodingAgent implements CodingAgent {
   abstract readonly name: AgentName;
   protected abstract command(prompt: string, worktree: Worktree, outFile: string): { bin: string | null; args: string[] };
@@ -90,7 +84,7 @@ abstract class CliCodingAgent implements CodingAgent {
     let stderr = '';
     child.stdout?.on('data', (d: Buffer) => { stdout += d.toString(); });
     child.stderr?.on('data', (d: Buffer) => { stderr = (stderr + d.toString()).slice(-8000); });
-    const timer = setTimeout(() => { this.killedTasks.add(task.id); if (child.pid) killTree(child.pid); }, this.timeoutMs);
+    const timer = setTimeout(() => { this.killedTasks.add(task.id); if (child.pid) void matarArvore(child.pid); }, this.timeoutMs);
 
     const done = new Promise<RunOutcome>((resolve) => {
       const finish = (exitCode: number | null) => {
@@ -117,7 +111,7 @@ abstract class CliCodingAgent implements CodingAgent {
     const child = this.children.get(run.taskId);
     if (!child?.pid) return { killed: false, detail: 'o processo já tinha terminado' };
     this.killedTasks.add(run.taskId);
-    const ok = killTree(child.pid);
+    const ok = await matarArvore(child.pid);
     return { killed: ok, detail: ok ? `processo ${child.pid} encerrado` : `não consegui encerrar o processo ${child.pid}` };
   }
 }
@@ -153,13 +147,13 @@ ${context}
 function runCollect(bin: string, args: string[], cwd: string, timeoutMs: number, signal?: AbortSignal): Promise<{ code: number | null; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
     const child = abrirCli(bin, args, { cwd, env: agentEnv() });
-    const onAbort = () => { if (child.pid) killTree(child.pid); };
+    const onAbort = () => { if (child.pid) void matarArvore(child.pid); };
     if (signal?.aborted) onAbort(); else signal?.addEventListener('abort', onAbort, { once: true });
     let stdout = '';
     let stderr = '';
     child.stdout.on('data', (d: Buffer) => { stdout += d.toString(); });
     child.stderr.on('data', (d: Buffer) => { stderr = (stderr + d.toString()).slice(-4000); });
-    const timer = setTimeout(() => { if (child.pid) killTree(child.pid); }, timeoutMs);
+    const timer = setTimeout(() => { if (child.pid) void matarArvore(child.pid); }, timeoutMs);
     child.on('error', (e) => { clearTimeout(timer); resolve({ code: null, stdout, stderr: stderr + String(e) }); });
     child.on('close', (code) => { clearTimeout(timer); signal?.removeEventListener('abort', onAbort); resolve({ code, stdout, stderr }); });
   });

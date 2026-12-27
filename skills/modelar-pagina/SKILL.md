@@ -60,7 +60,7 @@ Serve quando a pessoa precisa se reconhecer antes de ver o preço. De 4 a 6 perg
 - Meça cada pergunta. A pior ganha duas versões novas; o resto fica como está.
 
 ## O teste do leitor de fora
-Antes de entregar, chame a ferramenta `leitor_frio` com o texto exato da primeira tela, o que é vendido e para quem. Quem lê nunca viu o briefing. Não passou: reescreva a primeira tela pelo que faltou e chame de novo, até passar. Não discuta com o leitor nem explique para ele: quem compra também não vai ter você do lado. Ponha a última resposta dele no fim do `pagina.md`.
+Se puder, confira a primeira tela com leitor_frio. Corrija o que couber no pedido e registre o parecer sem travar a entrega.
 Sem a ferramenta, mande a um bot que não participou só o texto da primeira tela, com a pergunta "o que está sendo vendido, para quem, e o que muda?".
 
 ## Entrega

@@ -25,7 +25,7 @@ const conteudo = (text: string) => [{ type: 'input_text', text }];
 const recado = (texto: string, channel: 'commentary' | 'speakable'): EventoDoCanal[] => pedacos(texto).map((t) => ({ type: 'session.context.append', channel, content: conteudo(t) }));
 
 /** O que o navegador pode contar da ligação. O resto do que passa no canal não vem para cá. */
-export const DO_NAVEGADOR = ['delegation.created', 'turn.done', 'session.closed', 'error'];
+export const DO_NAVEGADOR = ['canal.aberto', 'som.iniciou', 'som.acabou', 'som.aguardando', 'delegation.created', 'turn.created', 'turn.done', 'session.closed', 'error'];
 
 export class VozDireta extends EventEmitter implements RpcCliente {
   readonly direta = true;
@@ -42,7 +42,7 @@ export class VozDireta extends EventEmitter implements RpcCliente {
   iniciar(): void { /* não há processo para abrir */ }
 
   async pedir(method: string, params: object): Promise<Record<string, unknown>> {
-    const p = params as { text?: string; voice?: string; transport?: { sdp?: string } };
+    const p = params as { text?: string; turnoPapo?: string; entregaId?: number; contar?: boolean; voice?: string; transport?: { sdp?: string } };
     switch (method) {
       case 'config/read': return { config: { mcp_servers: {} } };
       case 'thread/start': return { thread: { id: this.thread } };
@@ -54,7 +54,24 @@ export class VozDireta extends EventEmitter implements RpcCliente {
       }
       // As instruções da abertura às vezes são ignoradas; este canal é lido (o Soaken mediu isso).
       case 'thread/realtime/appendText': this.mandar(recado(`Isto é quem você é nesta conversa inteira. Leia em silêncio e não responda a este recado.\n${p.text ?? ''}`, 'commentary')); return {};
-      case 'thread/realtime/appendSpeech': this.mandar(recado(`Fale agora, em voz alta, exatamente isto e nada mais: ${p.text ?? ''}`, 'speakable')); return {};
+      case 'thread/realtime/commentary': this.mandar(recado(p.text ?? '', 'commentary')); return {};
+      case 'thread/realtime/responder': {
+        // O painel distingue uma resposta livre de uma leitura literal.
+        this.mandar(recado(p.text ?? '', 'speakable').map(e => ({ ...e, livre: true })));
+        return {};
+      }
+      case 'thread/realtime/appendSpeech': {
+        const instrucao = p.contar
+          ? 'Conte em duas frases o resultado e eventuais falhas. O texto completo está no chat. Dados: '
+          : 'Fale agora, em voz alta, exatamente isto e nada mais: ';
+        const partes = recado(instrucao + (p.text ?? ''), 'speakable');
+        // Sinal local para o painel manter os pedaços de uma resposta juntos.
+        this.mandar(partes.map((e, i) => ({
+          ...e, ...(p.turnoPapo ? { turnoPapo: p.turnoPapo } : {}), ...(p.entregaId ? { entregaId: p.entregaId } : {}),
+          ...(i + 1 < partes.length ? { continua: true } : {}),
+        })));
+        return {};
+      }
       default: return {};
     }
   }
@@ -62,12 +79,16 @@ export class VozDireta extends EventEmitter implements RpcCliente {
 
   responder(id: number | string, result: object): void {
     const t = ((result as { contentItems?: { text?: string }[] }).contentItems ?? []).map((c) => c.text ?? '').join('\n').trim();
+    const calado = (result as { calado?: boolean }).calado === true;
     const longa = t.startsWith('[resposta longa]');
-    const texto = longa ? `Conte isto em voz alta agora, em no máximo três frases simples, só com o que está aqui, e diga que o resto está no painel:\n${t.replace('[resposta longa]', '').trim()}`
+    const texto = calado ? t : longa ? `Conte isto em voz alta agora, em no máximo três frases simples, só com o que está aqui, e diga que o resto está no painel:\n${t.replace('[resposta longa]', '').trim()}`
       : `Responda agora, em voz alta, só com isto, sem acrescentar nada: ${t}`;
-    this.mandar(pedacos(texto).map((x) => ({ type: 'delegation.context.append', delegation_item_id: String(id), channel: 'speakable', content: conteudo(x) })));
+    this.mandar(pedacos(texto).map((x) => ({ type: 'delegation.context.append', delegation_item_id: String(id), channel: calado ? 'commentary' : 'speakable', content: conteudo(x) })));
   }
   responderErro(id: number | string, _code: number, message: string): void { this.responder(id, { contentItems: [{ text: message }] }); }
+
+  /** O corte é local. Um recado extra pode tomar a vez de quem interrompeu. */
+  cortar(): void { this.mandar([{ type: 'som.cortar' }]); }
 
   private mandar(eventos: EventoDoCanal[]): void { if (this.viva) for (const e of eventos) this.emit('canal', e); }
   private notificar(method: string, params: object): void { if (this.viva) this.emit('notificacao', { method, params: { ...params, threadId: this.thread } } satisfies RpcMensagem); }
@@ -75,16 +96,29 @@ export class VozDireta extends EventEmitter implements RpcCliente {
   /** Chegou pelo canal de dados do navegador. */
   doNavegador(e: EventoDoCanal): void {
     if (e.type === 'delegation.created') {
-      const item = e.item as { id?: unknown; content?: { text?: unknown }[] } | undefined;
+      const item = e.item as { id?: unknown; turn_id?: unknown; user_bidi_turn_id?: unknown; tarefa?: unknown; soSilencio?: unknown; content?: { text?: unknown }[] } | undefined;
       if (typeof item?.id !== 'string' || this.vistos.has(item.id)) return;
       this.vistos.add(item.id);
       const pedido = typeof item.content?.[0]?.text === 'string' ? item.content[0].text.slice(0, 4000) : '';
-      this.emit('pedido', { id: item.id, method: 'item/tool/call', params: { threadId: this.thread, namespace: 'night', tool: 'pedir_ao_night', arguments: { pedido } } } satisfies RpcMensagem);
-    } else if (e.type === 'turn.done') {
-      const t = e.turn as { id?: unknown; role?: unknown; transcript?: unknown } | undefined;
-      if (typeof t?.transcript !== 'string' || (t.role !== 'user' && t.role !== 'assistant')) return;
-      if (typeof t.id === 'string') { if (this.vistos.has(t.id)) return; this.vistos.add(t.id); }
-      this.notificar('thread/realtime/transcript/done', { role: t.role, text: t.transcript.slice(0, 4000) });
+      this.emit('pedido', { id: item.id, method: 'item/tool/call', params: {
+        threadId: this.thread, turnId: item.turn_id ?? item.user_bidi_turn_id ?? e.turn_id,
+        turnoOriginal: item.user_bidi_turn_id, soSilencio: item.soSilencio === true,
+        namespace: 'night', tool: 'pedir_ao_night', arguments: { pedido, ...(item.tarefa === true ? { tarefa: true } : {}) },
+      } } satisfies RpcMensagem);
+    } else if (e.type === 'turn.created' || e.type === 'turn.done') {
+      const t = e.turn as { id?: unknown; role?: unknown; transcript?: unknown; papo?: boolean } | undefined;
+      if (!t || (t.role !== 'user' && t.role !== 'assistant')) return;
+      const terminou = e.type === 'turn.done';
+      if (typeof t.id === 'string') {
+        const chave = `${e.type}:${t.id}`;
+        if (this.vistos.has(chave) || this.vistos.has(`turn.done:${t.id}`)) return;
+        this.vistos.add(chave);
+      }
+      const papo = t.role === 'assistant' ? t.papo : undefined;
+      this.notificar('thread/realtime/turn', { id: t.id, role: t.role, terminou, papo });
+      if (terminou && typeof t.transcript === 'string') {
+        this.notificar('thread/realtime/transcript/done', { id: t.id, role: t.role, papo, text: t.transcript.slice(0, 4000) });
+      }
     } else if (e.type === 'session.closed') this.notificar('thread/realtime/closed', {});
     else if (e.type === 'error') console.error(`[voz] aviso do ChatGPT: ${String((e.error as { code?: unknown } | undefined)?.code ?? 'sem código').slice(0, 80)}`);
   }

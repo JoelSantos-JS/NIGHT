@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { chamados, decisaoEm, erroSimples, notaPorPapel, textoDaConversa } from '../src/casa/conversas.ts';
@@ -31,7 +32,7 @@ describe('conversas: o que decide', () => {
 
 describe('conversas pelo servidor', () => {
   let c: Awaited<ReturnType<typeof montarCasa>>; let roteiro: Roteiro = () => fim('oi');
-  before(async () => { c = await montarCasa((x) => roteiro(x)); });
+  before(async () => { c = await montarCasa((x) => roteiro(x), undefined, { perguntar: async () => '["escritor"]' }); });
   after(() => c.fechar());
 
   test('papo passa direto; a próxima continua na mesma sessão, e sessão sumida volta com a conversa escrita', async () => {
@@ -39,11 +40,11 @@ describe('conversas pelo servidor', () => {
     const [m] = await c.conversar('bot:escritor', 'azul ou verde?');
     assert.equal(m.estado, 'feita'); assert.equal(m.texto, 'Prefiro o azul.');
     const arg = (n: string) => { const a = c.chamadas.at(-1)!.cmd.args; const i = a.indexOf(n); return i < 0 ? null : a[i + 1]; };
-    const sessao = arg('--session-id'); assert.match(sessao!, /^[0-9a-f-]{36}$/);
+    const sessao = c.chamadas.at(-1)!.fio; assert.match(sessao!, /^[0-9a-f-]{36}$/);
     await c.conversar('bot:escritor', 'por quê?');
-    assert.equal(arg('--resume'), sessao); assert.doesNotMatch(c.chamadas.at(-1)!.pedido, /azul ou verde/);
+    assert.equal(arg('resume'), sessao); assert.doesNotMatch(c.chamadas.at(-1)!.pedido, /azul ou verde/);
     const antes = c.chamadas.length;
-    roteiro = ({ cmd }) => cmd.args.includes('--resume') ? linha({ type: 'result', subtype: 'error_during_execution', is_error: true, result: '', errors: ['No conversation found with session ID: x'] }) : fim('Sigo no azul.');
+    roteiro = ({ cmd }) => cmd.args.includes('resume') ? linha({ type: 'turn.failed', error: { message: 'thread not found' } }) : fim('Sigo no azul.');
     const [n] = await c.conversar('bot:escritor', 'tem certeza?');
     assert.equal(n.texto, 'Sigo no azul.'); assert.equal(c.chamadas.length, antes + 2);
     assert.match(c.chamadas.at(-1)!.pedido, /Joel: azul ou verde\?[\s\S]*escritor \(você\): Prefiro o azul\./);
@@ -66,7 +67,7 @@ describe('conversas pelo servidor', () => {
     await c.ate(async () => (await deles()).some((m) => m.texto === 'agora foi'));
   });
 
-  test('mensagem no meio do trabalho entra no que ele está fazendo; "para" para', async () => {
+  test('mensagem no meio do trabalho muda o pedido e o botão Parar interrompe', async () => {
     let solta!: () => void; const preso = new Promise<void>((ok) => { solta = ok; }); let vez = 0;
     roteiro = async ({ sair, sinal }) => { if (vez++ === 0) { sair(linha({ type: 'assistant', message: { content: [{ type: 'text', text: 'Vou abrir o briefing.' }] } })); sair(usou('Read', { file_path: 'a.md' })); await Promise.race([preso, new Promise((ok) => sinal.addEventListener('abort', ok, { once: true }))]); return fim('Fiz para homens.'); } return fim('Refiz para mulheres.'); };
     const { id } = await c.fazer('enviar', { canal: 'bot:leitor', texto: 'escreve a página' });
@@ -76,11 +77,12 @@ describe('conversas pelo servidor', () => {
     assert.deepEqual(cursos[0].falas, ['Vou abrir o briefing.']);
     await c.fazer('enviar', { canal: 'bot:leitor', texto: 'é para mulheres' }); solta();
     const m = await c.ate(async () => { const x = await minha(); return x.estado === 'feita' ? x : null; });
-    assert.equal(m.texto, 'Refiz para mulheres.'); assert.match(c.chamadas.at(-1)!.pedido, /é para mulheres/); assert.ok(c.chamadas.at(-1)!.cmd.args.includes('--resume'));
+    assert.equal(m.texto, 'Refiz para mulheres.'); assert.match(c.chamadas.at(-1)!.pedido, /é para mulheres/); assert.ok(c.chamadas.at(-1)!.cmd.args.includes('resume'));
     vez = 0; const nunca = new Promise<void>(() => undefined);
     roteiro = async ({ sinal }) => { vez++; await Promise.race([nunca, new Promise((ok) => sinal.addEventListener('abort', ok, { once: true }))]); return ''; };
     const b = await c.fazer('enviar', { canal: 'bot:leitor', texto: 'outra' }); await c.ate(() => vez === 1);
-    await c.fazer('enviar', { canal: 'bot:leitor', texto: 'para aí' });
+    const resposta = (await c.ler('mensagens', { canal: 'bot:leitor' })).mensagens.find((x: any) => x.meta.pedido === b.id);
+    await c.fazer('parar-mensagem', { id: resposta.id });
     await c.ate(async () => (await c.ler('mensagens', { canal: 'bot:leitor' })).mensagens.find((x: any) => x.meta.pedido === b.id)?.estado === 'parada');
   });
 
@@ -111,7 +113,7 @@ describe('conversas pelo servidor', () => {
     void (async () => { let resto = ''; for await (const p of r.body as any) { resto += Buffer.from(p).toString(); const l = resto.split('\n\n'); resto = l.pop()!; for (const x of l) if (x.startsWith('data: ')) vistos.push(JSON.parse(x.slice(6))); } })().catch(() => undefined);
     roteiro = async ({ sair }) => { sair(usou('Read', { file_path: 'briefing.md' })); await new Promise((ok) => setTimeout(ok, 60)); return fim('li'); };
     await c.conversar('bot:escritor', 'lê aí'); ctrl.abort();
-    assert.ok(vistos.some((e) => e.tipo === 'vivo' && /Read.*briefing/.test(e.ferramenta ?? '')), JSON.stringify(vistos).slice(0, 500));
+    assert.ok(vistos.some((e) => e.tipo === 'vivo' && /comando.*cat briefing/.test(e.ferramenta ?? '')), JSON.stringify(vistos).slice(0, 500));
   });
 
   test('grupo: @ chama quem você quer, @todos chama todo mundo, e no fio responde quem já estava', async () => {
@@ -133,7 +135,14 @@ describe('conversas pelo servidor', () => {
     await c.conversar('bot:escritor', 'olha', { anexos: [a] });
     assert.match(c.chamadas.at(-1)!.pedido, /Arquivos que o Joel mandou junto[\s\S]*passwd\.txt/);
     await c.conversar('bot:escritor', 'e aquele arquivo que te mandei antes?');
-    { const x = c.chamadas.at(-1)!.cmd.args; assert.ok(x.slice(x.indexOf('--add-dir')).includes(join(c.data, 'anexos', a.arquivo.split('/')[0])), 'segue podendo abrir'); }
+    const primeira = c.chamadas.at(-2)!;
+    const segunda = c.chamadas.at(-1)!;
+    const arquivo = join(c.data, 'anexos', a.arquivo);
+    assert.ok(primeira.pedido.includes(arquivo));
+    assert.equal(segunda.cmd.bin, 'x');
+    assert.ok(segunda.cmd.args.includes('resume'));
+    assert.equal(segunda.cmd.args.at(-2), primeira.fio);
+    assert.equal(readFileSync(arquivo, 'utf8'), 'oferta de R$ 19', 'o anexo continua disponível no mesmo fio');
     const aberto = await fetch(`${c.base}/api/casa/anexo?arquivo=${encodeURIComponent(a.arquivo)}`);
     assert.equal(await aberto.text(), 'oferta de R$ 19'); assert.match(aberto.headers.get('content-security-policy')!, /sandbox/);
     for (const ruim of ['../time/chefe/BOT.md', '/etc/passwd', `${a.arquivo}/../../../bots-regras.json`]) await assert.rejects(c.fazer('enviar', { canal: 'bot:escritor', texto: 'x', anexos: [{ arquivo: ruim }] }));

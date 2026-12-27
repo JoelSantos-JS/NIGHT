@@ -18,12 +18,19 @@ export function pedidoPelaEntrada(args: string[]): { args: string[]; entrada: st
     return { args: [...args.slice(0, p + 1), ...args.slice(p + 2)], entrada: args[p + 1]! };
   }
   const ultimo = args.at(-1) ?? '';
-  if (args[0] === 'exec' && ultimo.length > MAX_PEDIDO_NO_ARGUMENTO) return { args: [...args.slice(0, -1), '-'], entrada: ultimo };
+  if (args[0] === 'exec' && (ultimo.length > MAX_PEDIDO_NO_ARGUMENTO || args.join(' ').length > 28_000)) return { args: [...args.slice(0, -1), '-'], entrada: ultimo };
   return { args, entrada: null };
 }
 
+// As contas têm CODEX_HOME separados. O sandbox elevado troca a senha do mesmo usuário do Windows.
+export function argumentosDaCli(args: string[], plataforma = process.platform): string[] {
+  return plataforma === 'win32' && args[0] === 'exec'
+    ? ['exec', '-c', 'windows.sandbox="unelevated"', ...args.slice(1)]
+    : args;
+}
+
 export function abrirCli(bin: string, argumentos: string[], o: { cwd: string; env: NodeJS.ProcessEnv; detached?: boolean }): CliAberta {
-  const { args, entrada } = pedidoPelaEntrada(argumentos);
+  const { args, entrada } = pedidoPelaEntrada(argumentosDaCli(argumentos));
   const child = spawn(bin, args, { ...o, stdio: [entrada === null ? 'ignore' : 'pipe', 'pipe', 'pipe'], windowsHide: true }) as CliAberta;
   child.stdout.setEncoding('utf8');
   child.stderr.setEncoding('utf8');

@@ -227,6 +227,8 @@ test('leituras simultâneas compartilham processos, respeitam a ordem e o cache'
     ['initialize', 'initialized', 'account/rateLimits/read', 'account/usage/read']);
   assert.ok(processos[0]?.pedidos.every((q) => !('jsonrpc' in q)));
 
+  assert.equal(consumo.usado('codex-0'), Math.max(...r[0]!.janelas.map((j) => j.usado)));
+  assert.equal(consumo.usado('codex-1'), undefined);
   r[0]!.janelas[0]!.usado = 99;
   agora += 59_999;
   assert.equal((await consumo.ver())[0]?.janelas[0]?.usado, 38);

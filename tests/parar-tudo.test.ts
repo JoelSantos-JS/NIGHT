@@ -1,7 +1,7 @@
 // "Para tudo" tem que parar de verdade: quem roda, quem espera a vez, o que foi passado adiante e as revisões que faltam.
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
-import { ficha, fim, montarCasa } from './casa-ajuda.ts';
+import { ficha, fim, montarCasa, type Porta } from './casa-ajuda.ts';
 
 const OK = 'Feito.\nStatus: pronto\nProva: conferi.';
 const passa = (para: string, objetivo: string) => `Passei.\n\`\`\`night_mandar\n${JSON.stringify([{ para, objetivo, espera_resposta: true }])}\n\`\`\`\nStatus: pronto\nProva: passei.`;
@@ -9,16 +9,18 @@ const passa = (para: string, objetivo: string) => `Passei.\n\`\`\`night_mandar\n
 describe('parar tudo', () => {
   let c: Awaited<ReturnType<typeof montarCasa>>;
   const rodou: string[] = [];
+  let voz: ((p: Porta) => Promise<string>) | undefined;
   before(async () => {
-    c = await montarCasa(async ({ pedido: tudo, sistema, sinal }) => {
-      const pedido = /Pedido do bot/.test(tudo) ? tudo : tudo.slice(tudo.lastIndexOf('\n\n') + 1); // sem a conversa que vai junto
+    c = await montarCasa(async ({ pedido: tudo, sistema, sinal, porta }) => {
+      const pedido = tudo.split('\n\n<dados_do_night>')[0]!;
       const quem = /Você é o ([a-z-]+)\./.exec(sistema)?.[1] ?? '?';
       rodou.push(quem);
+      if (voz) return fim(await voz(porta));
       if (quem === 'chefe' && /passa para o escritor/.test(pedido)) return fim(passa('escritor', 'demora: escreva um texto longo'));
       if (quem === 'chefe' && /repassa a ordem/.test(pedido)) return fim(passa('escritor', 'pare'));
       if (/demora/.test(pedido)) await new Promise<void>((ok) => { const t = setTimeout(ok, 15_000); sinal.addEventListener('abort', () => { clearTimeout(t); ok(); }); });
       return fim(OK);
-    }, [ficha('chefe', { podeFalarCom: ['escritor', 'leitor'] }), ficha('escritor'), ficha('leitor')]);
+    }, [ficha('chefe', { comanda: true, podeFalarCom: ['escritor', 'leitor'] }), ficha('escritor'), ficha('leitor')]);
   });
   after(() => c.fechar());
   const msgs = async (canal: string) => (await c.ler('mensagens', { canal })).mensagens as any[];
@@ -31,8 +33,8 @@ describe('parar tudo', () => {
     await c.fazer('enviar', { canal: g.id ?? g.canal?.id ?? 'grupo:time', texto: '@escritor @leitor outro pedido' });
     await c.ate(async () => (await msgs('grupo:time')).filter((m) => m.estado === 'fila').length === 2);
     const antes = rodou.length;
-    await c.fazer('enviar', { canal: 'night', texto: 'Não, manda eles parar. Pausa tudo, pausa tudo' });
-    const r = await c.ate(async () => (await msgs('night')).find((m) => /^Parei tudo/.test(m.texto)));
+    const r = await c.fazer('parar-tudo');
+    assert.match(r.texto, /^Parei tudo/);
     assert.match(r.texto, /2 bots/); assert.match(r.texto, /2 pedidos que esperavam/);
     await c.ate(() => c.orquestra.rodando().length === 0);
     await new Promise((ok) => setTimeout(ok, 600));
@@ -41,6 +43,7 @@ describe('parar tudo', () => {
   });
 
   it('para também o que um bot passou para outro, e ninguém volta para fechar', async () => {
+    c.casa.conversas.retomarBots(null);
     await c.fazer('enviar', { canal: 'bot:chefe', texto: 'passa para o escritor' });
     await c.ate(() => c.orquestra.rodando().includes('escritor'));
     const antes = rodou.length;
@@ -52,6 +55,7 @@ describe('parar tudo', () => {
   });
 
   it('bot que repassa "pare" não acorda ninguém', async () => {
+    c.casa.conversas.retomarBots(null);
     const antes = rodou.filter((x) => x === 'escritor').length;
     await c.conversar('bot:chefe', 'repassa a ordem');
     await new Promise((ok) => setTimeout(ok, 800));
@@ -60,19 +64,34 @@ describe('parar tudo', () => {
 
   it('sem nada rodando, diz a verdade; "não quero nenhuma" vira conversa normal', async () => {
     await c.ate(() => c.orquestra.rodando().length === 0);
-    await c.fazer('enviar', { canal: 'night', texto: 'para tudo' });
-    await c.ate(async () => (await msgs('night')).find((m) => m.texto === 'Não tem nada rodando agora.'));
+    assert.deepEqual(await c.fazer('parar-tudo'), { parou: false, texto: 'Pausa gravada. Não tem nada rodando agora.' });
     const antes = rodou.length;
     await c.conversar('bot:leitor', 'Não quero nenhuma oferta agora não');
     assert.ok(rodou.length > antes);
   });
 
-  it('por voz: para e devolve o resto do pedido', async () => {
+  it('por voz: o modelo recebe a frase inteira, para e faz o resto do pedido', async () => {
     await c.fazer('enviar', { canal: 'bot:leitor', texto: 'demora: leia de novo' });
     await c.ate(() => c.orquestra.rodando().includes('leitor'));
-    const r = await c.casa.pararPorVoz('Para tudo e chama todo mundo aqui');
-    assert.match(r!.texto, /^Parei tudo: 1 bot/); assert.match(r!.resto, /chama todo mundo/);
-    assert.equal(await c.casa.pararPorVoz('como está o tempo?'), null);
+    const presentes = () => ['chefe'];
+    const feitos: string[] = [];
+    const controle = { aberta: () => true, sinal: new AbortController().signal, presentes, mexer: async () => 'Chamei todos.' };
+    c.casa.ligacao = { aberta: presentes, mexer: controle.mexer };
+    const falar = (texto: string) => c.casa.falarNaCall('bot:chefe', texto, presentes(), (_, t) => feitos.push(t), controle);
+    const pedido = 'Para tudo e chama todo mundo aqui';
+    let recebido = '', parada = '';
+    voz = async porta => {
+      recebido = c.casa.conversas.pedidoDele('chefe');
+      parada = (await porta.usar('parar', { bots: ['todos'] })).texto;
+      return (await porta.usar('ligacao', { acao: 'trazer', bots: ['todos'] })).texto;
+    };
+    try {
+      await falar(pedido);
+      assert.equal(recebido, pedido);
+      assert.match(parada, /^Parou: Leitor/);
+      assert.match(feitos[0]!, /Chamei todos/);
+      assert.equal(await c.casa.pararPorVoz('como está o tempo?'), null);
+    } finally { voz = undefined; c.casa.ligacao = null; }
   });
 
   it('parou enquanto o pedido ainda se preparava: ele não começa', async () => {

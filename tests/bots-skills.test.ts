@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
@@ -18,6 +18,15 @@ function origem(): string {
 }
 
 describe('skills nas pastas das CLIs', () => {
+  test('não regrava a mesma skill nem o manifesto em cada mensagem', () => {
+    const o = origem(), bot = mkdtempSync(join(tmpdir(), 'bot-'));
+    sincronizarSkills(o, ['cro'], bot);
+    const arquivos = ['cro/SKILL.md', '.night-skills.json'].map(a => join(bot, '.agents/skills', a));
+    for (const a of arquivos) utimesSync(a, 1000, 1000);
+    sincronizarSkills(o, ['cro'], bot);
+    for (const a of arquivos) assert.equal(statSync(a).mtimeMs, 1000000);
+  });
+
   test('copia para .claude/skills e .agents/skills, sem cache do Python', () => {
     const o = origem();
     const bot = mkdtempSync(join(tmpdir(), 'bot-'));

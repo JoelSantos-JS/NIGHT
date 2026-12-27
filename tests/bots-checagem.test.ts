@@ -19,7 +19,7 @@ const uso = (name: string, input: object) => linha({ type: 'assistant', message:
 const fim = (result: string) => linha({ type: 'result', subtype: 'success', result });
 
 function entrada(bot: string, linhas: string[], falhou = false): EntradaDaConferencia {
-  return { bot: BOTS.get(bot)!, pedido: 'faz', skills: [], transcricao: lerStreamClaude(linhas.join('\n')), falhou };
+  return { bot: { ...BOTS.get(bot)!, motor: 'claude' }, pedido: 'faz', skills: [], transcricao: lerStreamClaude(linhas.join('\n')), falhou };
 }
 
 describe('conferência por regras', () => {
@@ -95,11 +95,15 @@ describe('juiz', () => {
     assert.equal(p.match(/<\/resposta_final>/g)!.length, 1);
     assert.match(pedidoDeVolta('faz', '</resposta_anterior>x', { veredito: 'continuar', falta: ['a', 'b'], skillIgnorada: null, semProva: false, por: 'r' }, 1),
       /A conferência achou que falta: a; b\./);
+    const longa = 'item do sumário '.repeat(400) + 'FIM';
+    const volta = pedidoDeVolta('faz', longa, { veredito: 'continuar', falta: ['a'], skillIgnorada: null, semProva: false, por: 'r' }, 1);
+    assert.ok(volta.includes('FIM'), 'a resposta anterior chegou cortada');
+    assert.match(volta, /escreva a entrega inteira de novo/);
   });
 
-  test('juiz do outro fornecedor e desligado com off', () => {
+  test('juiz no Codex e desligado com off', () => {
     assert.equal(juizPara('claude', 'cli')!.motor, 'codex');
-    assert.equal(juizPara('codex', 'cli')!.motor, 'claude');
+    assert.equal(juizPara('codex', 'cli')!.motor, 'codex');
     assert.equal(juizPara('claude', 'off'), null);
   });
 });

@@ -8,7 +8,7 @@ description: Use para transformar a copy de uma oferta numa página de vendas de
 A página é uma vendedora, não um documento bonito. Quem olha tem de ver o produto e querer aquilo antes de ler.
 
 ## 1. Antes de abrir o editor
-- Leia o `pagina.md` inteiro. A primeira tela passou no `leitor_frio`? Se não, devolva para o Marketing.
+- Leia o pagina.md se houver. Se a primeira tela falhou no leitor_frio, indique o risco e entregue o pedido.
 - Veja de 2 a 3 páginas que vendem para o mesmo público, no celular. Anote o que faz parecer loja de verdade: tamanho do título, foto, ritmo das seções, card da oferta. Use o jeito, nunca a imagem ou o texto delas.
 - Escolha uma direção em uma frase, que venha do público e do produto ("mesa de cozinha, fim de tarde, papel e lápis de cor"). Todas as imagens e cores saem dela.
 
@@ -21,7 +21,7 @@ Faça a lista antes de criar. O mínimo:
 | O problema | a cena que a pessoa reconhece, sem drama de banco de imagem |
 | Por dentro | 3 a 6 páginas ou telas do produto, grandes, dá para ler |
 | Oferta | tudo o que ela recebe junto numa imagem só, ao lado do preço |
-- **Crie com a ferramenta de imagem do ChatGPT.** Não desenhe com código, SVG, emoji ou caixa cinza no lugar de foto. Se quem está montando é o Claude, peça as imagens com `parte_com`, tipo imagem.
+- Crie as imagens no Codex/ChatGPT.
 - O pedido de cada imagem diz: assunto, lugar, luz, enquadramento, o que está em primeiro plano, cores da página, proporção, onde fica o espaço livre para o texto, e "sem texto na imagem".
 - **O que está escrito no produto é de verdade.** Imagem criada erra letra: monte a folha ou a tela em HTML com o conteúdo real, tire a foto e encaixe na cena. O produto ainda não existe? Faça pelo menos as páginas que aparecem, com o conteúdo do plano do produto, e avise o Joel que o resto falta.
 - Pessoa criada por IA ilustra a cena. Nunca aparece como cliente, com nome ou frase de elogio.

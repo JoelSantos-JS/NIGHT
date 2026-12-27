@@ -95,8 +95,9 @@ describe('caixa de e-mail dos bots', () => {
   test('o bot ligado lista, procura e lê sem marcar como lido; o outro não tem a ferramenta', async () => {
     assert.ok((await comPorta('leitor', (p) => p.usar('email_listar'))).erro);
     const [l, q, m, x] = await comPorta('escritor', async (p) => [await p.usar('email_listar'), await p.usar('email_listar', { procurar: 'preço' }), await p.usar('email_ler', { id: '7' }), await p.usar('email_ler', { id: '9' })]);
-    assert.match(l.texto, /^9 · NOVO · ana@x\.com · Oi/); assert.match(l.texto, /\n7 · José da Loja/); assert.match(q.texto, /^7 · /); assert.ok(!q.texto.includes('\n'));
-    assert.match(m.texto, /O preço é R\$ 30 cada\.\n<\/email_dado>$/); assert.equal(x.texto.match(/<\/email_dado>/g).length, 1, 'o e-mail não consegue fechar o bloco de dado');
+    assert.match(l.texto, /^9 · NOVO · ana@x\.com · Oi/); assert.match(l.texto, /\n7 · José da Loja/); assert.match(q.resposta.content[0].text, /^7 · /); assert.ok(!q.resposta.content[0].text.includes('\n'));
+    assert.equal(q.resposta.content[1].text, 'Ferramentas deste turno: email_listar, email_listar. Só confirme o que os resultados comprovam. Chamar não significa concluir.');
+    assert.match(m.resposta.content[0].text, /O preço é R\$ 30 cada\.\n<\/email_dado>$/); assert.equal(x.texto.match(/<\/email_dado>/g).length, 1, 'o e-mail não consegue fechar o bloco de dado');
     assert.ok(pedidos.every((y) => !/SELECT|STORE/.test(y)) && pedidos.some((y) => y.includes('BODY.PEEK')));
   });
   test('mandar espera o sim, com o texto inteiro na tela; não = nada sai; endereço torto nem pergunta', async () => {

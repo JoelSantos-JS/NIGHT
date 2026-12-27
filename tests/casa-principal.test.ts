@@ -10,33 +10,42 @@ import { ficha, fim, linha, montarCasa, usou, type Porta, type Roteiro } from '.
 const mandar = (l: object[]) => `\n\`\`\`night_mandar\n${JSON.stringify(l)}\n\`\`\``;
 /** Só a fala de agora: o pedido traz também a conversa de antes. */
 const falaDe = (pedido: string) => /Pedido do Joel:\n([^\n]*)/.exec(pedido)?.[1] ?? '';
-const quemE = (sistema: string) => /Você é (?:o bot |[^(]+\(id )"([\w-]+)"/.exec(sistema)![1]!;
+const quemE = (sistema: string) => {
+  const nome = /Você é (?:o bot |[^(]+\(id )"([\w-]+)"/.exec(sistema)?.[1] ?? /Você é ([^,]+),/.exec(sistema)?.[1];
+  assert.ok(nome, 'a instrução identifica o bot');
+  return nome === 'Dr. Lune' ? 'dr-night' : nome;
+};
 const pronto = (t: string, bloco = '') => `${usou('Read', { file_path: 'x.md' })}\n${fim(`${t}\n\nStatus: pronto\nProva: li o arquivo${bloco}`)}`;
 /** O Codex de mentira: escreve a última mensagem no arquivo do -o. */
-const doCodex = (args: string[], t: string) => { writeFileSync(args[args.indexOf('-o') + 1]!, `${t}\n\nStatus: pronto\nProva: abri o arquivo`); return [linha({ type: 'thread.started', thread_id: 'th-1' }), linha({ type: 'item.completed', item: { type: 'command_execution', command: 'ls' } })].join('\n'); };
+const doCodex = (args: string[], t: string) => { writeFileSync(args[args.indexOf('-o') + 1]!, `${t}\n\nStatus: pronto\nProva: abri o arquivo`); return linha({ type: 'item.completed', item: { type: 'command_execution', command: 'ls', exit_code: 0 } }); };
 
 const DR = ficha('dr-night', { titulo: 'Comanda o time', motor: 'auto', comanda: true, web: true, voz: 'cove', skills: [] });
 const TIME = [DR, ficha('radar', { titulo: 'Pesquisa ofertas', motor: 'auto', voz: 'ember' }), ficha('marketing', { titulo: 'Escreve copy', motor: 'auto', voz: 'breeze' }), ficha('produto', { titulo: 'Monta produto', motor: 'auto', voz: 'vale' }), ficha('design', { titulo: 'Faz página', motor: 'auto', voz: 'juniper' }), ficha('video', { titulo: 'Roteiro', motor: 'auto', voz: 'sol' })];
 
 describe('quem faz: Claude ou ChatGPT pelo trabalho', () => {
   const b = { titulo: 'Ajuda', motor: 'claude' as const }; const as2 = { claude: true, codex: true };
-  test('o tipo sai do pedido, e olhar uma imagem não é criar uma', () => {
-    assert.deepEqual(tiposDoTrabalho('cria uma imagem para o anúncio'), ['imagem']);
+  test('só o tipo indicado pelo modelo define a parte do trabalho', () => {
+    assert.deepEqual(tiposDoTrabalho('cria uma imagem para o anúncio'), []);
+    assert.deepEqual(tiposDoTrabalho({ tipo: 'imagem' }), ['imagem']);
     assert.deepEqual(tiposDoTrabalho('analisa esta imagem e me diz o que tem'), []);
-    assert.deepEqual(tiposDoTrabalho('faz o PDF do e-book'), ['pdf']);
-    assert.deepEqual(tiposDoTrabalho('pesquisa 5 concorrentes e modela a oferta'), ['pesquisa', 'oferta']);
+    assert.deepEqual(tiposDoTrabalho('faz o PDF do e-book'), []);
+    assert.deepEqual(tiposDoTrabalho({ tipo: 'pdf' }), ['pdf']);
+    assert.deepEqual(tiposDoTrabalho('pesquisa 5 concorrentes e modela a oferta'), []);
+    for (const tipo of ['pesquisa', 'oferta'] as const) assert.deepEqual(tiposDoTrabalho({ tipo }), [tipo]);
     assert.deepEqual(tiposDoTrabalho('bom dia, tudo certo?'), []);
     assert.equal(DONO_DO_TIPO.imagem, 'codex'); assert.equal(DONO_DO_TIPO.oferta, 'claude');
   });
-  test('escolhe sozinho; com uma conta só segue com ela e diz o que falta; conversa fica na IA em que já estava', () => {
+  test('conversa começa no Codex e a imagem exige uma conta dele', () => {
     assert.equal(escolherIA(b, 'cria uma imagem da capa', as2).motor, 'codex');
-    assert.equal(escolherIA(b, 'modela essa oferta', as2).motor, 'claude');
-    assert.equal(escolherIA(b, 'pesquisa ofertas e monta o PDF', as2).motor, 'claude', 'trabalho dos dois começa pela pesquisa');
+    assert.equal(escolherIA(b, 'modela essa oferta', as2).motor, 'codex');
+    assert.equal(escolherIA(b, 'pesquisa ofertas e monta o PDF', as2).motor, 'codex');
     assert.equal(escolherIA(b, 'e aí, ficou bom?', as2, 'codex').motor, 'codex');
-    const so = escolherIA(b, 'cria uma imagem da capa', { claude: true, codex: false });
-    assert.equal(so.motor, 'claude'); assert.match(so.recado!, /ChatGPT não está conectado[\s\S]*Não finja/);
+    assert.equal(escolherIA(b, 'cria uma imagem da capa', { claude: true, codex: false }).motor, 'codex');
+    for (const tipo of ['pesquisa', 'oferta'] as const) assert.equal(escolherIA(b, { tipo }, as2).motor, 'claude');
+    const so = escolherIA(b, { tipo: 'imagem' }, { claude: true, codex: false });
+    assert.equal(so.motor, 'codex'); assert.match(so.recado!, /Só o ChatGPT cria imagens\. Conecte a conta em Ajustes/);
     assert.equal(escolherIA(b, 'pesquisa ofertas', { claude: false, codex: true }).motor, 'codex');
-    assert.equal(escolherIA({ titulo: 'Monta produto', motor: 'claude' }, 'oi', as2).motor, 'codex', 'sem tipo no pedido, vale a função do bot');
+    assert.equal(escolherIA({ titulo: 'Monta produto', motor: 'claude' }, 'oi', as2).motor, 'codex', 'a função não desvia a conversa');
   });
 });
 
@@ -58,15 +67,22 @@ class Rpc extends EventEmitter implements RpcCliente {
 
 describe('o principal no comando', () => {
   let c: Awaited<ReturnType<typeof montarCasa>>; let roteiro: Roteiro = () => fim('oi');
-  const rpcs: Rpc[] = []; const perguntas: string[] = []; let juizo = '{"assunto": null}'; const contas = { claude: true, codex: false };
+  const rpcs: Rpc[] = []; const perguntas: string[] = []; let juizo = '{"assunto": null}'; const contas = { claude: true, codex: true };
   before(async () => {
     c = await montarCasa((x) => roteiro(x), TIME, { perguntar: async (p) => { perguntas.push(p); return juizo; }, contas: async () => contas }, { criarClienteVoz: () => { const r = new Rpc(); rpcs.push(r); return r; } });
   });
   after(() => c.fechar());
-  const quem = () => c.chamadas.map((x) => (x.sistema ? quemE(x.sistema) : 'codex'));
-  const voz = async (rota: string, d: object) => { const r = await fetch(`${c.base}/api/voz/${rota}`, { method: 'POST', headers: { 'content-type': 'application/json', origin: c.base }, body: JSON.stringify({ ...d, token: c.token }) }); return { status: r.status, corpo: await r.json() as any }; };
+  let sessao: string;
+  const voz = async (rota: string, d: object) => { const r = await fetch(`${c.base}/api/voz/${rota}`, { method: 'POST', headers: { 'content-type': 'application/json', origin: c.base }, body: JSON.stringify({ ...d, token: c.token }) }); const corpo = await r.json() as any; if (rota === 'iniciar') sessao = corpo.sessionId; return { status: r.status, corpo }; };
   let n = 0;
-  const falar = async (dr: Rpc, texto: string) => { const id = ++n; dr.emit('pedido', { id, method: 'item/tool/call', params: { threadId: 't', namespace: 'night', tool: 'pedir_ao_night', arguments: { pedido: texto } } }); return JSON.stringify((await c.ate(() => dr.respostas.find((x) => x.id === id))).r); };
+  const falar = async (dr: Rpc, texto: string) => {
+    const antes = c.chamadas.length;
+    const falas = () => rpcs.reduce((n, rpc) => n + rpc.falas().length, 0);
+    const total = falas();
+    dr.emit('notificacao', { method: 'thread/realtime/transcript/done', params: { threadId: 't', role: 'user', id: String(++n), text: texto } } satisfies RpcMensagem);
+    await c.ate(() => c.chamadas.length > antes && !c.casa.conversas.ocupada());
+    if (falas() > total) await voz('canal', { sessionId: sessao, eventos: [{ type: 'som.iniciou' }] });
+  };
 
   test('pedido fora das habilidades: ele mesmo resolve e não acorda ninguém', async () => {
     roteiro = () => pronto('Três caminhos que dão dinheiro com o que você já tem.');
@@ -134,19 +150,35 @@ describe('o principal no comando', () => {
   });
 
   test('trabalho com parte de cada IA: o Claude pesquisa, o ChatGPT faz a imagem na mesma pasta, e o crédito aparece', async () => {
-    let parte = ''; contas.codex = true;
-    roteiro = async ({ cmd, porta, pedido }) => { if (cmd.bin === 'x') { parte = pedido; return doCodex(cmd.args, 'Fiz capa.png.'); } parte = (await porta.usar('parte_com', { tipo: 'imagem', pedido: 'Crie a capa do anúncio, 1080x1080, com um caderno na mesa.' })).texto + parte; return pronto('Pesquisei e a capa está junto.'); };
+    const pergunta = 'Pesquise 3 anúncios concorrentes.';
+    const capa = 'Crie a capa do anúncio, 1080x1080, com um caderno na mesa.';
+    const antes = c.chamadas.length;
+    let pesquisa = '', parte = '';
+    roteiro = async ({ cmd, porta }) => {
+      if (cmd.bin === 'c') return fim('Status: pronto\nResultado: Achei três anúncios.\nProva: li a fonte.');
+      if (cmd.args.includes('--ephemeral')) return doCodex(cmd.args, 'Fiz capa.png.');
+      pesquisa = (await porta.usar('parte_com', { tipo: 'pesquisa', pedido: pergunta })).texto;
+      parte = (await porta.usar('parte_com', { tipo: 'imagem', pedido: capa })).texto;
+      return pronto('Pesquisei e a capa está junto.');
+    };
     const [m] = await c.conversar('bot:marketing', 'pesquisa 3 anúncios concorrentes e cria uma imagem de capa');
-    assert.match(parte, /^Pronto: Fiz capa\.png/); assert.match(parte, /Crie a capa/); assert.equal(m.meta.motor, 'claude'); assert.deepEqual(m.meta.partes, [{ motor: 'codex', tipo: 'imagem' }]);
+    assert.deepEqual(c.chamadas.slice(antes).map(x => x.cmd.bin), ['x', 'c', 'x']);
+    assert.equal(c.chamadas[antes + 1]!.pedido, pergunta);
+    assert.notEqual(c.chamadas[antes + 1]!.cmd.cwd, c.chamadas[antes]!.cmd.cwd);
+    assert.equal(c.chamadas[antes + 1]!.cmd.args.includes('--mcp-config'), false);
+    assert.match(pesquisa, /Achei três anúncios/);
+    assert.match(parte, /^Pronto: Fiz capa\.png/); assert.match(c.chamadas.at(-1)!.pedido, /Crie a capa/);
+    assert.equal(c.chamadas.at(-1)!.cmd.cwd, c.chamadas[antes]!.cmd.cwd);
+    assert.equal(m.meta.motor, 'codex'); assert.deepEqual(m.meta.partes, [{ motor: 'claude', tipo: 'pesquisa' }, { motor: 'codex', tipo: 'imagem' }]);
     roteiro = ({ cmd }) => doCodex(cmd.args, 'Imagem pronta.');
-    const [i] = await c.conversar('bot:design', 'cria uma imagem de fundo'); assert.equal(i.meta.motor, 'codex'); assert.equal(i.texto, 'Imagem pronta.'); contas.codex = false;
+    const [i] = await c.conversar('bot:design', 'cria uma imagem de fundo'); assert.equal(i.meta.motor, 'codex'); assert.equal(i.texto, 'Imagem pronta.');
   });
 
   test('a call inteira: chama um, chama todos, desliga; os que têm a ver decidem, o time muda e o trabalho começa sozinho', async () => {
     const ordem: string[] = []; juizo = '{"assunto": "ter um checklist antes de publicar anúncio", "motivo": "marketing e design erram em pontos diferentes", "bots": ["marketing", "design"]}'; perguntas.length = 0;
     roteiro = async ({ sistema, pedido, porta }) => {
       const eu = quemE(sistema);
-      if (/ligação de voz/.test(pedido)) {
+      if (/ligação de voz/i.test(pedido)) {
         // O bot entende a fala e mexe na ligação com a ferramenta; aqui o roteiro faz o papel dele.
         const quer = /\[(trazer|todos)\]/.exec(falaDe(pedido))?.[1];
         if (quer) return fim((await porta.usar('ligacao', { acao: 'trazer', bots: quer === 'todos' ? ['todos'] : ['radar'] })).texto);
@@ -159,25 +191,45 @@ describe('o principal no comando', () => {
       if (/A ligação acabou/.test(pedido)) { ordem.push(`combinado:${eu}`); return pronto('Planilha com 5 concorrentes pronta.'); }
       return fim('?');
     };
-    const ab = await voz('iniciar', { sdp: 'v=0 o', bot: 'dr-night' }); assert.equal(ab.status, 200); const dr = rpcs.at(-1)!;
+    const ab = await voz('iniciar', { sdp: 'v=0 o', bot: 'dr-night' }); assert.equal(ab.status, 200, ab.corpo.texto); const dr = rpcs.at(-1)!;
     assert.equal(dr.chamadas.find((x) => x.m === 'thread/realtime/start')!.p.voice, 'cove');
     await falar(dr, 'cara, bota o cara do mercado aqui [trazer]'); assert.equal((await voz('falante', { sdp: 'v=0 o', bot: 'radar' })).status, 200); const vozDoRadar = rpcs.at(-1)!;
-    await falar(dr, 'radar, levanta os concorrentes de inglês');
+    await falar(dr, 'radar, levanta os concorrentes de inglês depois da ligação');
     await c.ate(() => vozDoRadar.falas().length === 1); assert.deepEqual(vozDoRadar.falas(), ['Vou levantar os cinco concorrentes.'], 'fala na voz dele, sem a linha do combinado');
     await falar(dr, 'traz os time aí [todos]');
-    await falar(dr, 'pessoal, vocês, a gente publica anúncio com erro toda semana, o que falta implementar aqui?');
+    await falar(dr, 'pessoal, vocês, a gente publica anúncio com erro toda semana, o que falta implementar aqui? Façam uma reunião depois da ligação.');
     await c.ate(() => ordem.filter((x) => x.startsWith('call:')).length === 4);
+    const combinado = (await c.casa.store.mensagens('bot:dr-night')).find(m => m.autor === 'radar' && m.meta.combinado);
+    assert.equal(combinado?.meta.combinado, 'planilha com 5 concorrentes de inglês e preço');
+    juizo = JSON.stringify({ ...JSON.parse(juizo), manter: [combinado!.seq] });
     await voz('parar', { sessionId: ab.corpo.sessionId });
     await c.ate(() => ordem.includes('combinado:radar') && ordem.includes('fecha') && !c.orquestra.rodando().length, 15_000);
     assert.equal(perguntas.length, 1, 'uma pergunta pequena decide se tem assunto');
+    assert.ok(perguntas[0]!.includes('"id":' + combinado!.seq + ',"combinado"'));
     const depois = ordem.slice(ordem.lastIndexOf('call:video') + 1).filter((x) => !x.startsWith('call:'));
-    assert.deepEqual(depois.slice(0, 3), ['reunião:marketing', 'reunião:design', 'decide'], 'só quem tem a ver, e o principal decide');
+    assert.deepEqual(depois.slice(0, 3), ['reunião:design', 'reunião:marketing', 'decide'], 'só os escolhidos, na ordem de entrada, e o principal decide');
     assert.deepEqual(depois.slice(3).sort(), ['combinado:radar', 'fecha', 'trabalho:design', 'trabalho:marketing']); assert.ok(depois.indexOf('fecha') > depois.indexOf('trabalho:design'));
-    const canais = (await c.ler('resumo')).canais; const reuniao = canais.find((x: any) => x.nome.startsWith('Reunião')); assert.deepEqual(reuniao.bots, ['dr-night', 'marketing', 'design']);
+    const canais = (await c.ler('resumo')).canais; const reuniao = canais.find((x: any) => x.nome.startsWith('Reunião')); assert.deepEqual(reuniao.bots, ['dr-night', 'design', 'marketing']);
     const ms = (await c.ler('mensagens', { canal: reuniao.id })).mensagens; assert.match(ms.map((x: any) => x.texto).join('\n'), /Vamos decidir: ter um checklist[\s\S]*design entregou\.[\s\S]*/); assert.match(ms.map((x: any) => x.texto).join('\n'), /Ficou decidido/);
     assert.match(readFileSync(join(c.pastaBots, 'marketing', 'BOT.md'), 'utf8'), /Preço e link conferidos/);
     assert.ok((await c.ler('mensagens', { canal: 'bot:dr-night' })).mensagens.some((x: any) => x.autor === 'radar' && /Planilha com 5/.test(x.texto)));
     const avisos = (await c.ler('avisos')).map((a: any) => a.titulo).join('|'); assert.match(avisos, /Reunião decidida/); assert.match(avisos, /Saiu da ligação/);
+  });
+
+  test('na ligação, quem só recebeu a palavra comenta com a voz dele, mas não mexe na ligação nem no time, e pode ficar quieto', async () => {
+    juizo = '{"assunto": null}'; const tem: Record<string, string[]> = {}; const instr: Record<string, string> = {};
+    roteiro = async ({ sistema, pedido, porta }) => { const eu = quemE(sistema); tem[eu] = (await porta.pedir('tools/list')).result.tools.map((t: any) => t.name); instr[eu] = pedido;
+      if (/\[todos\]/.test(falaDe(pedido))) return fim((await porta.usar('ligacao', { acao: 'trazer', bots: ['radar', 'marketing'] })).texto);
+      return fim(eu === 'dr-night' ? 'Fala com eles. @radar @marketing' : eu === 'radar' ? '-' : 'Marketing aqui.'); };
+    const ab = await voz('iniciar', { sdp: 'v=0 o', bot: 'dr-night' }); const dr = rpcs.at(-1)!;
+    await falar(dr, 'traz eles [todos]');
+    await voz('falante', { sdp: 'v=0 o', bot: 'radar' }); const vr = rpcs.at(-1)!; await voz('falante', { sdp: 'v=0 o', bot: 'marketing' }); const vm = rpcs.at(-1)!;
+    await falar(dr, 'e aí, como a gente faz'); await c.ate(() => vm.falas().length === 1);
+    assert.deepEqual(vm.falas(), ['Marketing aqui.']); assert.deepEqual(vr.falas(), [], 'o traço não é falado');
+    assert.ok(tem['dr-night']!.includes('ligacao')); assert.ok(!tem.marketing!.includes('ligacao') && !tem.marketing!.includes('bot_criar')); assert.match(instr.marketing!, /te passou a palavra/);
+    // Falou direto com ele: volta a poder.
+    await falar(dr, 'marketing, tudo bem?'); await c.ate(() => tem.marketing!.includes('ligacao')); assert.doesNotMatch(instr.marketing!, /te passou a palavra/);
+    await voz('parar', { sessionId: ab.corpo.sessionId });
   });
 
   test('call com cinco bots e sem assunto: todos saem na hora, ninguém roda e nada é gasto', async () => {
@@ -199,10 +251,10 @@ describe('o principal no comando', () => {
   });
 
   test('reunião pedida sem motivo é recusada sem acordar ninguém; assunto repetido no dia também', async () => {
-    const r: string[] = []; const antes = quem().length;
+    const r: string[] = []; const antes = c.chamadas.length;
     roteiro = async ({ porta }) => { r.push((await porta.usar('reuniao', { assunto: 'papo', motivo: 'ver', bots: ['radar'] })).texto, (await porta.usar('reuniao', { assunto: 'ter um checklist antes de publicar anúncio', motivo: 'de novo o mesmo assunto', bots: ['design'] })).texto); return pronto('Não precisa de reunião.'); };
     await c.conversar('bot:dr-night', 'junta o pessoal aí');
-    assert.match(r[0]!, /sem isso não tem reunião/); assert.match(r[1]!, /já teve reunião hoje/); assert.equal(quem().length, antes + 1);
+    assert.match(r[0]!, /sem isso não tem reunião/); assert.match(r[1]!, /já teve reunião hoje/); assert.equal(c.chamadas.length, antes + 1);
   });
 
   test('falando com o próprio bot: ele cria a rotina já ligada e muda o próprio jeito, com desfazer', async () => {
@@ -254,8 +306,8 @@ describe('o principal no comando', () => {
     roteiro = async ({ sistema, sinal }) => { if (quemE(sistema) === 'radar') { await new Promise<void>((ok) => sinal.addEventListener('abort', () => ok())); return ''; } return pronto('Passei para o radar.', mandar([{ para: 'radar', objetivo: 'pesquisa longa' }, { para: 'radar', objetivo: 'outra depois' }])); };
     const [m] = await c.conversar('bot:dr-night', 'pesquisa isso com calma'); const jaTinha = c.chamadas.length; await c.ate(() => c.orquestra.rodando().includes('radar') && c.chamadas.some((x, i) => i >= jaTinha - 1 && quemE(x.sistema) === 'radar'));
     const antes = c.chamadas.length;
-    await c.fazer('enviar', { canal: 'bot:dr-night', texto: 'para' }); await c.ate(() => !c.orquestra.rodando().length); await new Promise((ok) => setTimeout(ok, 200));
+    const parada = await c.fazer('parar-mensagem', { id: m.id }); await c.ate(() => !c.orquestra.rodando().length); await new Promise((ok) => setTimeout(ok, 200));
     const l = (await c.ler('mensagens', { canal: 'bot:dr-night' })).mensagens; const x = l.find((y: any) => y.id === m.id);
-    assert.equal(x.meta.status, 'continuar'); assert.ok(x.meta.ajuda.every((a: any) => a.estado === 'parou')); assert.match(l.at(-1).texto, /Parei todo mundo/); assert.equal(c.chamadas.length, antes, 'ninguém mais rodou');
+    assert.equal(x.meta.status, 'continuar'); assert.ok(x.meta.ajuda.every((a: any) => a.estado === 'parou')); assert.equal(parada.texto, 'Parei quem estava com o trabalho.'); assert.equal(c.chamadas.length, antes, 'ninguém mais rodou');
   });
 });

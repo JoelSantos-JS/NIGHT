@@ -58,11 +58,11 @@ export function traduzirAgente(texto: string, nomeDoArquivo: string): FichaDoBot
   const base = (cab.name ?? cab.nome ?? titulo1 ?? path.basename(nomeDoArquivo).replace(/\.\w+$/, '')).normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^[^a-z]+|-+$/g, '').slice(0, 30);
   const ferramentas = (cab.tools ?? '').toLowerCase();
   return {
-    nome: base.length > 1 ? base : 'bot-novo', titulo: umaLinha(cab.description ?? cab.titulo ?? titulo1 ?? base, 160) || base, motor: 'auto', modelo: '', provedor: '', reserva: '',
+    nome: base.length > 1 ? base : 'bot-novo', titulo: umaLinha(cab.description ?? cab.titulo ?? titulo1 ?? base, 160) || base, motor: 'codex', modelo: '', provedor: '', reserva: '',
     autonomia: cab.tools && !/write|edit|bash/.test(ferramentas) ? 'investigar' : 'rascunho', voz: '', skills: [], podeFalarCom: [], conectores: [], web: /web/.test(ferramentas), navegador: false, criaBots: false, limiteMes: null, cor: '', icone: '',
     secoes: {
       Papel: corpo, Entradas: '- O pedido do Joel, como ele escreveu.', 'Saída': '- O que o pedido descreve, em português, com o caminho de cada arquivo.',
-      'Pronto quando': '- O pedido foi atendido inteiro e conferido.', Nunca: '- Gastar dinheiro, publicar ou mandar mensagem sem o sim do Joel.\n- Inventar número ou resultado.',
+      'Pronto quando': '- O pedido foi atendido inteiro e conferido.', Nunca: '- Sem o sim do Joel, não gaste, publique, faça push, apague de vez, envie mensagem, e-mail ou formulário, use senha ou login ou instale programa de terceiros.\n- Inventar número ou resultado.',
     },
   };
 }

@@ -1,4 +1,4 @@
-// O Dr. Lune melhora o próprio código, sem risco para o DarkLune que está rodando:
+// Na via manual, o Dr. Lune melhora o código com as travas abaixo. Obras têm revisão própria em obras.ts.
 // - ele trabalha numa cópia, dentro da pasta dele; o programa de verdade não muda;
 // - a cópia passa no verificador de tipos e nos testes que tocam o que ele mudou, e os testes que já existiam têm que
 //   ser os mesmos: ele soma teste, não troca;
@@ -10,17 +10,19 @@
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { copyFile, rm } from 'node:fs/promises';
+import { availableParallelism, freemem, tmpdir } from 'node:os';
 import path from 'node:path';
 import { agentEnv } from '../agents/env.ts';
 
 /** O que vai na cópia. Dependências entram por atalho; dados, git e senhas ficam de fora. */
 const LEVA = ['src', 'tests', 'bots', 'skills', 'openbot', 'docs', 'scripts', 'assets', 'services', 'desktop/lib', 'desktop/tsconfig.json', 'package.json', 'tsconfig.json', 'README.md'];
 /** Onde ele pode mudar. */
+const levar = (p: string) => !/(^|[\\/])(node_modules|\.env[^\\/]*|\.melhorias)$/.test(p);
 const PODE = /^(src|tests|docs)\//;
 /** O sim do dono, as permissões, a volta e o que roda antes de tudo: só gente muda. */
 const TRAVADO = [
-  'src/casa/aprovacoes.ts', 'src/casa/melhorias.ts', 'src/app/melhoria-guarda.mjs', 'src/casa/porta-de-ferramentas.ts', 'src/casa/cofre.ts', 'src/casa/conectores.ts',
+  'src/casa/obras.ts', 'src/casa/aprovacoes.ts', 'src/casa/melhorias.ts', 'src/app/melhoria-guarda.mjs', 'src/casa/porta-de-ferramentas.ts', 'src/casa/cofre.ts', 'src/casa/conectores.ts',
   'src/bots/runner.ts', 'src/bots/dr/aplicar.ts', 'src/agents/env.ts', 'src/app/server-main.ts', 'src/app/porta.ts',
   'src/casa/painel-do-lider.ts', 'src/agents/contas.ts', 'src/app/reabrir.ts', 'src/app/sempre-aberto.mjs',
 ];
@@ -35,10 +37,10 @@ const DE_ORIGEM = new Set(['src/casa/conversas.ts', 'src/casa/casa.ts', 'src/cas
 
 export interface ArquivoMudado { caminho: string; novo: boolean; hash: string }
 export interface Melhoria {
-  id: string; bot: string; pedido: string; resumo: string; estado: 'aberta' | 'pronta' | 'no-ar' | 'desfeita'; criadaEm: string;
-  arquivos: ArquivoMudado[]; entrouEm?: string; desfeitaEm?: string; motivo?: string; provas?: string;
+  id: string; bot: string; pedido: string; resumo: string; estado: 'aberta' | 'pronta' | 'aplicando' | 'no-ar' | 'desfeita'; criadaEm: string;
+  obra?: boolean; arquivos: ArquivoMudado[]; entrouEm?: string; desfeitaEm?: string; motivo?: string; provas?: string;
 }
-export interface Conferida { ok: boolean; problemas: string[]; arquivos: ArquivoMudado[]; diferenca: string; atencao: string[]; testes: string; chave: string }
+export interface Conferida { conflito?: boolean; ok: boolean; problemas: string[]; arquivos: ArquivoMudado[]; diferenca: string; atencao: string[]; testes: string; chave: string }
 
 const sha = (b: Buffer | string) => createHash('sha256').update(b).digest('hex');
 const barra = (p: string) => p.replace(/\\/g, '/');
@@ -79,35 +81,65 @@ export function diferencaDeTexto(a: string, b: string): string {
 
 /** Os testes que tocam, direto ou por outros arquivos, o que mudou. */
 export function testesQueTocam(raiz: string, mudados: string[]): string[] {
+  return planoDeTestes(raiz, new Map(mudados.map(x => [x, '']))).map(t => t.arquivo);
+}
+
+export function paralelismo(livre = freemem(), nucleos = availableParallelism()) {
+  // Pico medido de 663 MiB para abrir o banco. Reserve 512 MiB e orce 896 MiB por processo.
+  return Math.max(2, Math.min(4, nucleos - 1, Math.floor((livre / 2 ** 20 - 512) / 896)));
+}
+
+function planoDeTestes(raiz: string, mudados: Map<string, string>) {
   const usa = new Map<string, string[]>();
   const importa = (rel: string): string[] => {
     const ja = usa.get(rel); if (ja) return ja;
     const p = path.join(raiz, rel); const l: string[] = []; usa.set(rel, l);
-    if (existsSync(p) && /\.(ts|mjs|js)$/.test(rel)) {
+    if (!rel.startsWith('../') && /\.(ts|mjs|js)$/.test(rel) && existsSync(p)) {
       const t = readFileSync(p, 'utf8');
-      for (const m of t.matchAll(/(?:from|import)\s*\(?\s*['"](\.[^'"]+)['"]/g)) l.push(barra(path.join(path.dirname(rel), m[1]!)));
+      for (const m of t.matchAll(/(?:from|import|require)\s*\(?\s*['"`](\.[^'"`]+)['"`]/g)) l.push(barra(path.join(path.dirname(rel), m[1]!)));
       // Teste que lê um arquivo pelo nome (a tela, um BOT.md) também conta.
-      if (rel.startsWith('tests/')) for (const x of mudados) if (t.includes(path.basename(x)) || (x.startsWith('src/app/tela/') && t.includes('tela'))) l.push(x);
+      if (rel.startsWith('tests/')) for (const x of mudados.keys()) if (t.includes(path.basename(x)) || (x.startsWith('src/app/tela/') && t.includes('tela'))) l.push(x);
     }
     return l;
   };
-  const alvo = new Set(mudados);
-  const chega = (rel: string, vistos: Set<string>): boolean => alvo.has(rel) || importa(rel).some((x) => !vistos.has(x) && (vistos.add(x), chega(x, vistos)));
-  return readdirSync(path.join(raiz, 'tests')).filter((f) => f.endsWith('.test.ts')).map((f) => `tests/${f}`).filter((f) => chega(f, new Set([f])));
+  const candidatos = new Set(readdirSync(path.join(raiz, 'tests')).filter(f => f.endsWith('.test.ts')).map(f => `tests/${f}`));
+  for (const x of mudados.keys()) if (/^tests\/.+\.test\.ts$/.test(x)) candidatos.add(x);
+  const plano = [];
+  // Arquivo de dados chega ao teste por leitura, fora da cadeia de imports. Mudou um deles, nada se reaproveita.
+  const lidos = [...mudados.keys()].filter(x => !/\.(ts|mjs|js)$/.test(x));
+  for (const arquivo of candidatos) {
+    // Em largura, inclusive depois do primeiro acerto. A base da obra é fixa:
+    // só os desvios dela na cadeia (inclusive o teste) precisam entrar na chave.
+    const vistos = new Map([[arquivo, 0]]);
+    const afetados: string[] = [];
+    for (const [rel, distancia] of vistos) {
+      if (mudados.has(rel)) afetados.push(rel);
+      for (const x of importa(rel)) if (!vistos.has(x)) vistos.set(x, distancia + 1);
+    }
+    if (afetados.length) {
+      const distancia = vistos.get(afetados[0]!)!;
+      const chave = sha(JSON.stringify([...afetados, ...lidos].sort().map(x => [x, mudados.get(x)])));
+      plano.push({ arquivo, distancia, chave });
+    }
+  }
+  return plano;
 }
 
-export type Rodar = (args: string[], o: { cwd: string; env: NodeJS.ProcessEnv; prazoMs: number }) => Promise<{ code: number | null; saida: string }>;
+export type Rodar = (args: string[], o: { cwd: string; env: NodeJS.ProcessEnv; sinal?: AbortSignal; prazoMs: number }) => Promise<{ code: number | null; saida: string }>;
 const rodarNode: Rodar = (args, o) => new Promise((ok) => {
-  const p = spawn(process.execPath, args, { cwd: o.cwd, env: o.env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }); let s = '';
+  const p = spawn(process.execPath, args, { cwd: o.cwd, env: o.env, signal: o.sinal, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }); let s = '';
   const junta = (d: Buffer) => { s = (s + d.toString('utf8')).slice(-200_000); };
   p.stdout.on('data', junta); p.stderr.on('data', junta);
   const t = setTimeout(() => p.kill('SIGKILL'), o.prazoMs);
-  p.on('error', (e) => { clearTimeout(t); ok({ code: 1, saida: e.message }); }); p.on('close', (code) => { clearTimeout(t); ok({ code, saida: s }); });
+  p.on('error', (e) => { clearTimeout(t); ok({ code: null, saida: e.message }); }); p.on('close', (code, signal) => { clearTimeout(t); ok({ code: signal || p.killed ? null : code, saida: s }); });
 });
 
 export class Melhorias {
-  private readonly pasta: string;
+  readonly pasta: string;
+  private readonly emProva = new Map<string, string>();
   private readonly prontas = new Map<string, Conferida>();
+  private readonly duracoes = new Map<string, number>();
+  private readonly aprovados = new Map<string, Map<string, { chave: string; passaram: number }>>();
   constructor(private readonly o: { raiz: string; oficina: () => string; rodar?: Rodar; agora?: () => Date }) { this.pasta = path.join(o.raiz, '.melhorias'); }
 
   /** Motivo para não dar, ou null. No app instalado o código já vem montado e sem os testes. */
@@ -125,24 +157,59 @@ export class Melhorias {
   }
   copia(id: string): string { this.ficha(id); return path.join(this.o.oficina(), id); }
 
-  /** Faz a cópia em que ele trabalha. Uma por vez: a que ficou pela metade sai. */
+  /** A via manual só descarta a cópia manual anterior. */
   abrir(bot: string, pedido: string): Melhoria {
     const nao = this.impede(); if (nao) throw new Error(nao);
-    for (const m of this.listar()) if (m.estado === 'aberta' || m.estado === 'pronta') this.largar(m.id);
+    for (const m of this.listar()) if (!m.obra && (m.estado === 'aberta' || m.estado === 'pronta')) this.largar(m.id);
     const id = `m${randomBytes(4).toString('hex')}`; const alvo = this.copia(id); mkdirSync(alvo, { recursive: true });
-    for (const x of LEVA) if (existsSync(path.join(this.o.raiz, x))) cpSync(path.join(this.o.raiz, x), path.join(alvo, x), { recursive: true, filter: (p) => !/(^|[\\/])(node_modules|\.env[^\\/]*|\.melhorias)$/.test(p) });
+    for (const x of LEVA) if (existsSync(path.join(this.o.raiz, x))) cpSync(path.join(this.o.raiz, x), path.join(alvo, x), { recursive: true, filter: levar });
+    return this.registrar(id, bot, pedido, false);
+  }
+
+  /** Copiar o projeto inteiro de uma vez travaria a voz. A base permite recuperar a diferença mesmo após conflito. */
+  async abrirObra(bot: string, pedido: string, sinal: AbortSignal): Promise<Melhoria> {
+    const id = `m${randomBytes(4).toString('hex')}`; const alvo = this.copia(id);
+    const original = path.join(this.pasta, id, 'original');
+    const copiar = async (x: string) => {
+      sinal.throwIfAborted();
+      const p = path.join(this.o.raiz, x);
+      if (statSync(p).isDirectory()) {
+        mkdirSync(path.join(alvo, x), { recursive: true });
+        for (const e of readdirSync(p, { withFileTypes: true })) if (levar(e.name) && (e.isDirectory() || e.isFile())) await copiar(x + '/' + e.name);
+        return;
+      }
+      if (LEVA.includes(x)) mkdirSync(path.dirname(path.join(alvo, x)), { recursive: true });
+      await copyFile(p, path.join(alvo, x));
+      if (PODE.test(x)) {
+        mkdirSync(path.dirname(path.join(original, x)), { recursive: true });
+        await copyFile(path.join(alvo, x), path.join(original, x));
+      }
+    };
+    try {
+      for (const x of LEVA) if (existsSync(path.join(this.o.raiz, x))) await copiar(x);
+      sinal.throwIfAborted();
+      return this.registrar(id, bot, pedido, true);
+    } catch (e) { this.tirarCopia(id); rmSync(path.join(this.pasta, id), { recursive: true, force: true }); throw e; }
+  }
+
+  private registrar(id: string, bot: string, pedido: string, obra: boolean) {
+    const alvo = this.copia(id);
     symlinkSync(path.join(this.o.raiz, 'node_modules'), path.join(alvo, 'node_modules'), 'junction');
-    const m = this.gravar({ id, bot, pedido: pedido.slice(0, 600), resumo: '', estado: 'aberta', criadaEm: (this.o.agora?.() ?? new Date()).toISOString(), arquivos: [] });
+    const m = this.gravar({ id, bot, ...(obra ? { obra } : {}), pedido: pedido.slice(0, 600), resumo: '', estado: 'aberta', criadaEm: (this.o.agora?.() ?? new Date()).toISOString(), arquivos: [] });
     writeFileSync(path.join(this.pasta, id, 'base.json'), JSON.stringify([...retrato(alvo)]));
     return m;
   }
   largar(id: string): void {
-    const m = this.achar(id); if (m.estado === 'no-ar') throw new Error('essa já está no ar: desfaça antes');
+    const m = this.achar(id); if (m.estado === 'no-ar' || m.estado === 'aplicando') throw new Error('essa já está no ar: desfaça antes');
     this.tirarCopia(id); this.prontas.delete(id); if (m.estado !== 'desfeita') rmSync(path.join(this.pasta, id), { recursive: true, force: true });
   }
-  private tirarCopia(id: string): void { const c = this.copia(id); if (existsSync(c)) { rmSync(path.join(c, 'node_modules'), { force: true }); rmSync(c, { recursive: true, force: true }); } }
+  private tirarCopia(id: string): void {
+    this.aprovados.delete(id);
+    const c = this.copia(id); if (existsSync(c)) { rmSync(path.join(c, 'node_modules'), { force: true }); rmSync(c, { recursive: true, force: true }); }
+  }
 
-  private mudancas(id: string): { arquivos: ArquivoMudado[]; problemas: string[]; diferenca: string; atencao: string[] } {
+  mudancas(id: string, obra = false) {
+    let conflito = false;
     const copia = this.copia(id); if (!existsSync(copia)) throw new Error('a cópia não existe mais: abra outra');
     const base = new Map(JSON.parse(readFileSync(path.join(this.pasta, id, 'base.json'), 'utf8')) as [string, string][]); const agora = retrato(copia);
     const arquivos: ArquivoMudado[] = []; const problemas: string[] = []; const partes: string[] = []; const atencao = new Set<string>();
@@ -151,72 +218,206 @@ export class Melhorias {
       if (base.get(caminho) === hash) continue;
       const novo = !base.has(caminho); arquivos.push({ caminho, novo, hash });
       if (!PODE.test(caminho)) problemas.push(`${caminho} não muda por aqui: só src/, tests/ e docs/`);
-      if (TRAVADO.includes(caminho)) problemas.push(`${caminho} guarda o sim do Joel ou a permissão dos bots: só ele muda. Resolva em outro arquivo, ou conte a ele o que mudaria ali`);
-      if (caminho.startsWith('tests/') && !novo) problemas.push(`${caminho} já existia: não mude teste antigo, some um arquivo novo. Se o antigo está errado, conte ao Joel`);
-      if (base.has(caminho) && existsSync(path.join(this.o.raiz, caminho)) && sha(readFileSync(path.join(this.o.raiz, caminho))) !== base.get(caminho)) problemas.push(`${caminho} mudou no DarkLune depois da cópia: abra outra e refaça em cima do novo`);
-      if (novo && existsSync(path.join(this.o.raiz, caminho))) problemas.push(`${caminho} já existe no DarkLune`);
-      const d = diferencaDeTexto(novo ? '' : readFileSync(path.join(this.o.raiz, caminho), 'utf8'), readFileSync(path.join(copia, caminho), 'utf8'));
+      if (!obra && TRAVADO.includes(caminho)) problemas.push(`${caminho} guarda o sim do Joel ou a permissão dos bots: só ele muda. Resolva em outro arquivo, ou conte a ele o que mudaria ali`);
+      if (!obra && caminho.startsWith('tests/') && !novo) problemas.push(`${caminho} já existia: não mude teste antigo, some um arquivo novo. Se o antigo está errado, conte ao Joel`);
+      const real = path.join(this.o.raiz, caminho);
+      if ((existsSync(real) ? sha(readFileSync(real)) : undefined) !== base.get(caminho)) { conflito = true; problemas.push(`${caminho} mudou no DarkLune depois da cópia: abra outra e refaça em cima do novo`); }
+      const anterior = obra && PODE.test(caminho) ? path.join(this.pasta, id, 'original', caminho) : real;
+      const d = diferencaDeTexto(novo || !existsSync(anterior) ? '' : readFileSync(anterior, 'utf8'), readFileSync(path.join(copia, caminho), 'utf8'));
       partes.push(`### ${caminho}${novo ? ' (novo)' : ''}\n${d}`);
       if (DE_ORIGEM.has(caminho)) atencao.add(`${caminho} decide quem manda no quê`);
       if (!caminho.startsWith('tests/') && !caminho.startsWith('docs/')) for (const l of d.split('\n')) if (l[0] === '+') for (const [re, o] of ATENCAO) if (re.test(l)) atencao.add(`${caminho} ${o}`);
     }
     if (!arquivos.length) problemas.push('nada mudou na cópia');
     if (arquivos.some((a) => a.caminho.startsWith('src/')) && !arquivos.some((a) => a.novo && /^tests\/.+\.test\.ts$/.test(a.caminho))) problemas.push('falta um teste novo que falha sem a sua mudança e passa com ela');
-    return { arquivos, problemas, diferenca: partes.join('\n\n'), atencao: [...atencao] };
+    return { conflito, arquivos, problemas, diferenca: partes.join('\n\n'), atencao: [...atencao] };
   }
 
-  /** Tipos, testes e travas, na cópia. `rapido` = só o que não roda nada. */
-  async conferir(id: string): Promise<Conferida> {
-    const m = this.achar(id); if (m.estado === 'no-ar' || m.estado === 'desfeita') throw new Error('essa já foi fechada: abra outra');
-    const v = this.mudancas(id); const chave = sha(JSON.stringify(v.arquivos)); const ja = this.prontas.get(id);
+  diferencaDaObra(id: string) {
+    // A contraprova troca temporariamente o código pelo original.
+    const ativa = this.emProva.get(id);
+    if (ativa !== undefined) return ativa;
+    this.restaurarProva(id);
+    return this.mudancas(id, true).diferenca;
+  }
+
+  /** Tipos, testes e travas na cópia. */
+  async conferir(id: string, obra = false, sinal?: AbortSignal): Promise<Conferida> {
+    sinal?.throwIfAborted();
+    const m = this.achar(id); if (m.estado !== 'aberta' && m.estado !== 'pronta') throw new Error('essa já foi fechada: abra outra');
+    if (!!m.obra !== obra) throw new Error('essa cópia pertence a outro trabalho');
+    this.restaurarProva(id);
+    const v = this.mudancas(id, obra); const chave = sha(JSON.stringify(v.arquivos)); const ja = this.prontas.get(id);
     if (ja?.ok && ja.chave === chave && !v.problemas.length) return ja;
     const r: Conferida = { ok: false, ...v, testes: '', chave }; if (v.problemas.length) return r;
     const copia = this.copia(id); const rodar = this.o.rodar ?? rodarNode;
-    const tipos = await rodar(['node_modules/typescript/bin/tsc', '--noEmit'], { cwd: copia, env: agentEnv(), prazoMs: 300_000 });
+    const tipos = await rodar(['node_modules/typescript/bin/tsc', '--noEmit'], { cwd: copia, sinal, env: agentEnv(), prazoMs: 300_000 });
+    sinal?.throwIfAborted();
     if (tipos.code !== 0) { r.problemas.push(`o verificador de tipos reclamou:\n${tipos.saida.slice(0, 3000)}`); return r; }
-    const quais = [...new Set([...testesQueTocam(copia, v.arquivos.map((a) => a.caminho)), ...v.arquivos.filter((a) => /^tests\/.+\.test\.ts$/.test(a.caminho)).map((a) => a.caminho)])];
+    const mudados = new Map(v.arquivos.map(a => [a.caminho, a.hash]));
+    const quais = planoDeTestes(copia, mudados);
+    const cache = obra ? this.aprovados.get(id) ?? new Map<string, { chave: string; passaram: number }>() : undefined;
+    if (cache) this.aprovados.set(id, cache);
+    let passaram = 0;
+    const fila = quais.filter(t => {
+      const anterior = cache?.get(t.arquivo);
+      if (anterior?.chave !== t.chave) return true;
+      passaram += anterior.passaram;
+      return false;
+    });
+    const reaproveitados = quais.length - fila.length;
+    fila.sort((a, b) => a.distancia - b.distancia || (this.duracoes.get(b.arquivo) ?? 0) - (this.duracoes.get(a.arquivo) ?? 0));
     const temp = mkdtempSync(path.join(tmpdir(), 'night-melhoria-'));
     try {
       const novos = v.arquivos.filter((a) => a.novo && /^tests\/.+\.test\.ts$/.test(a.caminho)).map((a) => a.caminho);
-      const correr = async (cwd: string, arquivo: string, n: string) => rodar(['--import', 'tsx', '--test', '--test-reporter=tap', arquivo], { cwd, env: { ...agentEnv(), NIGHT_TEST_DATABASE_URL: `pglite:${path.join(temp, `${n}_test`)}`, NIGHT_MELHORIAS: 'off' }, prazoMs: 300_000 });
-      const falhas: string[] = []; let passaram = 0; const fila = [...quais.entries()];
-      await Promise.all(Array.from({ length: 4 }, async () => { for (let x = fila.shift(); x; x = fila.shift()) {
-        const s = await correr(copia, x[1], `b${x[0]}`); passaram += Number(/^# pass (\d+)/m.exec(s.saida)?.[1] ?? 0);
-        if (s.code !== 0) falhas.push(`${x[1]}:\n${s.saida.split('\n').filter((l, k, t) => /^\s*not ok/.test(l) || /^\s*(error|expected|actual):/.test(l) || /^\s*error:/.test(t[k - 1] ?? '')).slice(0, 12).join('\n') || s.saida.slice(-800)}`);
-      } }));
-      if (falhas.length) { r.problemas.push(`${falhas.length} de ${quais.length} arquivos de teste falharam:\n${falhas.join('\n\n').slice(0, 5000)}`); return r; }
+      const correr = async (cwd: string, arquivo: string, n: string) => {
+        sinal?.throwIfAborted();
+        const banco = path.join(temp, `${n}_test`);
+        try { return await rodar(['--import', 'tsx', '--test', '--test-reporter=tap', arquivo], { cwd, sinal, env: { ...agentEnv(), NIGHT_TEST_DATABASE_URL: `pglite:${banco}`, NIGHT_MELHORIAS: 'off' }, prazoMs: 300_000 }); }
+        // Um banco tem centenas de arquivos. Apagar todos de uma vez, sem await, congelava a voz e a tela por minutos.
+        finally { await rm(banco, { recursive: true, force: true }).catch(() => {}); }
+      };
+      const falhas: string[] = []; const antigas: string[] = []; const suspeitos: string[] = [];
+      const passou = (saida: string) => Number(/^# pass (\d+)/m.exec(saida)?.[1] ?? 0);
+      const limite = paralelismo();
+      let indice = 0;
+      const trabalhador = async () => {
+        while (!sinal?.aborted && falhas.length + suspeitos.length < 3 && indice < fila.length) {
+          const k = indice++;
+          const { arquivo, chave } = fila[k]!;
+          cache?.delete(arquivo);
+          const inicio = performance.now();
+          const s = await correr(copia, arquivo, `b${k}`);
+          if (sinal?.aborted) return;
+          this.duracoes.set(arquivo, performance.now() - inicio);
+          if (s.code !== 0) { suspeitos.push(arquivo); continue; }
+          const total = passou(s.saida);
+          passaram += total;
+          cache?.set(arquivo, { chave, passaram: total });
+        }
+      };
+      // Com o computador cheio um teste estoura o tempo. Só vale a falha que se repete sozinha e que não existia antes da mudança.
+      const confirmar = async (t: string, k: number) => {
+        const s = await correr(copia, t, `r${k}`);
+        if (s.code === 0) { passaram += passou(s.saida); return; }
+        if (!mudados.has(t) && s.code === 1) {
+          const antes = await correr(this.o.raiz, t, `o${k}`);
+          const nomes = (saida: string) => [...saida.matchAll(/^\s*not ok \d+ - (.+)$/gm)].map((m) => m[1]!);
+          const jaFalhava = new Set(nomes(antes.saida));
+          const agora = nomes(s.saida);
+          if (antes.code === 1 && agora.length && agora.every((n) => jaFalhava.has(n))) { antigas.push(t); return; }
+        }
+        falhas.push(`${t}:\n${s.saida.split('\n').filter((l, n, linhas) => /^\s*not ok/.test(l) || /^\s*(error|expected|actual):/.test(l) || /^\s*error:/.test(linhas[n - 1] ?? '')).slice(0, 12).join('\n') || s.saida.slice(-800)}`);
+      };
+      // Esvazie os processos em curso antes das repetições solitárias ou da limpeza.
+      let repeticao = 0;
+      while (indice < fila.length && falhas.length < 3) {
+        const lote = await Promise.allSettled(Array.from({ length: limite }, trabalhador));
+        sinal?.throwIfAborted();
+        for (const resultado of lote) if (resultado.status === 'rejected') throw resultado.reason;
+        while (suspeitos.length && falhas.length < 3) await confirmar(suspeitos.shift()!, repeticao++);
+      }
+      sinal?.throwIfAborted();
+      if (falhas.length) {
+        const faltam = fila.length - indice;
+        const parada = faltam ? ` (interrompi antes de rodar mais ${faltam})` : '';
+        r.problemas.push(`${falhas.length} de ${quais.length} arquivos de teste falharam${parada}:\n${falhas.join('\n\n').slice(0, 5000)}`);
+        return r;
+      }
       // O teste novo prova alguma coisa? Sem a mudança, com o resto igual, ele tem que falhar.
+      if (obra) this.emProva.set(id, v.diferenca);
       const prova = await this.falhamSemAMudanca(id, v.arquivos, novos, correr);
+      sinal?.throwIfAborted();
       if (prova) { r.problemas.push(prova); return r; }
-      r.ok = true; r.testes = `${passaram} testes em ${quais.length} arquivos passaram na cópia, e o teste novo falha sem a mudança.`;
-    } finally { rmSync(temp, { recursive: true, force: true }); }
+      r.ok = true; r.testes = `${passaram} testes em ${quais.length} arquivos passaram na cópia, e o teste novo falha sem a mudança.${antigas.length ? ` Já falhava antes da mudança: ${antigas.join(', ')}.` : ''}`;
+      if (reaproveitados) r.testes += ` Resultados reaproveitados de ${reaproveitados} arquivos desta obra.`;
+    } finally { this.emProva.delete(id); await rm(temp, { recursive: true, force: true }).catch(() => {}); }
     this.prontas.set(id, r); this.gravar({ ...m, estado: 'pronta', arquivos: r.arquivos, provas: r.testes });
     return r;
   }
 
-  private async falhamSemAMudanca(id: string, arquivos: ArquivoMudado[], novos: string[], correr: (cwd: string, a: string, n: string) => Promise<{ code: number | null }>): Promise<string | null> {
+  // Se o processo cair durante a contraprova, a próxima conferência recupera o conserto antes de ler a diferença.
+  private restaurarProva(id: string) {
+    const guarda = path.join(this.pasta, id, 'prova');
+    if (!existsSync(guarda)) return;
+    for (const c of retrato(guarda, ['src']).keys()) copyFileSync(path.join(guarda, c), path.join(this.copia(id), c));
+    rmSync(guarda, { recursive: true, force: true });
+  }
+
+  private async falhamSemAMudanca(id: string, arquivos: ArquivoMudado[], novos: string[], correr: (cwd: string, a: string, n: string) => ReturnType<Rodar>): Promise<string | null> {
     const codigo = arquivos.filter((a) => a.caminho.startsWith('src/')); if (!codigo.length) return null;
-    const copia = this.copia(id); const guarda = mkdtempSync(path.join(tmpdir(), 'night-antes-'));
+    const copia = this.copia(id); const guarda = path.join(this.pasta, id, 'prova');
+    const nova = mkdtempSync(guarda + '-');
+    for (const a of codigo) {
+      const g = path.join(nova, a.caminho); mkdirSync(path.dirname(g), { recursive: true });
+      copyFileSync(path.join(copia, a.caminho), g);
+    }
+    renameSync(nova, guarda);
     try {
-      for (const a of codigo) { const g = path.join(guarda, a.caminho); mkdirSync(path.dirname(g), { recursive: true }); copyFileSync(path.join(copia, a.caminho), g); if (a.novo) rmSync(path.join(copia, a.caminho)); else copyFileSync(path.join(this.o.raiz, a.caminho), path.join(copia, a.caminho)); }
-      for (const [k, t] of novos.entries()) if ((await correr(copia, t, `n${k}`)).code !== 0) return null;
+      for (const a of codigo) { if (a.novo) rmSync(path.join(copia, a.caminho)); else copyFileSync(path.join(this.o.raiz, a.caminho), path.join(copia, a.caminho)); }
+      let falhou = false; let duvida: string | null = null;
+      const criados = codigo.filter((a) => a.novo).map((a) => a.caminho);
+      for (const [k, t] of novos.entries()) {
+        const { code, saida } = await correr(copia, t, `n${k}`);
+        if (code === 0) continue;
+        // Sem a mudança o arquivo novo não existe: o teste que o importa nem carrega, e isso já prova que depende dela.
+        const faltou = saida.replaceAll('\\\\', '/').replaceAll('\\', '/');
+        if (/ERR_MODULE_NOT_FOUND|Cannot find module/.test(faltou) && criados.some((c) => faltou.includes(c))) { falhou = true; continue; }
+        // O Node também emite "not ok" para o arquivo inteiro se nem conseguiu carregá-lo.
+        if (code !== 1 || !/^\s*not ok \d+ - /m.test(saida) || !/^\s*failureType: 'testCodeFailure'/m.test(saida)
+          || !/^# fail [1-9]/m.test(saida) || /^\s*(exitCode|signal):/m.test(saida)) { duvida ??= `a contraprova de ${t} não terminou com uma falha de teste identificada: sem a mudança, ele precisa falhar num assert, não por erro de carga ou prazo`; continue; }
+        falhou = true;
+      }
+      if (falhou) return null;
+      if (duvida) return duvida;
       return 'o teste novo passa também sem a sua mudança: ele não prova nada. Escreva um que falhe no código de antes';
-    } finally { for (const a of codigo) copyFileSync(path.join(guarda, a.caminho), path.join(copia, a.caminho)); rmSync(guarda, { recursive: true, force: true }); }
+    } finally { this.restaurarProva(id); }
   }
 
   /** Depois do sim: põe no lugar exatamente o que foi conferido e mostrado. */
-  porNoLugar(id: string, chave: string, resumo: string): Melhoria {
-    const m = this.achar(id); const v = this.mudancas(id);
+  porNoLugar(id: string, chave: string, resumo: string, obra = false): Melhoria {
+    const m = this.achar(id); if (!!m.obra !== obra) throw new Error('essa cópia pertence a outro trabalho');
+    const v = this.mudancas(id, obra);
     if (v.problemas.length) throw new Error(v.problemas[0]);
-    if (sha(JSON.stringify(v.arquivos)) !== chave || !this.prontas.get(id)?.ok) throw new Error('a cópia mudou depois do sim: confira e peça de novo');
+    if (sha(JSON.stringify(v.arquivos)) !== chave || this.prontas.get(id)?.chave !== chave) throw new Error('a cópia mudou depois do sim: confira e peça de novo');
     if (existsSync(path.join(this.pasta, 'pendente.json'))) throw new Error('a melhoria anterior ainda não foi aberta: feche e abra o DarkLune antes de pôr outra');
     const antes = path.join(this.pasta, id, 'antes');
     for (const a of v.arquivos) if (!a.novo) { const g = path.join(antes, a.caminho); mkdirSync(path.dirname(g), { recursive: true }); copyFileSync(path.join(this.o.raiz, a.caminho), g); }
     // A ficha e o aviso vêm antes do primeiro arquivo: se cair no meio, a próxima abertura sabe voltar.
-    const feita = this.gravar({ ...m, resumo, arquivos: v.arquivos, estado: 'no-ar', entrouEm: (this.o.agora?.() ?? new Date()).toISOString() });
-    writeFileSync(path.join(this.pasta, 'pendente.json'), JSON.stringify({ id }));
-    for (const a of v.arquivos) { const alvo = path.join(this.o.raiz, a.caminho); mkdirSync(path.dirname(alvo), { recursive: true }); copyFileSync(path.join(this.copia(id), a.caminho), alvo); }
+    const aplicando = this.gravar({ ...m, resumo, arquivos: v.arquivos, estado: 'aplicando' });
+    const pendente = path.join(this.pasta, 'pendente.json');
+    const trocados: ArquivoMudado[] = [];
+    let feita: Melhoria;
+    try {
+      writeFileSync(pendente, JSON.stringify({ id }));
+      // A oficina pode ficar em outro disco. Só a troca final precisa ser atômica.
+      const temp = path.join(this.pasta, id, 'instalando');
+      for (const a of v.arquivos) {
+        const alvo = path.join(this.o.raiz, a.caminho);
+        mkdirSync(path.dirname(alvo), { recursive: true });
+        copyFileSync(path.join(this.copia(id), a.caminho), temp);
+        renameSync(temp, alvo);
+        trocados.push(a);
+      }
+      for (const a of trocados) if (sha(readFileSync(path.join(this.o.raiz, a.caminho))) !== a.hash) throw new Error(`falha ao instalar ${a.caminho}`);
+      feita = this.gravar({ ...aplicando, estado: 'no-ar', entrouEm: (this.o.agora?.() ?? new Date()).toISOString() });
+    } catch (e) {
+      for (const a of trocados.reverse()) {
+        const alvo = path.join(this.o.raiz, a.caminho);
+        if (existsSync(alvo) && sha(readFileSync(alvo)) !== a.hash) {
+          const salvo = path.join(this.pasta, id, 'posteriores', a.caminho);
+          mkdirSync(path.dirname(salvo), { recursive: true });
+          copyFileSync(alvo, salvo);
+        }
+        if (a.novo) rmSync(alvo, { force: true });
+        else copyFileSync(path.join(antes, a.caminho), alvo);
+      }
+      this.gravar({ ...aplicando, estado: 'desfeita', desfeitaEm: new Date().toISOString() });
+      rmSync(pendente, { force: true });
+      throw e;
+    }
     this.tirarCopia(id); this.prontas.delete(id);
+    if (obra) rmSync(path.join(this.pasta, id, 'original'), { recursive: true, force: true });
     return feita;
   }
 

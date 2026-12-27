@@ -24,7 +24,8 @@ export function aoUsar(fn: Ouvinte): () => void {
 }
 
 export function contarUso(u: UsoDeTokens): void {
-  if (!(u.entrada > 0 || u.saida > 0)) return;
+  // Uma consulta recusada por limite conta como tentativa, sem inventar tokens.
+  if (!(u.entrada > 0 || u.saida > 0) && !u.origem.startsWith('Claude · ')) return;
   for (const fn of ouvintes) {
     try { fn(u); } catch { /* medir nunca derruba a chamada */ }
   }

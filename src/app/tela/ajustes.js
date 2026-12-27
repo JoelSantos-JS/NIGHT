@@ -1,5 +1,5 @@
 // Gasto, avisos e ajustes.
-import { h, ler, fazer, estado, acao, liga, avatar, cabeca, campo, texto, escolha, varias, janela, quando, mil, vazio, confirmar, copiar, recado, trocar, nomeDe } from './nucleo.js';
+import { linhaDaObra, h, ler, fazer, estado, acao, liga, avatar, cabeca, campo, texto, escolha, varias, janela, quando, mil, vazio, confirmar, copiar, recado, trocar, nomeDe } from './nucleo.js';
 import { app, resumo } from './app.js';
 import { IDIOMAS, idioma } from './idioma.js';
 import { listaDeMemorias } from './equipe.js';
@@ -123,7 +123,7 @@ async function conferirVozes() {
 /** O que o Dr. Lune mudou no próprio programa, com volta. */
 function melhoriasNoCodigo(x, pinta) {
   const l = x.lista.filter((m) => m.entrouEm);
-  return h('section.quadro', h('h2', 'O que ele melhorou no DarkLune'), h('p.sub', 'O Dr. Lune conserta o próprio programa numa cópia, testa e mostra para você. Só entra com o seu sim.'),
+  return h('section.quadro', h('h2', 'O que ele melhorou no DarkLune'), h('p.sub', 'O Dr. Lune testa e revisa cada mudança. Você pode desfazer aqui.'), linhaDaObra(),
     l.length ? l.map((m) => h('div.lin', h('span.lin-t', h('strong', m.resumo), h('span.sub', m.estado === 'desfeita' ? m.motivo ? 'Desfeita: o DarkLune não abriu com ela.' : 'Desfeita.' : quando(m.entrouEm))),
       m.estado === 'no-ar' ? acao('b.p', 'Desfazer', async () => { if (!(await confirmar('Desfazer esta melhoria?', 'Os arquivos voltam ao que eram. Vale quando você fechar e abrir o DarkLune.', 'Desfazer'))) return null; const r = await fazer('melhoria-desfazer', { id: m.id }); await pinta(); return r; }) : null))
       : h('p.sub', 'Nenhuma ainda.'));
@@ -191,6 +191,9 @@ function vozesDoTime(x, pinta) {
       } }).e,
       h('p.sub', 'Só para quem não entrou com o ChatGPT aqui. O DarkLune põe a voz do bot na sua conta quando a ligação abre e devolve a sua em seguida.')]);
 }
+/** Tamanho de disco como o Windows mostra: 1 GB = 1024 MB. */
+const emDisco = (b) => { const [n, u] = b >= 1024 ** 4 ? [b / 1024 ** 4, 'TB'] : b >= 1024 ** 3 ? [b / 1024 ** 3, 'GB'] : [b / 1024 ** 2, 'MB']; return `${new Intl.NumberFormat(idioma() === 'en' ? 'en-US' : 'pt-BR', { maximumFractionDigits: n < 10 ? 1 : 0 }).format(n)} ${u}`; };
+const espacoLivre = (d) => (d ? `${emDisco(d.livre)} livres de ${emDisco(d.total)} no disco onde ficam os seus dados.` : 'Não consegui ver o espaço livre do disco agora.');
 export async function ajustes(v) {
   const pinta = async () => {
     const [d, e, mem, cel] = await Promise.all([ler('ajustes'), estado(), ler('memorias', { bot: '' }), ler('celular')]); const [gente, vozes, codigo, quem] = await Promise.all([ler('pessoas'), ler('vozes'), ler('melhorias'), ler('contas')]);
@@ -213,8 +216,17 @@ export async function ajustes(v) {
       const j = janela(p.nome || 'Outra IA', [h('p.sub', `${p.dica || ''} O uso é cobrado na sua conta nesse serviço, fora dos seus planos do Claude e do ChatGPT.`), p.id ? null : campo('Nome', nome), p.id && p.id !== 'propria' ? null : campo('Endereço', url, 'Compatível com a API da Anthropic.'), campo('Modelo', modelo), campo('Chave', chave, 'Fica no cofre. Ninguém vê, nem o bot.'), reforca.e, h('p.sub', 'Ligado, um bot com a copy pronta pede a ela 3 versões mais fortes, e você vê como vieram. Sai deste computador só a copy, o que ele sabe do produto e as copys que você já escolheu.'), conta, h('div.acoes.fim', p.temChave !== undefined ? acao('b', 'Tirar', async () => { const r = await fazer('ia-tirar', { id: p.id }); j.fechar(); await pinta(); return r; }) : null, acao('b', 'Salvar e testar', async () => { conta.textContent = 'Testando…'; try { const { id } = await salvar(); conta.textContent = (await fazer('ia-testar', { id })).texto; } catch (e) { conta.textContent = `Não ligou: ${e.message}`; } }), acao('b.forte', 'Salvar', async () => { const r = await salvar(); j.fechar(); return r; }))]); };
     const cofre = () => { const nome = texto('', { maxLength: 80, placeholder: 'Login da loja' }); const site = texto('', { placeholder: 'loja.com.br' }); const valor = texto('', { type: 'password', autocomplete: 'off' }); const q = varias([], [['todos', 'todos'], ...d.bots.map((b) => [b, b])]); const j = janela('Guardar no cofre', [campo('Nome', nome, 'É por este nome que o bot pede.'), campo('Site em que pode ser usada', site), campo('Senha ou valor', valor), h('div.campo', h('span', 'Quem pode usar'), q.e), h('div.acoes.fim', acao('b.forte', 'Guardar', async () => { const r = await fazer('cofre-por', { nome: nome.value, site: site.value, valor: valor.value, bots: q.valores() }); j.fechar(); await pinta(); return r; }))]); };
     const meuNome = texto(app.resumo.dono || '', { maxLength: 40, autocomplete: 'given-name' });
+    const chrome = ['127.0.0.1', 'localhost'].includes(location.hostname) ? await fazer('chrome') : null;
     trocar(v, cabeca('Ajustes'), h('div.estreita',
       contas(quem, pinta),
+      chrome?.codigo ? h('section.quadro',
+        h('div.quadro-t', h('h2', 'Chrome'), acao('b', 'Atualizar', async () => { await pinta(); })),
+        h('strong', chrome.ligada ? 'Extensão ligada' : 'Extensão desligada'),
+        h('ol', h('li', 'Abra chrome://extensions e ative o modo do desenvolvedor.'),
+          h('li', 'Clique em “Carregar sem compactação” e selecione a pasta extensao do DarkLune.'),
+          h('li', 'Abra a extensão DarkLune, informe o código e clique em Ligar.')),
+        h('p.sub', 'Código de uso único, válido por 5 minutos.'),
+        h('div.em-linha', h('pre', chrome.codigo), h('button.b', { type: 'button', onclick: x => copiar(chrome.codigo, x.currentTarget) }, 'Copiar'))) : null,
       h('section.quadro', h('h2', 'Seu nome'), h('div.em-linha', meuNome, acao('b', 'Salvar', async () => { await fazer('comeco-nome', { nome: meuNome.value }); await resumo(); return { texto: 'Os bots vão usar esse nome.' }; })), h('p.sub', 'É como o DarkLune e os bots chamam você.')),
       h('section.quadro', h('h2', 'Idioma'), h('div.varias', IDIOMAS.map(([id, n]) => h('label.ficha-op', h('input', { type: 'radio', name: 'idioma', checked: idioma() === id, onchange: async () => {
         const anterior = idioma();
@@ -241,7 +253,7 @@ export async function ajustes(v) {
         h('div.chips', d.iasProntas.filter((i) => !temIa.has(i.id)).map((i) => h('button.chip', { type: 'button', onclick: () => ia(i) }, marca(i), i.nome.split(' (')[0])), h('button.chip', { type: 'button', onclick: () => ia({}) }, 'Outro endereço'))),
       h('section.quadro', h('div.quadro-t', h('h2', 'Cofre'), acao('b', 'Guardar senha', cofre)), h('p.sub', 'O navegador do bot preenche sem ele ver o valor, e só no site que você disser.'), d.cofre.map((c) => h('div.lin', h('span.lin-t', h('strong', c.nome), h('span.sub', `${c.site}, ${c.bots.join(', ') || 'ninguém usa'}`)), acao('b.p', 'Apagar', async () => { if (!(await confirmar(`Apagar ${c.nome} do cofre?`, 'Não dá para desfazer.', 'Apagar', true))) return; const r = await fazer('cofre-tirar', { nome: c.nome }); await pinta(); return r; })))),
       h('section.quadro', h('h2', 'O que todos os bots sabem'), listaDeMemorias(mem.filter((m) => !m.bot), '', pinta)),
-      h('section.quadro', h('h2', 'Seus dados'), h('p.sub', 'Um zip com bots, conversas, documentos, tarefas, memória e arquivos. Senhas e logins ficam de fora.'), h('div.acoes', h('a.b', { href: '/api/casa/copia', download: true }, 'Baixar cópia'))),
+      h('section.quadro', h('h2', 'Seus dados'), h('p', espacoLivre(d.disco)), h('p.sub', 'Um zip com bots, conversas, documentos, tarefas, memória e arquivos. Senhas e logins ficam de fora.'), h('div.acoes', h('a.b', { href: '/api/casa/copia', download: true }, 'Baixar cópia'))),
       h('details.quadro', h('summary', 'Conexões'), e.conexoes.map((c) => h('div.lin.com-marca', h('span.marca-estado', marca({ id: c.agente || c.id, nome: c.nome }), h('span.estado', { class: c.ok ? 'ok' : 'falta' })), h('span.lin-t', h('strong', c.nome), h('span.sub', c.detalhe))))),
       e.openbot?.tarefas?.length || e.openbot?.relatos?.length ? h('details.quadro', h('summary', 'OpenBot'), e.openbot.tarefas.map((t) => h('div.lin', h('span.lin-t', h('strong', t.agente), h('span.sub', t.texto), t.resposta ? h('span', t.resposta) : null))), e.openbot.relatos.map((r) => h('div.lin', h('span.lin-t', h('strong', r.tela), h('span.sub', r.texto)), h('span.sub', quando(r.em))))) : null,
       document.querySelector('meta[name=night-sair]').content ? h('section.quadro', h('form', { method: 'post', action: '/sair' }, h('button.b', 'Sair deste aparelho'))) : null));

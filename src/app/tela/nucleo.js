@@ -82,6 +82,44 @@ export function recado(texto, erro = false) {
   $('#recados').append(e);
   setTimeout(() => e.remove(), erro ? 9000 : 4500);
 }
+// Outros motivos vêm da resposta da IA ou da saída de um teste, que ficam como vieram.
+const motivosDaObra = new Set([
+  'Parada pelo dono.', 'Ligue uma IA em Ajustes.', 'A rodada falhou.', 'Melhoria desfeita em Ajustes.',
+  'A revisão veio incompleta três vezes.', 'A diferença não cabe no cartão. Preciso dividir o pedido.',
+  'A revisão recusou a diferença sem explicar.', 'O programa mudou de novo durante a revisão.',
+  'Sem aprovação, deixei o programa como estava.', 'nada mudou na cópia',
+  'a instalação foi interrompida', 'o DarkLune não abriu com ela, então voltou sozinho',
+]);
+
+/** A mesma fila na conversa com o líder e nos ajustes. */
+export function linhaDaObra() {
+  const linha = h('div');
+  let consulta = 0, exibida = 0;
+  const etapas = { fila: 'na fila', 'achando a causa': 'Achando a causa', escrevendo: 'Escrevendo', testando: 'Testando', revisando: 'Revisando', 'aguardando seu sim': 'Aguardando seu sim', reabrindo: 'Reabrindo' };
+  const atualizar = async () => {
+    const numero = ++consulta;
+    const { obras, parada } = await ler('obras');
+    if (numero < exibida) return;
+    exibida = numero;
+    trocar(linha, obras.map((x) => h('div.lin', h('span.lin-t', semTraduzir(() => h('strong.uma', x.pedido)),
+      h('span.sub', x.etapa === 'esperando' ? `Esperando limite até ${hora(new Date(x.ate).toISOString())}` : etapas[x.etapa]),
+      h('span.sub', x.atrasada ? `Há ${x.passou} min · Passou do previsto · volta ${x.volta}`
+        : `Há ${x.passou} min · faltam cerca de ${x.minutos} min`)),
+      x.etapa === 'reabrindo' ? null : acao('b.p', 'Parar', async () => { await fazer('obra-parar', { id: x.id }); await atualizar(); }))));
+    if (!parada) return;
+    const chave = parada.motivo.replace('revisao', 'revisão');
+    const motivo = motivosDaObra.has(chave) ? traduzir(chave) : parada.motivo.replace(
+      /^(?:\d+ de \d+ arquivos de teste falharam:|o verificador de tipos reclamou:)/, traduzir);
+    juntar(linha, h('div.lin',
+      h('span.lin-t.obra-parada', h('span.sub', 'Obra parada'), semTraduzir(() => [
+        h('strong.uma', { title: parada.pedido }, parada.pedido), h('span.sub.uma', { title: motivo }, motivo)])),
+      acao('b.p', 'Continuar', async () => { await fazer('obra-continuar', { id: parada.id }); await atualizar(); })));
+  };
+  const relogio = setInterval(() => { if (linha.isConnected) atualizar().catch(() => {}); else clearInterval(relogio); }, 4000);
+  atualizar().catch(() => {});
+  return linha;
+}
+
 /** Botão que trabalha: trava enquanto roda e mostra o erro com as palavras do servidor. */
 export function acao(classe, texto, fn, props = {}) {
   const b = h(`button.${classe}`, { type: 'button', ...props }, texto);

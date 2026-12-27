@@ -102,6 +102,12 @@ export class Porta {
     p.canais = [...new Set(canais)];
     this.gravar(g);
   }
+  esquecerGrupos(ids: string[]): void {
+    const g = this.ler();
+    if (!g.pessoas?.some((p) => p.canais.some((id) => ids.includes(id)))) return;
+    for (const p of g.pessoas) p.canais = p.canais.filter((id) => !ids.includes(id));
+    this.gravar(g);
+  }
   tirarPessoa(id: string): void {
     const g = this.ler();
     this.gravar({ ...g, pessoas: (g.pessoas ?? []).filter((p) => p.id !== id), sessoes: (g.sessoes ?? []).filter((s) => s.pessoa !== id) });

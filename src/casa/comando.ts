@@ -1,5 +1,6 @@
 // Um comando que o bot pediu e o Joel aprovou, rodando na pasta do bot com o ambiente mínimo (sem chaves nem tokens).
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
+import { matarArvore } from '../agents/matar.ts';
 import { mkdirSync } from 'node:fs';
 import { agentEnv } from '../agents/env.ts';
 
@@ -17,7 +18,7 @@ export function rodarComando(comando: string, pasta: string, sinal?: AbortSignal
     // Guarda o fim: é onde o erro costuma estar.
     const junta = (d: string) => { saida += d; if (saida.length > MAX * 2) saida = saida.slice(-MAX); };
     f.stdout.setEncoding('utf8').on('data', junta); f.stderr.setEncoding('utf8').on('data', junta);
-    const matar = () => { if (!f.pid) return; if (win) spawnSync('taskkill', ['/PID', String(f.pid), '/T', '/F'], { windowsHide: true }); else { try { process.kill(-f.pid, 'SIGKILL'); } catch { f.kill('SIGKILL'); } } };
+    const matar = () => { if (f.pid) void matarArvore(f.pid).then((ok) => { if (!ok) f.kill('SIGKILL'); }); };
     const desistiu = () => { parado = 'joel'; matar(); };
     const t = setTimeout(() => { parado = 'tempo'; matar(); }, tempoMs);
     sinal?.addEventListener('abort', desistiu, { once: true });

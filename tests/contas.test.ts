@@ -431,6 +431,10 @@ test('ordem, preferência, limite e desligamento escolhem a próxima conta', asy
   assert.equal(f.contas.escolher('claude')?.id, a.id);
   assert.equal(f.contas.escolher('claude', b.id)?.id, b.id);
   assert.equal(f.contas.escolher('claude', c.id)?.id, a.id);
+  const uso = (id: string) => id === a.id ? 80 : 15;
+  assert.equal(f.contas.escolher('claude', null, uso)?.id, b.id);
+  assert.equal(f.contas.escolher('claude', a.id, uso)?.id, a.id);
+  assert.equal(f.contas.escolher('claude', a.id, (id) => id === a.id ? 98 : 15)?.id, b.id);
 
   f.contas.mudar(b.id, { antes: a.id, nome: 'Primeira' });
   assert.equal(f.contas.escolher('claude')?.id, b.id);
@@ -441,12 +445,16 @@ test('ordem, preferência, limite e desligamento escolhem a próxima conta', asy
   assert.equal(f.contas.escolher('codex')?.id, c.id);
 
   const bloqueada = (await f.contas.listar()).find((x) => x.id === b.id)!;
-  assert.equal(bloqueada.limiteAte, '2026-12-26T13:00:00.000Z');
+  assert.equal(bloqueada.limiteAte, '2026-12-26T12:15:00.000Z');
 
   f.contas.mudar(a.id, { ligada: false });
   assert.equal(f.contas.escolher('claude'), null);
 
-  f.avancar(3_599_999);
+  assert.equal(f.contas.volta('claude'), Date.parse(bloqueada.limiteAte!));
+  assert.equal(f.contas.volta(), null);
+  f.contas.limite(c.id, new Date('2026-12-26T12:20:00Z'));
+  assert.equal(f.contas.volta(), Date.parse(bloqueada.limiteAte!));
+  f.avancar(899_999);
   assert.equal(f.contas.escolher('claude'), null);
   f.avancar(1);
   assert.equal(f.contas.escolher('claude')?.id, b.id);

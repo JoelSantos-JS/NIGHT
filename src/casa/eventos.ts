@@ -3,7 +3,7 @@
 export interface Ajuda { id: string; de: string; bot: string; objetivo: string; estado: 'trabalhando' | 'feito' | 'parou'; desde: string; ferramenta?: string | null; texto?: string }
 
 /** O que o bot já mostrou no meio de um trabalho longo: um recado e os arquivos que dá para abrir. */
-export interface Mostra { bot: string; texto: string; arquivos: string[]; em: string }
+export interface Mostra { print?: boolean; bot: string; texto: string; arquivos: string[]; em: string }
 
 export type Evento =
   | { tipo: 'mensagem'; canal: string; id: string }

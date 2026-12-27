@@ -20,7 +20,7 @@ export function cartaoDeAprovacao(a, depois) {
   const corpo = h('div.pede-corpo', a.detalhe ? h('pre.pede-d', a.detalhe) : null);
   const corrigir = t ? h('button.b', { type: 'button', onclick: (e) => { mudando = true; trocar(corpo, as ? h('label.campo', h('span', 'Assunto'), as) : null, h('label.campo', h('span', 'Texto'), t)); e.target.remove(); t.focus(); } }, 'Corrigir o texto') : null;
   return h('article.pede', h('div.pede-q', avatar(app.bot(a.bot)), h('div', h('strong', nomeDe(a.bot)), h('span.sub', ` precisa do seu sim, ${quando(a.criadoEm)}`))), h('p.pede-t', a.resumo), corpo,
-    h('div.acoes', acao('b.forte', 'Aprovar', decidir(true, false)), corrigir, h('button.b', { type: 'button', onclick: nao }, 'Recusar'), a.ferramenta.includes('/') ? acao('b', 'Aprovar até ele terminar', decidir(true, false, true)) : null, a.ferramenta.includes('/') ? acao('b.lk', 'Aprovar sempre esta ferramenta', decidir(true, true)) : null));
+    h('div.acoes', acao('b.forte', 'Aprovar', decidir(true, false)), corrigir, h('button.b', { type: 'button', onclick: nao }, 'Recusar'), a.ferramenta.includes('/') ? acao('b', 'Aprovar até ele terminar', decidir(true, false, true)) : null, a.ferramenta === 'usar a tela' ? acao('b.lk', 'Aprovar e não perguntar mais', decidir(true, true)) : a.ferramenta.includes('/') ? acao('b.lk', 'Aprovar sempre esta ferramenta', decidir(true, true)) : null));
 }
 /** Decisões que o DarkLune já tinha: campanha, oferta, código, Dr. Lune, bot com pergunta... */
 export function cartaoDeDecisao(d, depois) {

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { describe, test } from 'node:test';
 import { Modelos, PADRAO } from '../src/agents/modelos.ts';
 // @ts-expect-error o supervisor é JS puro: ele tem que abrir mesmo com o programa quebrado
@@ -64,8 +64,17 @@ describe('na casa', () => {
       let r: any; roteiro = async ({ porta }) => { r = await porta!.usar('ligacao', { acao: 'abrir', bots: ['Radar', 'fulano'] }); return fim('Tá tocando aí.'); };
       await c.conversar('bot:dr-night', 'bora trocar uma ideia por voz, traz o do mercado junto'); assert.deepEqual(tocou, [{ tipo: 'ligar', lead: 'dr-night', com: ['radar'] }]); assert.match(r.texto, /Atender[\s\S]*Não achei: fulano/);
       const pedidos: any[] = []; c.casa.ligacao = { aberta: () => ['dr-night', 'radar'], mexer: async (p) => { pedidos.push(p); return 'Marketing entrou.'; } };
-      roteiro = async ({ porta, sistema }) => { assert.match(sistema, /Ligação de voz: aberta, com dr-night, radar/); r = await porta!.usar('ligacao', { acao: 'trazer', bots: ['todos'] }); return fim('Pronto.'); };
-      await c.conversar('bot:dr-night', 'os time'); assert.deepEqual(pedidos, [{ acao: 'trazer', bots: ['todos'] }]); assert.equal(r.texto, 'Marketing entrou.');
+      roteiro = async ({ porta, sistema }) => {
+        assert.match(sistema, /Ligação de voz: aberta, com dr-night, radar/);
+        const args = { acao: 'trazer', bots: ['todos'] };
+        r = await porta.usar('ligacao', args);
+        const ferramenta = { type: 'mcp_tool_call', server: 'night', tool: 'ligacao', arguments: args, result: r.resposta };
+        return JSON.stringify({ type: 'item.completed', item: ferramenta }) + '\n' + fim('Pronto.');
+      };
+      const [mensagem] = await c.conversar('bot:dr-night', 'os time');
+      assert.deepEqual(pedidos, [{ acao: 'trazer', bots: ['todos'] }]);
+      assert.equal(r.resposta.content[0].text, 'Marketing entrou.');
+      assert.equal(mensagem.texto, 'Pronto.', 'a orientação interna da ferramenta fica fora do chat');
       let l: string[] = []; roteiro = async ({ porta }) => { l = await nomes(porta); return fim('ok'); };
       await c.conversar('bot:radar', 'oi'); assert.ok(l.includes('ligacao'), 'quem está na ligação também mexe nela'); await c.conversar('bot:marketing', 'oi'); assert.ok(!l.includes('ligacao'));
     } finally { await c.fechar(); }
@@ -73,7 +82,7 @@ describe('na casa', () => {
 
   test('"não faz nada" no meio da conversa não para ninguém; quando ele quer parar, o bot para os outros e segue falando', async () => {
     let roteiro: Roteiro = () => fim('oi'); const preso = ({ sinal }: any) => new Promise<string>((ok) => sinal.addEventListener('abort', () => ok(''), { once: true }));
-    const c = await montarCasa((x) => (/demora/.test(x.pedido) ? preso(x) : roteiro(x)), [DR, ficha('radar'), ficha('marketing')]);
+    const c = await montarCasa((x) => (basename(x.cmd.cwd) === 'radar' ? preso(x) : roteiro(x)), [DR, ficha('radar'), ficha('marketing')]);
     try {
       await c.fazer('enviar', { canal: 'bot:radar', texto: 'demora aí olhando' }); await c.ate(() => c.orquestra.rodando().includes('radar'));
       await c.conversar('bot:dr-night', 'e se a gente fizesse um app disso? só pensando alto, não faz nada'); assert.ok(c.orquestra.rodando().includes('radar'), 'segue trabalhando');
@@ -109,7 +118,7 @@ describe('na casa', () => {
   test('a ficha ou o programa mudou: a conversa segue, mas sem a sessão que ainda acredita no que não dava', async () => {
     const c = await montarCasa(() => fim('ok'), [DR]);
     try {
-      const retomou = () => c.chamadas.at(-1)!.cmd.args.includes('--resume');
+      const retomou = () => c.chamadas.at(-1)!.cmd.args.includes('resume');
       await c.conversar('bot:dr-night', 'chama o pessoal'); await c.conversar('bot:dr-night', 'e agora?'); assert.equal(retomou(), true);
       const f = join(c.pastaBots, 'dr-night', 'BOT.md'); const daqui = new Date(Date.now() + 60_000); utimesSync(f, daqui, daqui);
       await c.conversar('bot:dr-night', 'tenta de novo'); assert.equal(retomou(), false); assert.match(c.chamadas.at(-1)!.pedido, /chama o pessoal[\s\S]*valem as suas ferramentas/);
@@ -177,12 +186,14 @@ describe('na casa', () => {
     assert.throws(() => a.recuperar('x', 'sub/r.txt'), /fora da pasta/); rmSync(join(raiz, 'sub')); a.recuperar('x', 'sub/r.txt'); assert.equal(readFileSync(join(raiz, 'sub', 'r.txt'), 'utf8'), 'um');
   });
 
-  test('o difícil sobe de modelo na mesma conversa, e a pessoa vê uma resposta só', async () => {
+  test('o difícil aumenta o esforço do Codex na mesma conversa, e a pessoa vê uma resposta só', async () => {
     let n = 0; const modelos = new Modelos(join(mkdtempSync(join(tmpdir(), 'modelos-')), 'm.json'));
     const c = await montarCasa(async ({ porta }) => { n++; if (n === 1) { await porta!.usar('pensar_fundo', { porque: 'mexe no código' }); return fim('Vou montar isso agora.'); } return fim('Aqui está o plano inteiro.'); }, [DR], { modelos });
     try {
       const [m] = await c.conversar('bot:dr-night', 'cria um jeito novo de organizar as conversas'); assert.equal(m.texto, 'Aqui está o plano inteiro.');
-      const usados = c.chamadas.map((x: any) => { const a: string[] = x.cmd?.args ?? x.args; return a[a.indexOf('--model') + 1]; }); assert.deepEqual(usados, ['claude-sonnet-5-5', 'claude-opus-5-6']);
+      assert.deepEqual(c.chamadas.map(({ cmd }) => cmd.args[cmd.args.indexOf('--model') + 1]), [modelos.de('codex', 'leve'), modelos.de('codex', 'forte')]);
+      assert.deepEqual(c.chamadas.map(({ cmd }) => cmd.args.find(a => a.startsWith('model_reasoning_effort='))),
+        ['model_reasoning_effort="medium"', 'model_reasoning_effort="high"']);
     } finally { await c.fechar(); }
   });
 

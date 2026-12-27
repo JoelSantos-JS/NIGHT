@@ -8,6 +8,7 @@ import { PAISES, pedidoDeTraducao } from '../garimpo/fora.ts';
 import { PERGUNTAS } from '../garimpo/nota.ts';
 import { comONome } from '../core/dono.ts';
 import { createReadStream, readFileSync, statSync } from 'node:fs';
+import { statfs } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -19,6 +20,7 @@ import { TODOS } from '../bots/regras-do-dono.ts';
 import { MAX_ANEXO, tipoDe } from './arquivos.ts';
 import { VOCE } from './conversas.ts';
 import type { Casa } from './casa.ts';
+import { paradasDaObra, retomarObra } from './retomadas.ts';
 import { buscarApps } from './apps.ts';
 import { nomeDoBot } from '../core/nome.ts';
 import { catalogoDeAgora, precisaDoSim } from './conectores.ts';
@@ -31,11 +33,14 @@ import { OPCOES } from '../agents/modelos.ts';
 import type { Contas } from '../agents/contas.ts';
 import { chaveDoServidor, inscricaoValida } from './push.ts';
 import { paginaDoCliente } from './pagina-cliente.ts';
+import { origemChrome } from './chrome.ts';
 import type { Anexo, Peca } from './store.ts';
 
 const MAX_JSON = 2 * 1024 * 1024;
 
 export class Recusa extends Error { constructor(readonly status: number, msg: string) { super(msg); } }
+
+
 
 export function lerCorpoInteiro(req: IncomingMessage, max: number): Promise<Buffer> {
   return new Promise((ok, erro) => {
@@ -92,6 +97,22 @@ export function rotaDoSite(casa: Casa, nome: string, req: IncomingMessage, res: 
 /** O que não passa pelo login do painel: cada um tem a própria chave. true = já respondeu. */
 export async function rotaDeFora(casa: Casa, req: IncomingMessage, res: ServerResponse, url: URL, endereco: () => string): Promise<boolean> {
   const p = url.pathname;
+  if (p === '/chrome') {
+    const origem = req.headers.origin ?? '';
+    const porta = req.socket.localPort ?? 0;
+    if (req.method !== 'POST' || endereco() !== `http://127.0.0.1:${porta}` ||
+        !origemChrome(req.socket.remoteAddress ?? '', req.headers.host ?? '', porta, origem)) {
+      json(res, 403, {}); return true;
+    }
+    const fim = new AbortController();
+    res.once('close', () => fim.abort());
+    try {
+      const d = JSON.parse((await lerCorpoInteiro(req, 256 * 1024)).toString('utf8'));
+      const r = await casa.chrome.receber(origem, d, fim.signal);
+      if (!res.destroyed) json(res, r ? 200 : 403, r ?? {});
+    } catch { if (!res.destroyed) json(res, 400, {}); }
+    return true;
+  }
   if (p === '/mcp-bot') {
     const local = /^(::ffff:)?127\.0\.0\.1$|^::1$/.test(req.socket.remoteAddress ?? '');
     if (!local || req.headers.origin !== undefined) { json(res, 403, { texto: 'só daqui' }); return true; }
@@ -190,6 +211,24 @@ export function abrirEventos(casa: Casa, req: IncomingMessage, res: ServerRespon
 
 const vivosDe = (casa: Casa) => casa.o.orquestra.aoVivo().map((v) => ({ curso: casa.conversas.emCurso(v.bot), bot: v.bot, pedido: v.pedido, desde: v.desde, ferramenta: v.ferramenta, chamadas: v.chamadas }));
 
+/** Bytes livres e total do disco de uma pasta. Sem resposta do sistema, null: Ajustes abre do mesmo jeito. */
+export async function espacoEmDisco(pasta: string): Promise<{ livre: number; total: number } | null> {
+  const d = await statfs(pasta).catch(() => null);
+  return d && d.blocks > 0 ? { livre: d.bavail * d.bsize, total: d.blocks * d.bsize } : null;
+}
+
+function ultimaParada(casa: Casa) {
+  if (!casa.obras) return null;
+  const parada = paradasDaObra(casa.obras, casa.melhorias?.pasta ?? casa.o.data)[0];
+  if (!parada || parada.retomada) return null;
+  const resumir = (texto: string) => {
+    const linha = texto.replace(/\s+/g, ' ').trim();
+    // O corte em UTF-16 pode deixar só a primeira metade de um emoji.
+    return linha.length > 120 ? linha.slice(0, 119).replace(/[\uD800-\uDBFF]$/, '') + '…' : linha;
+  };
+  return { id: parada.id, pedido: resumir(parada.pedido), motivo: resumir(parada.motivo) };
+}
+
 async function ler(casa: Casa, oque: string, q: URLSearchParams): Promise<unknown> {
   const { store, o } = casa;
   const g = (k: string) => q.get(k) ?? '';
@@ -198,10 +237,11 @@ async function ler(casa: Casa, oque: string, q: URLSearchParams): Promise<unknow
     case 'mudancas': return (await store.mudancas(60)).map(({ antes: _a, depois: _d, ...m }) => m);
     case 'resumo': {
       const esperando = await store.aprovacoes('esperando');
-      const canais = (await store.canais()).filter((c) => !c.arquivado && (c.tipo === 'grupo' || c.id === 'night' || bots.some((b) => `bot:${b.nome}` === c.id)));
+      const canais = (await store.canais()).filter((c) => (!c.arquivado || g('arquivados') === '1') && (c.tipo === 'grupo' || c.id === 'night' || bots.some((b) => `bot:${b.nome}` === c.id)));
       return {
-        canais: canais.map((c) => ({ id: c.id, tipo: c.tipo, nome: c.nome, topico: c.topico, bots: c.bots, novas: c.novas, ultima: c.ultima ? { texto: c.ultima.texto.slice(0, 120), autor: c.ultima.autor, em: c.ultima.criadoEm, estado: c.ultima.estado } : null })),
+        canais: canais.map((c) => ({ id: c.id, tipo: c.tipo, nome: c.nome, ...(c.arquivado ? { arquivado: true } : {}), topico: c.topico, bots: c.bots, novas: c.novas, ultima: c.ultima ? { texto: c.ultima.texto.slice(0, 120), autor: c.ultima.autor, em: c.ultima.criadoEm, estado: c.ultima.estado } : null })),
         bots: bots.map((b) => ({ nome: b.nome, titulo: b.titulo, cor: b.cor, icone: b.icone, voz: b.voz, motor: b.motor, ...(b.comanda ? { comanda: true } : {}) })), quebrados: o.erros().map((e) => e.replace(/^.*[\\/]([\w-]+)[\\/]BOT\.md/, '$1')),
+        telaAoVivo: casa.telaAoVivo.estado,
         dono: casa.comeco.nome(), idioma: casa.comeco.idioma(), vivos: vivosDe(casa), avisosNovos: await store.avisosNovos(), aprovacoes: esperando.length, pedindo: [...new Set(esperando.map((a) => a.bot))],
       };
     }
@@ -255,10 +295,10 @@ async function ler(casa: Casa, oque: string, q: URLSearchParams): Promise<unknow
     case 'habilidades': return { habilidades: casa.habilidades.listar(), usos: Object.fromEntries(bots.flatMap((b) => b.skills.map((x) => [x, b.nome] as const)).reduce((m, [k, v]) => m.set(k, [...(m.get(k) ?? []), v]), new Map<string, string[]>())) };
     case 'habilidade': return casa.habilidades.ler(g('nome'));
     case 'correio': { const x = casa.correio.caixa(); return { caixa: x, bots: bots.map((b) => ({ nome: b.nome, titulo: b.titulo })) }; }
-    case 'conectores': return { conectores: casa.conectores.listar(), catalogo: catalogoDeAgora(), usos: Object.fromEntries(casa.conectores.ids().map((id) => [id, bots.filter((b) => b.conectores.includes(id)).map((b) => b.nome)])), aprovacoes: await store.aprovacoes(undefined, 30) };
+    case 'conectores': return { telasLiberadas: casa.conectores.telasLiberadas(), conectores: casa.conectores.listar(), catalogo: catalogoDeAgora(), usos: Object.fromEntries(casa.conectores.ids().map((id) => [id, bots.filter((b) => b.conectores.includes(id)).map((b) => b.nome)])), aprovacoes: await store.aprovacoes(undefined, 30) };
     case 'ferramentas': return (await casa.conectores.ferramentas(g('id'), true)).map((f) => ({ nome: f.name, para: f.description?.slice(0, 200) ?? '', leitura: !precisaDoSim(f) }));
     case 'apps-buscar': return (casa.o.buscarApps ?? buscarApps)(g('q'));
-    case 'ajustes': return { ias: casa.provedores.listar(), iasProntas: IAS, cofre: casa.cofre.listar(), aparelhos: (await store.aparelhos()).length, push: chaveDoServidor(casa.cofre).publica, bots: bots.map((b) => b.nome), navegador: casa.navegadores?.disponivel() ?? false };
+    case 'ajustes': return { disco: await espacoEmDisco(o.data), ias: casa.provedores.listar(), iasProntas: IAS, cofre: casa.cofre.listar(), aparelhos: (await store.aparelhos()).length, push: chaveDoServidor(casa.cofre).publica, bots: bots.map((b) => b.nome), navegador: casa.navegadores?.disponivel() ?? false };
     case 'contas': { const c = o.contasDeIA; return { contas: c ? await c.listar() : [], modelos: o.modelos?.ver() ?? null, opcoes: OPCOES }; }
     case 'conta-login': return { estado: o.contasDeIA?.andamento(g('id')) ?? { erro: 'esse login não está aberto' } };
     case 'pessoas': { const e = casa.entrada?.() ?? null; return { pode: e !== null && e.porta.temDono(), pessoas: e?.porta.pessoas() ?? [], grupos: (await store.canais()).filter((c) => c.tipo === 'grupo' && !c.arquivado).map((c) => ({ id: c.id, nome: c.nome, bots: c.bots })) }; }
@@ -267,6 +307,7 @@ async function ler(casa: Casa, oque: string, q: URLSearchParams): Promise<unknow
     case 'gasto-hoje': return { ...(await o.uso.hoje()), teto: o.limites?.tetoDia ?? 0 };
     case 'gasto': return o.uso.porDia(Math.min(90, Math.max(1, Number(g('dias')) || 30)));
     case 'procurar': { const t = g('q').trim(); return t.length < 2 ? null : { ...(await store.procurar(t)), arquivos: casa.arquivos.listar(bots.map((b) => b.nome), 5000).filter((a) => a.caminho.toLowerCase().includes(t.toLowerCase())).slice(0, 12), bots: bots.filter((b) => `${b.nome} ${b.titulo}`.toLowerCase().includes(t.toLowerCase())).map((b) => ({ nome: b.nome, titulo: b.titulo })) }; }
+    case 'obras': return { obras: casa.obras?.ver() ?? [], parada: ultimaParada(casa) };
     case 'melhorias': return { lista: casa.melhorias?.listar() ?? [], impede: casa.melhorias ? casa.melhorias.impede() : 'não' };
     case 'vozes': return {
       direta: casa.contaDaVoz.entrou, entrando: casa.contaDaVoz.noMeio,
@@ -290,6 +331,7 @@ function amostraDaOpenAI(url: string): boolean {
 /** O que o Joel faz na tela. Cada ação devolve { texto } ou dados. */
 const contasDe = (o: { contasDeIA?: Contas }): Contas => { if (!o.contasDeIA) throw new Recusa(400, 'aqui não dá para conectar conta'); return o.contasDeIA; };
 async function fazer(casa: Casa, acao: string, d: D, endereco: string, local: boolean): Promise<unknown> {
+  if (acao === 'chrome') return local ? casa.chrome.ajustes(Number(new URL(endereco).port)) : null;
   const { store, o, conversas, eventos } = casa;
   const mudou = (x: 'canais' | 'avisos' | 'tarefas' | 'bots' | 'docs' | 'arquivos' | 'conectores' | 'rotinas' | 'memorias') => eventos.emitir({ tipo: 'mudou', o: x });
   const janelaDe = () => (d.bot === JANELA || d.bot === JANELA_MEET ? d.bot : bot());
@@ -305,6 +347,18 @@ async function fazer(casa: Casa, acao: string, d: D, endereco: string, local: bo
   switch (acao) {
     // Primeiro uso
     case 'comeco-nome': return { nome: casa.comeco.salvarNome(d.nome) };
+    case 'obra-parar': return { parou: casa.obras?.parar(s(d, 'id', 50)) ?? false };
+    case 'obra-continuar': {
+      const id = s(d, 'id', 50);
+      if (!casa.obras || !id || casa.obras.paradas()[0]?.id !== id) throw new Recusa(409, 'Obra parada não encontrada.');
+      const lider = casa.principal.bot()?.nome;
+      if (!lider) throw new Recusa(400, 'ninguém está no comando do time');
+      if (conversas.pausado(lider)) throw new Recusa(409, `${lider} está pausado. Peça para retomar primeiro.`);
+      const obra = retomarObra(casa.obras, casa.melhorias?.pasta ?? casa.o.data, id,
+        { bot: lider, canal: `bot:${lider}`, fio: null }, () => Promise.resolve(true));
+      if (!obra) throw new Recusa(409, 'Obra parada não encontrada.');
+      return { id: obra.id };
+    }
     case 'melhoria-desfazer': { if (!casa.melhorias) throw new Recusa(400, 'não há melhoria para desfazer'); await casa.melhorias.desfazer(s(d, 'id', 20)).catch((e: Error) => { throw new Recusa(400, e.message); }); return { texto: 'Voltou ao que era. Feche e abra o DarkLune.' }; }
     case 'gasto-teto': { if (!o.limites) throw new Recusa(409, 'o limite por dia não está ligado nesta janela'); const n = Number(d.tokens); try { o.limites.guardar(n); } catch (e) { throw new Recusa(400, (e as Error).message); } return { texto: n ? 'Limite guardado. O que você pede continua rodando.' : 'Sem limite por dia.' }; }
     case 'voz-entrar': { const r = await casa.contaDaVoz.entrar().catch((e: Error) => { throw new Recusa(409, e.message); }); void r.fim.then((ok) => { if (ok) mudou('bots'); }); return { url: r.url }; }
@@ -346,9 +400,22 @@ async function fazer(casa: Casa, acao: string, d: D, endereco: string, local: bo
     case 'responder-perguntas': await conversas.responderPerguntas(s(d, 'id'), Array.isArray(d.respostas) ? d.respostas.map((x) => String(x ?? '')) : []); return ok;
     case 'mudar-no-meio': return { texto: await conversas.mudarNoMeio(s(d, 'id'), s(d, 'texto', 2000)) };
     case 'de-novo': return { texto: await conversas.deNovo(s(d, 'id')) };
+    case 'claude-uma-vez': {
+      if (!await conversas.usarClaude(s(d, 'id'))) throw new Recusa(400, 'Esta oferta já terminou.');
+      return ok;
+    }
     case 'reagir': return conversas.reagir(s(d, 'id'), s(d, 'emoji', 8));
     case 'li': await store.lerCanal(s(d, 'canal')); await store.lerAvisos({ onde: s(d, 'canal') }); mudou('avisos'); return ok;
     case 'grupo-novo': return conversas.criarGrupo(s(d, 'nome', 60), Array.isArray(d.bots) ? d.bots.map(String) : [], s(d, 'topico', 500));
+    case 'grupo-apagar': {
+      if (!Array.isArray(d.ids) || !d.ids.length || d.ids.some((id: unknown) => typeof id !== 'string' || casa.comeco.projeto(id))) throw new Recusa(400, 'indique os grupos da pessoa ou de ligação');
+      const ids = [...new Set<string>(d.ids)];
+      if (casa.ligacao?.aberta() && casa.ligacao.canal && ids.includes(casa.ligacao.canal)) throw new Recusa(409, 'Desligue a ligação antes de apagar este grupo.');
+      await store.apagarGrupos(ids, (id) => conversas.pararGrupo(id), casa.o.data);
+      casa.entrada?.()?.porta.esquecerGrupos(ids);
+      mudou('canais');
+      return { apagados: ids, texto: 'Ficou uma cópia guardada de cada grupo e suas mensagens.' };
+    }
     case 'grupo-mudar': {
       const c = await store.canal(s(d, 'id'));
       if (c?.tipo !== 'grupo') throw new Recusa(400, 'só dá para mudar grupo');
@@ -366,6 +433,11 @@ async function fazer(casa: Casa, acao: string, d: D, endereco: string, local: bo
       if (!a) return { texto: 'Esse pedido não está mais esperando.' };
       await store.lerAvisos({ id: `aprovar:${a.id}` });
       mudou('avisos');
+      if (d.sim === true && d.sempre === true && a.ferramenta === 'usar a tela') {
+        casa.conectores.liberarTela(a.bot, true);
+        mudou('conectores');
+        return { texto: 'Tela liberada para os seus pedidos. Dá para desfazer em Ferramentas.' };
+      }
       if (d.sim === true && d.sempre === true && a.ferramenta.includes('/')) {
         const [con, ...f] = a.ferramenta.split('/');
         const ferramenta = f.join('/');
@@ -427,7 +499,7 @@ async function fazer(casa: Casa, acao: string, d: D, endereco: string, local: bo
       if (r.depois && r.bot) { const b = r.bot; void r.depois.then((t) => casa.contarFim(b, t, { tarefa: s(d, 'id') })).catch(() => undefined); setTimeout(() => mudou('tarefas'), 300).unref(); }
       return { texto: r.texto };
     }
-    case 'bot-parar': return { texto: o.orquestra.cancelar(bot()) };
+    case 'bot-parar': return { texto: await conversas.pararOutros('', [bot()]) };
     case 'tarefa-de-novo': {
       const id = s(d, 'id');
       const dono = (await o.botStore.tarefa(id))?.dono;
@@ -463,8 +535,13 @@ async function fazer(casa: Casa, acao: string, d: D, endereco: string, local: bo
         const t = await o.perguntar(pedidoDeTraducao(assunto, linguas)).catch(() => '');
         for (const m of t.matchAll(/^\W*([a-z]{2})\W*:\s*(.{2,200})$/gm)) for (const p of paises) if (PAISES[p]?.lingua === m[1]) assuntos[p] = m[2]!.replace(/[*"`]/g, '').trim();
       }
+      if (conversas.pausado('radar')) throw new Recusa(409, 'Radar pausado. Peça para retomar primeiro.');
       const a = casa.garimpo.comecar({ assunto, assuntos, buscas: Number(d.buscas) || 8, ...(paises.length ? { paises } : {}) }); return { texto: `Garimpando: ${a.total} buscas, perto de ${a.total} min.` }; }
-    case 'garimpo-continuar': casa.garimpo.continuar(); return { texto: 'Continuando de onde parou.' };
+    case 'garimpo-continuar': {
+      const dono = casa.garimpo.ver().andamento.para ?? 'radar';
+      if (conversas.pausado(dono)) throw new Recusa(409, `${dono} está pausado. Peça para retomar primeiro.`);
+      casa.garimpo.continuar(); return { texto: 'Continuando de onde parou.' };
+    }
     case 'garimpo-parar': await casa.garimpo.parar(); return { texto: 'Parado. O que já foi achado fica.' };
     case 'garimpo-perfil': casa.garimpo.mudarPerfil((d.perfil ?? {}) as Record<string, unknown>); return ok;
     case 'garimpo-limpar': casa.garimpo.limparTudo(); return { texto: 'Garimpo vazio.' };
@@ -556,6 +633,8 @@ async function fazer(casa: Casa, acao: string, d: D, endereco: string, local: bo
       return { texto: 'Desconectada. O acesso guardado foi apagado.' };
     }
     case 'conector-bots': await ligarEm(s(d, 'id', 31), Array.isArray(d.bots) ? d.bots.map(String) : []); mudou('conectores'); return { texto: 'Pronto.' };
+    case 'tela-parar': casa.telaAoVivo.parar(); return ok;
+    case 'tela-perguntar': if (casa.telaAoVivo.acompanha(s(d, 'bot'))) casa.telaAoVivo.parar(); casa.conectores.liberarTela(s(d, 'bot'), false); mudou('conectores'); return { texto: 'Volta a perguntar.' };
     case 'conector-perguntar': casa.conectores.liberar(s(d, 'id', 31), s(d, 'chave', 200), false); mudou('conectores'); return { texto: 'Volta a perguntar.' };
     // Ajustes
     case 'ia-salvar': if (d.criar === true && casa.provedores.listar().some((p) => p.id === s(d, 'id', 31))) throw new Recusa(409, 'Já existe uma IA com esse nome. Escolha outro nome ou edite a existente.'); casa.provedores.salvar({ id: s(d, 'id', 31), nome: s(d, 'nome', 80), url: s(d, 'url', 300), modelo: s(d, 'modelo', 80), chave: s(d, 'chave', 500), reforca: d.reforca === true }); {
@@ -633,6 +712,7 @@ export function rotasDoLider(casa: Casa): { ler(oque: string, q: URLSearchParams
   return {
     ler: (oque, q) => ler(casa, oque, q),
     fazer: async (acao, d) => {
+      if (acao === 'claude-uma-vez' || acao === 'obra-continuar') throw new Recusa(403, 'Só o Joel pode autorizar.');
       if (acao !== 'enviar') return fazer(casa, acao, d, '', false);
       const canal = await casa.store.canal(s(d, 'canal', 80)); const eu = casa.principal.bot()?.nome;
       if (!canal || !eu) throw new Recusa(404, 'essa conversa não existe');

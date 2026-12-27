@@ -1,6 +1,6 @@
 // Aprovação de ferramenta: o bot quer mudar algo fora do computador (mandar, criar, apagar, clicar em "publicar") e a
 // chamada fica parada até o Joel decidir no painel. O pedido mostrado é exatamente o que vai rodar, uma vez só.
-// Texto de bot, mensagem ou página nunca aprova: só o botão do painel, com o token dele.
+// Texto de bot, mensagem ou página nunca aprova: só o cartão ou a fala do dono na ligação.
 
 import type { Eventos } from './eventos.ts';
 import type { Aprovacao, CasaStore } from './store.ts';
@@ -36,7 +36,6 @@ export class Aprovacoes {
     // Liberada para este pedido: roda já, e fica no histórico como as outras.
     if (sinal && !sinal.aborted && this.liberadas.get(sinal)?.has(p.ferramenta)) { await this.store.decidirAprovacao(a.id, 'sim'); return 'sim'; }
     this.eventos.emitir({ tipo: 'mudou', o: 'aprovacoes' });
-    this.aoPedir?.(a);
     return new Promise((ok) => {
       const fim = (r: Decisao) => {
         clearTimeout(t);
@@ -53,7 +52,8 @@ export class Aprovacoes {
       this.pedidos.set(a.id, a);
       if (sinal) this.sinais.set(a.id, sinal);
       if (rascunho) this.rascunhos.set(a.id, rascunho);
-      if (sinal?.aborted) vencer(); else sinal?.addEventListener('abort', desistiu, { once: true });
+      if (sinal?.aborted) vencer();
+      else { sinal?.addEventListener('abort', desistiu, { once: true }); this.aoPedir?.(a); }
     });
   }
 

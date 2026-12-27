@@ -26,10 +26,20 @@ test('disse que marcou sem olhar: volta uma vez para conferir; quem olhou, ou n�
   const c = await montarCasa((x) => roteiro(x), [ficha('dr-night', { comanda: true, criaBots: true })]);
   try {
     await c.fazer('conector-salvar', { id: 'agenda', nome: 'Agenda', comando: process.execPath, args: [app], entrada: 'nenhuma', bots: [] });
-    const usar = async (x: Parameters<Roteiro>[0], f: string) => { const p = x.porta!.usar(`agenda__${f}`, {}); if (f !== 'list_events') { const a = await c.ate(async () => (await c.ler('inicio')).aprovacoes[0]); await c.fazer('aprovar', { id: a.id, sim: true }); } return (await p).texto; };
+    const usar = async (x: Parameters<Roteiro>[0], f: string) => {
+      const p = x.porta.usar(`agenda__${f}`, {});
+      if (f !== 'list_events') {
+        const a = await c.ate(async () => (await c.ler('inicio')).aprovacoes[0]);
+        await c.fazer('aprovar', { id: a.id, sim: true });
+      }
+      const r = await p;
+      assert.equal(r.erro, false, r.texto);
+      // A agenda responde no primeiro bloco. Os demais orientam o bot a conferir.
+      return f === 'list_events' ? r.resposta.content[0].text : r.texto;
+    };
     const pedidos: string[] = []; const feito = (t: string) => `${usou('mcp__night__agenda__create_event', {})}\n${fim(`${t}\n\nStatus: pronto\nProva: a resposta do app`)}`;
     roteiro = async (x) => { pedidos.push(x.pedido); if (pedidos.length === 1) { assert.match(await usar(x, 'create_event'), /olhe lá.*list_events/s); return feito('Marquei.'); } return feito(`Marcado às ${await usar(x, 'list_events')}, olhei na agenda.`); };
-    const [m] = await c.conversar('bot:dr-night', 'marca às 15h'); assert.equal(pedidos.length, 2); assert.match(pedidos[1]!, /não olhou lá/); assert.match(m.texto, /15h, olhei/);
+    const [m] = await c.conversar('bot:dr-night', 'marca às 15h'); assert.equal(pedidos.length, 2); assert.match(pedidos[1]!, /não olhou lá/); assert.match(m.texto, /15h, olhei/); assert.doesNotMatch(m.texto, /Ferramentas deste turno|Só confirme/);
     let n = 0; roteiro = async (x) => { n++; await usar(x, 'create_event'); await usar(x, 'list_events'); return feito('Marcado e conferido.'); }; await c.conversar('bot:dr-night', 'outra'); assert.equal(n, 1);
     n = 0; roteiro = async (x) => { n++; assert.doesNotMatch(await usar(x, 'delete_note'), /olhe lá/); return feito('Apaguei.'); }; await c.conversar('bot:dr-night', 'apaga'); assert.equal(n, 1);
   } finally { await c.fechar(); }

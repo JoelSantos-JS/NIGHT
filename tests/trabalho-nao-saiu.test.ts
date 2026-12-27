@@ -42,8 +42,11 @@ describe('o trabalho que o bot disse que passou, mas não saiu', () => {
       if (/não chegou a ninguém/.test(pedido)) { aviso = pedido; return pronto('O desenho faço eu.'); }
       return pronto('Certo.', /Respostas dos bots/.test(pedido) ? '' : mandar([{ para: 'escritor', objetivo: 'texto' }, { para: 'pintor', objetivo: 'desenho' }]));
     };
-    await c.conversar('bot:chefe', 'texto e desenho');
-    await c.ate(async () => { const l = await msgs(); return l.some((x) => /O desenho faço eu/.test(x.texto)) && l.every((x) => x.estado === 'feita') && l.some((x) => x.meta.ajuda?.[0]?.estado === 'feito'); });
+    const [original] = await c.conversar('bot:chefe', 'texto e desenho');
+    await c.ate(async () => {
+      const l = (await msgs()).filter(x => x.meta.pedido === original.meta.pedido);
+      return l.some(x => /O desenho faço eu/.test(x.texto)) && l.every(x => x.estado === 'feita') && l.some(x => x.meta.ajuda?.[0]?.estado === 'feito');
+    });
     assert.match(aviso, /pintor/); assert.doesNotMatch(aviso, /- .*escritor/); assert.equal(escreveu, 1);
   });
 });

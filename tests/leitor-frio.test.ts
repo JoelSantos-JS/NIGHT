@@ -21,15 +21,16 @@ describe('leitor frio: a primeira tela lida por quem não sabe nada', () => {
   });
 });
 
-describe('página de vendas é do ChatGPT; o texto dela, do Claude', () => {
+describe('página de vendas e texto começam no ChatGPT', () => {
   const contas = { claude: true, codex: true };
   const quem = (titulo: string, pedido: string) => escolherIA({ titulo, motor: 'claude' }, pedido, contas).motor;
   test('cada parte vai para quem faz melhor', () => {
     assert.equal(quem('Página de vendas e telas do produto low-ticket', 'Monte a página de vendas da oferta com a copy do pagina.md'), 'codex');
     assert.equal(quem('Página de vendas e telas do produto low-ticket', 'Refaz as imagens e a página'), 'codex');
-    assert.equal(quem('Copy, ângulos e criativos de anúncio', 'Escreva a copy da página de vendas'), 'claude');
-    assert.equal(quem('Comanda o time inteiro e resolve qualquer pedido', 'Modela essa oferta e faz a página de vendas'), 'claude');
-    assert.deepEqual(tiposDoTrabalho('Pesquise 10 páginas de concorrentes'), ['pesquisa']);
-    assert.equal(escolherIA({ titulo: 'Página de vendas', motor: 'claude' }, 'Monte a página de vendas', { claude: true, codex: false }).motor, 'claude');
+    assert.equal(quem('Copy, ângulos e criativos de anúncio', 'Escreva a copy da página de vendas'), 'codex');
+    assert.equal(quem('Comanda o time inteiro e resolve qualquer pedido', 'Modela essa oferta e faz a página de vendas'), 'codex');
+    assert.deepEqual(tiposDoTrabalho('Pesquise 10 páginas de concorrentes'), []);
+    assert.deepEqual(tiposDoTrabalho({ tipo: 'pesquisa' }), ['pesquisa']);
+    assert.equal(escolherIA({ titulo: 'Página de vendas', motor: 'claude' }, 'Monte a página de vendas', { claude: true, codex: false }).motor, 'codex');
   });
 });

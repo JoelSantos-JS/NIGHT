@@ -122,7 +122,8 @@ export class PgUsoStore implements UsoStore {
   }
   /** Tokens novos de uma origem desde o dia 1 deste mês. */
   async doMes(origem: string): Promise<number> {
-    const { rows } = await this.pool.query(`SELECT COALESCE(sum(GREATEST(entrada - cache, 0) + saida), 0)::bigint AS n FROM uso_tokens WHERE origem = $1 AND criado_em >= date_trunc('month', now())`, [origem]);
+    const { rows } = await this.pool.query(`SELECT COALESCE(sum(GREATEST(entrada - cache, 0) + saida), 0)::bigint AS n FROM uso_tokens WHERE (origem = $1
+       OR (origem LIKE 'Claude · %' AND 'bot:' || split_part(origem, ' · ', 3) = $1)) AND criado_em >= date_trunc('month', now())`, [origem]);
     return Number(rows[0]!.n);
   }
   async resumo(dias: number) {

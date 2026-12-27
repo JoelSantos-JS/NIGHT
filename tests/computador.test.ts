@@ -49,7 +49,11 @@ test('só ele mandando: a ordem vale como o sim, só o Dr. Lune tem a tela, e ol
   const aberto = async () => (await c.ler('inicio')).aprovacoes;
   try {
     roteiro = async ({ porta }) => { await lista(porta); const v = await porta!.usar('tela_ver', { para: 'ver o erro que ele falou', guardar: true, pedido_dele: 'olha minha tela' }); voltas.push(v.texto); return fim('vi'); };
-    await c.conversar('bot:dr-night', 'olha minha tela'); assert.ok(nomes.includes('tela_ver')); assert.match(voltas[0]!, /Tela de 1280 por 720.*Print guardado em fotos\/tela-/s); assert.equal((await aberto()).length, 0);
+    const olhando = c.conversar('bot:dr-night', 'olha minha tela');
+    const guardar = await c.ate(async () => (await aberto())[0]);
+    assert.equal(guardar.resumo, 'Guardar um print?');
+    await c.fazer('aprovar', { id: guardar.id, sim: true });
+    await olhando; assert.ok(nomes.includes('tela_ver')); assert.match(voltas[0]!, /Tela de 1280 por 720.*Print guardado em fotos\/tela-/s); assert.equal((await aberto()).length, 0);
     roteiro = async ({ porta }) => { await porta!.usar('tela_ver', { para: 'ver o erro que ele falou', pedido_dele: pede, para_mexer: pede !== 'olha minha tela' }); const g = await porta!.usar('tela_usar', { acao: 'escrever', texto: 'oi', oque: 'escrever na nota' }); voltas.push(g.texto); return fim('ok'); };
     const vai = c.conversar('bot:dr-night', 'olha minha tela'); const a = await c.ate(async () => (await aberto())[0]); assert.match(a.resumo, /Mexer no seu computador/); await c.fazer('aprovar', { id: a.id, sim: false }); await vai; assert.equal(x.feitos.length, 0, 'mandou só olhar');
     pede = 'escreve oi na nota aberta no meu computador'; await c.conversar('bot:dr-night', pede); assert.equal(x.feitos.length, 1); assert.equal((await aberto()).length, 0);

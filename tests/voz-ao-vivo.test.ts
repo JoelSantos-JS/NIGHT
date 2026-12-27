@@ -136,6 +136,23 @@ function paramsDe(falso: FakeRpc, method: string): Record<string, any> {
   return pedido.params as Record<string, any>;
 }
 
+test('Codex recebe a ordem de silêncio pela ferramenta e mantém o caminho sem turn.created', async () => {
+  const { voz, falso } = bancada({ pedir: async () => ({ texto: '', calado: true }) });
+  try {
+    await voz.iniciar('v=0');
+    voz.conversandoCom('Radar');
+    assert.ok(!falso.pedidos.some((p) => p.method === 'thread/realtime/commentary'));
+    falso.pedido(pedidoRpc(91, 'Radar, oi'));
+    await esperarAte(() => falso.respondeu.length === 1);
+    assert.match(JSON.stringify(falso.respondeu[0]!.result), /Fique em silêncio/);
+    assert.ok(!voz.eventosDesde(0).some((e) => e.tipo === 'resposta'));
+    const fala = voz.dizer('oi');
+    await esperarAte(() => falso.pedidos.some((p) => p.method === 'thread/realtime/appendSpeech'));
+    falso.notificar({ method: 'thread/realtime/transcript/done', params: { threadId: 't1', role: 'assistant', text: 'oi' } });
+    assert.equal(await fala, true);
+  } finally { await voz.pararTudo(); }
+});
+
 // ---------- Sessão ----------
 
 describe('voz ao vivo: sessão', () => {
@@ -355,6 +372,15 @@ describe('voz ao vivo: funções puras', () => {
     const texto = paraVoz('oi, tudo bem?');
     assert.equal(texto, 'oi, tudo bem?');
     assert.ok(!texto.includes('[resposta longa]'));
+  });
+
+  test('a ponte e a leitura tardia só recebem a parte pública do resultado', () => {
+    const marca = 'Prova: {"acao":true,"arquivos":[],"detalhe":"interno"}';
+    for (const limpar of [paraVoz, resumoFalado]) {
+      assert.equal(limpar(marca), '');
+      assert.equal(limpar('Conferi.\n' + marca), 'Conferi.');
+      assert.equal(limpar('{"acao":"abrir"}'), '{"acao":"abrir"}');
+    }
   });
 
   test('resumoFalado longo termina mandando ver o painel', () => {

@@ -161,6 +161,9 @@ summary { cursor: pointer; color: var(--tinta2); font-size: 13.5px; } summary:ho
 .lin.rot { align-items: flex-start; } .lin.rot > .estado { margin-top: 7px; } .lin.rot .selo { justify-self: start; }
 .lin-a { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; color: var(--tinta); } .lin-a:hover { text-decoration: none; }
 .lin-t { flex: 1; min-width: 0; display: grid; gap: 1px; } .lin-t strong { font-weight: 550; } .lin .dir { white-space: nowrap; } .lin.lida { opacity: .72; }
+.lin-t.obra-parada { grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr); align-items: baseline; column-gap: 10px; }
+@media (max-width: 760px) { .lin-t.obra-parada { grid-template-columns: repeat(2, minmax(0, 1fr)); } .obra-parada > :first-child { grid-column: 1 / -1; } }
+.topo.fina + div > .lin { padding: 8px 16px; border-bottom: 1px solid var(--linha); }
 .lin.leve { padding: 12px 18px; border: 1px solid var(--linha); border-radius: var(--r2); } .lin > input.lin-n { width: 160px; } dialog .lin { padding: 9px 0; } dialog .lin + .lin { border-top: 1px solid var(--linha); } dialog .lin > input[type=text] { width: 150px; } dialog .lista .lin { padding: 9px 12px; }
 .palco > .vazio { max-width: 520px; } .vazio { padding: 40px 20px; text-align: center; display: grid; gap: 8px; justify-items: center; margin: 0 auto; } .vazio-t { font-size: 16px; font-weight: 600; } .vazio .acoes { margin-top: 8px; justify-content: center; }
 .pede:is(article) { background: linear-gradient(var(--pede-veu), transparent 90px), var(--folha); border: 1px solid color-mix(in srgb, var(--pede) 45%, var(--linha)); border-radius: var(--r2); padding: 18px 20px; display: grid; gap: 12px; } .pede-q { display: flex; align-items: center; gap: 10px; } .pede-t { font-weight: 600; font-size: 17px; letter-spacing: -.01em; } .olho { color: var(--pede); font-size: 13px; font-weight: 500; }
@@ -230,10 +233,21 @@ dialog { color: var(--tinta); } .janela { border: 1px solid var(--linha2); borde
 .voz { position: fixed; bottom: 18px; right: 18px; z-index: 40; display: flex; align-items: center; gap: 12px; background: var(--folha); border: 1px solid var(--linha2); border-radius: 99px; padding: 8px 10px 8px 12px; box-shadow: var(--sombra); max-width: calc(100vw - 24px); } .voz-t { display: grid; max-width: 300px; min-width: 120px; border: 0; background: none; padding: 0; text-align: left; }
 /* A ligação inteira: quem ouve no meio, quem foi chamado em volta; quem fala acende. */
 .call { position: fixed; inset: 0; z-index: 50; background: #000; color: #f4f3ef; display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto; justify-items: center; padding: 20px 20px calc(26px + env(safe-area-inset-bottom)); gap: 14px; --tinta: #f4f3ef; --tinta2: #a3a2ab; --mesa: #000; }
+.tela-ao-vivo { position: relative; z-index: 90; display: flex; align-items: center; justify-content: center; gap: 12px; height: 46px; background: var(--folha); border-bottom: 1px solid var(--linha); font-size: 14px; font-weight: 550; }
+.tela-ao-vivo::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--ruim); }
+.tela-ao-vivo button { min-height: 36px; }
+body:has(.tela-ao-vivo) .app { height: calc(100dvh - 46px); }
+body:has(.tela-ao-vivo) .call { top: 46px; }
+.call:has(.call-pedidos) { grid-template-columns: minmax(0, 1fr); }
+.call-pedidos { width: min(580px, 100%); min-height: 0; overflow: auto; overflow-wrap: anywhere; --folha: #19191e; }
+.call-pedidos article { grid-template-columns: minmax(0, 1fr); }
+.call-pedidos .acoes { flex-wrap: wrap; }
+.call-pedidos pre { white-space: pre-wrap; }
 .call-topo { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px; } .call-topo > div { display: grid; } .call-topo strong { font-size: 17px; }
 .orbita { container-type: size; position: relative; width: min(560px, 92vw, 58dvh); aspect-ratio: 1; align-self: center; } .orbita::before { content: ""; position: absolute; inset: 11%; border: 1px dashed #34343c; border-radius: 50%; } .orbita.so::before { display: none; }
 .astro { position: absolute; left: 50%; top: 50%; display: grid; justify-items: center; gap: 9px; translate: -50% -50%; font-weight: 550; } .astro .av { width: 16cqw; height: 16cqw; font-size: 6cqw; } .astro.meio .av { width: 25cqw; height: 25cqw; } .orbita.so .astro.meio .av { width: 36cqw; height: 36cqw; }
 .astro.volta { left: calc(50% + 40% * cos(var(--g))); top: calc(50% + 40% * sin(var(--g))); } .astro > span:last-child { color: var(--tinta2); font-size: 14px; } .astro.fala > span:last-child { color: var(--tinta); }
+.astro.palavra .av { outline: 2px solid var(--tinta); outline-offset: 4px; }
 .astro.fala .av { animation: fala 1.3s ease-in-out infinite; } .astro.fala .av::after { opacity: 0; } .astro.fala .av.eclipse::after { opacity: 1; } @keyframes fala { 0%, 100% { box-shadow: 0 0 0 0 #f4f3ef00, 0 0 24px #f4f3ef40; } 50% { box-shadow: 0 0 0 12px #f4f3ef1f, 0 0 46px #f4f3ef66; } }
 .app:has(.t-conversa) ~ .voz { bottom: 96px; }
 .ver-mais { display: block; padding: 6px 10px 2px 64px; font-size: 13px; }

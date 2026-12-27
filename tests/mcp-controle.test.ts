@@ -13,8 +13,8 @@ import { MemoriaBotStore } from '../src/bots/store.ts';
 const RAIZ = join(import.meta.dirname, '..');
 const SKILLS = [join(RAIZ, 'skills'), join(RAIZ, 'openbot', 'skills')];
 const linha = (o: object) => JSON.stringify(o);
-const uso = (name: string, input: object) => linha({ type: 'assistant', message: { content: [{ type: 'tool_use', name, input }] } });
-const fim = (result: string) => linha({ type: 'result', subtype: 'success', result });
+const leitura = (arquivo: string) => linha({ type: 'item.completed', item: { type: 'command_execution', command: 'cat ' + arquivo, exit_code: 0 } });
+const fim = (text: string) => linha({ type: 'item.completed', item: { type: 'agent_message', text } });
 
 /** CLI falsa que pode ficar "trabalhando" até alguém soltar ou cancelar; solta a ferramenta ao vivo pelo aoSair. */
 function montar() {
@@ -23,9 +23,9 @@ function montar() {
   let livre = false;
   const executar = (cmd: Comando, sinal: AbortSignal): Promise<Saida> => new Promise((resolve) => {
     const bot = basename(cmd.cwd);
-    pedidos.push({ bot, pedido: cmd.args[cmd.args.indexOf('-p') + 1]! });
-    cmd.aoSair?.(`${uso('Read', { file_path: 'pedido.md' })}\n`);
-    const acabar = (morto: boolean) => resolve({ code: morto ? null : 0, stdout: morto ? '' : [uso('Read', { file_path: 'dados.md' }), fim('Status: pronto\nResultado: feito\nProva: li')].join('\n'), stderr: '', morto });
+    pedidos.push({ bot, pedido: cmd.args.at(-1)! });
+    cmd.aoSair?.(`${leitura('pedido.md')}\n`);
+    const acabar = (morto: boolean) => resolve({ code: morto ? null : 0, stdout: morto ? '' : [leitura('dados.md'), fim('Status: pronto\nResultado: feito\nProva: li')].join('\n'), stderr: '', morto });
     sinal.addEventListener('abort', () => acabar(true), { once: true });
     if (livre) { acabar(false); return; }
     soltar = () => acabar(false);
@@ -45,7 +45,7 @@ describe('estado e controle dos bots (lista do DougBot, item 4)', () => {
     const r = await m.orquestra.pedir('marketing', 'olhe os anúncios');
     await espera();
     const st = await m.orquestra.status('marketing');
-    assert.match(st, /marketing: trabalhando há 0 min \(volta 1, 1 chamada\(s\)\); agora: Read: pedido\.md/);
+    assert.match(st, /marketing: trabalhando há 0 min \(volta 1, 1 chamada\(s\)\); agora: comando: cat pedido\.md/);
     m.soltar();
     await r.depois;
     assert.match(await m.orquestra.status('marketing'), /parado/);

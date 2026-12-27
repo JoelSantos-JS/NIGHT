@@ -111,6 +111,7 @@ export function novoGrupo() {
 export function mudarGrupo(c) {
   const nome = texto(c.nome, { maxLength: 60 }); const topico = texto(c.topico, { maxLength: 300 }); const q = varias(c.bots, app.resumo.bots.map((b) => [b.nome, nomeDe(b.nome), b.titulo]));
   janela('Grupo', (fechar) => [campo('Nome', nome), campo('Assunto', topico), h('div.campo', h('span', 'Quem participa'), q.e), h('div.acoes.fim',
+    acao('b.perigo', 'Apagar grupo', async () => { if (!(await confirmar('Apagar este grupo?', 'Uma cópia do grupo e das mensagens será guardada. Os arquivos dos bots ficam guardados.', 'Apagar grupo'))) return; recado((await fazer('grupo-apagar', { ids: [c.id] })).texto); fechar(); await resumo(); app.ir('#/inicio'); }),
     acao('b', 'Arquivar', async () => { if (!(await confirmar('Arquivar este grupo?', 'Ele sai da lista. As mensagens continuam guardadas e aparecem na busca.', 'Arquivar'))) return; await fazer('grupo-mudar', { id: c.id, arquivado: true }); fechar(); await resumo(); app.ir('#/inicio'); }),
     acao('b.forte', 'Salvar', async () => { await fazer('grupo-mudar', { id: c.id, nome: nome.value, topico: topico.value, bots: q.valores() }); fechar(); await resumo(); desenhar(); }))]);
 }
@@ -153,9 +154,24 @@ addEventListener('keydown', (e) => {
 });
 
 // ---------- Eventos ----------
+let ultimoAviso = '';
+function faixaDaTela(estado) {
+  if (estado?.aviso && estado.aviso !== ultimoAviso) recado(estado.aviso, true);
+  ultimoAviso = estado?.aviso || '';
+  const faixa = $('.tela-ao-vivo');
+  if (!estado?.ativa) { faixa?.remove(); return; }
+  if (faixa) return;
+  const parar = h('button.b.p.perigo', { type: 'button', onclick: async () => {
+    parar.disabled = true;
+    try { await fazer('tela-parar', {}); faixaDaTela(null); }
+    catch (e) { parar.disabled = false; recado(e.message, true); }
+  } }, 'Parar');
+  document.body.prepend(h('div.tela-ao-vivo', { role: 'status' }, h('span', 'Dr. Lune está vendo a sua tela'), parar));
+}
+
 let pedindo = null;
 export async function resumo() {
-  pedindo ??= (async () => { await new Promise((ok) => setTimeout(ok, 60)); pedindo = null; app.resumo = await ler('resumo'); pintarTime(app.resumo.bots); lado(); atual?.ouvir?.({ tipo: 'resumo' }); })();
+  pedindo ??= (async () => { await new Promise((ok) => setTimeout(ok, 60)); pedindo = null; app.resumo = await ler('resumo'); faixaDaTela(app.resumo.telaAoVivo); pintarTime(app.resumo.bots); lado(); atual?.ouvir?.({ tipo: 'resumo' }); })();
   return pedindo;
 }
 let avisou = 0;
@@ -175,7 +191,7 @@ function ligarEventos() {
   es.onmessage = (m) => {
     const e = JSON.parse(m.data);
     if (e.tipo === 'ligar') return void import('./voz.js').then((x) => x.tocar(e));
-    if (e.tipo === 'mensagem' || (e.tipo === 'mudou' && ['canais', 'avisos', 'aprovacoes', 'bots', 'tarefas', 'sugestoes'].includes(e.o))) resumo().catch(() => {});
+    if (e.tipo === 'mensagem' || (e.tipo === 'mudou' && ['canais', 'avisos', 'aprovacoes', 'bots', 'tarefas', 'sugestoes', 'conectores'].includes(e.o))) resumo().catch(() => {});
     if (e.tipo === 'mudou' && e.o === 'avisos') avisoDaAba().catch(() => {});
     atual?.ouvir?.(e);
   };

@@ -79,8 +79,12 @@ export function sincronizarSkills(origem: OrigemSkills, skills: readonly string[
         const hashAntigo = antes[skill]?.[arq];
         if (existsSync(alvo)) {
           const atual = sha(readFileSync(alvo));
+          if (atual === hashNovo) {
+            depois[skill][arq] = atual;
+            continue;
+          }
           // Editado à mão: a cópia não bate com o que o DarkLune escreveu da última vez.
-          if (atual !== hashNovo && (hashAntigo === undefined || atual !== hashAntigo)) {
+          if (hashAntigo === undefined || atual !== hashAntigo) {
             resultado.preservados.push(`${rel}/${skill}/${arq}`);
             depois[skill][arq] = hashAntigo ?? atual;
             continue;
@@ -106,7 +110,9 @@ export function sincronizarSkills(origem: OrigemSkills, skills: readonly string[
       rmSync(path.join(destino, skill), { recursive: true, force: true });
       if (rel === PASTAS_DE_SKILL[0]) resultado.removidas.push(skill);
     }
-    writeFileSync(path.join(destino, MANIFESTO), `${JSON.stringify(depois, null, 2)}\n`);
+    if (JSON.stringify(antes) !== JSON.stringify(depois)) {
+      writeFileSync(path.join(destino, MANIFESTO), `${JSON.stringify(depois, null, 2)}\n`);
+    }
   }
   return resultado;
 }

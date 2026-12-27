@@ -323,7 +323,7 @@ export class Contas {
     this.cache = undefined;
   }
 
-  private salvar(lista: Cadastro[]): void {
+  private salvar(lista: Cadastro[], mudouLogin = true): void {
     const temporario = `${this.arquivo}.${randomUUID()}.tmp`;
     try {
       mkdirSync(dirname(this.arquivo), { recursive: true, mode: 0o700 });
@@ -339,7 +339,7 @@ export class Contas {
       throw new Error('Não consegui salvar a lista de contas.');
     }
     this.registros = lista;
-    this.invalidar();
+    if (mudouLogin) this.invalidar();
   }
 
   private registro(id: string): Cadastro {
@@ -473,15 +473,25 @@ export class Contas {
     return this.registros.map((c) => this.conta(c));
   }
 
-  escolher(ia: Ia, preferida?: string | null): Conta | null {
+  volta(ia?: Ia): number | null {
+    const contas = this.registros.filter((c) => (!ia || c.ia === ia) && c.ligada && !this.logins.has(c.id)
+      && !['sem-login', 'nao-instalado'].includes(this.situacoes.get(c.id)?.estado ?? ''));
+    const ate = Math.min(...contas.map((c) => c.limiteAte ? Date.parse(c.limiteAte) : 0));
+    return contas.length && ate > this.agora() ? ate : null;
+  }
+
+  escolher(ia: Ia, preferida?: string | null, uso?: (id: string) => number | undefined): Conta | null {
     conferirIa(ia);
     const serve = (c: Cadastro) => c.ia === ia && c.ligada
       && this.situacoes.get(c.id)?.estado === 'pronto'
       && !this.logins.has(c.id)
       && (!c.limiteAte || Date.parse(c.limiteAte) <= this.agora());
 
-    const c = (preferida && this.registros.find((x) => x.id === preferida && serve(x)))
-      || this.registros.find(serve);
+    const peso = (x: Cadastro) => {
+      const usado = uso?.(x.id) ?? 50;
+      return x.id === preferida && usado < 97 ? -1 : usado;
+    };
+    const c = this.registros.filter(serve).sort((a, b) => peso(a) - peso(b))[0];
     return c ? this.conta(c) : null;
   }
 
@@ -503,10 +513,10 @@ export class Contas {
 
   limite(id: string, ate?: Date): void {
     this.registro(id);
-    const t = ate === undefined ? this.agora() + HORA : ate.getTime();
+    const t = ate === undefined ? this.agora() + 15 * 60_000 : ate.getTime();
     if (!Number.isFinite(t)) throw new Error('Horário de limite inválido.');
     const limiteAte = t > this.agora() ? new Date(t).toISOString() : null;
-    this.salvar(this.registros.map((c) => c.id === id ? { ...c, limiteAte } : c));
+    this.salvar(this.registros.map((c) => c.id === id ? { ...c, limiteAte } : c), false);
   }
 
   lerLimite(texto: string): Date | null {

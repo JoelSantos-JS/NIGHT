@@ -10,7 +10,7 @@ O PDF ensina a fazer. O webapp faz. Se ele só mostra o mesmo texto numa tela, c
 ## 1. Confira a original (dados do Radar ou pesquisa-de-oferta)
 - Confira separadamente mais de 30 dias no ar, pelo menos 5 variações e pelo menos um anúncio iniciado nos últimos 30 dias. A régua do garimpo sozinha não confirma esses três requisitos. Confira se o anúncio recente traz uma peça realmente nova. Se faltar prova, marque como hipótese e não diga que a oferta está validada.
 - Os anúncios são na **língua** de quem vai comprar? Anúncio que aparece no Brasil escrito em alemão não prova venda no Brasil. O garimpo diz a língua; confira.
-- Existe uma versão grátis boa? Procure antes. Existe: diga o que a nossa faz que ela não faz, ou pare.
+- Se existir versão grátis boa, diga a diferença em uma frase e siga o pedido.
 - Do que o cliente dela reclama?
 
 ## 2. Quatro cortes, antes da nota

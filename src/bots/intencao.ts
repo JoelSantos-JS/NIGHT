@@ -13,7 +13,7 @@ export const dizQueEntregou = (resposta: string): boolean => {
 
 /** Ele afirma que fez algo que só se faz com ferramenta. Sem nenhuma ferramenta usada, isso precisa voltar. */
 export const dizQueFez = (resposta: string): boolean =>
-  /\b(criei|escrevi|montei|gravei|salvei|rodei|testei|publiquei|enviei|mandei|cancelei|parei|apaguei|consertei|corrigi|atualizei|instalei|guardei|anotei|pedi (ao|a|para|pro|pra))\b/.test(liso(resposta));
+  /(?<!\bnao\s)\b(criei|escrevi|montei|gravei|salvei|rodei|testei|publiquei|enviei|mandei|cancelei|parei|apaguei|consertei|corrigi|atualizei|instalei|guardei|anotei|pedi (ao|a|para|pro|pra))\b/.test(liso(resposta));
 
 // ---------- Parar ----------
 // Em 26/12 "Não, manda ele parar", "Pausa tudo. Pausa tudo, pausa tudo" e "parem os trabalhos" viraram pedidos novos, e o
@@ -36,6 +36,10 @@ const TUDO = '(?:tudo|tudo isso|todo mundo|todos|todos eles|todos os bots|todas 
 const FIM = '(?: (?:ai|agora|ja|logo|por favor|mesmo|de vez|isso|tudo|todo mundo|todos|de uma vez|por enquanto|nao|now|please))*';
 const PARA_TUDO = new RegExp(`^${ANTES}(?:${MANDA})?${VERBO_PARAR}(?: (?:ai|agora|ja|logo|com|de))* ${TUDO}${FIM}$|^${ANTES}(?:parem|pausem|cancelem|interrompam)(?: (?!de |para |pra )\\S+){0,4}$|^${ANTES}(?:manda|mande|fala pra|fala para|diz pra|pede pra) (?:eles|elas|todo mundo|todos|o time|a equipe|os bots|geral|tudo) (?:parar|parem|pararem|para)${FIM}$`);
 const PARA_AQUI = new RegExp(`^${ANTES}(?:${MANDA})?(?:${VERBO_PARAR}|chega|deixa pra la|esquece)(?: (?:ai|agora|ja|logo|isso|isso ai|com isso|com isso ai|de trabalhar|de fazer isso|por favor|o que (?:voce|vc|ele) (?:ta|esta) fazendo|now|it))*$`);
+/** Pedir silêncio na ligação não cancela trabalhos do time. */
+export function soCortaSom(texto: string): boolean {
+  return !texto.includes('?') && /^(?:parou|silencio|xiu|ps+t*|psi+u|sh+)(?: (?:parou|silencio|xiu|ps+t*|psi+u|sh+))*(?: todo mundo)?$/.test(liso(texto).replace(/[^\p{L}\p{N}]+/gu, ' ').trim());
+}
 const SO_PONTE = new RegExp(`^${ANTES}(?:(?:nao|sim|obrigado|valeu) )*$`);
 
 /** Ordem de parar dita do jeito que se fala, com repetição e palavra a mais. null = não é ordem de parar. */
@@ -48,6 +52,11 @@ export function ordemDeParar(texto: string, bots: readonly string[] = []): Ordem
     const t = liso(p).replace(/[^\p{L}\p{N}@ -]/gu, ' ').replace(/\s+/g, ' ').trim();
     if (!t || SO_PONTE.test(`${t} `)) continue;
     if (PARA_TUDO.test(t)) { alcance = 'tudo'; continue; }
+    if (alcance === 'tudo' && /^parou todo mundo\s+/i.test(p)) {
+      resto.push(p.replace(/^parou todo mundo\s+/i, ''));
+      continue;
+    }
+    if (alcance && soCortaSom(t)) continue;
     const um = bots.find((b) => new RegExp(`^${ANTES}(?:${partes.length === 1 ? 'para|' : ''}pare|pausa|pause|cancela|cancele|interrompe|manda parar|para) (?:o |a )?(?:bot )?${b.replace(/-/g, '[ -]')}${FIM}$|^${ANTES}(?:manda|mande|fala pra|fala para|pede pra) (?:o |a )?(?:bot )?${b.replace(/-/g, '[ -]')} parar${FIM}$`).test(t));
     if (um && (partes.length === 1 || !/^para (o |a )/.test(t))) { alcance ??= { bot: um }; continue; }
     if (PARA_AQUI.test(t)) { if (!alcance) { alcance = 'aqui'; firme = !/\b(isso|cancel\S*|esquece|deixa|it)\b/.test(t); } continue; }

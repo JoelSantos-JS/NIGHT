@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
@@ -16,16 +16,18 @@ const RAIZ = join(import.meta.dirname, '..');
 const SKILLS = [join(RAIZ, 'skills'), join(RAIZ, 'openbot', 'skills')];
 const REGISTRO = carregarBots(join(RAIZ, 'bots'), SKILLS);
 const linha = (o: object) => JSON.stringify(o);
-const ler = linha({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Read', input: { file_path: 'x' } }] } });
-const fim = (result: string) => `${ler}\n${linha({ type: 'result', subtype: 'success', result })}`;
+const ler = linha({ type: 'item.completed', item: { type: 'command_execution', command: 'cat x', exit_code: 0 } });
+const fim = (text: string) => ler + '\n' + linha({ type: 'item.completed', item: { type: 'agent_message', text } });
 const PRONTO = fim('Status: pronto\nResultado: plano feito\nProva: li');
 const PERGUNTA = fim('Status: perguntar\nResultado: qual é o preço da oferta?\nProva: não conferi\nDesbloqueia: o preço, do Joel');
 
 function montar(roteiro: (n: number, pedido: string, sinal: AbortSignal) => string | Promise<string>) {
   const pedidos: string[] = []; const prompts: string[] = [];
   const executar = async (cmd: Comando, sinal: AbortSignal): Promise<Saida> => {
-    pedidos.push(cmd.args[cmd.args.indexOf('-p') + 1]!);
-    prompts.push(readFileSync(cmd.args[cmd.args.indexOf('--append-system-prompt-file') + 1]!, 'utf8'));
+    assert.equal(cmd.bin, 'x');
+    pedidos.push(cmd.args.at(-1)!);
+    const prefixo = 'developer_instructions=';
+    prompts.push(JSON.parse(cmd.args.find(a => a.startsWith(prefixo))!.slice(prefixo.length)));
     const stdout = await roteiro(pedidos.length, pedidos.at(-1)!, sinal);
     return { code: sinal.aborted ? null : 0, stdout, stderr: '', morto: sinal.aborted };
   };

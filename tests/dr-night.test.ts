@@ -80,7 +80,8 @@ describe('Dr. Lune: aplicador e travas', () => {
     assert.match(t('regra_bot', { arquivo: 'bots/design/BOT.md', acao: 'acrescentar', secao: 'Nunca', texto: '- Veja https://exemplo.com' })!, /link/);
     assert.match(t('regra_bot', { arquivo: 'bots/design/BOT.md', acao: 'acrescentar', secao: 'Nunca', texto: '- Use R$ 50 por dia' })!, /dinheiro/);
     const bot = readFileSync(join(raiz, 'bots/design/BOT.md'), 'utf8');
-    const papel = bot.slice(bot.indexOf('# Papel'), bot.indexOf('# Entradas'));
+    // Retire só o título para testar a seção obrigatória sem cair antes no limite de 25%.
+    const papel = '# Papel';
     const resto = bot.slice(bot.indexOf('# Entradas'), bot.indexOf('# Nunca'));
     assert.match(t('regra_bot', { arquivo: 'bots/design/BOT.md', acao: 'substituir', de: resto, texto: '# Entradas\n- x\n\n# Saída\n- y\n\n# Pronto quando\n- z\n\n' })!, /apaga \d+% do arquivo/);
     assert.match(t('regra_bot', { arquivo: 'bots/design/BOT.md', acao: 'acrescentar', secao: 'Nunca', texto: `- ${'muito texto '.repeat(80)}` })!, /cresceria/);
@@ -251,11 +252,10 @@ describe('Dr. Lune: leitura, painel e decisão', () => {
   test('criar bot: o BOT.md do dr-night vai ao painel como bot_novo; aprovar cria o arquivo', async () => {
     const raiz = raizTemporaria();
     const md = '---\nnome: dolar\ntitulo: Avisa o preço do dólar\nmotor: codex\nskills: []\nautonomia: investigar\npode_falar_com: [chefe]\n---\n\n# Papel\nVocê acompanha o dólar.\n\n# Entradas\n- O pedido.\n\n# Saída\n- Uma linha com o preço e a fonte.\n\n# Pronto quando\n- O preço tem fonte e hora.\n\n# Nunca\n- Comprar ou vender.';
-    const executar = async (cmd: Comando): Promise<Saida> => ({
+    const executar = async (_cmd: Comando): Promise<Saida> => ({
       code: 0, morto: false, stderr: '',
-      stdout: [JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Skill', input: { skill: 'criar-bot' } }] } }),
-        JSON.stringify({ type: 'result', subtype: 'success', result: `Status: pronto\nResultado: assumi gatilho manual e português\nProva: li a skill\n\`\`\`bot_md\n${md}\n\`\`\`` })].join('\n'),
-      ...(cmd ? {} : {}),
+      stdout: [JSON.stringify({ type: 'item.completed', item: { type: 'command_execution', command: 'cat .agents/skills/criar-bot/SKILL.md', exit_code: 0 } }),
+        JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: `Status: pronto\nResultado: assumi gatilho manual e português\nProva: li a skill\n\`\`\`bot_md\n${md}\n\`\`\`` } })].join('\n'),
     });
     const runner = new BotRunner({ registro: carregarBots(join(raiz, 'bots'), SKILLS), pastaBots: join(raiz, 'bots'), store: new MemoriaBotStore(), pastaSkills: SKILLS, pastaTrabalho: mkdtempSync(join(tmpdir(), 'w-')), claudeBin: 'c', codexBin: 'x', executar, juiz: () => null });
     const store = new MemoriaDrStore();

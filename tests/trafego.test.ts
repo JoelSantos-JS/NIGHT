@@ -135,8 +135,8 @@ describe('bot Tráfego: o BOT.md, as rotinas e as regras duras', () => {
   test('a orquestra entrega a leitura como dado só ao bot do pedido, com o nome da rotina', async () => {
     const pedidos: { bot: string; pedido: string }[] = [];
     const executar = async (cmd: Comando): Promise<Saida> => {
-      pedidos.push({ bot: basename(cmd.cwd), pedido: cmd.args[cmd.args.indexOf('-p') + 1]! });
-      return { code: 0, stdout: JSON.stringify({ type: 'result', subtype: 'success', result: 'Status: perguntar\nResultado: não li\nProva: nenhuma' }), stderr: '', morto: false };
+      pedidos.push({ bot: basename(cmd.cwd), pedido: cmd.args.at(-1)! });
+      return { code: 0, stdout: JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: 'Status: perguntar\nResultado: não li\nProva: nenhuma' } }), stderr: '', morto: false };
     };
     const store = new MemoriaBotStore();
     const runner = new BotRunner({ registro: carregarBots(join(RAIZ, 'bots'), SKILLS), store, pastaSkills: SKILLS, pastaTrabalho: mkdtempSync(join(tmpdir(), 'trafego-run-')), claudeBin: 'c', codexBin: 'x', executar, juiz: () => null });

@@ -10,9 +10,9 @@ import { AdvisorService } from '../advisor/service.ts';
 import {
   ClaudeCodingAgent, ClaudeReviewer, CodexCodingAgent, CodexReviewer, DeepSeekCodingAgent, type Reviewer,
 } from '../agents/coding.ts';
-import { ClaudeChat, CodexChat } from '../agents/chat.ts';
-import { DeepSeekApi, DeepSeekChat, DeepSeekResearch, DeepSeekReviewer } from '../agents/deepseek.ts';
-import { ClaudeLocalResearch, ClaudeResearch, CodexLocalResearch, CodexResearch } from '../agents/research.ts';
+import { CodexChat } from '../agents/chat.ts';
+import { DeepSeekApi, DeepSeekResearch, DeepSeekReviewer } from '../agents/deepseek.ts';
+import { ClaudeResearch, CodexLocalResearch, CodexResearch } from '../agents/research.ts';
 import { TaskScheduler } from '../agents/scheduler.ts';
 import { ArtifactStore } from '../artifacts/store.ts';
 import type { CodingAgent, Memory } from '../core/interfaces.ts';
@@ -54,7 +54,7 @@ import { LimitesDeGasto } from '../agents/limites.ts';
 import { motivoDoTeto, PgUsoStore } from '../agents/uso-store.ts';
 import { TranscricaoServico } from '../transcricao/servico.ts';
 import { WhisperDoNight } from '../transcricao/stt.ts';
-import { OlhoClaude } from '../transcricao/visao.ts';
+import { OlhoCodex } from '../transcricao/visao.ts';
 import { Orquestra } from '../bots/orquestra.ts';
 import { RegrasDoDono } from '../bots/regras-do-dono.ts';
 import { Agenda } from '../bots/agenda.ts';
@@ -68,7 +68,7 @@ import type { CasaDoBot } from '../bots/runner.ts';
 import { Casa } from '../casa/casa.ts';
 import { CasaStore } from '../casa/store.ts';
 import { testadorDeProposta } from '../bots/avaliar.ts';
-import { JuizClaude, juizPara } from '../bots/checagem.ts';
+import { JuizCodex, JuizClaude } from '../bots/checagem.ts';
 
 /** Pasta de dados do DarkLune; cada parte fica fora do repositório. */
 export interface NightPaths {
@@ -277,6 +277,7 @@ export async function createNight(opts: CreateNightOptions = {}) {
     pastaTrabalho: join(nightPaths().data, 'bots'),
     regrasDoDono: (bot) => regrasDosBots.doBot(bot), conferirLicoes: (b, p, e) => regrasDosBots.conferir(b, p, e),
     casa: casaDosBots,
+    juiz: () => new JuizCodex(),
     claudeModelo: process.env.NIGHT_BOTS_CLAUDE_MODEL ?? '',
     codexModelo: process.env.NIGHT_BOTS_CODEX_MODEL ?? '',
     modelos,
@@ -296,7 +297,7 @@ export async function createNight(opts: CreateNightOptions = {}) {
     bots: botStore, dr: drStore, raiz: equipe, runner: bots, autoaprovar: tiposDoAmbiente(), livre: !process.env.NIGHT_DR_AUTO,
     // Teste da fase 5 antes do painel: gasta cota (2 versões x casos x 2 motores), por isso só com NIGHT_DR_TESTAR=on.
     testar: process.env.NIGHT_DR_TESTAR === 'on'
-      ? testadorDeProposta({ raiz: equipe, pastaResultados: join(nightPaths().data, 'dr', 'testes'), juiz: (m) => juizPara(m) })
+      ? testadorDeProposta({ raiz: equipe, pastaResultados: join(nightPaths().data, 'dr', 'testes'), juiz: () => new JuizCodex() })
       : null,
     // Regra dura aprovada vira tarefa de código no próprio DarkLune, revisada pelo outro agente (o merge espera o Joel).
     tarefaDeCodigo: async (objetivo) => {
@@ -317,17 +318,17 @@ export async function createNight(opts: CreateNightOptions = {}) {
   const usoStore = await PgUsoStore.open();
   const limites = new LimitesDeGasto(join(nightPaths().data, 'gasto.json'));
   const pararDeMedir = aoUsar((u) => { usoStore.gravar(u).catch(() => {}); });
-  // Transcrição de vídeos (fase 7): legendas pelo yt-dlp, resumo pelo Claude (haiku) da assinatura, base no Postgres.
+  // Transcrição de vídeos (fase 7): legendas pelo yt-dlp, resumo pelo Codex da assinatura, base no Postgres.
   const transcricaoStore = await PgTranscricaoStore.open();
   const transcricoes = new TranscricaoServico({
     store: transcricaoStore,
     pasta: join(nightPaths().data, 'transcricoes'),
     executar: executarDeVerdade(10 * 60_000),
-    resumidor: process.env.NIGHT_TRANSCRICAO_RESUMO === 'off' ? null : new JuizClaude(process.env.NIGHT_TRANSCRICAO_MODEL ?? 'haiku', undefined, 240_000, 'transcricao'),
+    resumidor: process.env.NIGHT_TRANSCRICAO_RESUMO === 'off' ? null : new JuizCodex(undefined, undefined, 240_000, 'transcricao'),
     // Ouvir o áudio sem legenda: Whisper local do serviço de voz (de graça). NIGHT_TRANSCRICAO_STT=groq usa o Groq (pago).
     ouvinte: new WhisperDoNight(executarDeVerdade(90 * 60_000)),
-    // Ver o vídeo: quadros no Claude haiku da assinatura. NIGHT_TRANSCRICAO_VER = auto (padrão), on ou off.
-    olho: new OlhoClaude(executarDeVerdade(10 * 60_000)),
+    // Ver o vídeo: quadros no Codex da assinatura. NIGHT_TRANSCRICAO_VER = auto (padrão), on ou off.
+    olho: new OlhoCodex(executarDeVerdade(10 * 60_000)),
     ver: (['on', 'off'] as const).find((v) => v === process.env.NIGHT_TRANSCRICAO_VER) ?? 'auto',
   });
   const agenda = new Agenda(drNight, drStore, join(equipe, 'bots', 'agenda.json'));
@@ -355,10 +356,9 @@ export async function createNight(opts: CreateNightOptions = {}) {
     ouvir: (fn: (texto: string) => void) => { ouvintesDasRotinas.add(fn); },
   };
   const router = new NightRouter(classificadorDaAssinatura(), async () => (await memory.listProjects()).map((p) => p.name), () => bots.bots().map((b) => b.nome));
-  // Pesquisa: modelos menores, Codex primeiro (escolha do Joel), Claude se o Codex falhar ou estiver no limite.
-  const researchers = [new CodexResearch(), new ClaudeResearch()];
-  // Pesquisa no PC (D-017): lê arquivos sem internet. Claude primeiro (o Codex está com a cota semanal no fim).
-  const pcResearchers = [new ClaudeLocalResearch(), new CodexLocalResearch()];
+  // Pesquisa automática pode carregar o contexto da conversa. Só o Codex recebe esse contexto.
+  const researchers = [new CodexResearch()];
+  const pcResearchers = [new CodexLocalResearch()];
   // Dados fora do repositório: artefatos dos trabalhos, arquivos temporários de vídeo e imagens do Flow.
   const paths = nightPaths();
   const artifacts = new ArtifactStore(paths.artifacts);
@@ -477,10 +477,8 @@ export async function createNight(opts: CreateNightOptions = {}) {
       }
     }
   }
-  // Conversa normal: Codex gpt-6-luna e Claude Sonnet alternando (pedido do Joel, 04/11). Sem modelo local
-  // desde a D-034: se os dois falharem, entra a reserva DeepSeek (quando há chave) ou um aviso claro.
-  const chatters = [new CodexChat(), new ClaudeChat()];
-  const reserves = hasDeepSeek ? [new DeepSeekChat()] : [];
+  // A reserva genérica também entra em erros comuns. Conversa fica só no Codex.
+  const chatters = [new CodexChat()];
   const researchReserves = hasDeepSeek ? [new DeepSeekResearch()] : [];
   // Ligação com o OpenBot pela API local de automação: tarefas para os agentes dele, pendências e diário das telas.
   const openbot = new OpenBotEspelho();
@@ -491,12 +489,11 @@ export async function createNight(opts: CreateNightOptions = {}) {
     dr: drNight,
     transcricoes,
     uso: usoStore,
-    // Resumo da conversa pelo Claude haiku da assinatura (fase 8). NIGHT_RESUMO_CONVERSA=off desliga.
-    resumidorConversa: process.env.NIGHT_RESUMO_CONVERSA === 'off' ? undefined : new JuizClaude(process.env.NIGHT_RESUMO_MODEL ?? 'haiku', undefined, 120_000, 'resumo-conversa'),
+    // Resumo da conversa pelo Codex da assinatura (fase 8). NIGHT_RESUMO_CONVERSA=off desliga.
+    resumidorConversa: process.env.NIGHT_RESUMO_CONVERSA === 'off' ? undefined : new JuizCodex(undefined, undefined, 120_000, 'resumo-conversa'),
     researchers,
     tasks: unlock ? tasks : undefined,
     chatters,
-    reserves,
     researchReserves,
     pcResearchers,
     radar: radarStore,
@@ -532,7 +529,7 @@ export async function createNight(opts: CreateNightOptions = {}) {
   // A casa: conversas com cada bot e em grupo, equipe, arquivos, documentos, ferramentas, navegador e avisos.
   const coordenadorDaCasa = new NightCoordinator(memory, router, coordinatorOptions);
   const textoInteiro = (r: { text: string; detail?: string }) => (r.detail ? `${r.text}\n\n${r.detail}` : r.text);
-  const quemEscolhe = new JuizClaude(process.env.NIGHT_ESCOLHA_MODEL ?? 'haiku', undefined, 40_000, 'escolha');
+  const quemEscolhe = new JuizCodex(undefined, undefined, 40_000, 'escolha');
   casa = new Casa({
     store: await CasaStore.open(), botStore, orquestra, agenda: agendaDosBots, uso: usoStore, limites, regras: regrasDosBots,
     data: nightPaths().data, pastaBots: join(equipe, 'bots'), habilidadesProntas, raizDoPrograma: raizNight, videos: transcricoes,
@@ -542,12 +539,21 @@ export async function createNight(opts: CreateNightOptions = {}) {
       return { texto: textoInteiro(r), ...(r.followUp ? { depois: r.followUp.then(textoInteiro) } : {}) };
     },
     criarBot: (d) => drNight.criarBot(d),
-    // Sem resposta da CLI ("erro"), conta como ligada: quem diz que não está é o próprio pedido.
-    contas: async () => { const l = await contasDeIA.listar().catch(() => []); const tem = (ia: 'claude' | 'codex') => { const x = l.filter((c) => c.ia === ia); return !x.length || x.some((c) => c.ligada && (c.estado === 'pronto' || c.estado === 'erro')); }; return { claude: tem('claude'), codex: tem('codex') }; },
-    parte: (b, tipo, pedido) => bots.parte(b, tipo, pedido),
-    juntas: (b, pergunta) => bots.juntas(b, pergunta),
+    // A consulta recebe só a pergunta. O runner normal inclui a ficha, as memórias e a pasta do bot.
+    parte: async (b, tipo, pedido) => {
+      if (tipo !== 'pesquisa' && tipo !== 'oferta') return bots.parte(b, tipo, pedido);
+      const texto = tipo === 'pesquisa'
+        ? (await new ClaudeResearch().ask(pedido, 'pt-BR')).answer
+        : await new JuizClaude(undefined, undefined, 120_000, 'oferta').perguntar(pedido);
+      casaDosBots.aoParte?.(b, { motor: 'claude', tipo, ok: true });
+      return { ok: true, texto };
+    },
+    juntas: async (_b, pergunta) => ({
+      ok: true, texto: await new JuizClaude(undefined, undefined, 120_000, 'segunda-opiniao').perguntar(pergunta),
+    }),
+    conferirAcao: (p) => new JuizCodex(undefined, undefined, 40_000, 'comprovantes').perguntar(p),
     modelos, contasDeIA, consumo,
-    leitor: (p: string) => new JuizClaude(undefined, undefined, 120_000, 'leitor').perguntar(p),
+    leitor: (p: string) => new JuizCodex(undefined, undefined, 120_000, 'leitor').perguntar(p),
     ...(process.env.NIGHT_ESCOLHA === 'off' ? {} : { perguntar: (p: string) => quemEscolhe.perguntar(p) }),
     teto: () => motivoDoTeto(usoStore, limites.tetoDia),
     ...(process.env.NIGHT_ENDERECO?.startsWith('https:') ? { contato: process.env.NIGHT_ENDERECO } : {}),

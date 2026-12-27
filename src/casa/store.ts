@@ -2,6 +2,8 @@
 // Só guarda e lê; as regras de quem pode o quê ficam em cada serviço de src/casa/.
 
 import { createHash, randomUUID } from 'node:crypto';
+import { mkdirSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type pg from 'pg';
 import { abrirPool } from '../memory/banco.ts';
 import { DEFAULT_DATABASE_URL, migrate } from '../memory/pg-memory.ts';
@@ -44,6 +46,10 @@ const mudanca = (r: Row): Mudanca => ({ id: r.id, quem: r.quem, tipo: r.tipo, al
 const entrevista = (r: Row): Entrevista => ({ id: r.id, bot: r.bot, vaga: r.vaga, canal: r.canal, respostas: r.respostas, passou: r.passou, motivo: r.motivo, criadoEm: r.criado_em.toISOString(), fechadaEm: r.fechada_em?.toISOString() ?? null });
 export const sha = (s: string): string => createHash('sha256').update(s).digest('hex');
 
+// A correção usa a fila normal, mas só aparece no chat quando tem algo a dizer.
+const visivel = `NOT (meta @> '{"semNovidade":true}' OR
+  (estado IN ('fila','trabalhando') AND (meta @> '{"refaz":true}' OR meta @> '{"correcaoAcao":true}')))`;
+
 export class CasaStore {
   private constructor(private readonly pool: pg.Pool) {}
 
@@ -65,13 +71,46 @@ export class CasaStore {
   async canal(id: string): Promise<Canal | null> { const r = await this.q('SELECT * FROM casa_canais WHERE id=$1', [id]); return r[0] ? canal(r[0]) : null; }
   async canais(): Promise<(Canal & { ultima: MensagemCasa | null; novas: number })[]> {
     const cs = (await this.q('SELECT * FROM casa_canais ORDER BY criado_em')).map(canal);
-    const ultimas = new Map((await this.q('SELECT DISTINCT ON (canal) * FROM casa_mensagens WHERE fio IS NULL ORDER BY canal, seq DESC')).map((r) => [r.canal as string, mensagem(r)]));
+    const ultimas = new Map((await this.q(`SELECT DISTINCT ON (canal) * FROM casa_mensagens WHERE fio IS NULL AND ${visivel} ORDER BY canal, seq DESC`)).map((r) => [r.canal as string, mensagem(r)]));
     const novas = new Map((await this.q(`SELECT m.canal, count(*)::int AS n FROM casa_mensagens m JOIN casa_canais c ON c.id=m.canal WHERE m.seq > c.lido_seq AND m.autor <> 'voce' AND m.estado IN ('feita','falhou') GROUP BY m.canal`)).map((r) => [r.canal as string, r.n as number]));
     return cs.map((c) => ({ ...c, ultima: ultimas.get(c.id) ?? null, novas: novas.get(c.id) ?? 0 }));
   }
   async mudarCanal(id: string, m: { nome?: string; topico?: string; bots?: string[]; arquivado?: boolean }): Promise<void> {
     await this.q('UPDATE casa_canais SET nome=COALESCE($2,nome), topico=COALESCE($3,topico), bots=COALESCE($4,bots), arquivado=COALESCE($5,arquivado) WHERE id=$1',
       [id, m.nome ?? null, m.topico ?? null, m.bots ? JSON.stringify(m.bots) : null, m.arquivado ?? null]);
+  }
+  async apagarGrupos(ids: string[], parar: (id: string) => Promise<void>, data: string): Promise<void> {
+    const dados = [JSON.stringify(ids)];
+    const pasta = join(data, 'grupos-apagados');
+    const validos = `SELECT * FROM casa_canais c WHERE tipo='grupo' AND id LIKE 'grupo:%'
+      AND id IN (SELECT jsonb_array_elements_text($1::jsonb))
+      AND NOT EXISTS (SELECT 1 FROM casa_mensagens WHERE canal=c.id AND meta ? 'reuniao')
+      AND NOT EXISTS (SELECT 1 FROM casa_entrevistas WHERE canal=c.id)`;
+    const antes = await this.q(validos, dados);
+    if (!ids.length || antes.length !== ids.length) throw new Error('só dá para apagar grupos da pessoa ou de ligação');
+    for (const id of ids) await parar(id);
+    // A parada usa o banco também. Só depois dela podemos segurar a conexão do PGlite.
+    const db = await this.pool.connect();
+    try {
+      await db.query('BEGIN');
+      const { rows } = await db.query(validos + ' FOR UPDATE', dados);
+      if (!antes.every((c) => rows.some((r) => r.id === c.id && +r.criado_em === +c.criado_em))) throw new Error('o grupo mudou');
+      mkdirSync(pasta, { recursive: true });
+      for (const grupo of rows.map(canal)) {
+        const mensagens = (await db.query('SELECT * FROM casa_mensagens WHERE canal=$1 ORDER BY seq FOR UPDATE', [grupo.id])).rows.map(mensagem);
+        const arquivo = join(pasta, Date.now() + '-' + randomUUID() + '.json');
+        writeFileSync(arquivo + '.tmp', JSON.stringify({ grupo, mensagens }), { flush: true });
+        renameSync(arquivo + '.tmp', arquivo);
+      }
+      await db.query('DELETE FROM casa_avisos WHERE onde IN (SELECT jsonb_array_elements_text($1::jsonb))', dados);
+      await db.query('DELETE FROM casa_canais WHERE id IN (SELECT jsonb_array_elements_text($1::jsonb))', dados);
+      await db.query('COMMIT');
+    } catch (e) { await db.query('ROLLBACK'); throw e; }
+    finally { db.release(); }
+    try {
+      const arquivos = readdirSync(pasta).filter((n) => n.endsWith('.json')).sort();
+      for (const nome of arquivos.slice(0, -50)) unlinkSync(join(pasta, nome));
+    } catch (e) { console.error('Falha ao limpar cópias antigas dos grupos', e); }
   }
   async lerCanal(id: string): Promise<void> {
     await this.q('UPDATE casa_canais SET lido_seq=GREATEST(lido_seq, COALESCE((SELECT max(seq) FROM casa_mensagens WHERE canal=$1),0)) WHERE id=$1', [id]);
@@ -89,12 +128,12 @@ export class CasaStore {
   async mensagem(id: string): Promise<MensagemCasa | null> { const r = await this.q('SELECT * FROM casa_mensagens WHERE id=$1', [id]); return r[0] ? mensagem(r[0]) : null; }
   /** Da mais velha para a mais nova. fio undefined = só a conversa principal; fio = aquele fio, com a mensagem de cima. */
   async mensagens(c: string, o: { fio?: string; antes?: number; limite?: number } = {}): Promise<MensagemCasa[]> {
-    const r = await this.q(`SELECT * FROM casa_mensagens WHERE canal=$1 AND (CASE WHEN $2::text IS NULL THEN fio IS NULL ELSE (fio=$2 OR id=$2) END) AND ($3::bigint IS NULL OR seq < $3) ORDER BY seq DESC LIMIT $4`,
+    const r = await this.q(`SELECT * FROM casa_mensagens WHERE canal=$1 AND ${visivel} AND (CASE WHEN $2::text IS NULL THEN fio IS NULL ELSE (fio=$2 OR id=$2) END) AND ($3::bigint IS NULL OR seq < $3) ORDER BY seq DESC LIMIT $4`,
       [c, o.fio ?? null, o.antes ?? null, o.limite ?? 60]);
     return r.map(mensagem).reverse();
   }
   async respostasPorFio(c: string): Promise<Record<string, number>> {
-    return Object.fromEntries((await this.q('SELECT fio, count(*)::int AS n FROM casa_mensagens WHERE canal=$1 AND fio IS NOT NULL GROUP BY fio', [c])).map((r) => [r.fio, r.n]));
+    return Object.fromEntries((await this.q(`SELECT fio, count(*)::int AS n FROM casa_mensagens WHERE canal=$1 AND fio IS NOT NULL AND ${visivel} GROUP BY fio`, [c])).map((r) => [r.fio, r.n]));
   }
   async mudarMensagem(id: string, m: { texto?: string; estado?: EstadoMensagem; meta?: Record<string, unknown>; reacoes?: MensagemCasa['reacoes']; anexos?: Anexo[] }): Promise<MensagemCasa | null> {
     const r = await this.q(`UPDATE casa_mensagens SET texto=COALESCE($2,texto), estado=COALESCE($3,estado), meta=meta || COALESCE($4,'{}'::jsonb), reacoes=COALESCE($5,reacoes), anexos=COALESCE($6,anexos), mudou_em=now() WHERE id=$1 RETURNING *`,
@@ -106,6 +145,31 @@ export class CasaStore {
   /** Mais uma mensagem para a mesma resposta, só enquanto ela ainda espera na fila. */
   async juntarNaFila(id: string, mensagem: string): Promise<boolean> { return (await this.q(`UPDATE casa_mensagens SET meta=jsonb_set(meta, '{juntos}', COALESCE(meta->'juntos','[]'::jsonb) || to_jsonb($2::text)), mudou_em=now() WHERE id=$1 AND estado='fila' RETURNING id`, [id, mensagem])).length === 1; }
   /** Respostas com trabalho passado a outros bots que ainda não voltou. */
+  async esperas(): Promise<MensagemCasa[]> {
+    return (await this.q(`SELECT m.* FROM casa_mensagens m JOIN casa_mensagens p ON p.id=m.meta->>'pedido'
+      WHERE m.estado='falhou' AND m.meta ? 'esperaAte' AND NOT (m.meta ? 'seguiu') ORDER BY p.seq, m.seq`)).map(mensagem);
+  }
+
+  /** A opção do Joel disputa a mesma resposta com o relógio e o botão Continuar. */
+  async aceitarClaude(id: string): Promise<boolean> {
+    return (await this.q(`UPDATE casa_mensagens SET meta=meta || '{"seguiu":true}', mudou_em=now()
+      WHERE id=$1 AND meta->>'ofertaClaudeAte' IS NOT NULL AND NOT (meta ? 'seguiu') RETURNING id`, [id])).length === 1;
+  }
+
+  // O botão e o relógio disputam a mesma linha. Marcar e enfileirar juntos também evita perder o pedido ao fechar.
+  async continuarEspera(id: string, juntar?: string): Promise<MensagemCasa | null> {
+    const r = await this.q(`WITH anterior AS (
+      UPDATE casa_mensagens SET meta=meta || '{"seguiu":true}', mudou_em=now()
+      WHERE id=$1 AND estado='falhou' AND meta ? 'esperaAte' AND NOT (meta ? 'seguiu') RETURNING *
+    ) INSERT INTO casa_mensagens (id, canal, fio, autor, texto, estado, meta)
+      SELECT $2, canal, fio, autor, '', 'fila', jsonb_strip_nulls(jsonb_build_object(
+        'pedido',meta->'pedido','juntos',COALESCE(meta->'juntos','[]'::jsonb) ||
+          CASE WHEN $3::text IS NULL THEN '[]'::jsonb ELSE jsonb_build_array($3::text) END,'fecho',meta->'fecho','elo',meta->'elo',
+        'refaz',meta->'refaz','correcaoAcao',meta->'correcaoAcao','continuar',true,'aposLimite',true,'anteriores',meta->'passos'))
+      FROM anterior RETURNING *`, [id, randomUUID(), juntar ?? null]);
+    return r[0] ? mensagem(r[0]) : null;
+  }
+
   async comAjudaAberta(): Promise<MensagemCasa[]> { return (await this.q(`SELECT * FROM casa_mensagens WHERE meta->'ajuda' @> '[{"estado":"trabalhando"}]' ORDER BY seq`)).map(mensagem); }
   async emEstado(estado: EstadoMensagem, autor?: string): Promise<MensagemCasa[]> { return (await this.q('SELECT * FROM casa_mensagens WHERE estado=$1 AND ($2::text IS NULL OR autor=$2) ORDER BY seq', [estado, autor ?? null])).map(mensagem); }
 
@@ -233,7 +297,7 @@ export class CasaStore {
   }
   /** Respostas que falharam nos últimos dias e ninguém pediu de novo. */
   async falharam(dias: number): Promise<{ id: string; autor: string; texto: string; pedido: string }[]> {
-    return (await this.q(`SELECT m.id, m.autor, m.texto, p.texto AS pedido FROM casa_mensagens m JOIN casa_mensagens p ON p.id = m.meta->>'pedido' WHERE m.estado='falhou' AND m.meta->>'seguiu' IS NULL AND m.criado_em > now() - make_interval(days => $1) AND NOT EXISTS (SELECT 1 FROM casa_mensagens d WHERE d.canal=m.canal AND d.autor=m.autor AND d.seq > m.seq AND d.estado='feita') ORDER BY m.seq DESC LIMIT 10`, [dias])) as { id: string; autor: string; texto: string; pedido: string }[];
+    return (await this.q(`SELECT m.id, m.autor, m.texto, p.texto AS pedido FROM casa_mensagens m JOIN casa_mensagens p ON p.id = m.meta->>'pedido' WHERE m.estado='falhou' AND m.meta->>'seguiu' IS NULL AND NOT (m.meta ? 'esperaAte') AND m.criado_em > now() - make_interval(days => $1) AND NOT EXISTS (SELECT 1 FROM casa_mensagens d WHERE d.canal=m.canal AND d.autor=m.autor AND d.seq > m.seq AND d.estado='feita') ORDER BY m.seq DESC LIMIT 10`, [dias])) as { id: string; autor: string; texto: string; pedido: string }[];
   }
   /** O que o dono pediu direto a um bot desde uma data. */
   async pedidosDoDono(desde: string): Promise<{ texto: string; quando: string; canal: string }[]> {

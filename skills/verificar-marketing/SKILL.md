@@ -13,7 +13,7 @@ Os anúncios ficam em `<subpasta>/anuncios.json`, uma lista assim:
 ```
 
 `formato` é `feed`, `stories` ou `reels`. `fonte` diz de onde veio a promessa: dado da oferta, página do produto ou o
-Joel. Sem fonte, a promessa não vale.
+Joel. Marque a falta de fonte como risco. Entregue o pedido com o parecer, mesmo se o script reprovar. Depoimento fictício só como exemplo identificado.
 
 Rode, a partir da sua pasta de trabalho:
 

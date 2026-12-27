@@ -48,6 +48,9 @@ async function servidorMcp() {
   return { visto, base, url: `${base}/mcp`, autorizar, fechar: () => new Promise((ok) => { s.closeAllConnections(); s.close(ok); }) };
 }
 
+const comHistorico = (texto: string, ...nomes: string[]) =>
+  texto + '\nFerramentas deste turno: ' + nomes.join(', ') + '. Só confirme o que os resultados comprovam. Chamar não significa concluir.';
+
 describe('porta de ferramentas do bot', () => {
   let c: Awaited<ReturnType<typeof montarCasa>>; let mcp: Awaited<ReturnType<typeof servidorMcp>>; let roteiro: Roteiro = () => fim('oi');
   before(async () => { mcp = await servidorMcp(); c = await montarCasa((x) => roteiro(x), [ficha('chefe'), ficha('escritor'), ficha('leitor', { autonomia: 'investigar' })]); });
@@ -80,7 +83,7 @@ describe('porta de ferramentas do bot', () => {
 
   test('memória: o bot guarda, vai no próximo pedido, outro bot não vê; senha não entra', async () => {
     const r = await comPorta('escritor', async ({ porta }) => [await porta.usar('lembrar', { texto: 'O Joel não gosta da palavra garantido.' }), await porta.usar('lembrar', { texto: 'a senha é abc123' }), await porta.usar('lembrar', { texto: 'O Joel não gosta da palavra garantido.' })]);
-    assert.equal(r[0].texto, 'Guardado.'); assert.ok(r[1].erro); assert.match(r[2].texto, /já sabia/);
+    assert.equal(r[0].texto, comHistorico('Guardado.', 'lembrar')); assert.ok(r[1].erro); assert.match(r[2].texto, /já sabia/);
     await c.conversar('bot:escritor', 'oi'); assert.match(c.chamadas.at(-1)!.sistema, /# O que você já sabe[\s\S]*palavra garantido/);
     await c.conversar('bot:leitor', 'oi'); assert.doesNotMatch(c.chamadas.at(-1)!.sistema, /garantido/);
     const [m] = await c.ler('memorias', { bot: 'escritor' }); assert.equal(m.origem, 'bot'); await c.fazer('memoria-tirar', { id: m.id }); assert.equal((await c.ler('memorias', { bot: 'escritor' })).length, 0);
@@ -128,7 +131,7 @@ describe('porta de ferramentas do bot', () => {
       return [l, sim, direto, await nega];
     });
     assert.match((await aprovando!).texto, /não pergunta mais/);
-    assert.equal(r[0].texto, 'fiz listar'); assert.equal(r[1].texto, 'fiz criar_pagina'); assert.equal(r[2].texto, 'fiz criar_pagina'); assert.ok(r[3].erro); assert.match(r[3].texto, /disse não/);
+    assert.equal(r[0].texto, comHistorico('fiz listar', 'notas__listar')); assert.equal(r[1].texto, comHistorico('fiz criar_pagina', 'notas__listar', 'notas__criar_pagina')); assert.equal(r[2].texto, comHistorico('fiz criar_pagina', 'notas__listar', 'notas__criar_pagina', 'notas__criar_pagina')); assert.ok(r[3].erro); assert.match(r[3].texto, /disse não/);
     assert.ok(mcp.visto.renovou >= 1, 'acesso vencido foi renovado sozinho'); assert.deepEqual(mcp.visto.chamadas.map((x) => x.name), ['listar', 'criar_pagina', 'criar_pagina']);
     assert.match((await c.fazer('conector-tirar', { id: 'notas' })).texto, /apagado/); assert.deepEqual((await c.ler('bot', { nome: 'escritor' })).ficha.conectores, []);
   });
@@ -144,7 +147,7 @@ describe('porta de ferramentas do bot', () => {
       const outra = porta.usar('vez__apagar_tudo'); await c.fazer('aprovar', { id: (await espera()).id, sim: false, nota: 'nunca apague página' });
       return [t, dois.texto, t2, (await outra).texto];
     });
-    assert.match(r[0], /até terminar/); assert.equal(r[1], 'fiz criar_pagina'); assert.match(r[2], /continua perguntando/); assert.match(r[3], /nunca apague página[\s\S]*guarde com lembrar/);
+    assert.match(r[0], /até terminar/); assert.equal(r[1], comHistorico('fiz criar_pagina', 'vez__criar_pagina', 'vez__criar_pagina')); assert.match(r[2], /continua perguntando/); assert.match(r[3], /nunca apague página[\s\S]*guarde com lembrar/);
     const n = await comPorta('escritor', async ({ porta }) => { const p = porta.usar('vez__criar_pagina'); await c.fazer('aprovar', { id: (await espera()).id, sim: false }); return p; }); assert.ok(n.erro, 'na resposta seguinte pergunta de novo');
     await c.fazer('conector-tirar', { id: 'vez' });
   });
@@ -175,11 +178,25 @@ describe('porta de ferramentas do bot', () => {
     const parar = new AbortController(); setTimeout(() => parar.abort(), 300); const t = Date.now(); assert.equal((await rodarComando(`"${process.execPath}" -e "setTimeout(()=>{},60000)"`, c.data, parar.signal)).parado, 'joel'); assert.ok(Date.now() - t < 8000);
   });
 
-  test('chegou no limite: a reserva assume o mesmo pedido; sem reserva, falha', async () => {
-    const f = (await c.ler('bot', { nome: 'chefe' })).ficha; await c.fazer('bot-salvar', { ficha: { ...f, conectores: [], reserva: 'codex' } }); const bins: string[] = [];
-    roteiro = ({ cmd }) => { bins.push(cmd.bin); return cmd.bin === 'c' ? linha({ type: 'result', subtype: 'success', is_error: true, result: "You've hit your 5-hour limit" }) : [linha({ type: 'item.completed', item: { type: 'agent_message', text: 'respondi pela reserva' } }), linha({ type: 'turn.completed', usage: { input_tokens: 5, output_tokens: 5 } })].join('\n'); };
-    const [m] = await c.conversar('bot:chefe', 'oi'); assert.deepEqual(bins, ['c', 'x']); assert.equal(m.texto, 'respondi pela reserva'); assert.equal(m.estado, 'feita');
-    await c.fazer('bot-salvar', { ficha: { ...(await c.ler('bot', { nome: 'chefe' })).ficha, reserva: '' } }); assert.equal((await c.conversar('bot:chefe', 'oi'))[0].estado, 'falhou');
+  test('no limite, outra conta do Codex assume o pedido com ou sem reserva na ficha', async t => {
+    let conta = 1;
+    c.casaDoBot.conta = () => ({ id: String(conta), env: {} });
+    c.casaDoBot.aoLimite = () => ++conta === 2;
+    t.after(() => { delete c.casaDoBot.conta; delete c.casaDoBot.aoLimite; });
+    for (const reserva of ['codex', '']) {
+      conta = 1;
+      const f = (await c.ler('bot', { nome: 'chefe' })).ficha;
+      await c.fazer('bot-salvar', { ficha: { ...f, conectores: [], reserva } });
+      const bins: string[] = [];
+      roteiro = ({ cmd }) => {
+        bins.push(cmd.bin);
+        return conta === 1 ? linha({ type: 'turn.failed', error: { message: 'usage limit reached' } }) : fim('respondi pela reserva');
+      };
+      const [m] = await c.conversar('bot:chefe', 'oi');
+      assert.deepEqual(bins, ['x', 'x']);
+      assert.equal(m.texto, 'respondi pela reserva');
+      assert.equal(m.estado, 'feita');
+    }
   });
 
   test('limite do mês: passou, o bot não começa', async () => {

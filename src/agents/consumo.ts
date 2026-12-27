@@ -401,6 +401,11 @@ export class Consumo {
     this.tokens = new TokensDoClaude(o.dados, this.agora);
   }
 
+  usado(id: string): number | undefined {
+    const janelas = this.cache?.lista.find((c) => c.id === id)?.janelas;
+    if (janelas?.length) return Math.max(...janelas.map((j) => j.volta && Date.parse(j.volta) <= this.agora() ? 0 : j.usado));
+  }
+
   ver(forcar = false): Promise<ConsumoDaConta[]> {
     if (this.lendo) return this.lendo;
     const agora = this.agora();

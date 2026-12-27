@@ -81,7 +81,7 @@ function fazer(
 export const CATALOGO: Entrada[] = [
   // Leituras
   ver('mudancas', 'Equipe', 'Histórico das últimas mudanças'),
-  ver('resumo', 'Início', 'Conversas, bots, avisos e aprovações pendentes'),
+  ver('resumo', 'Início', 'Conversas, bots, avisos e aprovações pendentes', { arquivados: '?1 para incluir grupos arquivados' }),
   ver('comeco', 'Início', 'Estado da configuração inicial'),
   ver('projeto', 'Projetos', 'Etapa atual do projeto', canal),
   ver('inicio', 'Início', 'Trabalho em andamento, problemas, sugestões e pendências'),
@@ -134,6 +134,7 @@ export const CATALOGO: Entrada[] = [
   ver('procurar', 'Início', 'Pesquisar conteúdo, arquivos e bots da casa', {
     q: 'texto com pelo menos dois caracteres',
   }),
+  ver('obras', 'Equipe', 'Acompanhar obras no programa'),
   ver('melhorias', 'Equipe', 'Consultar melhorias e impedimentos'),
   ver('vozes', 'Vozes', 'Consultar vozes, gênero e distribuição entre bots'),
   ver('meet', 'Reuniões', 'Consultar estado da reunião'),
@@ -144,6 +145,8 @@ export const CATALOGO: Entrada[] = [
 
   // Primeiro uso e preferências
   fazer('comeco-nome', 'Início', 'Alterar nome do dono', nome),
+  fazer('obra-parar', 'Equipe', 'Parar uma obra', id),
+  fazer('obra-continuar', 'Equipe', 'Continuar a última obra parada', id, 'nunca', tela),
   fazer('melhoria-desfazer', 'Equipe', 'Desfazer uma melhoria', id),
   fazer('gasto-teto', 'Gastos', 'Alterar limite diário de consumo', {
     tokens: 'número de tokens, zero remove o limite',
@@ -187,6 +190,7 @@ export const CATALOGO: Entrada[] = [
     ...id, texto: 'nova orientação, até 2000 caracteres',
   }),
   fazer('de-novo', 'Conversas', 'Tentar novamente uma mensagem', id),
+  fazer('claude-uma-vez', 'Conversas', 'Autorizar o Claude para uma resposta', id, 'nunca', acesso),
   fazer('reagir', 'Conversas', 'Reagir a uma mensagem', {
     ...id, emoji: 'reação de até 8 caracteres',
   }),
@@ -194,6 +198,9 @@ export const CATALOGO: Entrada[] = [
   fazer('grupo-novo', 'Conversas', 'Criar grupo de bots', {
     nome: 'nome do grupo', bots: 'lista de nomes de bots', topico: '?assunto do grupo',
   }),
+  fazer('grupo-apagar', 'Conversas', 'Apagar grupos e mensagens após guardar uma cópia, mantendo os arquivos dos bots', {
+    ids: 'lista de ids de grupos da pessoa ou de ligação',
+  }, 'sim', 'Só ficam guardadas as 50 cópias mais recentes.'),
   fazer('grupo-mudar', 'Conversas', 'Editar ou arquivar grupo', {
     ...id, nome: '?novo nome', bots: '?lista de nomes de bots',
     topico: '?assunto do grupo', arquivado: '?booleano',
@@ -375,6 +382,8 @@ export const CATALOGO: Entrada[] = [
   fazer('conector-bots', 'Ferramentas', 'Escolher bots que usam uma integração', {
     ...id, bots: 'lista de nomes, vazia desliga de todos',
   }, 'sim', instalar),
+  fazer('tela-perguntar', 'Ferramentas', 'Voltar a pedir aprovação para usar a tela', { bot: 'nome do bot' }, 'nunca', acesso),
+  fazer('tela-parar', 'Ferramentas', 'Encerrar a captura da tela', {}, 'nunca', acesso),
   fazer('conector-perguntar', 'Ferramentas', 'Voltar a pedir aprovação de ferramenta', {
     ...id, chave: 'identificador da permissão',
   }, 'nunca', acesso),
@@ -572,7 +581,7 @@ const numericos = new Set([
   'minutos', 'buscas', 'x', 'y', 'segundo',
 ]);
 
-const listas = new Set(['bots', 'nomes', 'canais', 'args']);
+const listas = new Set(['bots', 'nomes', 'canais', 'args', 'ids']);
 
 function conferir(e: Entrada, dados: unknown): string[] {
   if (!objeto(dados)) return ['dados deve ser um objeto'];
@@ -838,7 +847,7 @@ export const FERRAMENTAS_DO_PAINEL = [
   },
   {
     name: 'painel_fazer',
-    description: 'Execute uma ação do painel solicitada pelo dono nesta conversa. Descubra os nomes e campos com painel_ver. Ações protegidas exigem cartão ou ficam disponíveis somente na tela. Nunca solicite senhas ou chaves.',
+    description: 'Execute uma ação do painel solicitada pelo dono nesta conversa. Aqui parar-tudo mantém as obras em andamento. Para interrompê-las use obra_parar. Descubra os nomes e campos com painel_ver. Ações protegidas exigem cartão ou ficam disponíveis somente na tela. Nunca solicite senhas ou chaves.',
     inputSchema: {
       type: 'object',
       properties: {

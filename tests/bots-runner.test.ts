@@ -1,3 +1,4 @@
+import { pastaBots } from './bots-de-teste.ts';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -31,7 +32,7 @@ function montar(executar: (cmd: Comando) => Promise<Saida>, codexBin: string | n
   const store = new MemoriaBotStore();
   const trabalho = mkdtempSync(join(tmpdir(), 'night-bots-'));
   // A página é do ChatGPT; aqui se testa a rodada no Claude, com o motor escrito na ficha.
-  const registro = carregarBots(join(RAIZ, 'bots'), SKILLS); const design = registro.bots.get('design')!; registro.bots.set('design', { ...design, motor: 'claude', auto: false });
+  const registro = carregarBots(pastaBots, SKILLS); const design = registro.bots.get('design')!; registro.bots.set('design', { ...design, motor: 'claude', auto: false });
   const runner = new BotRunner({
     registro, store, pastaSkills: SKILLS, pastaTrabalho: trabalho,
     claudeBin: 'claude-falso', codexBin, executar, juiz: () => juiz, raizNight: RAIZ,
@@ -47,7 +48,7 @@ function criar(cmd: Comando, rel: string) {
 
 describe('runtime dos bots', () => {
   test('prompt fixo: identidade, seções do BOT.md, skills com a regra de ler o SKILL.md, regras e formato, nessa ordem', () => {
-    const bot = carregarBots(join(RAIZ, 'bots'), SKILLS).bots.get('design')!;
+    const bot = carregarBots(pastaBots, SKILLS).bots.get('design')!;
     const p = promptDoBot(bot, { pasta: 'D:/NIGHT-data/bots/design', skills: [{ nome: 'frontend-design', descricao: 'Guidance\nfor design' }] });
     const ordem = ['Você é o bot "design"', '# Papel', '# Entradas', '# Saída', '# Pronto quando', '# Nunca', '# Skills', '# Regras do DarkLune', '# Resposta'];
     const posicoes = ordem.map((t) => p.indexOf(t));
@@ -61,7 +62,7 @@ describe('runtime dos bots', () => {
   });
 
   test('Claude: flags isoladas, Skill ligada, prompt em arquivo; Codex: developer_instructions e sandbox', () => {
-    const r = carregarBots(join(RAIZ, 'bots'), SKILLS);
+    const r = carregarBots(pastaBots, SKILLS);
     const base = { pedido: 'faz', arquivoPrompt: '/tmp/p.md', prompt: 'P "x"', pasta: '/d', arquivoSaida: '/tmp/o.txt', claudeBin: 'claude', codexBin: 'codex' };
     const c = comandoDoBot(r.bots.get('design')!, base).args;
     const depois = (flag: string) => c[c.indexOf(flag) + 1];

@@ -131,7 +131,8 @@ describe('bot andando em círculo (item 8)', () => {
   function montar(roteiro: (n: number) => string[]) {
     const pedidos: string[] = [];
     const executar = async (cmd: Comando, sinal: AbortSignal): Promise<Saida> => {
-      pedidos.push(cmd.args[cmd.args.indexOf('-p') + 1]!);
+      assert.equal(cmd.bin, 'x');
+      pedidos.push(cmd.args.at(-1)!);
       let stdout = '';
       for (const x of roteiro(pedidos.length)) {
         if (sinal.aborted) return { code: null, stdout, stderr: '', morto: true };
@@ -144,10 +145,12 @@ describe('bot andando em círculo (item 8)', () => {
     const runner = new BotRunner({ registro: REGISTRO, store, pastaSkills: SKILLS, pastaTrabalho: mkdtempSync(join(tmpdir(), 'night-circulo-')), claudeBin: 'c', codexBin: 'x', executar, juiz: () => null });
     return { runner, store, pedidos };
   }
-  const preso = () => [...Array.from({ length: 20 }, () => chama('Read', { file_path: 'x' })), fim('Status: pronto\nResultado: a\nProva: b')];
+  const ler = (arquivo: string) => l({ type: 'item.completed', item: { type: 'command_execution', command: 'cat ' + arquivo, exit_code: 0 } });
+  const resposta = (text: string) => l({ type: 'item.completed', item: { type: 'agent_message', text } });
+  const preso = () => [...Array.from({ length: 20 }, () => ler('x')), resposta('Status: pronto\nResultado: a\nProva: b')];
 
   test('o runner para a rodada, volta uma vez mandando mudar de caminho e o bot se recupera', async () => {
-    const { runner, store, pedidos } = montar((n) => (n === 1 ? preso() : [chama('Read', { file_path: 'y' }), fim('Status: pronto\nResultado: plano\nProva: li')]));
+    const { runner, store, pedidos } = montar((n) => (n === 1 ? preso() : [ler('y'), resposta('Status: pronto\nResultado: plano\nProva: li')]));
     const r = await runner.rodar('chefe', 'planeja');
     assert.equal(r.status, 'pronto');
     assert.equal(r.rodadas, 2);

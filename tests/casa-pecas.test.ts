@@ -135,7 +135,17 @@ describe('equipe, arquivos, gatilhos e cliente pelo servidor', () => {
   test('cofre, outra IA e cópia: nenhum segredo sai pela tela nem na cópia', async () => {
     await c.fazer('cofre-por', { nome: 'Loja', site: 'https://loja.com/entrar', valor: 'segredo-x', bots: ['chefe'] }); await assert.rejects(c.fazer('cofre-por', { nome: 'a', site: 'loja', valor: 'x' }), /site/); await c.fazer('ia-salvar', { id: 'glm', nome: 'GLM', url: 'https://api.z.ai/api/anthropic', modelo: 'glm-5', chave: 'chave-y' });
     const a = await c.ler('ajustes'); assert.equal(a.cofre[0].site, 'loja.com'); assert.ok(a.ias[0].temChave); assert.doesNotMatch(JSON.stringify(a), /segredo-x|chave-y/);
-    await c.fazer('bot-salvar', { ficha: { ...(await c.ler('bot', { nome: 'chefe' })).ficha, provedor: 'glm' } }); roteiro = () => fim('oi do glm'); await c.conversar('bot:chefe', 'oi'); const e = c.chamadas.at(-1)!.cmd.env; assert.equal(e.ANTHROPIC_BASE_URL, 'https://api.z.ai/api/anthropic'); assert.equal(e.ANTHROPIC_AUTH_TOKEN, 'chave-y'); await assert.rejects(c.fazer('ia-tirar', { id: 'glm' }), /usada por: chefe/);
+    await c.fazer('bot-salvar', { ficha: { ...(await c.ler('bot', { nome: 'chefe' })).ficha, provedor: 'glm' } }); roteiro = () => fim('oi do Codex');
+    const [m] = await c.conversar('bot:chefe', 'oi');
+    assert.equal(m.meta.motor, 'codex');
+    const chat = c.chamadas.at(-1)!.cmd;
+    assert.equal(chat.bin, 'x');
+    assert.equal(chat.env.ANTHROPIC_BASE_URL, undefined);
+    assert.equal(chat.env.ANTHROPIC_AUTH_TOKEN, undefined);
+    // Uma tarefa fora da conversa continua usando o provedor cadastrado.
+    roteiro = () => fim('Status: pronto\nResultado: oi do glm\nProva: li');
+    await c.orquestra.executar('chefe', 'faça a tarefa');
+    const e = c.chamadas.at(-1)!.cmd.env; assert.equal(e.ANTHROPIC_BASE_URL, 'https://api.z.ai/api/anthropic'); assert.equal(e.ANTHROPIC_AUTH_TOKEN, 'chave-y'); await assert.rejects(c.fazer('ia-tirar', { id: 'glm' }), /usada por: chefe/);
     const z = lerZip(Buffer.from(await (await fetch(`${c.base}/api/casa/copia`)).arrayBuffer())); assert.ok(z.some((x) => x.nome === 'bots/chefe/BOT.md')); assert.ok(z.some((x) => x.nome === 'arquivos/escritor/pagina.html')); assert.ok(!z.some((x) => /segredo-x|chave-y/.test(x.dados.toString()) || /cofre/.test(x.nome)));
     assert.equal(createHash('sha256').update(z.find((x) => x.nome === 'dados.json')!.dados).digest('hex').length, 64);
   });

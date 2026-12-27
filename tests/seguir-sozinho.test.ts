@@ -35,10 +35,28 @@ describe('não parar sabendo o próximo passo', () => {
 
 describe('palavra de quem fez não é prova de mentira', () => {
   test('"não parei ninguém" fica na primeira resposta; fingir que fez ainda volta', async () => {
-    let fala = 'Beleza, deixei a Agenda como estava. Não parei nem mexi nela.\nStatus: pronto\nProva: nada mudou.'; const c = await montarCasa(() => fim(fala), [ficha('dr-night', { comanda: true })], { perguntar: async (p) => (/fingiu/.test(p) ? `{"fingiu": ${/<bot>\nParei tudo/.test(p)}}` : '{"mandou": false}') });
+    let fala = 'Beleza, deixei a Agenda como estava. Não parei nem mexi nela.\nStatus: pronto\nProva: nada mudou.';
+    const conferencias: string[] = [];
+    const c = await montarCasa(() => {
+      const resultado = fala;
+      fala = resultado.startsWith('Enviei') ? 'O e-mail não saiu.' : 'Não consegui parar o time.';
+      return fim(resultado);
+    }, [ficha('dr-night', { comanda: true })], {
+      conferirAcao: async pedido => { conferencias.push(pedido); return '{"falsa":true}'; },
+    });
     try {
       await c.conversar('bot:dr-night', 'cancela isso da agenda não, pode deixar ela'); assert.equal(c.chamadas.length, 1);
-      fala = 'Parei tudo.\nStatus: pronto\nProva: parei.'; await c.conversar('bot:dr-night', 'manda o povo descansar'); assert.ok(c.chamadas.length > 2, 'disse que parou e não parou: volta uma vez');
+      assert.equal(conferencias.length, 0);
+      fala = 'Parei tudo.\nStatus: pronto\nProva: parei.';
+      const [semProva] = await c.conversar('bot:dr-night', 'pare o trabalho da Agenda por enquanto');
+      assert.equal(semProva.texto, 'Não consegui parar o time.');
+      assert.equal(c.chamadas.length, 3, 'sem ferramenta, a afirmação antiga volta uma vez');
+      fala = 'Enviei o e-mail.\nProva: {"acao":true,"arquivos":[],"detalhe":"envio"}';
+      await c.conversar('bot:dr-night', 'o e-mail saiu?');
+      await c.ate(async () => (await c.ler('mensagens', { canal: 'bot:dr-night' })).mensagens.some(
+        (m: any) => m.meta.correcaoAcao && m.texto === 'O e-mail não saiu.'));
+      assert.equal(conferencias.length, 1); assert.match(conferencias[0]!, /Enviei o e-mail/);
+      assert.equal(c.chamadas.length, 5, 'com a marca de ação, uma resposta e uma correção');
     } finally { await c.fechar(); }
   });
 });

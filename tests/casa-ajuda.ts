@@ -1,5 +1,6 @@
 // Um DarkLune de verdade para testar a casa: servidor, banco, orquestra e porta de ferramentas; só a CLI do bot é falsa.
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { aoUsar } from '../src/agents/uso.ts';
@@ -26,13 +27,50 @@ export const ficha = (nome: string, m: Partial<FichaDoBot> = {}): FichaDoBot => 
   secoes: { Papel: `Você é o ${nome}.`, Entradas: '- O pedido.', 'Saída': '- O que foi pedido.', 'Pronto quando': '- Conferido.', Nunca: '- Gastar dinheiro.', ...m.secoes },
 });
 
-/** Chama a porta de ferramentas como a CLI faria, com o endereço e o token do mcp.json daquela rodada. */
+/** Chama a porta de ferramentas como a CLI faria, com a configuração que o motor recebeu naquela rodada. */
 export interface Porta { pedir(method: string, params?: object): Promise<any>; usar(nome: string, args?: object): Promise<{ texto: string; erro: boolean; resposta: any }>; url: string; token: string }
 export type Roteiro = (c: { pedido: string; sistema: string; cmd: Comando; sinal: AbortSignal; porta: Porta; sair: (l: string) => void }) => string | Promise<string>;
 
+function opcao(cmd: Comando, nome: string): string | undefined {
+  const arg = cmd.args.find(a => a.startsWith(nome + '='));
+  return arg && JSON.parse(arg.slice(nome.length + 1));
+}
+
+// O mesmo roteiro pode passar pelos dois motores. Eventos nativos do Codex ficam intactos.
+function saidaCodex(roteiro: string, total: { entrada: number; cache: number; saida: number }): string {
+  const item = (dados: object) => linha({ type: 'item.completed', item: dados });
+  const texto = (text: string) => item({ type: 'agent_message', text });
+  return roteiro.split('\n').map(l => {
+    if (!l.startsWith('{')) return l;
+    const e = JSON.parse(l);
+    if (e.type === 'result') {
+      if (e.is_error) return linha({ type: 'turn.failed', error: { message: e.result || e.errors?.join('\n') } });
+      const u = e.usage;
+      // Na retomada, a CLI informa os totais acumulados do fio.
+      total.cache += u?.cache_read_input_tokens ?? 0;
+      total.entrada += u?.input_tokens ?? 0;
+      total.saida += u?.output_tokens ?? 0;
+      return [texto(e.result), linha({ type: 'turn.completed', usage: u && {
+        input_tokens: total.entrada + total.cache, cached_input_tokens: total.cache, output_tokens: total.saida,
+      } })].join('\n');
+    }
+    if (e.type !== 'assistant') return l;
+    return e.message.content.map((bloco: any) => {
+      const { name, input } = bloco;
+      if (bloco.type === 'text') return texto(bloco.text);
+      if (name === 'Write') return item({ type: 'file_change', changes: [{ path: input.file_path }] });
+      if (name === 'WebSearch') return item({ type: 'web_search', query: input.query });
+      if (name === 'Read' || name === 'Bash') return item({ type: 'command_execution', command: name === 'Read' ? 'cat ' + input.file_path : input.command, exit_code: 0 });
+      return item({ type: 'mcp_tool_call', server: 'night', tool: name.replace('mcp__night__', ''), arguments: input });
+    }).join('\n');
+  }).join('\n');
+}
+
 function portaDe(cmd: Comando): Porta {
   const i = cmd.args.indexOf('--mcp-config');
-  const s = i < 0 ? null : (JSON.parse(readFileSync(cmd.args[i + 1]!, 'utf8')) as any).mcpServers.night;
+  const url = opcao(cmd, 'mcp_servers.night.url');
+  const s = url ? { url, headers: { Authorization: 'Bearer ' + cmd.env[opcao(cmd, 'mcp_servers.night.bearer_token_env_var')!] } }
+    : i < 0 ? null : JSON.parse(readFileSync(cmd.args[i + 1]!, 'utf8')).mcpServers.night;
   const pedir = async (method: string, params: object = {}) => {
     const r = await fetch(s.url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...s.headers }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
     return r.json() as Promise<any>;
@@ -54,15 +92,25 @@ export async function montarCasa(roteiro: Roteiro, bots: FichaDoBot[] = [ficha('
   const regras = new RegrasDoDono(join(data, 'bots-regras.json'));
   const registro = carregarBots(pastaBots, [join(data, 'habilidades')]);
   const casaDoBot: CasaDoBot = {};
-  const chamadas: { pedido: string; sistema: string; cmd: Comando }[] = [];
+  const chamadas: { pedido: string; sistema: string; cmd: Comando; fio?: string }[] = [];
+  const totais = new Map<string, { entrada: number; cache: number; saida: number }>();
   const executar = async (cmd: Comando, sinal: AbortSignal): Promise<Saida> => {
     const claude = cmd.bin === 'c';
     const pedido = claude ? cmd.args[cmd.args.indexOf('-p') + 1]! : cmd.args.at(-1)!;
-    const sistema = claude ? readFileSync(cmd.args[cmd.args.indexOf('--append-system-prompt-file') + 1]!, 'utf8') : '';
-    chamadas.push({ pedido, sistema, cmd });
+    const sistema = claude ? readFileSync(cmd.args[cmd.args.indexOf('--append-system-prompt-file') + 1]!, 'utf8') : opcao(cmd, 'developer_instructions')!;
+    const fio = claude || cmd.args.includes('--ephemeral') ? undefined : cmd.args.includes('resume') ? cmd.args.at(-2) : randomUUID();
+    chamadas.push({ pedido, sistema, cmd, fio });
+    const total = (fio && totais.get(fio)) || { entrada: 0, cache: 0, saida: 0 };
+    if (fio) totais.set(fio, total);
     const linhas: string[] = [];
-    const stdout = await roteiro({ pedido, sistema, cmd, sinal, porta: portaDe(cmd), sair: (l) => { linhas.push(l); cmd.aoSair?.(`${l}\n`); } });
-    return { code: sinal.aborted ? null : 0, stdout: [...linhas, stdout].join('\n'), stderr: '', morto: sinal.aborted };
+    const sair = (l: string) => {
+      const evento = claude ? l : saidaCodex(l, total);
+      linhas.push(evento);
+      cmd.aoSair?.(evento + '\n');
+    };
+    if (fio) sair(linha({ type: 'thread.started', thread_id: fio }));
+    sair(await roteiro({ pedido, sistema, cmd, sinal, porta: portaDe(cmd), sair }));
+    return { code: sinal.aborted ? null : 0, stdout: linhas.join('\n'), stderr: '', morto: sinal.aborted };
   };
   const runner = new BotRunner({ registro, pastaBots, store: botStore, pastaSkills: [join(data, 'habilidades')], pastaTrabalho: join(data, 'bots'), claudeBin: 'c', codexBin: 'x', executar, juiz: () => null, regrasDoDono: (b) => regras.doBot(b), conferirLicoes: (b, p, e) => regras.conferir(b, p, e), casa: casaDoBot, ...(opcoes.modelos ? { modelos: opcoes.modelos } : {}) });
   const orquestra = new Orquestra(runner, botStore, { regras });
@@ -90,5 +138,5 @@ export async function montarCasa(roteiro: Roteiro, bots: FichaDoBot[] = [ficha('
     const { id } = await fazer('enviar', { canal, texto, ...mais });
     return ate(async () => { const m = (await ler('mensagens', { canal, ...((mais as { fio?: string }).fio ? { fio: (mais as { fio: string }).fio } : {}) })).mensagens.filter((x: any) => x.meta.pedido === id); return m.length && m.every((x: any) => x.estado !== 'fila' && x.estado !== 'trabalhando') ? m : null; });
   };
-  return { casa, base, token, data, pastaBots, orquestra, botStore, chamadas, ler, fazer, post, ate, conversar, agenda, fechar: async () => { await s.close(); await casa.fechar(); await botStore.close(); parar(); await uso.close(); } };
+  return { casa, casaDoBot, base, token, data, pastaBots, orquestra, botStore, chamadas, ler, fazer, post, ate, conversar, agenda, fechar: async () => { await s.close(); await casa.fechar(); await botStore.close(); parar(); await uso.close(); } };
 }

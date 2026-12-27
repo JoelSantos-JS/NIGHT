@@ -3,6 +3,7 @@
 // tokens. É isso que vai para bots_rodadas e que o Dr. Lune lê depois.
 
 import { textoDoResultado } from './circulo.ts';
+import { ACOES_CHROME, EFEITOS_CHROME, EXIGEM_EFEITO } from '../casa/chrome.ts';
 
 export interface UsoDeFerramenta {
   nome: string;
@@ -10,6 +11,18 @@ export interface UsoDeFerramenta {
   alvo: string;
   /** Só quando a ferramenta devolveu erro. */
   erro?: true;
+  /** Uma chamada do Claude ainda sem tool_result não confirma alteração. */
+  pendente?: true;
+  /** Ação do botão numerado na lista do navegador, sem guardar o conteúdo da página. */
+  botao?: string;
+  /** Operações identificadas antes de cortar argumentos longos. */
+  operacoes?: string[];
+  /** Recibo da extensão, sem texto digitado, endereços ou conteúdo lido. */
+  feitos?: { acao: string; efeito: string; ok: boolean }[];
+  /** O lote parou antes de confirmar uma alteração pedida. */
+  alteracaoNaoConfirmada?: true;
+  /** Só a classe do diagnóstico, sem gravar o conteúdo lido pela ferramenta. */
+  diagnostico?: 'ausente' | 'testes' | 'tecnico';
   /** Código de saída do comando que falhou, quando a CLI diz. */
   codigo?: number;
 }
@@ -55,14 +68,100 @@ function skillsEm(texto: string, t: Transcricao) {
 
 function ferramenta(t: Transcricao, nome: string, alvo: string): UsoDeFerramenta {
   const uso: UsoDeFerramenta = { nome, alvo: corta(alvo, 300) };
+  if (alvo.length > 300) {
+    const operacoes = operacoesDaPorta(nome, alvo);
+    if (operacoes.length) uso.operacoes = operacoes;
+  }
   if (t.ferramentas.length < LIMITE_FERRAMENTAS) t.ferramentas.push(uso);
   return uso;
 }
 
-function falhou(uso: UsoDeFerramenta | undefined, codigo: number | null) {
+export function operacoesDaPorta(nome: string, alvo: string): string[] {
+  const ferramenta = /^(?:mcp__night__|mcp:night\/)(app_no_ar|navegador_escrever|app_usar|chrome)$/.exec(nome)?.[1];
+  if (!ferramenta) return [];
+  try {
+    const args = JSON.parse(alvo);
+    if (ferramenta === 'chrome') {
+      // Só uma chamada avulsa tem o mesmo resultado que o clique. Um lote exige recibos por passo.
+      return !args.acoes && EXIGEM_EFEITO.includes(args.acao) && typeof args.efeito === 'string' ? [args.efeito] : [];
+    }
+    if (ferramenta === 'app_no_ar') return args.internet === true ? ['publicar'] : [];
+    if (ferramenta === 'navegador_escrever') return args.enter === true ? ['enviar'] : [];
+    return typeof args.ferramenta === 'string' ? [corta(args.ferramenta, 128)] : [];
+  } catch { return []; }
+}
+
+type PassoChrome = { acao?: string; efeito?: string; ok?: boolean };
+type ReciboChrome = { feitos?: PassoChrome[] };
+type ResultadoChrome = ReciboChrome & { structuredContent?: ReciboChrome; structured_content?: ReciboChrome };
+
+function registrarChrome(uso: UsoDeFerramenta, args: PassoChrome & { acoes?: PassoChrome[] }, resultado?: ResultadoChrome) {
+  const feitos = (resultado?.structured_content ?? resultado?.structuredContent ?? resultado)?.feitos;
+  // Compatibilidade com chamadas avulsas anteriores ao recibo por passo.
+  if (!Array.isArray(args.acoes) && !Array.isArray(feitos)) return;
+  const acoes = Array.isArray(args.acoes) ? args.acoes : [args];
+  uso.operacoes = [];
+  for (const [i, p] of acoes.entries()) {
+    if (!p?.acao || !ACOES_CHROME.includes(p.acao)) continue;
+    const efeito = EXIGEM_EFEITO.includes(p.acao) ? p.efeito : 'nenhum';
+    if (!efeito || !EFEITOS_CHROME.includes(efeito)) continue;
+    const feito = Array.isArray(feitos) ? feitos[i] : undefined;
+    if (feito?.acao === p.acao && (feito.efeito ?? 'nenhum') === efeito && typeof feito.ok === 'boolean') {
+      (uso.feitos ??= []).push({ acao: p.acao, efeito, ok: feito.ok });
+      if (feito.ok && efeito !== 'nenhum') uso.operacoes.push(efeito);
+      if (!feito.ok) {
+        if (efeito !== 'nenhum') uso.alteracaoNaoConfirmada = true;
+        break;
+      }
+    } else if (efeito !== 'nenhum') uso.alteracaoNaoConfirmada = true;
+  }
+}
+
+/** O navegador devolve a lista completa ou só as linhas que mudaram desde a última leitura. */
+function registrarNavegacao(botoes: Map<number, string>, uso: UsoDeFerramenta, saida: string): void {
+  if (uso.nome.endsWith('navegador_clicar')) {
+    try {
+      const acao = botoes.get(JSON.parse(uso.alvo).item);
+      if (acao) uso.botao = acao;
+    } catch { /* sem item identificável */ }
+  }
+  if (!saida.startsWith('Mesma página:')) botoes.clear();
+  const lista = saida.match(/(?:^|\n)(?:O que dá para usar|Para usar):\r?\n([\s\S]*?)(?:\r?\n\r?\n|$)/)?.[1];
+  for (const linha of lista?.split('\n') ?? []) {
+    const m = /^\[(\d+)\] [^:]+:\s*(.*)/.exec(linha);
+    if (!m) continue;
+    const verbo = /^(enviar|send|publicar|publish|postar|pagar|pay|comprar|buy|transferir|transfer|apagar|excluir|delete|login)\b/i.exec(m[2]!)?.[1];
+    if (verbo) botoes.set(Number(m[1]), verbo.toLowerCase());
+    else botoes.delete(Number(m[1]));
+  }
+}
+
+/** Código 1 pertence à busca somente se ela for o comando executado, sem encadeamento. */
+function comandoDeBusca(alvo: string): boolean {
+  const comando = alvo.trim().replace(/^"?(?:[^\s"]*[\\/])?(?:powershell|pwsh|bash|sh)(?:\.exe)?"?\s+-(?:command|l?c)\s+["']?/i, '');
+  if (!/^(?:[^\s"']*[\\/])?(?:rg|grep)(?:\.exe)?(?:\s|$)/i.test(comando)) return false;
+  return !/[|;&\r\n]/.test(comando.replace(/"[^"]*"|'[^']*'/g, ''));
+}
+
+/** null se a ferramenta não for uma busca. Preserve o código bruto na gravação. */
+export function buscaVazia(f: UsoDeFerramenta): boolean | null {
+  if ((f.nome !== 'comando' && f.nome !== 'Bash') || !comandoDeBusca(f.alvo)) return null;
+  return f.codigo === 1 && !f.diagnostico;
+}
+
+function falhou(uso: UsoDeFerramenta | undefined, codigo: number | null, saida = '', stderr?: string) {
   if (!uso) return;
   uso.erro = true;
   if (codigo !== null) uso.codigo = codigo;
+  if (codigo === 1 && (uso.nome === 'comando' || uso.nome === 'Bash') && comandoDeBusca(uso.alvo)) {
+    // Quando a CLI mistura as saídas, desconte apenas o código que ela mesma acrescentou.
+    const erro = typeof stderr === 'string' ? stderr : saida.replace(/^exit code 1\s*$/im, '');
+    if (erro.trim()) uso.diagnostico = 'tecnico';
+    return;
+  }
+  if (/EACCES|EPERM|permission denied|access denied|acesso negado|sem permiss[aã]o|timed? ?out|tempo esgotado|command not found|comando n[aã]o encontrado|ECONN|unauthorized|forbidden|missing script/i.test(saida)) uso.diagnostico = 'tecnico';
+  else if (/ENOENT|no such file|does not exist|file not found|n[aã]o existe|n[aã]o encontrad[oa]/i.test(saida)) uso.diagnostico = 'ausente';
+  else if (/\b(?:[1-9]\d* failed|fail(?:ed|ures)?:?\s+[1-9]|AssertionError|not ok \d+)\b/i.test(saida)) uso.diagnostico = 'testes';
 }
 
 function linhasJson(saida: string, t: Transcricao): Record<string, any>[] {
@@ -87,6 +186,8 @@ export function lerStreamClaude(saida: string): Transcricao {
   /** Uso de cada resposta: só serve se a rodada foi cortada antes do total do fim. */
   const parciais = new Map<string, Tokens>();
   const porId = new Map<string, UsoDeFerramenta>();
+  const chamadasChrome = new Map<string, PassoChrome & { acoes?: PassoChrome[] }>();
+  const botoes = new Map<number, string>();
   for (const ev of linhasJson(saida, t)) {
     if (ev.type === 'assistant' && Array.isArray(ev.message?.content)) {
       const p = ev.message.usage;
@@ -108,14 +209,26 @@ export function lerStreamClaude(saida: string): Transcricao {
           if (nome === 'Write' || nome === 'Edit' || nome === 'MultiEdit' || nome === 'NotebookEdit') addUnico(t.arquivosEscritos, caminho);
           const alvo = caminho || (typeof input.command === 'string' ? input.command : typeof input.pattern === 'string' ? input.pattern : JSON.stringify(input));
           skillsEm(alvo, t);
-          porId.set(String(parte.id), ferramenta(t, nome, alvo));
+          const uso = ferramenta(t, nome, alvo);
+          if (nome.startsWith('mcp__')) uso.pendente = true;
+          if (nome === 'mcp__night__chrome') chamadasChrome.set(String(parte.id), input);
+          porId.set(String(parte.id), uso);
         }
       }
     } else if (ev.type === 'user' && Array.isArray(ev.message?.content)) {
       for (const parte of ev.message.content) {
-        if (parte?.type !== 'tool_result' || parte.is_error !== true) continue;
-        const codigo = /exit code (\d+)/i.exec(textoDoResultado(parte.content))?.[1];
-        falhou(porId.get(String(parte.tool_use_id)), codigo ? Number(codigo) : null);
+        if (parte?.type !== 'tool_result') continue;
+        const uso = porId.get(String(parte.tool_use_id));
+        if (uso) delete uso.pendente;
+        const chrome = chamadasChrome.get(String(parte.tool_use_id));
+        if (uso && chrome) registrarChrome(uso, chrome, ev.tool_use_result ?? parte);
+        if (parte.is_error !== true) {
+          if (uso?.nome.startsWith('mcp__night__navegador_')) registrarNavegacao(botoes, uso, textoDoResultado(parte.content));
+          continue;
+        }
+        const texto = textoDoResultado(parte.content);
+        const codigo = /exit code (\d+)/i.exec(texto)?.[1];
+        falhou(uso, codigo ? Number(codigo) : null, texto, ev.tool_use_result?.stderr);
       }
     } else if (ev.type === 'result') {
       if (typeof ev.result === 'string') t.resultado = ev.result.trim();
@@ -136,31 +249,38 @@ export function lerStreamClaude(saida: string): Transcricao {
 }
 
 /** Saída do `codex exec --json` (um evento por linha: item.completed, turn.completed...). */
-export function lerJsonCodex(saida: string): Transcricao {
+export function lerJsonCodex(saida: string, limiteMensagem = LIMITE_MENSAGEM): Transcricao {
   const t = nova();
+  const botoes = new Map<number, string>();
   const tokens: Tokens = { entrada: 0, saida: 0, cache: 0 };
   let temTokens = false;
   for (const ev of linhasJson(saida, t)) {
     if (ev.type === 'item.completed' && ev.item && typeof ev.item === 'object') {
       const item = ev.item as Record<string, any>;
       const tipo = String(item.type ?? item.item_type ?? '');
+      const erro = item.status === 'failed' || !!item.error || item.result?.isError === true || item.result?.is_error === true;
       if (tipo === 'agent_message' || tipo === 'assistant_message') {
-        if (typeof item.text === 'string' && item.text.trim()) t.mensagens.push(corta(item.text.trim(), LIMITE_MENSAGEM));
+        if (typeof item.text === 'string' && item.text.trim()) t.mensagens.push(corta(item.text.trim(), limiteMensagem));
       } else if (tipo === 'web_search') {
-        ferramenta(t, 'web_search', String(item.query ?? ''));
+        const uso = ferramenta(t, 'web_search', String(item.query ?? ''));
+        if (erro) falhou(uso, null);
       } else if (tipo === 'command_execution') {
         const cmd = String(item.command ?? '');
         skillsEm(cmd, t);
         for (const m of cmd.matchAll(/(?:^|\s)(?:cat|type|Get-Content|sed -n \S+|head(?: -n? ?\d+)?|less)\s+["']?([^\s"';|&]+)/g)) addUnico(t.arquivosLidos, m[1]!);
         const uso = ferramenta(t, 'comando', cmd);
-        if (typeof item.exit_code === 'number' && item.exit_code !== 0) falhou(uso, item.exit_code);
+        if (typeof item.exit_code === 'number' && item.exit_code !== 0) falhou(uso, item.exit_code, String(item.aggregated_output ?? ''), item.stderr);
+        else if (erro) falhou(uso, null);
       } else if (tipo === 'file_change') {
-        for (const c of Array.isArray(item.changes) ? item.changes : []) {
-          if (typeof c?.path === 'string') addUnico(t.arquivosEscritos, c.path);
-        }
-        ferramenta(t, 'arquivo', (Array.isArray(item.changes) ? item.changes : []).map((c: any) => c?.path).filter(Boolean).join(', '));
+        const caminhos = (Array.isArray(item.changes) ? item.changes : []).map(c => c?.path).filter(p => typeof p === 'string');
+        const uso = ferramenta(t, 'arquivo', caminhos.join(', '));
+        if (erro) falhou(uso, null);
+        else for (const caminho of caminhos) addUnico(t.arquivosEscritos, caminho);
       } else if (tipo === 'mcp_tool_call') {
-        ferramenta(t, `mcp:${item.server ?? '?'}/${item.tool ?? '?'}`, JSON.stringify(item.arguments ?? {}));
+        const uso = ferramenta(t, `mcp:${item.server ?? '?'}/${item.tool ?? '?'}`, JSON.stringify(item.arguments ?? {}));
+        if (uso.nome === 'mcp:night/chrome') registrarChrome(uso, item.arguments ?? {}, item.result);
+        if (erro) falhou(uso, null, textoDoResultado(item.result?.content) || String(item.error?.message ?? item.error ?? ''));
+        else if (uso.nome.startsWith('mcp:night/navegador_')) registrarNavegacao(botoes, uso, textoDoResultado(item.result?.content));
       } else if (tipo === 'error') {
         t.erro = true;
         t.outros.push(corta(String(item.message ?? ''), 300));
@@ -226,7 +346,10 @@ export function provaDaGravacao(t: Pick<Transcricao, 'ferramentas' | 'arquivosEs
   const vistos = new Map<string, UsoDeFerramenta>();
   for (const f of t.ferramentas) if (f.nome === 'Bash' || f.nome === 'comando') { vistos.delete(f.alvo); vistos.set(f.alvo, f); }
   const comandos = [...vistos.values()].filter((f) => !/SKILL\.md/.test(f.alvo)).reverse()
-    .map((f) => `${f.erro ? `falhou${f.codigo !== undefined ? ` (código ${f.codigo})` : ''}` : 'rodou'}: ${corta(f.alvo.replace(/\s+/g, ' '), 100)}`);
+    .map(f => {
+      const estado = buscaVazia(f) ? 'sem correspondência' : f.erro ? `falhou${f.codigo !== undefined ? ` (código ${f.codigo})` : ''}` : 'rodou';
+      return `${estado}: ${corta(f.alvo.replace(/\s+/g, ' '), 100)}`;
+    });
   // Metade para cada um, para muitos arquivos não esconderem a verificação.
   const meio = Math.ceil(limite / 2);
   const nArquivos = Math.min(arquivos.length, Math.max(meio, limite - comandos.length));

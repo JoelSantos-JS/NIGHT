@@ -1,3 +1,4 @@
+import { pastaBots } from './bots-de-teste.ts';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
@@ -21,6 +22,8 @@ class VozFalsa {
   async iniciar(_sdp: string, o: OpcoesDaSessao = {}) { this.ativa = true; this.opcoes = o; return { sessionId: `s-${this.nome}`, sdp: 'v=0 r' }; }
   async dizer(t: string) { if (!this.ativa) return false; this.falas.push(t); this.linha.push(`${this.opcoes?.quem ?? this.nome}: ${t}`); return true; }
   anunciar(e: object) { this.eventos.push(e); }
+  destinos: (string | null)[] = [];
+  conversandoCom(nome: string | null) { this.destinos.push(nome); }
   manterViva() {}
   async pararTudo() { this.ativa = false; this.paradas += 1; }
 }
@@ -51,6 +54,23 @@ function montar(o: { lead?: string; comecaCom?: string[] } = {}) {
   return { call, principal, criadas, linha, pedidos, fins };
 }
 
+test('depois de falar com um convidado, "Doutor Lune" volta para quem comanda, escrito de qualquer jeito', async () => {
+  const pedidos: string[][] = [];
+  const principal = new VozFalsa([], 'principal'); principal.ativa = true;
+  const call = new CallComBots({
+    bot: (n) => BOTS.find((b) => b.nome === n) ?? null, bots: () => BOTS, lead: 'dr-night', comecaCom: ['marketing'], principal: principal as unknown as VozAoVivo,
+    novaVoz: () => { const v = new VozFalsa([], 'x'); v.ativa = true; return v as unknown as VozAoVivo; },
+    abrir: async () => ({ canal: 'g', desde: 1 }), acabou: () => {}, responder: async (_c, _t, quem) => { pedidos.push(quem); },
+  });
+  call.comecar();
+  for (const nome of ['Doutor Lune', 'Dr. Lune', 'dra Lune']) {
+    await call.pedir('Marketing, o que você faz?');
+    await call.pedir(`${nome}, quem está na ligação agora?`);
+    assert.deepEqual(pedidos.at(-1), ['dr-night'], nome);
+  }
+  await call.encerrar();
+});
+
 test('resposta que chega depois do "para" não é falada', async () => {
   const linha: string[] = []; const principal = new VozFalsa(linha, 'principal'); principal.ativa = true; let soltar = () => {};
   const call = new CallComBots({
@@ -62,10 +82,204 @@ test('resposta que chega depois do "para" não é falada', async () => {
   soltar(); await r.depois; assert.ok(!linha.some((l) => /atrasada/.test(l)), linha.join('|'));
 });
 
+describe('vozes dos convidados', () => {
+  const pausa = (ms = 0) => new Promise<void>((ok) => setTimeout(ok, ms));
+
+  function preparar(o: {
+    ociosaMs?: number;
+    responder?: import('../src/app/call.ts').DepsDaCall['responder'];
+    dizer?: (texto: string, indice: number) => Promise<boolean>;
+  } = {}) {
+    const linha: string[] = [];
+    const principal = new VozFalsa(linha, 'principal');
+    principal.ativa = true;
+    const bots = BOTS.map((b) => ({ ...b }));
+    const criadas: VozFalsa[] = [];
+    const call = new CallComBots({
+      bot: (n) => bots.find((b) => b.nome === n) ?? null,
+      bots: () => bots,
+      lead: 'dr-night',
+      comecaCom: ['radar', 'design'],
+      esperaVozMs: 40,
+      ociosaMs: o.ociosaMs ?? 500,
+      principal: principal as unknown as VozAoVivo,
+      novaVoz: () => {
+        const i = criadas.length;
+        const v = new VozFalsa(linha, `voz${i}`);
+        criadas.push(v);
+        if (o.dizer) v.dizer = (texto) => o.dizer!(texto, i);
+        return v as unknown as VozAoVivo;
+      },
+      abrir: async () => ({ canal: 'g', desde: 1 }),
+      responder: o.responder ?? (async (_c, _t, quem, _p, falar) => {
+        for (const bot of quem) falar(bot, `fala de ${bot}`);
+      }),
+      parar: async (t) => t === 'para' ? { texto: 'Parei.', resto: '' } : null,
+      acabou: () => {},
+    });
+    call.comecar();
+    const eventos = (tipo: string) => principal.eventos.filter((e) => 'tipo' in e && e.tipo === tipo);
+    return { call, principal, criadas, bots, linha, eventos };
+  }
+
+  test('a órbita não abre vozes e o pedido abre só a necessária antes do modelo', async () => {
+    let antes: object[] = [];
+    const m = preparar({
+      responder: async (_c, _t, _q, _p, falar) => {
+        antes = m.eventos('vozes');
+        falar('radar', 'pronto');
+      },
+    });
+    assert.deepEqual(m.eventos('vozes'), []);
+    const r = await m.call.pedir('Radar, veja isso');
+    assert.deepEqual(antes, [{ tipo: 'vozes', bots: ['radar'] }]);
+    assert.equal(r.calado, true);
+    assert.equal(r.texto, '');
+    await m.call.abrirFalante('radar', 'v=0');
+    await r.depois;
+    assert.deepEqual(m.linha, ['radar: pronto']);
+    assert.deepEqual(m.eventos('falando'), [
+      { tipo: 'falando', bot: 'radar' }, { tipo: 'falando', bot: null },
+    ]);
+    await m.call.encerrar();
+  });
+
+  test('quem outro bot puxou também ganha voz e a ociosidade preserva a órbita', async () => {
+    const m = preparar({
+      ociosaMs: 20,
+      responder: async (_c, _t, _q, _p, falar) => falar('design', 'aqui'),
+    });
+    const r = await m.call.pedir('Radar, consulte o time');
+    assert.deepEqual(m.eventos('vozes').at(-1), { tipo: 'vozes', bots: ['radar', 'design'] });
+    await m.call.abrirFalante('design', 'v=0');
+    await r.depois;
+    await pausa(40);
+    assert.deepEqual(m.eventos('vozes').at(-1), { tipo: 'vozes', bots: [] });
+    assert.deepEqual(m.call.convidados, ['radar', 'design']);
+    assert.equal(m.criadas[0]!.ativa, false);
+    await m.call.encerrar();
+  });
+
+  test('voz morta abre outra vez e o principal não repete a fala', async () => {
+    const tentativas: number[] = [];
+    const m = preparar({ dizer: async (_t, i) => { tentativas.push(i); return i === 1; } });
+    await m.call.abrirFalante('radar', 'v=0');
+    const r = await m.call.pedir('Radar, oi');
+    await pausa();
+    assert.equal(m.criadas[0]!.ativa, false);
+    await m.call.abrirFalante('radar', 'v=0');
+    await r.depois;
+    assert.deepEqual(tentativas, [0, 1]);
+    assert.deepEqual(m.principal.falas, []);
+    assert.equal(m.eventos('transcricao').length, 1);
+    await m.call.encerrar();
+  });
+
+  test('depois de duas vozes mortas o principal lê uma vez e sem mudo', async () => {
+    const m = preparar({ dizer: async () => false });
+    await m.call.abrirFalante('radar', 'v=0');
+    const r = await m.call.pedir('Radar, oi');
+    await pausa();
+    await m.call.abrirFalante('radar', 'v=0');
+    await r.depois;
+    assert.deepEqual(m.principal.falas, ['Radar disse: fala de radar']);
+    assert.deepEqual(m.eventos('falando').at(-1), { tipo: 'falando', bot: null });
+    assert.ok(m.criadas.every((v) => !v.ativa));
+    await m.call.encerrar();
+  });
+
+  test('o principal espera a fala acabar e dois nomes devolvem a conversa ao lead', async () => {
+    let soltar = () => {};
+    let bloquear = false;
+    const m = preparar({
+      dizer: async () => {
+        if (bloquear) await new Promise<void>((ok) => { soltar = ok; });
+        return true;
+      },
+    });
+    await m.call.abrirFalante('radar', 'v=0');
+    await (await m.call.pedir('Radar, oi')).depois;
+    await (await m.call.pedir('e aí?')).depois;
+    assert.deepEqual(m.principal.destinos, ['Radar']);
+    assert.equal(m.call.semAviso('tudo bem?'), true);
+    bloquear = true;
+    let respondeu = false;
+    const r = m.call.pedir('Radar e dr-night, respondam').then((x) => { respondeu = true; return x; });
+    await pausa();
+    assert.equal(respondeu, false);
+    assert.deepEqual(m.principal.destinos, ['Radar', null]);
+    assert.equal(m.call.semAviso('Radar e dr-night, respondam'), true);
+    soltar();
+    assert.equal((await r).texto, 'fala de dr-night');
+    assert.equal(m.call.semAviso('e agora?'), false);
+    await m.call.encerrar();
+  });
+
+  test('a voz nova entra na próxima fala, sem cortar a atual nem fechar o colega', async () => {
+    let soltar = () => {};
+    const m = preparar({
+      dizer: async (_t, i) => {
+        if (i === 0) await new Promise<void>((ok) => { soltar = ok; });
+        return true;
+      },
+    });
+    await m.call.abrirFalante('radar', 'v=0');
+    await m.call.abrirFalante('design', 'v=0');
+    const primeira = await m.call.pedir('Radar, oi');
+    await pausa();
+    m.bots.find((b) => b.nome === 'radar')!.voz = 'marin';
+    const segunda = await m.call.pedir('continue');
+    assert.equal(m.criadas[0]!.ativa, true);
+    soltar();
+    await pausa();
+    assert.equal(m.criadas[0]!.ativa, false);
+    assert.equal(m.criadas[1]!.ativa, true);
+    await m.call.abrirFalante('radar', 'v=0');
+    await Promise.all([primeira.depois, segunda.depois]);
+    assert.equal(m.criadas[2]!.opcoes!.voz, 'marin');
+    assert.deepEqual(m.call.convidados, ['radar', 'design']);
+    assert.deepEqual(m.principal.falas, []);
+    await m.call.encerrar();
+  });
+
+  test('parar, tirar e encerrar soltam o mudo mesmo durante a fala', async () => {
+    for (const acao of ['parar', 'tirar', 'encerrar']) {
+      let soltar = () => {};
+      const m = preparar({
+        dizer: async () => {
+          await new Promise<void>((ok) => { soltar = ok; });
+          return false;
+        },
+      });
+      await m.call.abrirFalante('radar', 'v=0');
+      const r = await m.call.pedir('Radar, oi');
+      await pausa();
+      assert.deepEqual(m.eventos('falando').at(-1), { tipo: 'falando', bot: 'radar' });
+      if (acao === 'parar') await m.call.pedir('para');
+      else if (acao === 'tirar') await m.call.mexer({ acao: 'tirar', bots: ['radar'] });
+      else await m.call.encerrar();
+      assert.deepEqual(m.eventos('falando').at(-1), { tipo: 'falando', bot: null });
+      soltar();
+      await r.depois;
+      assert.deepEqual(m.principal.falas, []);
+      await m.call.encerrar();
+    }
+  });
+
+  test('erro ao falar também solta o mudo', async () => {
+    const m = preparar({ dizer: async () => { throw new Error('caiu'); } });
+    await m.call.abrirFalante('radar', 'v=0');
+    await (await m.call.pedir('Radar, oi')).depois;
+    assert.deepEqual(m.eventos('falando').at(-1), { tipo: 'falando', bot: null });
+    await m.call.encerrar();
+  });
+});
+
 describe('voz por bot: BOT.md', () => {
   test('cada bot do DarkLune tem voz própria e personalidade; voz desconhecida e personalidade longa são recusadas', () => {
-    const r = carregarBots(join(RAIZ, 'bots'), SKILLS);
+    const r = carregarBots(pastaBots, SKILLS);
     assert.deepEqual(r.erros, []);
+    assert.equal(r.bots.size, 11);
     const vozes = [...r.bots.values()].map((b) => b.voz);
     assert.ok(vozes.every((v) => v && (VOZES as readonly string[]).includes(v)));
     assert.equal(new Set(vozes).size, vozes.length, 'cada bot com uma voz diferente');
@@ -79,7 +293,7 @@ describe('voz por bot: BOT.md', () => {
   });
 
   test('a personalidade entra no prompt do bot, depois do papel, sem mudar o formato', () => {
-    const bot = carregarBots(join(RAIZ, 'bots'), SKILLS).bots.get('radar')!;
+    const bot = carregarBots(pastaBots, SKILLS).bots.get('radar')!;
     const p = promptDoBot(bot, { pasta: '/d', skills: [] });
     assert.ok(p.indexOf('# Personalidade') > p.indexOf('# Papel') && p.indexOf('# Personalidade') < p.indexOf('# Entradas'));
     assert.match(p, /Status: pronto \| continuar \| perguntar \| bloqueado/);
@@ -111,6 +325,7 @@ describe('ligação com o time', () => {
     const call = new CallComBots({
       bot: (n) => bots.find((b) => b.nome === n) ?? null,
       bots: () => bots,
+      esperaVozMs: 5,
       lead: 'dr-night',
       principal: principal as unknown as VozAoVivo,
       aindaAtual: () => atual,
@@ -201,7 +416,8 @@ describe('ligação com o time', () => {
     );
 
     const r = await m.call.pedir('Radar, e o preço?');
-    assert.equal(r.texto, 'Radar, é com você.');
+    assert.equal(r.texto, '');
+    assert.equal(r.calado, true);
     assert.equal(await r.depois, '');
     assert.deepEqual(m.pedidos[2]!.quem, ['radar']);
     assert.deepEqual(m.pedidos[2]!.presentes, ['dr-night', 'radar']);
@@ -221,6 +437,12 @@ describe('ligação com o time', () => {
     assert.deepEqual(m.call.convidados, ['design']);
     assert.deepEqual(m.pedidos.at(-1)!.quem, ['design']);
     assert.deepEqual(m.linha, ['principal: Design disse: design respondeu']);
+    assert.deepEqual(m.principal.eventos.filter((e) => 'tipo' in e && e.tipo === 'vozes'), [
+      { tipo: 'vozes', bots: ['design'] },
+      { tipo: 'vozes', bots: [] },
+      { tipo: 'vozes', bots: ['design'] },
+      { tipo: 'vozes', bots: [] },
+    ]);
   });
 
   test('ver, tirar, repetir e informar desconhecidos', async () => {
