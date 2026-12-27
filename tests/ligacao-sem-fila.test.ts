@@ -30,6 +30,44 @@ function ligarComTurno() {
   return { call, pedir, falas };
 }
 
+test('ao desligar o cartão continua pendente e a decisão chega à conversa sem áudio', async () => {
+  const { call, pedir, falas } = ligarComTurno();
+  roteiro = async ({ porta }) => {
+    await porta.usar('painel_fazer', { acao: 'bot-apagar', dados: { bot: 'auxiliar' } });
+    return fim('Decisão recebida.');
+  };
+  const pedido = pedir('Confira a exclusão', false, undefined, false, { turno: 'cartao', soSilencio: false });
+  const cartao = await c.ate(() => c.casa.aprovacoes.doBot(bot)[0]);
+  try {
+    await call.encerrar();
+    assert.equal(c.casa.aprovacoes.pedido(cartao.id), cartao);
+    await c.casa.aprovacoes.decidir(cartao.id, false);
+    await (await pedido).depois;
+    assert.equal((await c.casa.store.mensagens(canal)).at(-1)?.texto, 'Decisão recebida.');
+    assert.deepEqual(falas, []);
+  } finally { await c.casa.aprovacoes.decidir(cartao.id, false); await call.encerrar(); }
+});
+
+test('desligar pelo caminho real termina por escrito o pedido em curso, o da fila e o acréscimo', async () => {
+  const { call, pedir, falas } = ligarComTurno();
+  const liberar = Promise.withResolvers<void>();
+  const pedidos: string[] = [];
+  roteiro = async ({ pedido }) => { pedidos.push(pedido); await liberar.promise; return fim('Entrega ' + pedidos.length); };
+  const desde = (await c.casa.store.mensagens(canal)).at(-1)?.seq ?? 0;
+  const primeiro = pedir('Monte o relatório de vendas', false, undefined, true, { turno: 'relatorio', soSilencio: false });
+  await c.ate(() => pedidos.length);
+  const segundo = pedir('Compare os dois fornecedores', false, undefined, true, { turno: 'fornecedor', soSilencio: false });
+  await c.ate(async () => (await c.casa.store.emEstado('fila', bot)).length);
+  await pedir('Inclua novembro', false, undefined, false, { turno: 'relatorio', soSilencio: false });
+  await call.encerrar();
+  liberar.resolve();
+  await Promise.all([(await primeiro).depois, (await segundo).depois]);
+  const novas = (await c.casa.store.mensagens(canal)).filter(m => m.seq > desde);
+  for (const parte of ['Monte o relatório', 'Compare os dois', 'Inclua novembro']) assert.equal(pedidos.filter(p => p.includes(parte)).length > 0, true, parte);
+  assert.equal(novas.filter(m => m.autor === bot && m.estado === 'feita' && m.texto.startsWith('Entrega')).length, pedidos.length);
+  assert.equal(novas.filter(m => m.estado === 'fila' || m.estado === 'trabalhando').length, 0);
+});
+
 test('a ferramenta entrega o complemento uma vez ao bot da ligação, sem outra execução', async () => {
   const { call, pedir } = ligarComTurno();
   const origem = { turno: 'churrasco', soSilencio: false };

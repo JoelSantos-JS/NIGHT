@@ -60,18 +60,19 @@ export class Principal {
 
   /** O time como ele está agora: quem trabalha em quê, como foram as últimas entregas e o que mudou. */
   async verTime(): Promise<string> {
-    const vivos = new Map(this.o.rodando().map((v) => [v.bot, v]));
+    const vivos = this.o.rodando();
     const rodadas = await this.o.botStore.rodadas({ desde: new Date(Date.now() - 14 * DIA).toISOString(), limite: 600 });
     const paradas = (await this.o.botStore.tarefas({ estados: ['todo', 'blocked'], limite: 100 })).filter((t) => !ehConversa(t.id));
     const bots = this.o.bots().map((b) => {
-      const v = vivos.get(b.nome);
+      const ativos = vivos.filter(v => v.bot === b.nome).map(v =>
+        `trabalhando em "${corta(v.pedido.replace(/\s+/g, ' '), 120)}"${v.ferramenta ? ` (${corta(v.ferramenta, 80)})` : ''}`);
       const dele = rodadas.filter((r) => r.bot === b.nome && r.estado !== 'rodando');
       const ruins = dele.filter((r) => r.estado === 'falhou' || r.veredito === 'bloqueado' || r.correcaoDoDono);
       const faltou = [...new Set(ruins.flatMap((r) => [r.correcaoDoDono ? `o Joel corrigiu: ${r.correcaoDoDono}` : '', ...(r.conferencia?.falta ?? [])]).filter(Boolean))].slice(0, 2);
       const t = paradas.filter((x) => x.dono === b.nome);
       return [
         `- ${b.nome}${b.comanda ? ' (você)' : ''}: ${b.titulo}. IA: ${b.auto ? 'escolhida pelo trabalho' : b.motor}. Habilidades: ${b.skills.join(', ') || 'nenhuma'}`,
-        `  agora: ${v ? `trabalhando em "${corta(v.pedido.replace(/\s+/g, ' '), 120)}"${v.ferramenta ? ` (${corta(v.ferramenta, 80)})` : ''}` : 'livre'}; 14 dias: ${dele.length} rodada(s), ${ruins.length} com problema${faltou.length ? ` (${corta(faltou.join(' | '), 300)})` : ''}`,
+        `  agora: ${ativos.join(' | ') || 'livre'}; 14 dias: ${dele.length} rodada(s), ${ruins.length} com problema${faltou.length ? ` (${corta(faltou.join(' | '), 300)})` : ''}`,
         ...(t.length ? [`  no quadro: ${t.slice(0, 3).map((x) => `${corta(x.titulo, 70)} (${x.estado === 'todo' ? 'a fazer' : corta(x.motivo ?? 'parada', 60)})`).join('; ')}`] : []),
       ].join('\n');
     });
@@ -159,6 +160,7 @@ export class Principal {
     if (depois.length < h.texto.length * 0.5) throw new Error('isso apaga mais da metade da habilidade; mude por partes');
     if (Buffer.byteLength(depois) > 40 * 1024) throw new Error('a habilidade passaria de 40 KB; divida em duas');
     await this.freio();
+    if (this.o.habilidades.ler(nome)?.texto !== h.texto) throw new Error('a habilidade mudou enquanto eu conferia');
     this.o.habilidades.trocarTexto(nome, depois);
     return this.guardar({ quem, tipo: 'habilidade', alvo: nome, resumo, motivo, antes: h.texto, depois });
   }
@@ -170,15 +172,24 @@ export class Principal {
   }
 
   /** Volta como era, se ninguém mexeu depois. Bot criado sai da equipe (a pasta fica guardada). */
-  async desfazer(id: string): Promise<string> {
+  async desfazer(id: string, trecho?: { de: string; para: string }): Promise<string> {
     const m = await this.o.store.mudanca(id);
     if (!m) return 'Essa mudança não existe mais.';
     if (m.desfeitaEm) return 'Isso já foi desfeito.';
     if (m.tipo === 'habilidade' || m.tipo === 'habilidade-nova') {
       const agora = this.o.habilidades.ler(m.alvo);
       if (!agora) throw new Error('essa habilidade não existe mais');
-      if (agora.texto !== m.depois) throw new Error(`a habilidade ${m.alvo} mudou de novo depois disso; desfaça a mudança mais nova primeiro`);
-      if (m.antes !== null) this.o.habilidades.trocarTexto(m.alvo, m.antes);
+      if (trecho && this.o.habilidades.lerParaEstudo(m.alvo) === null) throw new Error('a origem da habilidade mudou');
+      if (agora.texto !== m.depois && trecho && m.antes !== null) {
+        // Outro passo mudou depois. Retire só a linha automática se ela continua inteira e única.
+        const linhas = agora.texto.split('\n');
+        const i = linhas.findIndex(l => l.trimEnd() === trecho.para);
+        if (i < 0 || linhas.filter(l => l.trimEnd() === trecho.para).length > 1) throw new Error('o passo aprendido foi editado, confira a habilidade');
+        if (trecho.de) linhas[i] = trecho.de + (linhas[i]!.endsWith('\r') ? '\r' : '');
+        else linhas.splice(i, 1);
+        this.o.habilidades.trocarTexto(m.alvo, linhas.join('\n'));
+      } else if (agora.texto !== m.depois) throw new Error(`a habilidade ${m.alvo} mudou de novo depois disso; desfaça a mudança mais nova primeiro`);
+      else if (m.antes !== null) this.o.habilidades.trocarTexto(m.alvo, m.antes);
       else {
         for (const b of this.o.bots().filter((x) => x.skills.includes(m.alvo))) await this.o.salvarBot({ ...fichaDe(b), skills: b.skills.filter((s) => s !== m.alvo) });
         this.o.habilidades.guardar(m.alvo);

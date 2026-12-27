@@ -11,7 +11,7 @@ const mandar = (l: object[]) => `\n\`\`\`night_mandar\n${JSON.stringify(l)}\n\`\
 /** Só a fala de agora: o pedido traz também a conversa de antes. */
 const falaDe = (pedido: string) => /Pedido do Joel:\n([^\n]*)/.exec(pedido)?.[1] ?? '';
 const quemE = (sistema: string) => {
-  const nome = /Você é (?:o bot |[^(]+\(id )"([\w-]+)"/.exec(sistema)?.[1] ?? /Você é ([^,]+),/.exec(sistema)?.[1];
+  const nome = /Ficha interna de ([^(]+) \(/.exec(sistema)?.[1] ?? /Você é (?:o bot |[^(]+\(id )"([\w-]+)"/.exec(sistema)?.[1] ?? /Você é ([^,]+),/.exec(sistema)?.[1];
   assert.ok(nome, 'a instrução identifica o bot');
   return nome === 'Dr. Lune' ? 'dr-night' : nome;
 };
@@ -83,6 +83,37 @@ describe('o principal no comando', () => {
     await c.ate(() => c.chamadas.length > antes && !c.casa.conversas.ocupada());
     if (falas() > total) await voz('canal', { sessionId: sessao, eventos: [{ type: 'som.iniciou' }] });
   };
+
+  test('lembrança só inclui voz da ligação até o desligamento', async () => {
+    const { canal, desde } = await c.casa.abrirCall(['radar'], null);
+    const dizer = (texto: string, meta: object, autor = 'radar') => c.casa.conversas.dizer(canal, autor, texto, { ...meta });
+    await dizer('pelo microfone', { voz: true, desdeCall: desde }, 'voce');
+    await dizer('digitada', {}, 'voce');
+    await dizer('outra chamada', { fala: true, desdeCall: desde + 1 });
+    const falas = { fala: true, desdeCall: desde };
+    await dizer('uma', falas);
+    await dizer('duas', falas);
+    const fim = await dizer('terceira fala', falas);
+    await dizer('depois do fim', falas);
+    await c.casa.lembrarDaCall(canal, ['radar'], desde, fim.seq);
+    assert.match(perguntas.at(-1)!, /pelo microfone.*terceira fala/);
+    assert.doesNotMatch(perguntas.at(-1)!, /digitada|outra chamada|depois do fim/);
+  });
+
+  test('a ponte recebe a velocidade ao abrir e só confirma se aceitar a mudança', async () => {
+    const { corpo: { sessionId } } = await voz('iniciar', { sdp: 'v=0 o', ritmo: 'calma' });
+    const rpc = rpcs.at(-1)!;
+    const regra = () => rpc.chamadas.filter(c => c.m === 'thread/realtime/appendText').at(-1)?.p.text;
+    try {
+      assert.match(regra(), /Fale devagar/);
+      assert.equal((await voz('ritmo', { sessionId, ritmo: 'rapida' })).corpo.ok, true);
+      assert.match(regra(), /Fale rápido/);
+      rpc.pedir = async () => { throw Error('recusou'); };
+      assert.ok(!(await voz('ritmo', { sessionId, ritmo: 'muito' })).corpo.ok);
+      const r = await voz('eventos', { sessionId, desde: 0 });
+      assert.deepEqual(r.corpo.eventos.filter((e: any) => e.tipo === 'ritmo').map((e: any) => e.ritmo), ['rapida']);
+    } finally { await voz('parar', { sessionId }); }
+  });
 
   test('pedido fora das habilidades: ele mesmo resolve e não acorda ninguém', async () => {
     roteiro = () => pronto('Três caminhos que dão dinheiro com o que você já tem.');
@@ -178,9 +209,9 @@ describe('o principal no comando', () => {
     const ordem: string[] = []; juizo = '{"assunto": "ter um checklist antes de publicar anúncio", "motivo": "marketing e design erram em pontos diferentes", "bots": ["marketing", "design"]}'; perguntas.length = 0;
     roteiro = async ({ sistema, pedido, porta }) => {
       const eu = quemE(sistema);
-      if (/ligação de voz/i.test(pedido)) {
+      if (/ligação (?:de voz|com Joel)/i.test(pedido)) {
         // O bot entende a fala e mexe na ligação com a ferramenta; aqui o roteiro faz o papel dele.
-        const quer = /\[(trazer|todos)\]/.exec(falaDe(pedido))?.[1];
+        const quer = /\{(trazer|todos)\}/.exec(falaDe(pedido))?.[1];
         if (quer) return fim((await porta.usar('ligacao', { acao: 'trazer', bots: quer === 'todos' ? ['todos'] : ['radar'] })).texto);
         if (/pessoal, vocês/.test(falaDe(pedido)) && !ordem.includes('passou')) { ordem.push('passou'); return fim('Boa. Cada um diz o seu. @marketing @design @video'); }
         ordem.push(`call:${eu}`); return fim(eu === 'radar' ? 'Vou levantar os cinco concorrentes.\nDepois da call: planilha com 5 concorrentes de inglês e preço' : `${eu} aqui, falta um checklist.`); }
@@ -193,10 +224,10 @@ describe('o principal no comando', () => {
     };
     const ab = await voz('iniciar', { sdp: 'v=0 o', bot: 'dr-night' }); assert.equal(ab.status, 200, ab.corpo.texto); const dr = rpcs.at(-1)!;
     assert.equal(dr.chamadas.find((x) => x.m === 'thread/realtime/start')!.p.voice, 'cove');
-    await falar(dr, 'cara, bota o cara do mercado aqui [trazer]'); assert.equal((await voz('falante', { sdp: 'v=0 o', bot: 'radar' })).status, 200); const vozDoRadar = rpcs.at(-1)!;
+    await falar(dr, 'cara, bota o cara do mercado aqui {trazer}'); assert.equal((await voz('falante', { sdp: 'v=0 o', bot: 'radar' })).status, 200); const vozDoRadar = rpcs.at(-1)!;
     await falar(dr, 'radar, levanta os concorrentes de inglês depois da ligação');
     await c.ate(() => vozDoRadar.falas().length === 1); assert.deepEqual(vozDoRadar.falas(), ['Vou levantar os cinco concorrentes.'], 'fala na voz dele, sem a linha do combinado');
-    await falar(dr, 'traz os time aí [todos]');
+    await falar(dr, 'traz os time aí {todos}');
     await falar(dr, 'pessoal, vocês, a gente publica anúncio com erro toda semana, o que falta implementar aqui? Façam uma reunião depois da ligação.');
     await c.ate(() => ordem.filter((x) => x.startsWith('call:')).length === 4);
     const combinado = (await c.casa.store.mensagens('bot:dr-night')).find(m => m.autor === 'radar' && m.meta.combinado);
@@ -204,8 +235,8 @@ describe('o principal no comando', () => {
     juizo = JSON.stringify({ ...JSON.parse(juizo), manter: [combinado!.seq] });
     await voz('parar', { sessionId: ab.corpo.sessionId });
     await c.ate(() => ordem.includes('combinado:radar') && ordem.includes('fecha') && !c.orquestra.rodando().length, 15_000);
-    assert.equal(perguntas.length, 1, 'uma pergunta pequena decide se tem assunto');
-    assert.ok(perguntas[0]!.includes('"id":' + combinado!.seq + ',"combinado"'));
+    assert.equal(perguntas.filter((p) => !p.startsWith('A ligação acabou. Para cada pessoa')).length, 1, 'uma pergunta pequena decide se tem assunto');
+    assert.ok(perguntas.some((p) => p.includes('"id":' + combinado!.seq + ',"combinado"')));
     const depois = ordem.slice(ordem.lastIndexOf('call:video') + 1).filter((x) => !x.startsWith('call:'));
     assert.deepEqual(depois.slice(0, 3), ['reunião:design', 'reunião:marketing', 'decide'], 'só os escolhidos, na ordem de entrada, e o principal decide');
     assert.deepEqual(depois.slice(3).sort(), ['combinado:radar', 'fecha', 'trabalho:design', 'trabalho:marketing']); assert.ok(depois.indexOf('fecha') > depois.indexOf('trabalho:design'));
@@ -219,10 +250,10 @@ describe('o principal no comando', () => {
   test('na ligação, quem só recebeu a palavra comenta com a voz dele, mas não mexe na ligação nem no time, e pode ficar quieto', async () => {
     juizo = '{"assunto": null}'; const tem: Record<string, string[]> = {}; const instr: Record<string, string> = {};
     roteiro = async ({ sistema, pedido, porta }) => { const eu = quemE(sistema); tem[eu] = (await porta.pedir('tools/list')).result.tools.map((t: any) => t.name); instr[eu] = pedido;
-      if (/\[todos\]/.test(falaDe(pedido))) return fim((await porta.usar('ligacao', { acao: 'trazer', bots: ['radar', 'marketing'] })).texto);
+      if (/\{todos\}/.test(falaDe(pedido))) return fim((await porta.usar('ligacao', { acao: 'trazer', bots: ['radar', 'marketing'] })).texto);
       return fim(eu === 'dr-night' ? 'Fala com eles. @radar @marketing' : eu === 'radar' ? '-' : 'Marketing aqui.'); };
     const ab = await voz('iniciar', { sdp: 'v=0 o', bot: 'dr-night' }); const dr = rpcs.at(-1)!;
-    await falar(dr, 'traz eles [todos]');
+    await falar(dr, 'traz eles {todos}');
     await voz('falante', { sdp: 'v=0 o', bot: 'radar' }); const vr = rpcs.at(-1)!; await voz('falante', { sdp: 'v=0 o', bot: 'marketing' }); const vm = rpcs.at(-1)!;
     await falar(dr, 'e aí, como a gente faz'); await c.ate(() => vm.falas().length === 1);
     assert.deepEqual(vm.falas(), ['Marketing aqui.']); assert.deepEqual(vr.falas(), [], 'o traço não é falado');
@@ -234,18 +265,18 @@ describe('o principal no comando', () => {
 
   test('call com cinco bots e sem assunto: todos saem na hora, ninguém roda e nada é gasto', async () => {
     juizo = '{"assunto": null}'; roteiro = async ({ pedido, porta }) => {
-      const quer = /\[(todos|radar|sair)\]/.exec(falaDe(pedido))?.[1];
+      const quer = /\{(todos|radar|sair)\}/.exec(falaDe(pedido))?.[1];
       return fim(!quer ? 'Tudo certo por aqui.' : (await porta.usar('ligacao', quer === 'sair' ? { acao: 'encerrar' } : { acao: 'trazer', bots: [quer] })).texto);
     }; perguntas.length = 0;
     const ab = await voz('iniciar', { sdp: 'v=0 o', bot: 'dr-night' }); const dr = rpcs.at(-1)!;
-    await falar(dr, 'chama os outros aí [todos]'); const antesDeFalar = c.chamadas.length;
+    await falar(dr, 'chama os outros aí {todos}'); const antesDeFalar = c.chamadas.length;
     await falar(dr, 'oi pessoal'); await falar(dr, 'radar, tudo bem?'); await c.ate(() => c.chamadas.length === antesDeFalar + 2 && !c.orquestra.rodando().length);
     const antes = c.chamadas.length; const canais = (await c.ler('resumo')).canais.length;
-    await falar(dr, 'era só pra ver se estava todo mundo aí, falo com vocês depois, valeu [sair]'); await c.ate(async () => (await voz('eventos', { desde: 0 })).corpo.ativa === false);
+    await falar(dr, 'era só pra ver se estava todo mundo aí, falo com vocês depois, valeu {sair}'); await c.ate(async () => (await voz('eventos', { desde: 0 })).corpo.ativa === false);
     await new Promise((ok) => setTimeout(ok, 400));
     assert.equal(c.chamadas.length, antes + 1, 'só quem desligou; nenhum bot rodou depois'); assert.equal((await c.ler('resumo')).canais.length, canais, 'nenhuma reunião aberta');
     // Conversa longa sem pedido de trabalho: acaba ali.
-    const ab2 = await voz('iniciar', { sdp: 'v=0 o', bot: 'dr-night' }); const dr2 = rpcs.at(-1)!; await falar(dr2, 'traz ele [radar]'); const comRadar = c.chamadas.length;
+    const ab2 = await voz('iniciar', { sdp: 'v=0 o', bot: 'dr-night' }); const dr2 = rpcs.at(-1)!; await falar(dr2, 'traz ele {radar}'); const comRadar = c.chamadas.length;
     await falar(dr2, 'radar, me explica de novo por que a oferta de inglês vende mais em janeiro do que em julho'); await c.ate(() => c.chamadas.length === comRadar + 1 && !c.orquestra.rodando().length);
     await voz('parar', { sessionId: ab2.corpo.sessionId }); await new Promise((ok) => setTimeout(ok, 400)); assert.ok(perguntas.length <= 2, 'no máximo uma pergunta pequena por ligação'); assert.equal(c.chamadas.length, comRadar + 1, 'ele só perguntou: ninguém se reúne nem trabalha depois');
   });

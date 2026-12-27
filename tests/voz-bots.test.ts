@@ -288,15 +288,38 @@ describe('voz por bot: BOT.md', () => {
     assert.equal(lerBot('/b/x1/BOT.md', md('voz: Coral\n')).voz, 'juniper', 'nome antigo (v2) vira a voz nova');
     assert.equal(lerBot('/b/x1/BOT.md', md('')).voz, null);
     assert.throws(() => lerBot('/b/x1/BOT.md', md('voz: robo\n')), /voz "robo" não existe/);
-    assert.throws(() => lerBot('/b/x1/BOT.md', md('', `# Personalidade\n${'a'.repeat(801)}\n`)), /passa de 800/);
+    assert.throws(() => lerBot('/b/x1/BOT.md', md('', `# Personalidade\n${'a'.repeat(1201)}\n`)), /passa de 1200/);
     assert.deepEqual(vozesAceitas('nova-voz, X!').slice(-1), ['nova-voz']);
   });
 
-  test('a personalidade entra no prompt do bot, depois do papel, sem mudar o formato', () => {
+  test('a voz livre e o trabalho falado usam a ficha sem apresentação nem ata', () => {
+    const bot = carregarBots(pastaBots, SKILLS).bots.get('radar')!;
+    const trabalho = promptDoBot(bot, { voz: true, pasta: '.', skills: [] });
+    for (const texto of [regraDoBot({ ...BOTS[2]!, personalidade: bot.secoes.Personalidade! }, '', true, true), trabalho]) {
+      assert.ok(texto.includes(bot.secoes.Personalidade!));
+      assert.match(texto, /Você é essa pessoa, não um assistente/);
+      assert.match(texto, /ria quando tiver graça.*discorde/i);
+      assert.match(texto, /Nunca soe como atendente, ata de reunião/);
+    }
+    assert.match(trabalho, /painel.*outro caminho/i);
+    assert.match(trabalho, /um único sim.*voz/i);
+  });
+
+  test('a personalidade abre o prompt do bot, antes do papel, sem mudar o formato', () => {
     const bot = carregarBots(pastaBots, SKILLS).bots.get('radar')!;
     const p = promptDoBot(bot, { pasta: '/d', skills: [] });
-    assert.ok(p.indexOf('# Personalidade') > p.indexOf('# Papel') && p.indexOf('# Personalidade') < p.indexOf('# Entradas'));
+    assert.ok(p.indexOf('# Quem você é') >= 0 && p.indexOf('# Quem você é') < p.indexOf('# Papel') && p.includes(bot.secoes.Personalidade!));
     assert.match(p, /Status: pronto \| continuar \| perguntar \| bloqueado/);
+  });
+
+  test('lembrança não é papo: a voz delega e o agente consulta conversas e memória antes de responder', () => {
+    const bot = carregarBots(pastaBots, SKILLS).bots.get('dr-night')!;
+    const voz = regraDoBot(BOTS[0]!, '', true, true);
+    assert.match(voz, /Delegate to the backend when[\s\S]*lembrar de conversa antiga/);
+    const p = promptDoBot(bot, { voz: true, pasta: '.', skills: [] });
+    assert.match(p, /já conversaram.*procurar.*histórico.*memória/i);
+    assert.match(p, /não encontrar.*diga que procurou/i);
+    assert.doesNotMatch(p, /Para conversar, responda direto, sem ler arquivos nem chamar ferramentas/);
   });
 
   test('regras da voz: o bot nunca se diz ChatGPT; o falante não conversa', () => {

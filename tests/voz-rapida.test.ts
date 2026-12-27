@@ -21,7 +21,8 @@ class Rpc extends EventEmitter {
   iniciar() {}
   parar() { this.fim = true; }
   avisar() {}
-  responder() {}
+  respostas: { success: boolean; contentItems: { text: string }[] }[] = [];
+  responder(_: number, r: { success: boolean; contentItems: { text: string }[] }) { this.respostas.push(r); this.emit('respondeu'); }
   responderErro(id: number) { this.negados.push(id); }
   async pedir(method: string, p: Record<string, unknown>) {
     if (method === 'config/read') {
@@ -31,7 +32,7 @@ class Rpc extends EventEmitter {
     if (method === 'thread/start') {
       this.fios.push(p);
       return { thread: { id: 'fio' + this.fios.length }, isolatedDynamicTools: this.isolado, modelProvider: 'openai',
-        approvalPolicy: 'never', sandbox: { type: 'readOnly', networkAccess: false }, instructionSources: [] };
+        approvalPolicy: p.approvalPolicy, sandbox: { type: 'readOnly', networkAccess: false }, instructionSources: [] };
     }
     if (method === 'turn/interrupt') this.cortes.push(p);
     if (method !== 'turn/start') return {};
@@ -41,7 +42,7 @@ class Rpc extends EventEmitter {
     const texto = (p.input as { text: string }[])[0]!.text;
     const evento = (method: string, dados: object, id?: number) =>
       this.emit(id ? 'pedido' : 'notificacao', { method, id, params: { threadId, turnId, ...dados } });
-    setImmediate(() => {
+    setImmediate(async () => {
       this.iniciou.resolve();
       if (texto.includes('demora')) return;
       if (texto.includes('falha antes')) return this.emit('saiu');
@@ -56,6 +57,12 @@ class Rpc extends EventEmitter {
         return evento('turn/completed', { turn: { id: turnId, status: 'failed', error: { codexErrorInfo: 'usageLimitExceeded' } } });
       }
       evento('thread/tokenUsage/updated', { tokenUsage: { total: { inputTokens: 30*n, cachedInputTokens: 10*n, outputTokens: 5*n } } });
+      if (texto.includes('pesquise')) {
+        const respondeu = new Promise(ok => this.once('respondeu', ok));
+        if (texto.includes('e corte')) setTimeout(() => evento('turn/completed', { turn: { id: turnId, status: 'interrupted' } }), 20);
+        evento('item/tool/call', { tool: 'pesquisar', callId: turnId, arguments: { pergunta: texto.includes('e corte') ? 'demora' : 'museus de Lisboa' } }, 15);
+        await respondeu;
+      }
       const resposta = texto.includes('objetivo longo') ? 'Vou pedir.\n```night_mandar\n' +
         JSON.stringify([{ para: 'radar', objetivo: 'x'.repeat(2400) }]) + '\n```' : 'Tudo certo.';
       evento('item/completed', { item: { type: 'agentMessage', text: resposta } });
@@ -106,6 +113,35 @@ function montar(t: TestContext, comConfig = false) {
   return { vida, servidores, tokens, fechados, exec, falar };
 }
 
+test('quem pesquisa tem a busca própria na ligação, e quem não pesquisa segue sem ela', async t => {
+  const bots = carregarBots('bots').bots;
+  const com = [...bots.values()].find(b => b.web && b.motor === 'codex')!, sem = [...bots.values()].find(b => !b.web && b.motor === 'codex');
+  const c = montar(t);
+  const r = await c.falar('pesquise os museus', com.nome);
+  assert.deepEqual(r.transcricao.ferramentas.map(f => [f.nome, f.alvo]), [['web_search', 'museus de Lisboa']]);
+  assert.deepEqual(r.transcricao.tokens, { entrada: 60, saida: 15, cache: 30 });
+  const rpc = c.servidores[0]!;
+  assert.deepEqual(rpc.respostas, [{ success: true, contentItems: [{ type: 'inputText', text: 'Tudo certo.' }] }]);
+  const tem = (n: number) => (rpc.fios[n]!.dynamicTools as { name: string }[]).some(f => f.name === 'pesquisar');
+  const busca = (n: number) => (rpc.fios[n]!.config as { web_search: string }).web_search;
+  // Quem fala fica isolado e sem busca. Quem busca não vê ferramenta nem instrução da casa.
+  assert.deepEqual([rpc.fios[0]!.isolatedDynamicTools, tem(0), busca(0)], [true, true, 'disabled']);
+  assert.deepEqual([rpc.fios[1]!.dynamicTools, busca(1), rpc.fios[1]!.sandbox], [[], 'live', 'read-only']);
+  assert.ok(!String(rpc.fios[1]!.baseInstructions).includes('Joel'));
+  assert.deepEqual(c.tokens, []);
+  if (sem) { await c.falar('oi', sem.nome); assert.equal(tem(2), false); }
+  assert.deepEqual(c.exec, []);
+});
+
+test('a busca em curso acaba junto com a fala que a pediu', async t => {
+  const c = montar(t);
+  await c.falar('pesquise e corte');
+  const rpc = c.servidores[0]!;
+  assert.deepEqual(rpc.rodadas, ['fio1', 'fio2']);
+  assert.deepEqual(rpc.cortes, [{ threadId: 'fio2', turnId: 'vez2' }]);
+  assert.deepEqual(rpc.respostas, []);
+});
+
 test('aquece uma vez, reusa o fio por bot e só aceita a ferramenta e o token da rodada', async t => {
   const c = montar(t);
   assert.equal(c.servidores.length, 1);
@@ -136,6 +172,23 @@ test('o bloco do mini agente chega inteiro mesmo sem o arquivo de saída do exec
   const r = await c.falar('objetivo longo');
   assert.ok(r.transcricao.resultado.endsWith('\n```'));
   assert.ok(r.transcricao.resultado.includes('x'.repeat(2400)));
+});
+
+test('desligar espera a última rodada, recusa outra no servidor e mantém o exec', async t => {
+  const { falar, servidores, vida, exec } = montar(t);
+  const rpc = servidores[0]!;
+  const rodada = falar('demora');
+  await rpc.iniciou.promise;
+  vida.abort();
+  assert.equal(rpc.fim, false);
+  assert.equal((await falar('outro pedido')).transcricao.resultado, 'Pelo exec.');
+  assert.deepEqual(rpc.rodadas, ['fio1']);
+  const emitir = (method: string, dados: object) => rpc.emit('notificacao', { method, params: { threadId: 'fio1', turnId: 'vez1', ...dados } });
+  emitir('item/completed', { item: { type: 'agentMessage', text: 'Terminei.' } });
+  emitir('turn/completed', { turn: { id: 'vez1', status: 'completed' } });
+  assert.equal((await rodada).transcricao.resultado, 'Terminei.');
+  assert.equal(rpc.fim, true);
+  assert.equal(exec.length, 1);
 });
 
 test('erro antes da ferramenta usa exec, depois dela não repete', async t => {

@@ -4,15 +4,19 @@
 import { soCortaSom } from '../bots/intencao.ts';
 import { FALA_PRINCIPAL, ID_PRINCIPAL, nomeDoBot } from '../core/nome.ts';
 import type { OpcoesDaSessao, RespostaNight, VozAoVivo } from './voz-ao-vivo.ts';
-import { regraDoBot, regraDoFalante, type BotComVoz } from './voz-bots.ts';
+import { ehRitmo, regraDoBot, regraDoFalante, type BotComVoz } from './voz-bots.ts';
 import type { Casa } from '../casa/casa.ts';
 import type { MensagemCasa } from '../casa/store.ts';
 
 export const MAX_NA_CALL = 6;
 
 export interface AcaoDaLigacao {
-  acao: 'ver' | 'trazer' | 'tirar' | 'encerrar' | 'passar' | 'roda' | 'roda_parar';
+  acao: 'ver' | 'trazer' | 'tirar' | 'encerrar' | 'passar' | 'roda' | 'roda_parar' | 'pedir_saida' | 'velocidade';
+  /** Só em velocidade. */
+  velocidade?: string;
   minutos?: number;
+  posicoes?: Record<string, Lado>;
+  continuar?: boolean;
   fala?: string;
   bots?: string[];
 }
@@ -35,13 +39,19 @@ interface FalaEmCurso {
   sinal: AbortSignal;
   pendentes: (FalaDoJoel & { soSilencio: boolean })[];
   recebeuComplemento: boolean;
+  jaDisse?: string;
 }
 
 const MARCA_RESPOSTA = '[RESPOSTA]';
+/** O agente entendeu que Joel só concordou. Traço sozinho não diz isso e, numa fala direta, volta para ele responder. */
+const SO_CONCORDOU = '— ok';
+const calou = (fala: string): boolean => /^[\s\-–—.]*$/.test(fala);
+const concordou = (fala: string): boolean => /^[-–—]\s*ok[.!]?$/i.test(fala.trim());
 const MESMA_FALA = 'Continuação da mesma fala de Joel. Aplique o complemento ao pedido em andamento, sem repetir ações. Se for só ajuste de como fazer, não confirme nem narre. Se trouxer trabalho ou pergunta nova, atenda também e dê o resultado.';
 
 export interface ControleDaLigacao {
   livre?: boolean;
+  contextoRoda?: string;
   trabalho?: boolean;
   aoDesligar?(): Promise<void>;
   mensagem?: Promise<MensagemCasa | null>;
@@ -49,6 +59,8 @@ export interface ControleDaLigacao {
   /** Retira apenas os trechos ainda não entregues ao bot desta rodada. */
   notaNaVoz?(): string | undefined;
   complementoDe?: { texto: string; marca: string };
+  /** A voz falou antes de entregar o pedido. Pode ter sido a resposta inteira ou só um "já vou". */
+  jaDisse?: string;
   resumo?: string;
   desde?: number;
   /** Limita o adiantamento a uma resposta enquanto a anterior está tocando. */
@@ -66,15 +78,24 @@ export interface ControleDaLigacao {
   sinal?: AbortSignal;
   vida?: AbortSignal;
   resultado?(texto: string): void;
+  /** Esta resposta entregou a palavra a outro bot, que fala no lugar dela. */
+  passouPalavra?: boolean;
 }
 
 interface ControleDaRodada extends ControleDaLigacao {
-  passouPalavra?: boolean;
   fechar(): void;
 }
 
 export interface DepsDaCall {
   aquecer?(vida: AbortSignal): void;
+  /** O que vale para toda voz desta ligação (a velocidade da fala). */
+  extraDaRegra?(): string;
+  /** Verdadeiro se alguma voz recebeu. */
+  mudarRitmo?(velocidade: string): boolean | Promise<boolean>;
+  /** O que este bot pensa do assunto antes de ouvir os outros. Sem isso todos seguem quem falou primeiro. */
+  pensar?(bot: string, assunto: string): Promise<string>;
+  /** De 0 a 1. Quem fala em seguida não é uma fila fixa. */
+  sorteio?(): number;
   bot(nome: string): BotComVoz | null;
   bots(): BotComVoz[];
   principal: VozAoVivo;
@@ -87,14 +108,14 @@ export interface DepsDaCall {
   ociosaMs?: number;
   esperaVozMs?: number;
   abrir(presentes: string[]): Promise<{ canal: string; desde: number }>;
-  responder(
+  responder: ((
     canal: string,
     texto: string,
     bots: string[],
     presentes: string[],
     aoFalar: (bot: string, texto: string) => void,
     controle: ControleDaLigacao,
-  ): Promise<void>;
+  ) => Promise<void>) & { aoMudarEquipe?(conferir: () => void): () => void };
   parar?(texto: string, canal: string | null): Promise<{ texto: string; resto: string } | null>;
   /** A fala é ordem de parar? Corta o som e a fila na hora, mesmo que não haja nada rodando para o programa parar. */
   ehParar?(texto: string): boolean;
@@ -170,31 +191,98 @@ export function gravarPapo(casa: Casa): NonNullable<DepsDaCall['gravar']> {
     }
     const m = await casa.conversas.dizer(canal, autor, texto, autor === 'voce'
       ? { voz: true, desdeCall: desde }
-      : { fala: true, ...(anterior?.autor === 'voce' ? { pedido: anterior.id } : {}) });
+      : { fala: true, desdeCall: desde, ...(anterior?.autor === 'voce' ? { pedido: anterior.id } : {}) });
     await casa.store.lerCanal(canal);
     return m;
   };
 }
 
-const PASSAR = 'Quando Joel quiser que vocês conversem entre si, discutam, debatam, façam reunião ou continuem a conversa NA LIGAÇÃO, use ligacao com acao roda uma vez, fala com o assunto, bots com todos os participantes (vazio para todos os presentes). As vozes revezam sozinhas até o prazo ou até ele mandar parar. Nesse caso use roda_parar sem desligar. Quando Joel quiser ouvir outra pessoa, mesmo sem dizer o nome, use ligacao com acao passar, bots com um único id presente e fala opcional com a pergunta pendente. Nunca escreva @nome para passar a palavra. Quem entra já cumprimenta. Ao trazer, iniciar roda ou passar, fique em silêncio e escreva só um traço.';
-const REAGIR = 'Reaja agora ao último colega em duas ou três frases sobre o assunto da roda. Não comece com nome de ninguém nem com "Fulano:". Discorde ou complete. Se todos já concordam, traga um contraponto ou um exemplo concreto do seu trabalho. Não repita, não cumprimente, não anuncie quem fala depois, não peça ao Joel para chamar ninguém e não entregue ao agente. Se Joel falar, responda a ele.';
-const CONCLUIR = 'Feche a roda agora em duas frases. Não comece com nome de ninguém. Dê a conclusão e só a decisão que depende do Joel. Não passe a palavra nem entregue ao agente.';
+const PASSAR = [
+  'Quando Joel quiser que vocês conversem entre si, discutam, debatam ou façam reunião NA LIGAÇÃO, use ligacao com acao roda uma vez, fala com a proposta exata e bots com todos os participantes (vazio para todos os presentes).',
+  'Se pedir lados, defina posicoes por id conforme o pedido. Se só deu quantidades, escolha quem fica a favor e contra, inclusive você se participar. Sem lados, omita posicoes.',
+  'As vozes revezam sozinhas até o prazo ou até ele mandar parar. Nesse caso use roda_parar sem desligar. Se ele só corrigir ou complementar, a roda ativa já recebe a fala e segue sozinha. Para retomar a interrompida use roda com continuar=true.',
+  'Para ouvir outra pessoa use ligacao com acao passar, bots com um id presente e fala com a pergunta pendente. Quando ele mandar alguém sair, use ligacao com acao pedir_saida e cada um se despede e sai sozinho. Use tirar só se ele pediu que você tire. Ao trazer, pedir saída, iniciar roda ou passar, escreva só um traço.',
+].join(' ');
+const REAGIR = 'Sua vez. Reaja de verdade ao que acabaram de dizer, do seu jeito e no tamanho que pedir: rir, zoar, duvidar, contar um caso, trazer ideia sua, mudar o rumo, cutucar um colega pelo nome ou admitir que ele te pegou. Diga o que você pensa, não o que o cargo diria. Defenda até te convencerem. Não repita, não resuma, não dê lista de sugestões nem narre seu nome antes da fala. Sem delegar. Se Joel falar, responda a ele.'
+const DESPEDIR = 'Joel pediu que você saia da ligação. Despeça-se agora em poucas palavras, do seu jeito, sem perguntar nada. Você sai por conta própria logo em seguida.';
+const CONCLUIR = 'Feche a roda em poucas frases e bata o martelo: a decisão é sua, com o seu humor. Diga o que fica decidido e por quê, de quem foi a ideia boa e o que você descartou. Ninguém se entendeu? Diga isso e escolha assim mesmo. Joel pode mudar depois. Não invente acordo nem delegue.'
+const MUDANCA = 'Mudei de lado porque';
+const DEBATER = `Defenda seu lado com vontade: um argumento novo, um exemplo, uma alfinetada no último do outro lado. Não ceda por educação nem proponha meio-termo. Só mude se te convencerem de verdade. Aí comece com "${MUDANCA}" e diga quem te convenceu e com qual argumento. Tamanho livre, sem saudação, repetição ou delegação. Se Joel falar, responda a ele.`
+const FECHAR_DEBATE = 'Feche a roda em poucas frases. Diga quem convenceu quem e com qual argumento, ou que ninguém mudou de lado. Depois bata o martelo: qual lado leva e por quê. Não invente consenso, não repita ressalvas nem passe a palavra.'
+
+type Lado = 'a favor' | 'contra';
+interface Debate {
+  posicoes: Map<string, Lado>;
+  argumentos: Map<string, string>;
+  mudancas: string[];
+  ressalvaOferecida: boolean;
+}
+
+function ultimoAdversario(d: Debate, lado: Lado): string | undefined {
+  return Array.from(d.argumentos).findLast(([id]) => d.posicoes.get(id) !== lado)?.[1];
+}
+
+function registrarArgumento(d: Debate, bot: string, texto: string): void {
+  const lado = d.posicoes.get(bot);
+  if (!lado) return;
+  const outro = lado === 'contra' ? 'a favor' : 'contra';
+  const fala = nomeDoBot(bot) + ': ' + texto;
+  // Só o próprio participante anuncia a mudança. Nunca interpretar uma fala de Joel ou uma leitura.
+  if (ultimoAdversario(d, lado) && texto.toLowerCase().startsWith(MUDANCA.toLowerCase() + ' ')) {
+    d.posicoes.set(bot, outro);
+    d.mudancas.push(fala.slice(0, 500));
+  }
+  // A ordem do mapa é a das falas. Depois de uma mudança ninguém rebate a si mesmo.
+  d.argumentos.delete(bot);
+  d.argumentos.set(bot, fala);
+}
+
+function contextoDebate(r: Roda, bot: string, ordem: string): string {
+  const d = r.debate;
+  if (!d) return '';
+  const lado = d.posicoes.get(bot);
+  const ultima = lado && ultimoAdversario(d, lado);
+  return [
+    'Posições: ' + r.bots.map(n => nomeDoBot(n) + ': ' + (d.posicoes.get(n) ?? 'sem lado')).join(', '),
+    ordem === CONCLUIR ? 'Mudanças declaradas: ' + (d.mudancas.join('\n') || 'nenhuma') : [
+      'Sua posição: ' + (lado ?? 'sem lado definido, não assuma um'),
+      lado && ultima && 'Última fala do outro lado: ' + ultima,
+      ordem === REAGIR && lado === 'contra' && !d.ressalvaOferecida
+        ? 'Só nesta fala você pode fazer a única ressalva de risco da roda, se necessário.'
+        : 'Não faça ressalva de risco nesta fala.',
+    ].filter(Boolean).join('\n'),
+  ].join('\n');
+}
 
 interface Roda {
   bots: string[];
+  /** A opinião de cada um, formada em separado. */ ideias?: Map<string, string>;
+  /** Quem falou, do mais antigo ao mais recente. */ falaram?: string[];
+  /** O colega que acabou de ser chamado pelo nome. */ chamado?: string;
+  /** Quantas vezes seguidas a palavra foi por chamado: dois não tomam a roda. */ chamados?: number;
+  proximo?: string;
+  esperandoIdeiaAte?: number;
+  pensando?: Set<string>;
+  esperandoSomAte?: number;
   assunto: string;
+  complementos: string;
+  debate?: Debate;
   fim: number;
   mudas: number;
   interrompida: boolean;
-  fase: 'pausa' | 'conectando' | 'inicio' | 'falando' | 'cauda';
+  fase: 'pausa' | 'ideia' | 'conectando' | 'inicio' | 'falando' | 'cauda';
   turno?: unknown;
   timer?: NodeJS.Timeout;
 }
 
+const fezAlgo = (meta?: Record<string, unknown>): boolean =>
+  meta?.pediuSintese === true || [meta?.passos, meta?.arquivos, meta?.gravado, meta?.aprendeu, meta?.mostras, meta?.mudancas, meta?.guardou, meta?.ajuda, meta?.comprovantes, meta?.filhos, meta?.recusados]
+    .some(itens => Array.isArray(itens) && itens.length > 0);
+
 /** Uma mensagem do dono por pedido. A réplica usa o mesmo id e recebe a fala do colega por inteiro. */
 export function conversaDaEquipe(casa: Casa): DepsDaCall['responder'] {
   let ultima: { canal: string; desde?: number; chave: string; mensagem: Promise<MensagemCasa | null>; fim: Promise<void>; respostas: string[] } | undefined;
-  return async (canal, texto, quem, _presentes, falar, controle) => {
+  const responder: DepsDaCall['responder'] = async (canal, texto, quem, _presentes, falar, controle) => {
     const grupo = canal === 'grupo:voz:ligacoes';
     const chave = normalizar(texto);
     const antes = ultima;
@@ -225,7 +313,7 @@ export function conversaDaEquipe(casa: Casa): DepsDaCall['responder'] {
       await casa.store.lerCanal(canal);
       const sincronizar = async () => {
         const c = await casa.store.canal(canal);
-        if (c?.tipo !== 'grupo' || !controle.aberta()) return;
+        if (c?.tipo !== 'grupo' || !controle.aberta() || controle.sinal?.aborted) return;
         const bots = grupo ? controle.presentes() : [...new Set([...c.bots, ...controle.presentes()])];
         if (bots.join() !== c.bots.join()) await casa.store.mudarCanal(canal, { bots });
       };
@@ -238,24 +326,28 @@ export function conversaDaEquipe(casa: Casa): DepsDaCall['responder'] {
         if (!controle.presentes().includes(bot)) continue;
         const outros = controle.presentes().filter((n) => n !== bot);
         const instrucao = [
-          'Ligação de voz com Joel. Dê o resultado em uma ou duas frases, sem narrar etapas. Se ele só concordou ou a tarefa ainda está com outro bot, escreva só um traço. A transcrição pode conter erros.',
-          'Conversa e imagem ficam no Codex. Só para pesquisa real ou modelagem de oferta, peça ao Claude uma tarefa curta e específica e use o resultado no Codex.',
+          'Ligação com Joel. Para trabalho, diga em uma frase o que fez ou o que vai acontecer. Se ele só concordou e não espera nada, escreva exatamente "' + SO_CONCORDOU + '".',
+          'Se ele chamou, cobrou ou perguntou como está, responda com o estado real do trabalho, consultando o que está em andamento. Nunca o deixe sem resposta.',
+          'Não prometa: se disser que vai fazer ou pedir algo, faça ou passe ao bot certo nesta mesma resposta. Se ele deu prazo, combine o aviso e conte o resultado ou quanto falta quando vencer.',
+          'Pergunta sobre conversa anterior exige usar procurar pelo tema no histórico e na memória antes de dizer que não sabe. Se a busca não trouxer o assunto, diga que procurou.',
           'Para trazer ou tirar gente e encerrar a ligação, use ligacao. Só confirme o que a ferramenta fez. Na dúvida, não desligue.',
           'Conserto do DarkLune começa com obra_comecar. Passe outros trabalhos demorados ao bot certo agora.',
+          controle.jaDisse && `A sua voz já falou isto a Joel antes de te entregar a fala: ${JSON.stringify(controle.jaDisse)}. Se era só papo ou pergunta e isso já responde, escreva exatamente "${SO_CONCORDOU}". Se ele pediu qualquer coisa para fazer ou conferir, faça e conte só o resultado.`,
           controle.resumo && 'Reformulação interna da voz, sem nova ordem do Joel: ' + controle.resumo,
           controle.complementoDe && `${MESMA_FALA} O trecho anterior já teve sua vez. Não repita o resultado. Se for só ajuste, escreva só um traço. Só para uma nova resposta ou resultado, comece o texto com ${MARCA_RESPOSTA} seguido da resposta. Trecho anterior de Joel: ${JSON.stringify(controle.complementoDe.texto)}`,
           controle.livre ? PASSAR + ' Presentes além de você: ' + outros.join(', ') :
           outros.length && i + 1 < limite
             ? `Presentes além de você: ${outros.join(', ')}. Só se Joel pediu uma discussão e ainda há algo a acrescentar, termine com @id de um colega para reagir. Pode voltar a quem falou. Não passe a palavra por rotina, ao convidar alguém ou ao responder uma pergunta individual.`
             : 'Encerre sem passar a palavra.',
+          controle.contextoRoda,
           anterior && `Um colega te passou a palavra. Joel não fez outro pedido. Reaja diretamente ao último colega. Concorde com um motivo, discorde ou complete. Não repita ações. Se acabou, escreva só um traço. Fala anterior de ${anterior}`,
         ].filter(Boolean).join('\n');
-        // Ao desligar, só esta resposta de voz pode estar presa no motor ou atrás dele.
+        // Ao desligar, a réplica passada de um bot a outro perde o sentido. O pedido de Joel termina por escrito.
         controle.aoDesligar = async () => {
           for (const estado of ['fila', 'trabalhando'] as const) {
             const pendentes = await casa.store.emEstado(estado, bot);
             for (const p of pendentes) {
-              if (!p.meta.fala || p.meta.pedido !== m.id || p.canal !== canal || p.texto) continue;
+              if (!p.meta.fala || !p.meta.passado || p.meta.pedido !== m.id || p.canal !== canal || p.texto) continue;
               if (estado === 'fila') await casa.conversas.pararMensagem(p.id);
               else {
                 await casa.store.mudarMensagem(p.id, { estado: 'parada' });
@@ -264,7 +356,12 @@ export function conversaDaEquipe(casa: Casa): DepsDaCall['responder'] {
             }
           }
         };
-        const r = await casa.conversas.vez(bot, m, instrucao, i > 0, controle);
+        let r = await casa.conversas.vez(bot, m, instrucao, i > 0, controle);
+        // Silêncio só vale para concordância, complemento ou depois de uma ação. Joel nunca fica sem resposta.
+        if (i === 0 && !controle.complementoDe && r.estado === 'feita' && calou(r.texto) && !fezAlgo(r.meta) && !controle.passouPalavra && controle.aberta()) {
+          if (r.id) await casa.store.mudarMensagem(r.id, { estado: 'parada', texto: '', meta: { seguiu: true } });
+          r = await casa.conversas.vez(bot, m, instrucao + '\nVocê ficou em silêncio e Joel está esperando. Responda à fala dele em uma frase, com o estado real.', false, controle);
+        }
         delete controle.aoDesligar;
         if (r.id && r.meta?.pedido === m.id) atual.respostas.push(r.id);
         if (!controle.aberta() || r.estado === 'parada') break;
@@ -278,7 +375,7 @@ export function conversaDaEquipe(casa: Casa): DepsDaCall['responder'] {
           proximos.unshift(proximo);
           fala = fala.slice(0, -fim.length).trim();
         }
-        if (/^[\s\-–—.]*$/.test(fala)) continue;
+        if (calou(fala) || concordou(fala)) continue;
         // Uma confirmação livre não ganha áudio depois do resultado. Só o modelo
         // pode identificar uma nova resposta, sem classificar as palavras de Joel.
         if (controle.complementoDe && r.estado === 'feita' && !r.meta?.respostaNova) {
@@ -291,8 +388,7 @@ export function conversaDaEquipe(casa: Casa): DepsDaCall['responder'] {
             Array.isArray(meta?.ajuda) && meta.ajuda.some(a => a.estado === 'trabalhando')) continue;
         const anteriorTerminou = controle.aguardarVez?.();
         if (r.estado === 'falhou' || meta?.erro || meta?.combinado || meta?.status === 'bloqueado' || meta?.status === 'perguntar' ||
-            [meta?.passos, meta?.arquivos, meta?.gravado, meta?.aprendeu, meta?.mostras, meta?.mudancas,
-              meta?.guardou, meta?.ajuda].some(itens => Array.isArray(itens) && itens.length)) controle.trabalho = true;
+            fezAlgo(meta)) controle.trabalho = true;
         falar(bot, fala);
         await sincronizar();
         anterior = bot + '\n' + fala;
@@ -305,6 +401,10 @@ export function conversaDaEquipe(casa: Casa): DepsDaCall['responder'] {
       }
     } finally { turno.resolve(); }
   };
+  responder.aoMudarEquipe = conferir => casa.eventos?.ouvir?.(e => {
+    if (e.tipo === 'mudou' && e.o === 'bots') conferir();
+  });
+  return responder;
 }
 
 export class CallComBots {
@@ -315,20 +415,21 @@ export class CallComBots {
     pronta: boolean;
     timer?: NodeJS.Timeout;
   }>();
+  /** Quem Joel mandou sair e ainda vai se despedir, um por vez. */
+  private saindo: { bots: string[]; timer?: NodeJS.Timeout } | null = null;
   private esperando: { bot: string; acordar(): void } | null = null;
   private falando: string | null = null;
   private naFila = 0;
   private readonly passaram = new Set<string>();
-  private readonly entradas = new Map<string, number>();
+  private readonly entradas = new Map<string, AbortController>();
   private fila: Promise<void> = Promise.resolve();
   private conversa: Promise<{ canal: string; desde: number }> | null = null;
   private aberta = true;
   private calado = 0;
   private readonly vida = new AbortController();
   private rodada = new AbortController();
-  private sequencia = 0;
+  private readonly temCadastro: boolean;
   private fechando: Promise<void> | null = null;
-  private desligarPrincipal = false;
   private respostasEmCurso = 0;
   private readonly aguardandoAudio = new Set<ControleDaLigacao>();
   private entregas = Promise.resolve();
@@ -364,15 +465,20 @@ export class CallComBots {
   private vezDaPalavra = 0;
   private turnoDoDono?: string;
   private readonly ultimoPapo = new Map<string, string>();
-  private historico: { n: number; autor: string; texto: string; origem: string | null }[] = [];
-  private readonly recebido = new Map<string, { sessao: string; ate: number; roda?: Roda }>();
+  private readonly ultimaEntrega = new Map<string, string>();
+  /** Joel falou depois da entrega destes bots: um trecho curto igual pode ser resposta nova ("às nove"). */
+  private falouDepois = new Set<string>();
+  private readonly entrouApos = new Map<string, number>();
+  private readonly historico: { n: number; autor: string; texto: string; origem: string | null }[] = [];
+  private readonly recebido = new Map<string, { sessao: string; ate: number; roda?: Roda; complementos?: string; ideia?: string }>();
   private gravacao: Promise<MensagemCasa | null> = Promise.resolve(null);
   private ultimaFala?: FalaDoJoel;
   private perguntaPendente?: FalaDoJoel;
-  private ordem?: string;
+  private ordem?: { texto: string; fecho?: Roda };
   private foco?: string;
   private limiteDaTroca?: NodeJS.Timeout;
   private roda?: Roda;
+  private suspensa?: { roda: Roda; restante: number };
   private contando = false;
   private avisosDaRoda: { texto: string; tentativas: number }[] = [];
 
@@ -390,16 +496,56 @@ export class CallComBots {
     return this.com === this.o.lead ? this.o.principal : this.vozes.get(this.com);
   }
 
+  private iniciarRoda(r: Roda): void {
+    delete this.suspensa;
+    this.vezDaPalavra++;
+    clearTimeout(this.limiteDaTroca);
+    delete this.ordem;
+    this.roda = r;
+    if (!r.ideias) {
+      const ideias = r.ideias = new Map<string, string>();
+      if (this.o.pensar) {
+        r.esperandoIdeiaAte = Date.now() + 1500;
+        const pensando = r.pensando = new Set(r.bots);
+        for (const bot of r.bots) void this.o.pensar(bot, r.assunto).catch(() => '').then(t => {
+          pensando.delete(bot);
+          if (t.trim()) ideias.set(bot, t.trim().slice(0, 400));
+          if (this.roda === r && r.fase === 'ideia' && r.proximo === bot && (this.o.aindaAtual?.() ?? true)) this.avancar(r);
+        });
+      }
+    }
+    this.pausa(r);
+  }
+
+  /** Como numa conversa: responde quem foi chamado. Sem chamado, entra alguém que está há mais tempo calado, sem ordem fixa. */
+  private quemFala(r: Roda): string {
+    if (r.proximo && r.bots.includes(r.proximo)) return r.proximo;
+    const outros = r.bots.filter(n => n !== this.com);
+    if (!outros.length) return r.proximo = r.bots[0]!;
+    if (r.chamado && outros.includes(r.chamado) && (r.chamados ?? 0) < 3) {
+      r.chamados = (r.chamados ?? 0) + 1;
+      return r.proximo = r.chamado;
+    }
+    r.chamados = 0;
+    const i = r.bots.indexOf(this.com) + 1;
+    const vez = [...r.bots.slice(i), ...r.bots.slice(0, i)].filter(n => n !== this.com);
+    const quando = (n: string) => r.falaram?.lastIndexOf(n) ?? -1;
+    vez.sort((a, b) => quando(a) - quando(b));
+    const sorte = Math.min(0.999, Math.max(0, (this.o.sorteio ?? Math.random)()));
+    return r.proximo = vez[Math.floor(sorte * Math.ceil(vez.length / 2))]!;
+  }
+
   private agendar(r: Roda, fase: Roda['fase'], ms: number): void {
     clearTimeout(r.timer);
     r.fase = fase;
     r.timer = setTimeout(() => {
       if (this.roda !== r || !this.aberta || !(this.o.aindaAtual?.() ?? true)) return;
+      if (Date.now() >= r.fim) return this.avancar(r);
       if (fase === 'cauda') return this.pausa(r);
       if (fase === 'falando') this.vozAtual()?.calar();
-      if (fase === 'inicio' && Date.now() < r.fim && ++r.mudas >= 2 * r.bots.length) return this.pararRoda();
+      if (fase === 'inicio' && ++r.mudas >= 2 * r.bots.length) return this.pararRoda();
       this.avancar(r);
-    }, ms);
+    }, Math.min(ms, Math.max(0, r.fim - Date.now())));
     r.timer.unref();
   }
 
@@ -408,18 +554,26 @@ export class CallComBots {
   }
 
   private avancar(r: Roda): void {
-    if (this.respostasEmCurso || this.contando || this.vozAtual()?.falandoAgora) {
-      this.agendar(r, 'pausa', 100);
-      return;
-    }
-    if (Date.now() >= r.fim) {
+    this.conferirEquipe();
+    if (this.roda !== r) return;
+    const agora = Date.now();
+    if (agora >= r.fim) {
       this.pararRoda();
-      this.passar(this.o.lead, CONCLUIR);
+      this.passar(this.o.lead, CONCLUIR, { fecho: r });
       return;
     }
+    const voz = this.vozAtual();
+    if (voz?.falandoAgora) {
+      r.esperandoSomAte ??= agora + 60_000;
+      if (agora < r.esperandoSomAte) return this.agendar(r, 'pausa', 100);
+      voz.calar();
+    }
+    delete r.esperandoSomAte;
+    if (this.respostasEmCurso || this.contando) return this.agendar(r, 'pausa', 100);
     const aviso = r.fase === 'pausa' && this.vozAtual()?.ativa ? this.avisosDaRoda.shift() : undefined;
     if (aviso) {
       this.contando = true;
+      this.agendar(r, 'pausa', r.fim - agora);
       void this.dizer(this.com, aviso.texto, this.calado, this.entradas.get(this.com), true)
         .catch(() => false).then(dito => {
           this.contando = false;
@@ -433,7 +587,8 @@ export class CallComBots {
     }
     r.interrompida = false;
     const i = r.bots.indexOf(this.com) + 1;
-    const fila = [...r.bots.slice(i), ...r.bots.slice(0, i)];
+    const escolhido = this.quemFala(r);
+    const fila = [escolhido, ...[...r.bots.slice(i), ...r.bots.slice(0, i)].filter(n => n !== escolhido)];
     const pronta = (bot: string) => bot === this.o.lead ? this.o.principal.ativa :
       this.pedidas.get(bot)?.pronta && this.vozes.get(bot)?.ativa;
     const proximo = fila[0]!;
@@ -444,6 +599,13 @@ export class CallComBots {
     }
     const bot = fila.find(pronta);
     if (!bot) return this.pausa(r);
+    if (!r.falaram?.length && r.pensando?.has(bot) && r.esperandoIdeiaAte && agora < r.esperandoIdeiaAte) {
+      r.proximo = bot;
+      return this.agendar(r, 'ideia', r.esperandoIdeiaAte - agora);
+    }
+    delete r.proximo;
+    delete r.chamado;
+    r.falaram = [...(r.falaram ?? []).filter(n => n !== bot), bot];
     this.agendar(r, 'inicio', Math.min(20_000, r.fim - Date.now()));
     this.passar(bot, REAGIR);
   }
@@ -456,24 +618,29 @@ export class CallComBots {
       this.agendar(r, 'pausa', 3000);
     } else {
       r.turno = id;
-      if (terminou) this.agendar(r, 'cauda', 3000);
-      else this.agendar(r, 'falando', 60_000);
+      if (terminou) return this.agendar(r, 'cauda', 3000);
+      const comecou = r.fase !== 'falando';
+      this.agendar(r, 'falando', 60_000);
+      if (comecou) this.adiantarContexto(r);
     }
   }
 
   opcoesLivres(bot: string): OpcoesDaSessao {
     const ficha = this.o.bot(bot)!;
-    const temPalavra = () => this.aberta && this.com === bot;
+    const entrada = this.entradas.get(bot);
+    const temPalavra = () => this.aberta && this.com === bot && this.entradas.get(bot) === entrada;
     const emCurso = new Map<string, FalaEmCurso>();
     return {
-      voz: ficha.voz, regra: regraDoBot(ficha, '', true, true), quem: bot, livre: true,
+      voz: ficha.voz, regra: regraDoBot(ficha, this.o.extraDaRegra?.() ?? '', true, true), quem: bot, livre: true,
       pelaTranscricao: true, pausaMs: 300, temPalavra,
       turno: (papel, id, terminou) => {
         if (!temPalavra()) return;
         if (papel === 'user' && !terminou && typeof id === 'string') this.turnoDoDono = id;
         this.turnoDaRoda(papel, id, terminou);
+        if (papel === 'assistant' && terminou && this.saindo?.bots[0] === bot) this.marcarSaida(bot, 2500);
       },
       somAcabou: id => {
+        if (this.saindo?.bots[0] === bot && this.saindo.timer) this.marcarSaida(bot, 200);
         const r = this.roda;
         if (temPalavra() && r?.fase === 'cauda' && r.turno === id) this.pausa(r);
       },
@@ -492,7 +659,7 @@ export class CallComBots {
         }
         if (origem.soSilencio) return { texto: '', calado: true };
         // Reserve antes do primeiro await. Dois trechos podem chegar no mesmo lote.
-        const atual: FalaEmCurso = { palavra: this.vezDaPalavra, sinal: this.rodada.signal, pendentes: [], recebeuComplemento: false };
+        const atual: FalaEmCurso = { palavra: this.vezDaPalavra, sinal: this.rodada.signal, pendentes: [], recebeuComplemento: false, jaDisse: origem.jaDisse };
         emCurso.set(origem.turno, atual);
         const liberar = () => { if (emCurso.get(origem.turno) === atual) emCurso.delete(origem.turno); };
         let depois: Promise<string> | undefined;
@@ -513,15 +680,32 @@ export class CallComBots {
   }
 
   private registrar(autor: string, texto: string, leitura = false): void {
-    if (autor === 'voce' && this.roda) {
-      if (this.o.ehParar?.(texto)) this.pararRoda();
-      else if (this.roda.fase !== 'cauda') this.turnoDaRoda('user', undefined, true);
+    if (!leitura && autor !== 'voce') {
+      const trecho = normalizar(texto);
+      // Após uma interrupção, a continuação da leitura pode vir marcada como papo.
+      // Resposta nova começa com maiúscula; sobra de frase cortada, não.
+      const minimo = this.falouDepois.has(autor) && /^\P{L}*\p{Lu}/u.test(texto) ? 6 : 2;
+      if (trecho.split(' ').length >= minimo && this.ultimaEntrega.get(autor)?.includes(` ${trecho} `)) return;
+      this.ultimaEntrega.delete(autor);
+    } else if (autor === 'voce') this.falouDepois = new Set(this.ultimaEntrega.keys());
+    const r = this.roda ?? this.suspensa?.roda;
+    if (autor === 'voce' && r) {
+      if (this.o.ehParar?.(texto)) {
+        if (!soCortaSom(texto)) delete this.suspensa;
+        else if (this.roda) this.suspensa = { roda: r, restante: Math.max(0, r.fim - Date.now()) };
+        this.pararRoda();
+      } else {
+        // O ditado pode chegar em vários turnos. Preserve o tema original e as correções fora da janela das réplicas.
+        r.complementos = (r.complementos + '\nJoel: ' + texto).slice(-6000);
+        if (this.roda && r.fase !== 'cauda') this.turnoDaRoda('user', undefined, true);
+      }
     } else if (this.roda) {
+      if (!leitura && this.roda.debate) registrarArgumento(this.roda.debate, autor, texto);
       this.roda.mudas = 0;
+      this.roda.chamado = citados(texto, this.roda.bots.filter(n => n !== autor)).at(-1);
       this.agendar(this.roda, 'cauda', 3000);
     }
-    // A numeração continua mesmo quando a janela descarta as falas mais antigas.
-    const n = (this.historico.at(-1)?.n ?? 0) + 1;
+    const n = this.historico.length + 1;
     const origem = autor === 'voce' ? null : this.vozAtual()?.sessaoId ?? null;
     if (this.o.livre && !leitura) {
       // Uma concordância ainda se refere à resposta anterior. Um novo pedido pode ter a mesma resposta.
@@ -529,11 +713,13 @@ export class CallComBots {
       else if (texto.includes('?') || !/^(isso|sim|certo|entendi|ok)$/.test(normalizar(texto))) this.ultimoPapo.clear();
     }
     this.historico.push({ n, autor, texto, origem });
-    this.historico = this.historico.slice(-64);
+    // Adiante também a última fala se ela ocupar mais de dois recados.
+    if (this.roda && autor !== 'voce' && Buffer.byteLength(texto) > 1000) this.adiantarContexto(this.roda);
     const gravar = this.o.gravar;
     // Uma leitura já está no canal como resposta do agente.
     if (leitura) this.gravacao = this.gravacao.then(() => null);
-    if (gravar && !leitura) {
+    // A voz às vezes entrega só a pontuação que sobrou de uma frase interrompida.
+    if (gravar && !leitura && /[\p{L}\p{N}]/u.test(texto)) {
       this.conversa ??= this.o.abrir(this.presentes()).catch(erro => { this.conversa = null; throw erro; });
       const conversa = this.conversa;
       this.gravacao = Promise.all([this.gravacao, conversa]).then(([antes, { canal, desde }]) =>
@@ -546,7 +732,7 @@ export class CallComBots {
     }
   }
 
-  private passar(bot: string, ordem: string, foco?: string, pergunta?: FalaDoJoel): void {
+  private passar(bot: string, ordem: string, { foco, pergunta, fecho }: { foco?: string; pergunta?: FalaDoJoel; fecho?: Roda } = {}): void {
     if (this.roda && ordem !== REAGIR && ordem !== CONCLUIR) this.turnoDaRoda('user', undefined, true);
     const anterior = this.com;
     const vozAnterior = anterior === this.o.lead ? this.o.principal : this.vozes.get(anterior);
@@ -555,7 +741,7 @@ export class CallComBots {
     this.perguntaPendente = ordem === REAGIR || ordem === CONCLUIR ? undefined : pergunta ?? this.ultimaFala ?? this.perguntaPendente;
     this.foco = foco;
     this.com = bot;
-    this.ordem = ordem;
+    this.ordem = { texto: ordem, fecho };
     clearTimeout(this.limiteDaTroca);
     if (anterior !== bot) {
       this.vezDaPalavra++;
@@ -578,25 +764,63 @@ export class CallComBots {
   private entregarPalavra(): void {
     if (this.ordem === undefined) return;
     clearTimeout(this.limiteDaTroca);
-    if (this.enviarContexto(this.com, this.ordem)) delete this.ordem;
+    if (this.enviarContexto(this.com, this.ordem.texto, this.ordem.fecho)) delete this.ordem;
   }
 
-  // Só na vez de falar: texto mandado antes fazia a voz responder sozinha, muda, e perder a vez.
-  private enviarContexto(bot: string, ordem: string): boolean {
+  /** O que esta voz ainda não ouviu. Cada 500 bytes ocupam 0,4 s da linha dela, por isso só vai o que falta. */
+  private novidades(bot: string, sessao: string, r?: Roda): { texto: string; falas: string; recebido: { sessao: string; ate: number; roda?: Roda; complementos?: string; ideia?: string } } {
+    const anterior = this.recebido.get(bot);
+    const antes = anterior?.sessao === sessao ? anterior : undefined;
+    const entrada = this.entrouApos.get(bot) ?? 0;
+    const novas = this.historico.slice(antes?.ate ?? 0).filter(f => f.origem !== sessao);
+    const linha = (f: typeof novas[number]) => (f.autor === 'voce' ? 'Joel' : nomeDoBot(f.autor)) + ': ' + f.texto;
+    // Só o resumo de antes da entrada tem limite. A voz direta divide o resto em recados de 500 bytes.
+    const antigas = novas.filter(f => f.n <= entrada).map(linha).join('\n').slice(-2600);
+    const falas = [antigas, ...novas.filter(f => f.n > entrada).map(linha)].filter(Boolean).join('\n');
+    const assunto = r && (r.debate || antes?.roda !== r || antes.complementos !== r.complementos)
+      ? 'Assunto da roda: ' + r.assunto + r.complementos + '\n' : '';
+    const ideia = r?.ideias?.get(bot);
+    const texto = assunto + (ideia && (antes?.roda !== r || antes?.ideia !== ideia) ? 'O que você já pensava disso, antes de ouvir os outros: ' + ideia + '\n' : '');
+    return { texto, falas, recebido: { sessao, ate: this.historico.at(-1)?.n ?? 0, roda: this.roda, complementos: this.roda?.complementos, ideia } };
+  }
+
+  /** Enquanto um fala, os outros já recebem o que veio antes: na vez deles falta só a última fala e a ordem. */
+  private adiantarContexto(r: Roda): void {
+    for (const bot of r.bots) {
+      if (bot === this.com) continue;
+      const voz = bot === this.o.lead ? this.o.principal : this.pedidas.get(bot)?.pronta ? this.vozes.get(bot) : undefined;
+      const sessao = voz?.sessaoId;
+      if (!voz || !sessao) continue;
+      const { texto, falas, recebido } = this.novidades(bot, sessao, r);
+      // No debate o assunto e os lados vão juntos, na vez.
+      const adiantado = (r.debate ? '' : texto) + falas;
+      if (adiantado && voz.receberContexto('Ainda não é a sua vez. O que já rolou na ligação, tudo já atendido. Só ouça: não responda nem delegue.\n' + adiantado))
+        this.recebido.set(bot, r.debate ? { ...recebido, ideia: undefined } : recebido);
+    }
+  }
+
+  // A ordem de falar vai só na vez: antes dela a voz respondia sozinha, muda, e perdia a vez.
+  private enviarContexto(bot: string, ordem: string, fecho?: Roda): boolean {
+    this.conferirEquipe();
+    if (!this.aberta || this.com !== bot) return false;
     const voz = bot === this.o.lead ? this.o.principal : this.vozes.get(bot);
     const sessao = voz?.sessaoId;
     if (!voz || !sessao) return false;
-    const anterior = this.recebido.get(bot);
-    const recebido = anterior?.sessao === sessao ? anterior : undefined;
-    const falas = this.historico.filter(f => f.n > (recebido?.ate ?? 0) && f.origem !== sessao)
-      .map(f => (f.autor === 'voce' ? 'Joel' : nomeDoBot(f.autor)) + ': ' + f.texto).join('\n');
     const foco = this.foco ? '\nPergunta pendente: ' + this.foco.slice(0, 1000) : '';
-    const assunto = this.roda && recebido?.roda !== this.roda ? 'Assunto da roda: ' + this.roda.assunto + '\n' : '';
+    const r = fecho ?? this.roda;
+    const { texto, falas, recebido } = this.novidades(bot, sessao, r);
     const cabecalho = ordem !== REAGIR && ordem !== CONCLUIR
       ? `A palavra é sua. Presentes: ${lista(this.presentes())}. Leia em silêncio o histórico da ligação, sem mencionar este recado:\n` : '';
-    const contexto = cabecalho + assunto + falas.slice(this.roda ? -1800 : -1500 + foco.length) + foco;
-    const enviado = voz.receberPalavra(contexto, ordem);
-    if (enviado) this.recebido.set(bot, { sessao, ate: this.historico.at(-1)?.n ?? 0, roda: this.roda });
+    const contexto = cabecalho + texto + falas + foco;
+    const lados = r?.debate ? '\n' + contextoDebate(r, bot, ordem) : '';
+    let instrucao = ordem;
+    if (r?.debate && fecho) instrucao = FECHAR_DEBATE;
+    else if (ordem === REAGIR && r?.debate?.posicoes.has(bot)) instrucao = DEBATER;
+    const enviado = voz.receberPalavra(contexto + lados, instrucao);
+    if (enviado) {
+      if (ordem === REAGIR && r?.debate?.posicoes.get(bot) === 'contra') r.debate.ressalvaOferecida = true;
+      this.recebido.set(bot, recebido);
+    }
     return enviado;
   }
 
@@ -609,16 +833,36 @@ export class CallComBots {
   constructor(private readonly o: DepsDaCall) {
     this.passaram.add(o.lead);
     this.com = o.lead;
+    this.temCadastro = o.bots().some(b => b.nome === o.lead);
   }
 
-  get convidados(): string[] { return [...this.dentro]; }
-  get emAndamento(): boolean { return this.aberta; }
+  // A ficha some antes de o banco terminar de arquivar o canal. Confira também na
+  // entrega, sem esperar o aviso e sem abrir a ficha de voz de cada participante.
+  private conferirEquipe(): void {
+    if (!this.aberta) return;
+    const ativos = new Set(this.o.bots().map(b => b.nome));
+    for (const n of this.passaram) if (!ativos.has(n) && (this.temCadastro || !this.o.bot(n))) this.passaram.delete(n);
+    if (this.temCadastro && !ativos.has(this.o.lead)) {
+      // O microfone principal pertence a essa sessão. Não o transfira a outro bot.
+      void this.encerrarComPrincipal();
+      return;
+    }
+    const fora = this.dentro.filter(n => !this.passaram.has(n));
+    if (fora.length) void this.sair(fora);
+  }
+
+  get convidados(): string[] { this.conferirEquipe(); return [...this.dentro]; }
+  get emAndamento(): boolean { this.conferirEquipe(); return this.aberta; }
 
   private presentes(): string[] {
     return [this.o.lead, ...this.dentro];
   }
 
   comecar(): void {
+    if (!this.aberta) return;
+    const desligar = this.o.responder.aoMudarEquipe?.(() => this.conferirEquipe());
+    if (desligar) this.vida.signal.addEventListener('abort', desligar, { once: true });
+    this.conferirEquipe();
     if (this.aberta) this.o.aquecer?.(this.vida.signal);
     if (this.aberta && this.o.comecaCom?.length) {
       this.entrar(this.o.comecaCom, false);
@@ -684,7 +928,7 @@ export class CallComBots {
       this.anunciarVozes();
     }
     if (this.esperando?.bot === bot) this.esperando.acordar();
-    return voz?.pararTudo().catch(() => {}) ?? Promise.resolve();
+    return voz?.pararTudo(true).catch(() => {}) ?? Promise.resolve();
   }
 
   private async esperarVoz(bot: string): Promise<VozAoVivo | undefined> {
@@ -731,15 +975,44 @@ export class CallComBots {
       if (this.dentro.length >= MAX_NA_CALL) break;
       if (n === this.o.lead || this.dentro.includes(n) || !this.o.bot(n)) continue;
       this.dentro.push(n);
+      this.entrouApos.set(n, this.historico.length);
       this.passaram.add(n);
-      this.entradas.set(n, ++this.sequencia);
+      this.entradas.set(n, new AbortController());
       novos.push(n);
     }
 
     if (novos.length) this.anunciar();
     if (this.o.filaUnica) for (const bot of novos) this.pedirVoz(bot);
-    if (this.o.livre && comPalavra && novos.length) this.passar(novos[0]!, 'Cumprimente Joel agora em uma frase curta ligada ao assunto da conversa.');
+    if (this.o.livre && comPalavra && novos.length) this.passar(novos[0]!, 'Entre direto no assunto em uma frase, sem se apresentar. Se Joel pediu uma cena, já entre no papel.');
     return novos;
+  }
+
+  /** Cada bot se despede com a própria voz e sai. Quem não consegue falar sai do mesmo jeito. */
+  private despedir(bots: string[]): void {
+    clearTimeout(this.saindo?.timer);
+    this.saindo = { bots: [...new Set([...(this.saindo?.bots ?? []), ...bots])] };
+    this.proximaSaida();
+  }
+  private proximaSaida(): void {
+    const s = this.saindo;
+    if (!s) return;
+    s.bots = s.bots.filter(b => this.dentro.includes(b));
+    const bot = s.bots[0];
+    if (!bot || !this.aberta) { this.saindo = null; return; }
+    if (!this.pedidas.get(bot)?.pronta || !this.vozes.get(bot)?.ativa) return void this.marcarSaida(bot, 0);
+    this.marcarSaida(bot, 7000);
+    this.passar(bot, DESPEDIR);
+  }
+  private marcarSaida(bot: string, ms: number): void {
+    const s = this.saindo;
+    if (!s) return;
+    clearTimeout(s.timer);
+    s.timer = setTimeout(() => {
+      if (this.saindo !== s || s.bots[0] !== bot) return;
+      s.bots.shift();
+      void this.sair([bot]).catch(() => {}).then(() => { if (this.saindo === s) this.proximaSaida(); });
+    }, ms);
+    s.timer.unref();
   }
 
   private async sair(nomes: string[]): Promise<void> {
@@ -747,33 +1020,54 @@ export class CallComBots {
     const fechar: Promise<void>[] = [];
 
     this.dentro = this.dentro.filter((n) => !tirar.has(n));
-    if (this.roda) {
-      this.roda.bots = this.roda.bots.filter(n => !tirar.has(n));
-      if (this.roda.bots.length < 2) this.pararRoda();
-    }
-
-    for (const n of tirar) {
-      this.entradas.delete(n);
-      if (this.falando === n) this.destacar(null);
-      if (this.com === n) {
-        if (this.o.livre) this.voltar();
-        else this.mudarCom(this.o.lead);
+    for (const r of [this.roda, this.suspensa?.roda]) {
+      if (!r) continue;
+      r.bots = r.bots.filter(n => !tirar.has(n));
+      for (const nome of tirar) {
+        r.debate?.posicoes.delete(nome);
+        r.debate?.argumentos.delete(nome);
       }
-      fechar.push(this.fecharVoz(n));
+      if (r.bots.length < 2) {
+        if (r === this.roda) this.pararRoda();
+        else delete this.suspensa;
+      }
     }
 
+    const saiuFalante = tirar.has(this.com);
+    for (const n of tirar) {
+      this.entradas.get(n)?.abort();
+      this.entradas.delete(n);
+      this.recebido.delete(n);
+      this.ultimoPapo.delete(n);
+      this.ultimaEntrega.delete(n);
+      fechar.push(this.fecharVoz(n));
+      if (this.falando === n) this.destacar(null);
+    }
+    this.pedidos = this.pedidos.filter(p => !tirar.has(p.bot));
+    if (this.anunciado && tirar.has(this.anunciado.bot)) delete this.anunciado;
     this.anunciar();
+    if (saiuFalante) {
+      if (this.o.livre) this.voltar();
+      else this.mudarCom(this.o.lead);
+    }
+    if (this.roda && (saiuFalante || this.roda.fase === 'conectando')) this.pausa(this.roda);
     await Promise.all(fechar);
   }
 
   /** A ferramenta recebe identificadores do catálogo, nunca a fala do dono. */
   async mexer(pedido: AcaoDaLigacao, pergunta?: FalaDoJoel): Promise<string> {
+    this.conferirEquipe();
     if (!this.aberta) return 'A ligação já acabou.';
     if (!pedido || typeof pedido !== 'object') return 'Pedido de ligação inválido.';
 
     const { acao } = pedido;
     const bots = acao === 'roda' && !pedido.bots?.length ? this.presentes() : pedido.bots;
+    if (acao === 'velocidade') {
+      if (!ehRitmo(pedido.velocidade)) return 'Escolha calma, normal, rapida ou muito.';
+      return await this.o.mudarRitmo?.(pedido.velocidade) ? 'Velocidade alterada para a próxima frase.' : 'Não consegui mudar a velocidade da fala.';
+    }
     if (acao === 'roda_parar') {
+      delete this.suspensa;
       this.pararRoda();
       return 'Roda encerrada. A ligação continua aberta.';
     }
@@ -794,17 +1088,16 @@ export class CallComBots {
     if (acao === 'passar' && this.o.livre) {
       if (!Array.isArray(bots) || bots.length !== 1 || !this.presentes().includes(bots[0]!)) return 'Escolha um único bot presente.';
       const fala = pedido.fala?.trim();
-      this.passar(bots[0]!, 'Responda agora ao Joel com sua própria voz. Se ele pediu a resposta anterior, responda à pergunta pendente sem pedir que repita.', fala, pergunta);
+      this.passar(bots[0]!, 'Responda agora ao Joel com sua própria voz. Se ele pediu a resposta anterior, responda à pergunta pendente sem pedir que repita.', { foco: fala, pergunta });
       return `A palavra está com ${nomeDoBot(this.com)}.`;
     }
 
     if (acao === 'encerrar') {
-      this.desligarPrincipal = true;
-      await this.encerrar();
+      await this.encerrarComPrincipal();
       return 'Ligação encerrada.';
     }
 
-    if (acao !== 'trazer' && acao !== 'tirar' && acao !== 'roda') return 'Ação de ligação inválida.';
+    if (acao !== 'trazer' && acao !== 'tirar' && acao !== 'roda' && acao !== 'pedir_saida') return 'Ação de ligação inválida.';
     if (!Array.isArray(bots) || !bots.length ||
         bots.some((b) => typeof b !== 'string' || !b.trim())) {
       return 'Informe os nomes dos bots ou ["todos"].';
@@ -833,27 +1126,43 @@ export class CallComBots {
 
     if (acao === 'roda') {
       if (!this.o.livre) return 'A roda precisa da voz livre.';
+      if (pedido.continuar) {
+        if (this.roda) return 'A roda já continua com as correções. Fique em silêncio.';
+        if (!this.suspensa) return 'Nenhuma roda interrompida para retomar.';
+        const { roda, restante } = this.suspensa;
+        const presentes = roda.bots.filter(n => this.presentes().includes(n));
+        if (presentes.length < 2) return 'Faltam participantes para retomar a roda.';
+        this.iniciarRoda({ ...roda, bots: presentes, fim: Date.now() + restante, mudas: 0, interrompida: false });
+        return 'Roda retomada. Fique em silêncio.';
+      }
       if (desconhecidos.length) return 'Não encontrei: ' + desconhecidos.join(', ');
       if (nomes.size < 2) return 'Escolha pelo menos dois participantes para a roda.';
       if (new Set([...this.presentes(), ...nomes]).size > MAX_NA_CALL + 1) return `Cabem ${MAX_NA_CALL} convidados.`;
+      const posicoes = new Map<string, Lado>();
+      for (const [id, lado] of Object.entries(pedido.posicoes ?? {})) {
+        const bot = catalogo.get(normalizar(id));
+        if (!bot || !nomes.has(bot) || posicoes.has(bot) || (lado !== 'a favor' && lado !== 'contra')) {
+          return 'Informe uma posição por participante da roda: "a favor" ou "contra".';
+        }
+        posicoes.set(bot, lado);
+      }
+      if (posicoes.size && posicoes.size !== nomes.size) return 'Faltou a posição de ' + lista([...nomes].filter(n => !posicoes.has(n)));
       const minutos = pedido.minutos && pedido.minutos > 0 ? Math.min(15, pedido.minutos) : 5;
       this.pararRoda();
       this.entrar([...nomes], false);
-      this.vezDaPalavra++;
-      clearTimeout(this.limiteDaTroca);
-      delete this.ordem;
-      this.roda = {
+      this.iniciarRoda({
+        complementos: '',
+        debate: posicoes.size ? { posicoes, argumentos: new Map(), mudancas: [], ressalvaOferecida: false } : undefined,
         bots: [...nomes], assunto: pedido.fala?.trim().slice(0, 1000) || 'Continuem a conversa atual.',
         fim: Date.now() + minutos * 60_000, mudas: 0, interrompida: false, fase: 'pausa',
-      };
-      this.pausa(this.roda);
+      });
       return `Roda iniciada com ${lista([...nomes])} por ${minutos} minutos. Fique em silêncio.`;
     }
 
     if (nomes.delete(this.o.lead)) {
       if (acao === 'trazer' && this.roda && !this.roda.bots.includes(this.o.lead)) this.roda.bots.push(this.o.lead);
       if (acao === 'trazer' && this.o.livre && !nomes.size && !desconhecidos.length) {
-        if (this.com !== this.o.lead) this.passar(this.o.lead, 'Responda agora ao Joel com sua própria voz. Se ele só chamou você, cumprimente em uma frase curta.');
+        if (this.com !== this.o.lead) this.passar(this.o.lead, 'Responda ao Joel. Se ele só chamou você, dê um sinal curto sem se apresentar.');
         return `A palavra está com ${nomeDoBot(this.com)}.`;
       }
       resposta.push(`${nomeDoBot(this.o.lead)} atende esta ligação e permanece nela.`);
@@ -868,7 +1177,7 @@ export class CallComBots {
       const fora = quais.filter((n) => !this.dentro.includes(n));
       // Trazer quem já está na ligação é querer falar com ele.
       if (this.o.livre && !novos.length && antigos.length === 1) {
-        if (this.com !== antigos[0]) this.passar(antigos[0]!, 'Responda agora ao Joel com sua própria voz. Se ele só chamou você, cumprimente em uma frase curta.');
+        if (this.com !== antigos[0]) this.passar(antigos[0]!, 'Responda ao Joel. Se ele só chamou você, dê um sinal curto sem se apresentar.');
         return `A palavra está com ${nomeDoBot(this.com)}.`;
       }
 
@@ -879,7 +1188,11 @@ export class CallComBots {
       const saem = quais.filter((n) => this.dentro.includes(n));
       const ausentes = quais.filter((n) => !this.dentro.includes(n));
 
-      if (saem.length) {
+      if (saem.length && acao === 'pedir_saida' && this.o.livre) {
+        this.pararRoda();
+        this.despedir(saem);
+        resposta.push(`${lista(saem)} ${saem.length === 1 ? 'se despede e sai' : 'se despedem e saem'} por conta própria. Fique em silêncio.`);
+      } else if (saem.length) {
         await this.sair(saem);
         resposta.push(`${lista(saem)} ${saem.length === 1 ? 'saiu' : 'saíram'}.`);
       }
@@ -893,7 +1206,9 @@ export class CallComBots {
   /** A capacidade só vale durante a resposta a esta fala. */
   private controle(vez: number, desde: number, quem: string, avisar: () => void, fala?: FalaDoJoel): ControleDaRodada {
     let ativo = true;
-    const vale = () => ativo && this.aberta &&
+    // A voz rápida reutiliza a sessão por sinal. Cada entrada tem uma só vida.
+    const vida = this.entradas.get(quem)?.signal ?? this.vida.signal;
+    const vale = () => ativo && this.aberta && !vida.aborted &&
       vez === this.calado && (this.o.aindaAtual?.() ?? true);
 
     const palavra = this.vezDaPalavra;
@@ -906,15 +1221,19 @@ export class CallComBots {
     // A ponte antiga precisa liberar a espera. A voz recebe apenas a entrega ou um cartão.
     const timer = this.o.filaUnica ? undefined : setTimeout(avisar, 12_000);
     timer?.unref();
+    const r = this.roda;
     const controle: ControleDaRodada = {
       desde, livre: this.o.livre,
+      contextoRoda: r ? ['Roda ativa, não reinicie. Considere as correções de Joel.',
+        r.assunto, r.complementos, contextoDebate(r, quem, '')].filter(Boolean).join('\n')
+        : this.suspensa && 'Roda interrompida. Se Joel pediu para continuar, use ligacao com acao roda e continuar=true.',
       liberarAudio: () => { this.aguardandoAudio.delete(controle); },
       aguardarVez: () => this.falando || this.o.principal.direta ? this.fila : Promise.resolve(),
       prepararVoz: (bot) => { if (vale()) this.pedirVoz(bot); },
       silenciar: () => { clearTimeout(timer); avisar(); },
       passo: () => { controle.trabalho = true; },
       corrigir: (bot, texto) => {
-        if (!this.aberta || vez !== this.calado || palavra !== this.vezDaPalavra || !this.presentes().includes(bot)) return;
+        if (vida.aborted || !this.aberta || vez !== this.calado || palavra !== this.vezDaPalavra || !this.presentes().includes(bot)) return;
         void (bot === this.o.lead && !this.o.filaUnica ? this.o.principal.dizer(texto) : this.dizer(bot, texto, vez, this.entradas.get(bot)!)).catch(() => {});
       },
       anunciar: (p) => {
@@ -943,8 +1262,8 @@ export class CallComBots {
       presentes: () => vale() ? this.presentes() : [],
       aberta: vale,
       sinal: this.rodada.signal,
-      vida: this.vida.signal,
-      resultado: texto => this.resultado(texto, undefined, undefined, true),
+      vida,
+      resultado: texto => { if (!vida.aborted) this.resultado(texto, undefined, undefined, true); },
       fechar: () => { clearTimeout(timer); ativo = false; this.aguardandoAudio.delete(controle); },
     };
     this.aguardandoAudio.add(controle);
@@ -962,6 +1281,7 @@ export class CallComBots {
   }
 
   async pedir(texto: string, continua = false, resumo?: string, tarefa = false, grupo?: FalaEmCurso): Promise<RespostaNight> {
+    this.conferirEquipe();
     if (!this.aberta) return { texto: 'A ligação já acabou.' };
 
     const palavra = this.vezDaPalavra;
@@ -996,7 +1316,7 @@ export class CallComBots {
       const destino = pelos.includes(this.com) ? undefined : pelos[0];
       if (destino) {
         // A voz nova pode precisar entregar essa mesma pergunta ao agente dela.
-        this.passar(destino, 'Responda agora à última fala de Joel, como se tivesse ouvido diretamente. Se for trabalho ou dado da casa, entregue ao seu agente.', undefined, fala);
+        this.passar(destino, 'Responda agora à última fala de Joel, como se tivesse ouvido diretamente. Se for trabalho ou dado da casa, entregue ao seu agente.', { pergunta: fala });
         return { texto: '', calado: true };
       }
     }
@@ -1014,6 +1334,8 @@ export class CallComBots {
     });
 
     const { canal, desde } = await this.conversa;
+    this.conferirEquipe();
+    if (quem.some(n => entradas.get(n) !== this.entradas.get(n))) return { texto: '', calado: true };
     if (!this.aberta || vez !== this.calado || palavra !== this.vezDaPalavra) return { texto: '' };
 
     let avisar!: () => void;
@@ -1023,8 +1345,11 @@ export class CallComBots {
     controle.continuacao = continua;
     controle.resumo = resumo;
     controle.mensagem = fala?.mensagem;
+    controle.jaDisse = grupo?.jaDisse;
+    // Desligar não apaga o que Joel já acrescentou. Interromper, sim.
+    const segue = () => controle.aberta() || (!this.aberta && vez === this.calado);
     if (grupo) controle.notaNaVoz = () => {
-      if (!controle.aberta() || !grupo.pendentes.length) return;
+      if (!segue() || !grupo.pendentes.length) return;
       const trechos = grupo.pendentes.splice(0).map(p => p.texto);
       return `${MESMA_FALA} Mantenha o resultado do pedido principal na resposta final. Complemento de Joel: ${JSON.stringify(trechos)}`;
     };
@@ -1035,7 +1360,9 @@ export class CallComBots {
     const pronto = (async () => {
       try {
         const falar = (bot: string, fala: string) => {
-          if (vez !== this.calado) return;
+          if (vez !== this.calado || entradas.get(bot)?.signal.aborted) return;
+          this.ultimaEntrega.set(bot, ` ${normalizar(fala)} `);
+          this.falouDepois.delete(bot);
           // Só papo vinculado a um turno do microfone perde a vez quando outro bot assume.
           const papo = this.o.livre && !controle.trabalho && !grupo?.recebeuComplemento;
           if (papo) {
@@ -1065,12 +1392,13 @@ export class CallComBots {
         await this.o.responder(canal, texto, quem, presentes, falar, controle);
         // Sem outra ferramenta, o mesmo bot recebe o trecho que faltou. A leitura
         // do resultado principal já saiu, sem esperar por essa decisão.
-        while (grupo?.pendentes.length && controle.aberta()) {
+        while (grupo?.pendentes.length && segue()) {
           const parte = grupo.pendentes.shift()!;
           if (parte.soSilencio) continue;
           controle.complementoDe = { texto, marca: MARCA_RESPOSTA };
           controle.mensagem = parte.mensagem;
-          await this.o.responder(canal, parte.texto, quem, presentes, falar, controle);
+          await this.o.responder(canal, parte.texto, quem, presentes, falar,
+            controle.aberta() ? controle : { ...controle, aberta: () => true, presentes: () => presentes });
         }
       } finally {
         controle.fechar();
@@ -1132,7 +1460,8 @@ export class CallComBots {
     });
   }
 
-  private dizer(bot: string, texto: string, vez: number, entrada: number | undefined, contar = false, turnoPapo?: string, entregaId?: number): Promise<boolean> {
+  private dizer(bot: string, texto: string, vez: number, entrada: AbortController | undefined, contar = false, turnoPapo?: string, entregaId?: number): Promise<boolean> {
+    this.conferirEquipe();
     const vale = () => this.aberta && vez === this.calado && (!this.o.livre || bot === this.com) &&
       this.entradas.get(bot) === entrada && (this.o.aindaAtual?.() ?? true);
     if (!vale() || !texto.trim()) return Promise.resolve(false);
@@ -1192,6 +1521,7 @@ export class CallComBots {
   }
 
   async abrirFalante(bot: string, sdp: string): Promise<{ sessionId: string; sdp: string }> {
+    this.conferirEquipe();
     const entrada = this.entradas.get(bot);
     const b = this.o.bot(bot);
 
@@ -1214,13 +1544,14 @@ export class CallComBots {
       await anterior?.pararTudo();
       if (!vale()) throw new Error(`o bot ${bot} saiu da ligação`);
       const sessao = await voz.iniciar(sdp, {
-        ...(this.o.livre ? this.opcoesLivres(bot) : { voz: b.voz, regra: regraDoFalante(b), quem: bot, ouvir: false }),
+        ...(this.o.livre ? this.opcoesLivres(bot) : { voz: b.voz, regra: [regraDoFalante(b), this.o.extraDaRegra?.()].filter(Boolean).join('\n'), quem: bot, ouvir: false }),
         aoFechar: () => {
           if (!this.o.livre || !vale()) return;
           if (this.com === bot) this.voltar();
           void this.fecharVoz(bot);
         },
       });
+      this.conferirEquipe();
       if (!vale()) throw new Error(`o bot ${bot} saiu da ligação`);
       // O SDP não garante que o navegador já possa mandar o texto para a voz.
       p.pronta = !voz.direta;
@@ -1233,6 +1564,11 @@ export class CallComBots {
     }
   }
 
+  reabrirVoz(id: string, sdp: string): Promise<string> | undefined {
+    this.conferirEquipe();
+    return [...this.vozes.values()].find(v => v.sessaoId === id)?.reabrir(id, sdp);
+  }
+
   vozDaSessao(id: string): string | null {
     for (const v of this.vozes.values()) {
       const x = v.vozDaSessao(id);
@@ -1242,10 +1578,12 @@ export class CallComBots {
   }
 
   canalDesde(n: number) {
+    this.conferirEquipe();
     return [...this.vozes.values()].flatMap((v) => v.canalDesde(n));
   }
 
   receberCanal(id: string, eventos: Record<string, unknown>[]): boolean {
+    this.conferirEquipe();
     for (const [bot, v] of this.vozes) {
       if (!v.receberCanal(id, eventos)) continue;
       const p = this.pedidas.get(bot);
@@ -1253,7 +1591,7 @@ export class CallComBots {
         p.pronta = true;
         const r = this.roda;
         if (r?.fase === 'conectando' && (this.o.aindaAtual?.() ?? true) &&
-            r.bots[(r.bots.indexOf(this.com) + 1) % r.bots.length] === bot) this.avancar(r);
+            r.proximo === bot) this.avancar(r);
         if (this.o.livre && this.com === bot) this.entregarPalavra();
         if (this.esperando?.bot === bot) this.esperando.acordar();
       }
@@ -1262,7 +1600,13 @@ export class CallComBots {
     return false;
   }
 
+  async avisarVozes(contexto: string): Promise<boolean> {
+    const entregas = await Promise.all([this.o.principal, ...this.vozes.values()].map(v => v.mudarRitmo(contexto)));
+    return entregas.some(Boolean);
+  }
+
   manterVivas(): void {
+    this.conferirEquipe();
     for (const v of this.vozes.values()) v.manterViva();
   }
 
@@ -1281,10 +1625,17 @@ export class CallComBots {
    * Trabalhos combinados continuam em segundo plano. A ferramenta do bot não pode esperar por si mesma. */
   async desligarPeloPainel(): Promise<void> {
     await this.encerrar();
+    if (this.respostasEmCurso) return;
     let timer: NodeJS.Timeout | undefined;
     try {
       await Promise.race([this.fim.promise, new Promise<void>((ok) => { timer = setTimeout(ok, 1000); })]);
     } finally { clearTimeout(timer); }
+  }
+
+  private async encerrarComPrincipal(): Promise<void> {
+    const fim = this.encerrar();
+    if (this.o.aindaAtual?.() ?? true) await this.o.principal.pararTudo(true);
+    await fim;
   }
 
   encerrar(): Promise<void> {
@@ -1293,9 +1644,12 @@ export class CallComBots {
     this.aberta = false;
     this.pararRoda();
     clearTimeout(this.limiteDaTroca);
+    clearTimeout(this.saindo?.timer);
+    this.saindo = null;
     this.rodada.abort();
     this.vida.abort();
     this.dentro = [];
+    for (const entrada of this.entradas.values()) entrada.abort();
     this.entradas.clear();
     this.esperando?.acordar();
     this.destacar(null);
@@ -1309,18 +1663,9 @@ export class CallComBots {
 
     this.fechando = (async () => {
       await Promise.all([
-        ...vozes.map(v => v.pararTudo().catch(() => {})),
+        ...vozes.map(v => v.pararTudo(true).catch(() => {})),
         ...[...this.aguardandoAudio].map(c => c.aoDesligar?.().catch((e: Error) => console.error('[call]', e.message))),
       ]);
-
-      if (this.desligarPrincipal) {
-        const timer = setTimeout(() => {
-          if (this.o.aindaAtual?.() ?? true) {
-            void this.o.principal.pararTudo().catch(() => {});
-          }
-        }, 3500);
-        timer.unref();
-      }
 
       void this.avisarFim();
     })();

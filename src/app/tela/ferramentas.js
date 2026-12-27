@@ -112,7 +112,7 @@ function correio(d, refaz) {
       h('div.acoes.fim', c ? acao('b.perigo', 'Desconectar', async () => { if (!(await confirmar('Desconectar o e-mail?', 'A senha guardada é apagada. Os e-mails continuam na sua conta.', 'Desconectar', true))) return null; const r = await fazer('correio-tirar'); j.fechar(); refaz(); return r; }) : null,
         acao('b.forte', c ? 'Salvar' : 'Conectar', async () => { const r = await fazer('correio-salvar', { endereco: end.value, nome: nome.value, senha: senha.value, imap: imap.value, smtp: smtp.value, bots: q.valores() }); j.fechar(); refaz(); return r; }))]);
   };
-  return h('section.quadro', h('div.quadro-t', h('h2.titulo-servico', c ? marca(alvoDoCorreio(c.endereco)) : null, 'E-mail dos bots'), acao('b', c ? 'Mudar' : 'Conectar', () => { abrir(); })), h('p.sub', c ? `${c.endereco}. ${c.bots.length ? `Usam: ${c.bots.join(', ')}.` : 'Nenhum bot usa ainda.'}` : 'O bot lê a caixa de entrada e escreve a resposta. Nada sai sem o seu sim.'));
+  return h('section.quadro', h('div.quadro-t', h('h2.titulo-servico', c ? marca(alvoDoCorreio(c.endereco)) : null, 'E-mail dos bots'), acao('b', c ? 'Mudar' : 'Conectar', () => { abrir(); })), h('p.sub', c ? `${c.endereco}. ${c.bots.length ? `Usam: ${c.bots.map(nomeDe).join(', ')}.` : 'Nenhum bot usa ainda.'}` : 'O bot lê a caixa de entrada e escreve a resposta. Nada sai sem o seu sim.'));
 }
 
 /** Apps que os bots fizeram, cada um no seu endereço. */
@@ -143,7 +143,7 @@ export async function ferramentas(v) {
       h('section.quadro', h('h2', 'Conectar em um passo'), h('div.grade.p', d.catalogo.filter((c) => !tem.has(c.id)).map((c) => h('button.cartao', { type: 'button', onclick: () => editor(c, pinta, true, c) }, marca(c), h('strong', c.nome), h('span.sub', c.para))))),
       correio(cor, pinta), sites.sites.length ? null : apps(sites, pinta),
       h('section.quadro', h('h2', 'Navegadores dos bots'), navs.length ? navs.map((n) => h('a.lin', { href: `#/navegador/${n.bot}` }, avatar(app.bot(n.bot)), h('span.lin-t', h('strong', SEM_BOT[n.bot] || nomeDe(n.bot)), h('span.sub.uma', n.url)), n.assumido ? h('span.selo.perguntar', 'com você') : null)) : h('p.sub', 'Nenhum aberto. Ligue "Navegador próprio" na página de um bot e ele abre um quando precisar.')),
-      d.aprovacoes.length ? h('details.quadro', h('summary', 'Últimos pedidos de aprovação'), d.aprovacoes.map((a) => h('div.lin', h('span.lin-t', h('strong', a.resumo), h('span.sub', `${a.bot}, ${quando(a.criadoEm)}`)), h('span.selo', { sim: 'aprovado', nao: 'recusado', venceu: 'venceu', esperando: 'esperando' }[a.estado])))) : null);
+      d.aprovacoes.length ? h('details.quadro', h('summary', 'Últimos pedidos de aprovação'), d.aprovacoes.map((a) => h('div.lin', h('span.lin-t', h('strong', a.resumo), h('span.sub', `${nomeDe(a.bot)}, ${quando(a.criadoEm)}`)), h('span.selo', { sim: 'aprovado', nao: 'recusado', venceu: 'venceu', esperando: 'esperando' }[a.estado])))) : null);
     for (const id of conferidos) if (!tem.has(id)) conferidos.delete(id);
     confere(d.conectores).catch(() => {});
   };

@@ -7,6 +7,7 @@ import { Cofre } from '../src/casa/cofre.ts';
 import { Conectores } from '../src/casa/conectores.ts';
 import { OAuthMcp } from '../src/casa/oauth-mcp.ts';
 import { Celular } from '../src/casa/celular.ts';
+import { tailscaleFalso } from './tailscale-falso.ts';
 
 function pasta(t: TestContext) {
   const dir = mkdtempSync(path.join(tmpdir(), 'darklune-espera-'));
@@ -110,8 +111,8 @@ test('troca de código antiga não sobrescreve o login mais recente', async (t) 
 
 test('ligar duas vezes, ou desligar e religar logo, termina ligado', async (t) => {
   let abertos = 0;
-  const subir = async () => { if (abertos) throw new Error('porta ocupada'); abertos++; return async () => { abertos--; }; };
-  const celular = new Celular(pasta(t), subir, () => 4517, () => ['100.64.0.1']);
+  const subir = async () => { if (abertos) throw new Error('porta ocupada'); abertos++; return { numero: 39182, fechar: async () => { abertos--; } }; };
+  const celular = new Celular(pasta(t), subir, tailscaleFalso().tailscale);
   await Promise.all([celular.ligar(true), celular.ligar(true)]);
   assert.equal(abertos, 1); assert.ok(celular.entrada());
   await celular.ligar(false); await celular.ligar(true);
@@ -120,14 +121,15 @@ test('ligar duas vezes, ou desligar e religar logo, termina ligado', async (t) =
 });
 
 test('desligar durante a abertura fecha o servidor que acaba de subir', async (t) => {
-  const espera = Promise.withResolvers<() => Promise<void>>();
+  const espera = Promise.withResolvers<{ numero: number; fechar: () => Promise<void> }>();
+  const subindo = Promise.withResolvers<void>();
   let fechou = 0;
-  const celular = new Celular(pasta(t), () => espera.promise, () => 4517, () => ['100.64.0.1']);
+  const celular = new Celular(pasta(t), () => { subindo.resolve(); return espera.promise; }, tailscaleFalso().tailscale);
   const abertura = celular.ligar(true);
-  await new Promise((ok) => setImmediate(ok));
-  await celular.ligar(false);
-  espera.resolve(async () => { fechou++; });
-  await abertura;
+  await subindo.promise;
+  const fim = celular.ligar(false);
+  espera.resolve({ numero: 39183, fechar: async () => { fechou++; } });
+  await Promise.all([abertura, fim]);
   assert.equal(fechou, 1);
   assert.equal(celular.entrada(), null);
   assert.equal(celular.estado().ligado, false);

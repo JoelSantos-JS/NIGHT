@@ -8,17 +8,17 @@ import { VozDireta } from '../src/app/voz-direta.ts';
 
 const ciclo = () => new Promise<void>(ok => setImmediate(ok));
 const lead = 'dr-night';
-async function ligar(t: TestContext, convidados = ['produto', 'marketing']) {
+async function ligar(t: TestContext, convidados = ['produto', 'marketing'], pensar?: (bot: string) => Promise<string>) {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'], now: 100_000 });
-  const bots = [lead, 'produto', 'marketing'].map(nome => ({ nome, titulo: nome, personalidade: null, voz: 'marin' }));
-  const ehParar = (s: string) => s === 'Silêncio!';
+  const bots = [lead, 'produto', 'marketing', 'revisor'].map(nome => ({ nome, titulo: nome, personalidade: null, voz: 'marin' }));
+  const ehParar = (s: string) => s === 'Silêncio!' || s === 'Parou, parou';
   const criar = () => new VozAoVivo({
     criarCliente: () => new VozDireta({ abrirVoz: async (_, __, voz) => ({ sdp: 'v=0', voz }) }),
     pedir: async () => { throw Error('Fora da ligação'); }, ehParar,
   });
   const principal = criar();
   let controle!: ControleDaLigacao;
-  const call = new CallComBots({
+  const call = new CallComBots({ sorteio: () => 0, pensar,
     principal, lead, livre: true, filaUnica: true, comecaCom: convidados, novaVoz: criar, ehParar,
     bot: n => bots.find(b => b.nome === n) ?? null, bots: () => bots, ociosaMs: 5000,
     abrir: async () => ({ canal: 'teste', desde: 1 }), acabou() {},
@@ -69,11 +69,98 @@ async function ligar(t: TestContext, convidados = ['produto', 'marketing']) {
     } };
 }
 
+test('dois contra dois: cada vez mantém os lados, o último adversário e as correções além do corte', async t => {
+  const { call, fala, tick, canal, ordens } = await ligar(t, ['produto', 'marketing', 'revisor']);
+  const posicoes = { 'Dr. Lune': 'contra', produto: 'a favor', marketing: 'a favor', revisor: 'contra' } as const;
+  await call.mexer({ acao: 'roda', fala: 'Automatizar a abertura', posicoes });
+  const vez = (ms = 400) => {
+    const antes = canal().length;
+    tick(ms);
+    return canal().slice(antes).map(c => (c.e.content as { text: string }[] | undefined)?.[0]?.text).join('');
+  };
+  assert.match(vez(), /Sua posição: a favor/);
+  fala('produto', 'Libera tempo.')();
+  assert.match(vez(), /Sua posição: a favor/);
+  fala('marketing', 'Aumenta o alcance.')();
+  assert.match(vez(), /Só nesta fala.*ressalva de risco/);
+  fala('revisor', 'Como evitar erros?')();
+  const outra = vez();
+  assert.match(outra, /Sua posição: contra/);
+  assert.doesNotMatch(outra, /Só nesta fala|Reaja de verdade/);
+  fala(lead, 'Só funciona se conhecer seu estilo.')();
+  assert.match(vez(), /últim[oa].*outro lado.*Dr. Lune.*conhecer seu estilo/i);
+  fala('produto', 'São três anos de conversa.', 'user');
+  fala('produto', 'Eu assumo as perguntas importantes. Continuem.', 'user');
+  fala('produto', 'É só a abertura. ' + 'x'.repeat(2100))();
+  for (const bot of ['marketing', 'revisor', lead, 'produto']) {
+    const pedido = vez(bot === 'marketing' ? 1200 : 400);
+    assert.equal(ordens().at(-1), bot);
+    assert.match(pedido, /Automatizar a abertura[\s\S]*três anos[\s\S]*assumo as perguntas/);
+    assert.match(pedido, /Dr. Lune.*contra.*Produto.*a favor.*Marketing.*a favor.*Revisor.*contra/);
+    assert.match(pedido, /um argumento novo.*meio-termo/);
+    assert.doesNotMatch(pedido, /Só nesta fala|Reaja de verdade/);
+    if (bot === 'marketing') assert.match(pedido, /Dr. Lune.*conhecer seu estilo/);
+    fala(bot, 'Mais um ponto de ' + bot)();
+  }
+});
+
+test('a mudança declarada chega às próximas vozes e ao fechamento mesmo se o líder só ouvir o final', async t => {
+  const { call, fala, tick, contexto, textos, ordens } = await ligar(t);
+  await call.mexer({ acao: 'roda', bots: ['produto', 'marketing'], minutos: 0.03, fala: 'Triagem',
+    posicoes: { produto: 'a favor', marketing: 'contra' } });
+  tick(400);
+  fala('produto', 'Economiza uma hora.')();
+  tick(400);
+  fala('marketing', 'Mudei de lado porque Produto provou a economia de uma hora.')();
+  tick(400);
+  assert.match(contexto('produto'), /Marketing.*a favor/);
+  fala('produto', 'Nova ideia ' + 'y'.repeat(2100))();
+  tick(400);
+  fala('marketing', 'Outra ideia.')();
+  tick(400);
+  assert.equal(ordens().at(-1), lead);
+  assert.match(contexto(lead), /Triagem[\s\S]*Marketing.*Mudei de lado porque Produto/);
+  assert.match(textos(), /quem convenceu quem.*ninguém/i);
+});
+
+test('uma distribuição incompleta não desfaz a roda e uma nova sem lados volta à reação livre', async t => {
+  const { call, tick, fala, textos, canal } = await ligar(t, ['produto']);
+  await call.mexer({ acao: 'roda', fala: 'Original', posicoes: { [lead]: 'contra', produto: 'a favor' } });
+  assert.match(await call.mexer({ acao: 'roda', posicoes: { produto: 'contra' } }), /Faltou.*Dr. Lune/);
+  tick(400);
+  assert.match(textos(), /Original[\s\S]*Sua posição: a favor/);
+  fala('produto', 'Uma vantagem.')();
+  await call.mexer({ acao: 'roda', fala: 'Outro tema' });
+  const inicio = canal().length;
+  tick(400);
+  const proxima = canal().slice(inicio).map(c => (c.e.content as { text: string }[] | undefined)?.[0]?.text).join('');
+  assert.match(proxima, /Outro tema[\s\S]*Reaja de verdade/);
+  assert.doesNotMatch(proxima, /Sua posição|um argumento novo/);
+});
+
+test('Parou, parou corta a roda e só uma retomada explícita recupera lados e complementos', async t => {
+  const { call, fala, tick, ordens, contexto, abrir } = await ligar(t);
+  await call.mexer({ acao: 'roda', fala: 'Teste original', bots: ['produto', 'marketing'],
+    posicoes: { produto: 'contra', marketing: 'a favor' } });
+  tick(400);
+  fala('produto', 'Parou, parou', 'user');
+  await ciclo();
+  fala('produto', 'O limite é dez minutos.', 'user');
+  tick(5000);
+  assert.deepEqual(ordens(), ['produto']);
+  await call.mexer({ acao: 'roda', continuar: true });
+  tick(400);
+  await abrir('marketing'); // o canal ocioso fechou durante a pausa
+  assert.match(contexto('marketing'), /Teste original[\s\S]*dez minutos[\s\S]*Sua posição: a favor/);
+  await call.mexer({ acao: 'roda_parar' });
+  assert.match(await call.mexer({ acao: 'roda', continuar: true }), /nenhuma roda/i);
+});
+
 test('cada voz recebe só na vez dela e só o que ainda não ouviu', async t => {
   const { call, contexto, fala, ordens, textos, tick } = await ligar(t);
   await call.mexer({ acao: 'roda', fala: 'Tema único' });
   tick(400);
-  assert.match(textos(), /Não comece com nome de ninguém nem com "Fulano:".*contraponto ou um exemplo concreto do seu trabalho/);
+  assert.match(textos(), /Diga o que você pensa, não o que o cargo diria.*nem narre seu nome/);
   const longa = 'Proposta ' + 'x'.repeat(900);
   const fim = fala('produto', longa);
   // Texto antes da vez fazia a voz responder sozinha, com o som fechado.
@@ -274,7 +361,7 @@ test('participante de fora entra sem saudação e lead conclui após o teto sem 
   tick(3000);
   tick(400);
   assert.deepEqual(ordens(), ['marketing', lead]);
-  assert.match(textos(), /Feche a roda.*duas frases.*Não comece com nome/);
+  assert.match(textos(), /Feche a roda.*bata o martelo: a decisão é sua/);
   fala(lead, 'Pronto')();
   tick(5000);
   assert.equal(ordens().length, 2);
@@ -338,4 +425,76 @@ for (const stats of [false, true]) test('cauda mede silêncio por ' + (stats ? '
   await medir(1);
   assert.equal(V.audio.muted, true);
   assert.equal(eventos.filter(e => e.type === 'som.acabou').length, 2);
+});
+
+test('enquanto um fala, os outros já ouvem o que veio antes e na vez deles só falta a última fala', async t => {
+  const { call, fala, tick, canal, enviar, ordens } = await ligar(t);
+  await call.mexer({ acao: 'roda', fala: 'Criativos' });
+  const texto = (desde: number, tipo: string) => canal().slice(desde).filter(c => c.e.channel === tipo)
+    .map(c => (c.e.content as { text: string }[])[0]!.text).join('');
+  tick(400);
+  const primeiro = ordens().at(-1)!;
+  fala(primeiro, 'PRIMEIRA ' + 'x'.repeat(900))();
+  tick(400);
+  const segundo = ordens().at(-1)!;
+  const antes = canal().length;
+  enviar(segundo, { type: 'turn.created', turn: { role: 'assistant', id: 'longa', papo: true } });
+  assert.match(texto(antes, 'commentary'), /Ainda não é a sua vez[\s\S]*PRIMEIRA/);
+  assert.equal(texto(antes, 'speakable'), '', 'ninguém recebe ordem de falar fora da vez');
+  enviar(segundo, { type: 'turn.done', turn: { role: 'assistant', id: 'longa', papo: true, transcript: 'SEGUNDA' } }, { type: 'som.acabou', id: 'longa' });
+  const vez = canal().length;
+  tick(400);
+  assert.notEqual(ordens().at(-1), segundo);
+  assert.match(texto(vez, 'commentary'), /SEGUNDA/);
+  assert.doesNotMatch(texto(vez, 'commentary'), /PRIMEIRA|Assunto da roda/);
+});
+
+test('histórico longo chega inteiro no adiantamento e só uma vez', async t => {
+  const { call, fala, tick, contexto, canal } = await ligar(t);
+  await call.mexer({ acao: 'roda' });
+  tick(400);
+  const longa = 'Começo ' + 'á'.repeat(2700) + ' fim';
+  fala('produto', longa)();
+  tick(400);
+  fala('marketing', 'Outra ideia')();
+  assert.ok(contexto(lead).includes(longa));
+  tick(400);
+  assert.equal(contexto(lead).split(longa).length, 2);
+  for (const { e } of canal()) if (e.channel) assert.ok(Buffer.byteLength((e.content as { text: string }[])[0]!.text) <= 500);
+});
+
+test('o prazo da roda vence mesmo com som preso', async t => {
+  const { call, principal, tick, ordens, textos } = await ligar(t);
+  Object.defineProperty(principal, 'falandoAgora', { get: () => true });
+  await call.mexer({ acao: 'roda', minutos: 0.01 });
+  tick(600);
+  assert.deepEqual(ordens(), [lead]);
+  assert.match(textos(), /Feche a roda/);
+});
+
+test('o canal do escolhido libera a roda fora da ordem circular', async t => {
+  const { call, fala, tick, abrir, ordens } = await ligar(t, ['produto', 'marketing', 'revisor']);
+  await call.mexer({ acao: 'roda' });
+  tick(400);
+  await abrir('revisor', false);
+  fala('produto', 'Revisor, e você?')();
+  tick(400);
+  assert.deepEqual(ordens(), ['produto']);
+  await abrir('revisor');
+  assert.deepEqual(ordens(), ['produto', 'revisor']);
+});
+
+for (const chega of [true, false]) test('só a primeira fala espera a ideia até 1,5 s, chega = ' + chega, async t => {
+  const ideia = Promise.withResolvers<string>();
+  const { call, tick, ordens, contexto, fala } = await ligar(t, undefined, bot => bot === 'produto' ? ideia.promise : new Promise(() => {}));
+  await call.mexer({ acao: 'roda' });
+  tick(400);
+  tick(chega ? 300 : 1099);
+  assert.deepEqual(ordens(), []);
+  if (chega) { ideia.resolve('Meu ponto'); await ciclo(); assert.match(contexto('produto'), /Meu ponto/); }
+  else tick(1);
+  assert.deepEqual(ordens(), ['produto']);
+  fala('produto', 'Primeira')();
+  tick(400);
+  assert.deepEqual(ordens(), ['produto', 'marketing']);
 });

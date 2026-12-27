@@ -167,18 +167,32 @@ test('imagem não troca de motor mesmo se o limite chegar durante o pedido', asy
 });
 
 test('a linha de comando comporta as memórias e as ferramentas do Dr. Lune', async t => {
+  const memorias = Array.from({ length: 40 }, (_, i) => String(i).padStart(300, 'm'));
   const { runner, chamadas } = montar(t, {
-    memorias: async () => Array(40).fill('m'.repeat(300)),
+    memorias: async () => memorias,
     porta: async () => ({ url: 'http://localhost', token: 'teste', ferramentas: Array(50).fill('f'.repeat(240)), fechar() {} }),
   });
   await runner.rodar(nome, 'Qual é a tarefa?', conversa);
   const { args, entrada } = processo.pedidoPelaEntrada(chamadas[0]!.args);
   assert.ok(args.join(' ').length < 30000);
   assert.match(entrada!, /Qual é a tarefa/);
-  assert.ok(entrada!.includes('m'.repeat(300)));
+  for (const memoria of memorias) assert.ok(entrada!.includes(memoria));
 });
 
-test('obra e revisão usam Codex e só passam ao Claude por limite', async t => {
+test('a conta fixada na obra chega ao processo, sem usar o login pessoal herdado se ela sumir', async t => {
+  const { runner, chamadas } = montar(t, {
+    conta: (_, id, obra) => obra && id === 'trabalho' ? { id, env: { CODEX_HOME: 'D:/trabalho' } } : null,
+  });
+  const obra = { pasta: mkdtempSync(join(tmpdir(), 'obra-')), contaId: 'trabalho', sinal: new AbortController().signal, escrevendo() {} };
+  t.after(() => rmSync(obra.pasta, { recursive: true, force: true }));
+  await runner.rodar(nome, 'pedido', { parteDe: 'codex', obra });
+  assert.equal(chamadas[0]?.env.CODEX_HOME, 'D:/trabalho');
+  obra.contaId = 'removida';
+  await assert.rejects(runner.rodar(nome, 'pedido', { parteDe: 'codex', obra }), /Conta indisponível/);
+  assert.equal(chamadas.length, 1);
+});
+
+test('obra e revisão usam Codex rápido sem passar ao Claude por limite', async t => {
   const pasta = mkdtempSync(join(tmpdir(), 'obra-teste-'));
   t.after(() => rmSync(pasta, { recursive: true, force: true }));
   const { runner, chamadas } = montar(t, {}, ['', '', JSON.stringify({ type: 'error', message: 'rate limit' })]);
@@ -190,7 +204,8 @@ test('obra e revisão usam Codex e só passam ao Claude por limite', async t => 
   });
   const x = { bot: nome, pedido: 'Corrigir a soma' } as Parameters<Obras['rodada']>[0];
   for (const ler of [false, true, false]) await obras['rodada'](x, new AbortController().signal, ler);
-  assert.deepEqual(chamadas.map(c => c.bin), ['codex', 'codex', 'codex', 'claude']);
+  assert.deepEqual(chamadas.map(c => c.bin), ['codex', 'codex', 'codex']);
+  assert.ok(chamadas.every(c => c.args.includes('service_tier="fast"')));
   assert.ok(chamadas[0]!.args.includes('workspace-write'));
   assert.ok(chamadas[1]!.args.includes('read-only'));
 });

@@ -1,9 +1,9 @@
 // Mensagens entre bots (fase 3 do guia). O bot pede trabalho a outro bot num bloco ```night_mandar no fim da
 // resposta; quem lê o bloco é o DarkLune, não outro modelo. Por isso o remetente é sempre quem o DarkLune rodou (um bot não
-// consegue se passar por outro) e o destinatário tem que estar no pode_falar_com dele: fora do grafo, o código recusa.
+// consegue se passar por outro). Só frentes próprias de pesquisa dispensam o pode_falar_com.
 
 import { createHash } from 'node:crypto';
-import { BLOCO_MANDAR, MAX_PEDIDOS_DE_QUEM_COMANDA } from './prompt.ts';
+import { BLOCO_MANDAR, MAX_FRENTES, MAX_PEDIDOS_DE_QUEM_COMANDA } from './prompt.ts';
 import type { Bot } from './registry.ts';
 
 export interface PedidoEntreBots {
@@ -16,6 +16,7 @@ export interface PedidoEntreBots {
   esperaResposta: boolean;
   /** Só quer saber o que o outro pensa: ele lê e responde, sem começar trabalho. */
   opiniao?: boolean;
+  pesquisa?: boolean;
 }
 
 export interface LeituraDoBloco {
@@ -48,19 +49,31 @@ export function lerPedidos(resposta: string, de: Bot, existe: (nome: string) => 
     }
     for (const item of Array.isArray(lista) ? lista : [lista]) {
       const v = (item ?? {}) as Record<string, unknown>;
-      const para = typeof v.para === 'string' ? v.para.trim().toLowerCase().replace(/^@/, '') : '';
+      const pesquisa = v.tipo === 'pesquisa';
+      const para = pesquisa && v.para === undefined ? de.nome : typeof v.para === 'string' ? v.para.trim().toLowerCase().replace(/^@/, '') : '';
       const objetivo = typeof v.objetivo === 'string' ? v.objetivo.trim() : '';
       if (!para || !objetivo) { recusados.push(`pedido sem "para" ou sem "objetivo"`); continue; }
-      if (para === de.nome) { recusados.push(`${de.nome} não manda pedido para si mesmo`); continue; }
-      if (!existe(para)) { recusados.push(`não existe bot "${para}"`); continue; }
-      if (!de.podeFalarCom.includes(para)) { recusados.push(`${de.nome} não fala com ${para} (fora do pode_falar_com)`); continue; }
+      const propria = para === de.nome;
+      if (propria) {
+        if (!pesquisa) { recusados.push(`${de.nome} não manda pedido para si mesmo`); continue; }
+        if (!de.web) { recusados.push('Pesquisa na internet desligada para este bot.'); continue; }
+      } else {
+        if (!existe(para)) { recusados.push(`não existe bot "${para}"`); continue; }
+        if (!de.podeFalarCom.includes(para)) { recusados.push(`${de.nome} não fala com ${para} (fora do pode_falar_com)`); continue; }
+      }
       const opiniao = v.tipo === 'opiniao';
+      if (pesquisa) {
+        const frentes = pedidos.filter(p => p.pesquisa);
+        if (frentes.length >= MAX_FRENTES || frentes.some(p => (!propria && p.para === para) || p.objetivo === objetivo)) continue;
+        if (objetivo.length > 1000) { recusados.push(`pergunta para ${para} passou de 1000 caracteres`); continue; }
+      }
       const teto = !de.comanda ? MAX_PEDIDOS_POR_RESPOSTA : opiniao ? MAX_OPINIOES : MAX_PEDIDOS_DE_QUEM_COMANDA;
       if (pedidos.filter((p) => !de.comanda || !!p.opiniao === opiniao).length >= teto) { recusados.push(`mais de ${teto} pedidos numa resposta: ${para} ficou de fora`); continue; }
       pedidos.push({
         para, objetivo: objetivo.slice(0, 3000), arquivos: textos(v.arquivos), decisoes: textos(v.decisoes), duvidas: textos(v.duvidas),
         proximoPortao: typeof v.proximo_portao === 'string' ? v.proximo_portao.trim().slice(0, 500) : '',
-        esperaResposta: opiniao || v.espera_resposta !== false,
+        esperaResposta: pesquisa || opiniao || v.espera_resposta !== false,
+        ...(pesquisa ? { pesquisa: true } : {}),
         ...(opiniao ? { opiniao: true } : {}),
       });
     }

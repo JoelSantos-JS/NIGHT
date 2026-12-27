@@ -143,8 +143,9 @@ export function lerSecoes(corpo: string, arquivo = 'BOT.md'): Record<Secao, stri
   const secoes = {} as Record<Secao, string> & Partial<Record<SecaoOpcional, string>>;
   for (const s of SECOES) {
     const texto = achadas.get(s)?.join('\n').trim();
-    if (!texto) throw new BotInvalido(arquivo, `falta a seção "# ${s}" (ou ela está vazia)`);
-    secoes[s] = texto;
+    // As travas gerais já valem para todos: "Nunca" só existe quando o dono proibiu algo a este bot.
+    if (!texto && s !== 'Nunca') throw new BotInvalido(arquivo, `falta a seção "# ${s}" (ou ela está vazia)`);
+    secoes[s] = texto ?? '';
   }
   for (const s of SECOES_OPCIONAIS) {
     const texto = achadas.get(s)?.join('\n').trim();
@@ -229,7 +230,7 @@ export function lerBot(arquivo: string, conteudo = readFileSync(arquivo, 'utf8')
   const icone = texto(campos, 'icone', arquivo, false);
   if (icone && [...icone].length > 4) throw new BotInvalido(arquivo, 'icone é uma letra ou um emoji');
   const secoes = lerSecoes(corpo, arquivo);
-  if ((secoes.Personalidade?.length ?? 0) > 800) throw new BotInvalido(arquivo, 'a seção "# Personalidade" passa de 800 caracteres: ela vai em toda fala do bot');
+  if ((secoes.Personalidade?.length ?? 0) > 1200) throw new BotInvalido(arquivo, 'a seção "# Personalidade" passa de 1200 caracteres: ela vai em toda fala do bot');
   const rotinas = lerRotinas(nome, secoes.Rotinas);
   if (typeof rotinas === 'string') throw new BotInvalido(arquivo, rotinas);
   return {

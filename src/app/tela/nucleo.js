@@ -5,7 +5,14 @@ export const $ = (s, em = document) => em.querySelector(s);
 
 /** Maior que zero = o texto é de gente ou de bot: não traduz. */
 let cru = 0;
-const dizer = (t) => (cru ? t : traduzir(t));
+let nomesDoTime = new Map();
+let nomesProprios = new Set();
+const dizer = (t) => {
+  if (cru || typeof t !== 'string' || nomesProprios.has(t)) return t;
+  const frase = traduzir(t);
+  const principal = nomesDoTime.get('dr-night');
+  return principal ? frase.replaceAll('Dr. Lune', () => principal) : frase;
+};
 /** Monta uma parte com texto que não é da tela (mensagem, nome, arquivo). */
 export const semTraduzir = (f) => { cru++; try { return f(); } finally { cru--; } };
 const DITOS = new Set(['title', 'placeholder', 'alt', 'aria-label']);
@@ -50,6 +57,7 @@ const I = {
   garimpo: '<path d="M6 4h12l3 5-9 11L3 9zM3 9h18M9.5 9 12 20l2.5-11"/>',
   mais: '<path d="M12 5v14M5 12h14"/>', ligar: '<path d="M6.2 4.5h2.6l1.5 4-1.9 1.4a11 11 0 0 0 5.7 5.7l1.4-1.9 4 1.5v2.6a1.8 1.8 0 0 1-2 1.8A14.6 14.6 0 0 1 4.4 6.5a1.8 1.8 0 0 1 1.8-2z"/>', baixo: '<path d="m6 9.5 6 6 6-6"/>', x: '<path d="m6 6 12 12M18 6 6 18"/>', enviar: '<path d="M12 19V6M6.5 11 12 5.5 17.5 11"/>', parar: '<rect x="7" y="7" width="10" height="10" rx="1.5"/>',
   clipe: '<path d="m19 11-7.5 7.5a4.5 4.5 0 0 1-6.4-6.4l8-8a3 3 0 0 1 4.3 4.3l-7.9 7.9a1.5 1.5 0 0 1-2.1-2.1l7-7"/>',
+  ritmo: '<path d="M5.6 18a8.5 8.5 0 1 1 12.8 0M12.9 12.9l3-3.6"/><circle cx="12" cy="14" r="1.4"/>',
   mic: '<rect x="9.2" y="4" width="5.6" height="10" rx="2.8"/><path d="M6 11.5a6 6 0 0 0 12 0M12 17.5V21"/>', som: '<path d="M4 10v4h3l4 3.5v-11L7 10zM15 9a4 4 0 0 1 0 6M17.5 6.5a8 8 0 0 1 0 11"/>',
   fio: '<path d="M5 5h14v10H11l-4 4v-4H5z"/>', copiar: '<rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5v-3a1 1 0 0 0-1-1h-9a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h3"/>', baixar: '<path d="M12 4v11M7.5 11l4.5 4.5 4.5-4.5M5 19.5h14"/>',
   volta: '<path d="M14.5 5.5 8 12l6.5 6.5"/>', certo: '<path d="m5 12.5 4.5 4.5L19 7.5"/>', tela: '<rect x="3.5" y="5" width="17" height="11.5" rx="1.5"/><path d="M9 20h6M12 16.5V20"/>', menu: '<path d="M4 7h16M4 12h16M4 17h16"/>', pontos: '<circle cx="6" cy="12" r=".9"/><circle cx="12" cy="12" r=".9"/><circle cx="18" cy="12" r=".9"/>', rir: '<circle cx="12" cy="12" r="8"/><path d="M9 14.2a3.6 3.6 0 0 0 6 0M9.3 9.8h.01M14.7 9.8h.01"/>',
@@ -138,8 +146,11 @@ const soma = (t) => { let n = 0; for (const c of t) n = (n * 31 + c.charCodeAt(0
 /** Como o nome do bot aparece para quem lê: "dr-night" vira "Dr. Lune", "marketing" vira "Marketing". */
 const ACENTO = { video: 'Vídeo', trafego: 'Tráfego' };
 /** Cada bot do time com a sua cor: quem não escolheu ganha a primeira livre, para ninguém ficar igual ao vizinho. */
-export function pintarTime(bots) { const usadas = new Set(bots.map((b) => b.cor).filter(Boolean)); for (const b of bots) { if (b.cor) continue; const i = soma(b.nome); for (let k = 0; k < cores.length; k++) { const c = cores[(i + k) % cores.length]; if (!usadas.has(c) || usadas.size >= cores.length) { b.cor = c; usadas.add(c); break; } } } }
-export const nomeDe = (n) => ACENTO[n] || ( (n === 'night' || n === 'NIGHT' || n === 'DarkLune' ? 'DarkLune' : n === 'dr-night' ? 'Dr. Lune' : String(n || '').split('-').map((x, i) => (i ? x : x.charAt(0).toUpperCase() + x.slice(1))).join(' ')));
+export function pintarTime(bots) {
+  nomesDoTime = new Map(bots.filter(b => b.nomeExibicao).map(b => [b.nome, b.nomeExibicao]));
+  nomesProprios = new Set(nomesDoTime.values());
+  const usadas = new Set(bots.map((b) => b.cor).filter(Boolean)); for (const b of bots) { if (b.cor) continue; const i = soma(b.nome); for (let k = 0; k < cores.length; k++) { const c = cores[(i + k) % cores.length]; if (!usadas.has(c) || usadas.size >= cores.length) { b.cor = c; usadas.add(c); break; } } } }
+export const nomeDe = (n) => nomesDoTime.get(n) || ACENTO[n] || ( (n === 'night' || n === 'NIGHT' || n === 'DarkLune' ? 'DarkLune' : n === 'dr-night' ? 'Dr. Lune' : String(n || '').split('-').map((x, i) => (i ? x : x.charAt(0).toUpperCase() + x.slice(1))).join(' ')));
 /** A lua do bot. `fase`: 'anda' (trabalhando) ou 'pede' (esperando você); vazio = parado. */
 export function avatar(b, tam = '', fase = '') {
   if (nomeDe(b.nome) === 'DarkLune') return h('span.av.night', { class: tam, 'aria-hidden': 'true' }, h('img', { src: '/icone.svg', alt: '' }));
@@ -204,7 +215,7 @@ export function linha(t) {
     else if (m[8] !== undefined) out.push(link(m[8], linha(m[7])));
     else if (m[9] !== undefined) out.push(h('a.interno', { href: `#/doc/${encodeURIComponent(m[9])}` }, m[9]));
     else if (m[10] !== undefined) out.push(link(m[10], m[10].replace(/^https?:\/\/(www\.)?/, '').slice(0, 60)));
-    else out.push(h('span.mencao', `@${m[11]}`));
+    else out.push(h('span.mencao', `@${nomesDoTime.get(m[11]) || m[11]}`));
   }
   if (i < t.length) out.push(t.slice(i));
   return out;

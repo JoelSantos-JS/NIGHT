@@ -31,7 +31,11 @@ export async function rotaDoConvidado(casa: Casa, quem: Pessoa, req: IncomingMes
     if (req.method === 'GET') {
       const g = (k: string) => url.searchParams.get(k) ?? '';
       switch (oque) {
-        case 'eventos': return abrirEventos(casa, req, res, (e: Evento) => (e.tipo === 'ligar' ? false : e.tipo === 'mudou' ? e.o === 'canais' : quem.canais.includes(e.canal)));
+        case 'eventos': {
+          const ativos = new Set((await meus()).map(c => c.id));
+          if (!res.writableEnded) abrirEventos(casa, req, res, (e: Evento) => (e.tipo === 'ligar' ? false : e.tipo === 'mudou' ? e.o === 'canais' : ativos.has(e.canal)));
+          return;
+        }
         case 'resumo': {
           const cs = await meus(); const nomes = new Set(cs.flatMap((c) => c.bots));
           return json(res, 200, {
@@ -40,10 +44,20 @@ export async function rotaDoConvidado(casa: Casa, quem: Pessoa, req: IncomingMes
             bots: casa.o.orquestra.botsCompletos().filter((b) => nomes.has(b.nome)).map((b) => ({ nome: b.nome, titulo: b.titulo, cor: b.cor, icone: b.icone, voz: b.voz, motor: b.motor })),
           });
         }
+        case 'mensagem': {
+          const c = await pode(g('canal'));
+          const m = await store.mensagem(g('id'), c.id);
+          if (!m) throw new Recusa(404, 'não existe');
+          return json(res, 200, limpa(m));
+        }
         case 'mensagens': {
           const c = await pode(g('canal')); const antes = Number(g('antes'));
           const m = await store.mensagens(c.id, { ...(g('fio') ? { fio: g('fio') } : {}), ...(antes > 0 ? { antes } : {}), limite: 60 });
-          return json(res, 200, { canal: c, mensagens: m.map(limpa), fios: await store.respostasPorFio(c.id), vivos: [] });
+          const cursos = c.bots.flatMap(bot => {
+            const x = conversas.emCurso(bot);
+            return x?.canal === c.id && x.rascunho ? [{ id: x.id, bot, rascunho: x.rascunho }] : [];
+          });
+          return json(res, 200, { canal: c, mensagens: m.map(limpa), fios: await store.respostasPorFio(c.id), vivos: [], cursos });
         }
         case 'arquivo': {
           const bot = g('bot'); const caminho = g('caminho');

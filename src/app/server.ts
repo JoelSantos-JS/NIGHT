@@ -21,16 +21,16 @@ import type { TaskUpdate } from '../agents/scheduler.ts';
 import type { Decisao, HandleOptions, Reply } from './coordinator.ts';
 import { arquivoDaTela, ICONE_NIGHT, paginaDoPainel } from './tela.ts';
 import type { Casa } from '../casa/casa.ts';
-import { Celular } from '../casa/celular.ts';
+import { Celular, type Tailscale } from '../casa/celular.ts';
 import { rotaDoConvidado } from '../casa/convidado.ts';
 import { rotaDaCasa, rotaDeFora, rotaDoSite } from '../casa/http.ts';
-import { sino, VozAoVivo, vozesDaConta, type OpcoesDaSessao, type RespostaNight, type RpcCliente } from './voz-ao-vivo.ts';
+import { REGRA_VOZ, sino, VozAoVivo, vozesDaConta, type OpcoesDaSessao, type RespostaNight, type RpcCliente } from './voz-ao-vivo.ts';
 import type { TranscricoesLike } from '../transcricao/servico.ts';
 import { CallComBots, conversaDaEquipe, gravarPapo } from './call.ts';
 import { generoPeloTom } from '../bots/genero.ts';
 import { DO_NAVEGADOR, VozDireta } from './voz-direta.ts';
 import { ordemDeParar, soCortaSom } from '../bots/intencao.ts';
-import { REGRA_DA_CALL, REGRA_DIRETA, regraDoBot, type BotComVoz } from './voz-bots.ts';
+import { ehRitmo, REGRA_DA_CALL, REGRA_DIRETA, regraDoBot, regraDoRitmo, RITMOS, type BotComVoz, type Ritmo } from './voz-bots.ts';
 import type { EstadoOpenBot } from '../openbot/tipos.ts';
 
 /** Uma tela por agente no OpenBot; cada uma tem a sua conversa no DarkLune. */
@@ -166,9 +166,11 @@ export interface ServerOptions {
   criarClienteVoz?: () => RpcCliente;
   /** Modo servidor: endereço público e a porta com login. Sem isto, atende só em 127.0.0.1, sem login. */
   publico?: { endereco: URL; porta: Porta; host?: string; tokenMcp?: string };
-  /** Endereço deste computador no Tailscale (os testes passam outro). */
-  redes?: () => string[];
+  /** Executável local, com argumentos iniciais opcionais para o simulador dos testes. */
+  tailscale?: Tailscale;
 }
+
+type Publico = NonNullable<ServerOptions['publico']> & { celular?: () => void };
 
 export interface NightServer {
   port: number;
@@ -706,6 +708,8 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
   // Com a conta do ChatGPT ligada no DarkLune, a voz vai direto, com a voz de cada bot. Sem ela, segue pelo Codex.
   const vozDireta = (): boolean => !opts.criarClienteVoz && (deps.casa?.contaDaVoz.entrou ?? false);
   const criarClienteVoz = (): RpcCliente | null => opts.criarClienteVoz?.() ?? (vozDireta() ? new VozDireta(deps.casa!.contaDaVoz) : null);
+  /** A velocidade da fala, igual para todas as vozes. */
+  let ritmo: Ritmo = 'normal';
   const nomesDosBots = (): string[] => deps.bots?.comVoz?.().map((b) => b.nome) ?? [];
   const ehParar = (t: string): boolean => soCortaSom(t) || ordemDeParar(t, nomesDosBots()) !== null;
   const voz = new VozAoVivo({ pedir: pedirPorVoz, criarCliente: criarClienteVoz, ...(deps.casa ? { ehParar } : {}), voz: process.env.NIGHT_VOZ_LIVE_VOICE, ...(deps.casa ? { vozes: deps.casa.vozes } : {}) });
@@ -726,6 +730,17 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
   /** A ligação aberta agora (uma por vez). */
   const ligacao: { atual: CallComBots | null } = { atual: null };
 
+  async function mudarRitmo(r: unknown): Promise<boolean> {
+    if (!ehRitmo(r)) return false;
+    const sessao = voz.sessaoId;
+    const aviso = `Joel mudou a velocidade da sua fala. ${RITMOS[r]} Vale a partir da próxima frase. Não comente isto.`;
+    const recebeu = await (ligacao.atual ? ligacao.atual.avisarVozes(aviso) : voz.mudarRitmo(aviso));
+    if (!recebeu || !sessao || sessao !== voz.sessaoId) return false;
+    ritmo = r;
+    voz.anunciar({ tipo: 'ritmo', ritmo: r });
+    return true;
+  }
+
   /** Com quem é o chat de voz: o DarkLune (padrão), um bot ou a reunião. Erro em texto para o painel. */
   function opcoesDaVoz(dados: Record<string, unknown>): OpcoesDaSessao | string {
     const casa = deps.casa;
@@ -739,7 +754,7 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
       let canalDaCall = typeof dados.canal === 'string' ? dados.canal : '';
       const minha = new CallComBots({
         bot: botComVoz, bots: () => deps.bots?.comVoz?.() ?? [], principal: voz, lead, comecaCom: convidados,
-        livre: vozDireta(),
+        livre: vozDireta(), extraDaRegra: () => regraDoRitmo(ritmo), mudarRitmo,
         novaVoz: () => new VozAoVivo({ pedir: async () => ({ texto: '' }), criarCliente: criarClienteVoz, ehParar, vozes: casa.vozes }),
         abrir: async (presentes) => {
           const conversa = await casa.abrirCall(presentes, canalDaCall);
@@ -748,6 +763,7 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
           return conversa;
         },
         aquecer: vida => casa.aquecerVoz(vida),
+        pensar: (bot, assunto) => casa.pensarAntes(bot, assunto),
         filaUnica: true, responder: conversaDaEquipe(casa),
         gravar: gravarPapo(casa),
         aindaAtual: () => ligacao.atual === minha,
@@ -771,10 +787,20 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
     const sdpOk = sdp.startsWith('v=0') && sdp.length <= 20_000;
     if (rota === '/api/voz/iniciar') {
       if (!sdpOk) return { status: 400, corpo: { texto: 'oferta de áudio inválida' } };
+      if (typeof dados.reabrir === 'string') {
+        const id = dados.reabrir;
+        if (voz.outraSessao(dados.sessionId)) return { status: 409, corpo: { texto: 'não há ligação aberta' } };
+        try {
+          const resposta = await (id === voz.sessaoId ? voz.reabrir(id, sdp) : ligacao.atual?.reabrirVoz(id, sdp));
+          return resposta ? { status: 200, corpo: { sdp: resposta } } : { status: 409, corpo: { texto: 'não há ligação aberta' } };
+        } catch (err) { return { status: 502, corpo: { texto: (err as Error).message } }; }
+      }
       await ligacao.atual?.encerrar();
       ligacao.atual = null;
+      if (ehRitmo(dados.ritmo)) ritmo = dados.ritmo;
       const o = opcoesDaVoz(dados);
       if (typeof o === 'string') return { status: 400, corpo: { texto: o } };
+      if (!o.livre && ritmo !== 'normal') o.regra = [o.regra ?? REGRA_VOZ, regraDoRitmo(ritmo)].join('\n');
       // Uma conversa de voz por vez: abrir outra desliga a que houver.
       try {
         const corpo = { ...await voz.iniciar(sdp, o), porVez: true, direta: voz.direta, pelaTranscricao: !!o.pelaTranscricao, livre: !!o.livre && voz.direta, ...(o.livre ? { lead: o.quem } : {}) };
@@ -793,6 +819,11 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
       } catch (err) {
         return { status: 502, corpo: { texto: (err as Error).message } };
       }
+    }
+    if (rota === '/api/voz/ritmo') {
+      if (voz.outraSessao(dados.sessionId)) return { status: 409, corpo: { texto: 'não há ligação aberta' } };
+      if (!ehRitmo(dados.ritmo)) return { status: 400, corpo: { texto: 'essa velocidade não existe' } };
+      return await mudarRitmo(dados.ritmo) ? { status: 200, corpo: { ok: true, ritmo } } : { status: 502, corpo: { texto: 'Não consegui mudar a velocidade da fala.' } };
     }
     if (rota === '/api/voz/parar') {
       const id = typeof dados.sessionId === 'string' ? dados.sessionId : '';
@@ -837,10 +868,15 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
 
   // ---------- HTTP ----------
 
-  type Publico = NonNullable<ServerOptions['publico']>;
   async function atender(req: IncomingMessage, res: ServerResponse, publico?: Publico): Promise<void> {
     const host = req.headers.host ?? '';
     const url = new URL(req.url ?? '/', `http://127.0.0.1:${port}`);
+    const origin = req.headers.origin;
+    if (publico?.celular) {
+      // Nesta entrada até o proxy legítimo chega de 127.0.0.1. Nenhum cabeçalho torna o pedido local.
+      if (!deps.casa?.celular?.entrada() || host !== publico.endereco.host || (origin !== undefined && origin !== publico.endereco.origin)
+        || url.pathname === '/mcp-bot') return enviarJson(res, 403, {});
+    }
     // Quem é: o app pergunta antes de abrir um endereço. Não diz nada sobre o dono nem sobre o que tem aqui.
     if (url.pathname === '/api/ola' && req.method === 'GET') return enviarJson(res, 200, { app: 'night', entrar: Boolean(publico) });
     const endereco = publico ? publico.endereco.origin : `http://127.0.0.1:${port}`;
@@ -856,8 +892,7 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
     if (site && deps.casa) return rotaDoSite(deps.casa, site[1]!, req, res, url);
     if (!origemPropria(publico).some((o) => new URL(o).host === host)) return enviar(res, 403, 'text/plain', 'host não permitido');
     // Gatilho, link de cliente, peça assinada e volta de login têm cada um a própria chave.
-    if (deps.casa && await rotaDeFora(deps.casa, req, res, url, () => (host.startsWith('localhost') ? `http://${host}` : endereco))) return;
-    const origin = req.headers.origin;
+    if (deps.casa && await rotaDeFora(deps.casa, req, res, url, () => (!publico && host.startsWith('localhost') ? `http://${host}` : endereco))) return;
     if (origin !== undefined && !origemPropria(publico).includes(origin)) return enviar(res, 403, 'text/plain', 'origem não permitida');
     const quem = publico ? await portaDeixa(req, res, url, publico) : 'dono';
     if (!quem) return;
@@ -895,10 +930,10 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
     if (url.pathname === '/painel' && req.method === 'GET') return enviar(res, 200, 'text/html; charset=utf-8', paginaDoPainel(token, { sair: Boolean(publico) }), { 'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; frame-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'" });
     const daTela = req.method === 'GET' ? arquivoDaTela(url.pathname) : null;
     if (daTela) return enviar(res, 200, daTela.tipo, daTela.corpo, daTela.extra);
-    if (deps.casa && await rotaDaCasa(deps.casa, req, res, url, { tokenVale: (t) => tokenConfere(t, token), endereco: host.startsWith('localhost') ? `http://${host}` : endereco })) return;
+    if (deps.casa && await rotaDaCasa(deps.casa, req, res, url, { tokenVale: (t) => tokenConfere(t, token), local: !publico, endereco: !publico && host.startsWith('localhost') ? `http://${host}` : endereco })) return;
     if (url.pathname === '/icone.svg' && req.method === 'GET') return enviar(res, 200, 'image/svg+xml', ICONE_NIGHT);
     if (url.pathname === '/api/estado' && req.method === 'GET') return enviar(res, 200, 'application/json', comONome(JSON.stringify(await estadoPainel())));
-    const rotasComToken = ['/api/pedir', '/api/decidir', '/api/voz/iniciar', '/api/voz/parar', '/api/voz/eventos', '/api/voz/falante', '/api/voz/tom', '/api/voz/canal', '/api/openbot/responder'];
+    const rotasComToken = ['/api/pedir', '/api/decidir', '/api/voz/iniciar', '/api/voz/parar', '/api/voz/eventos', '/api/voz/falante', '/api/voz/tom', '/api/voz/canal', '/api/voz/ritmo', '/api/openbot/responder'];
     if (rotasComToken.includes(url.pathname) && req.method === 'POST') {
       // Só do próprio painel (Origin) e com o token deste início do servidor.
       if (origin === undefined) return enviarJson(res, 403, { texto: 'origem ausente' });
@@ -952,13 +987,13 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
   });
   port = (server.address() as AddressInfo).port;
   deps.casa?.servidorSubiu(port);
-  // Pelo celular (Tailscale): outra porta de entrada para o mesmo DarkLune, só nesse endereço e sempre com senha.
+  // Nunca apontar o Serve para a porta sem login do computador.
   if (deps.casa && !publico) {
-    deps.casa.celular = new Celular(deps.casa.o.data, async (ip, porta) => {
-      const s = servidorPara({ endereco: new URL(`http://${ip}:${port}`), porta });
-      await new Promise<void>((ok, erro) => { s.once('error', erro); s.listen(port, ip, () => { s.off('error', erro); ok(); }); });
-      return () => new Promise<void>((ok) => { s.closeAllConnections(); s.close(() => ok()); });
-    }, () => port, opts.redes);
+    deps.casa.celular = new Celular(deps.casa.o.data, async (endereco, porta) => {
+      const s = servidorPara({ endereco, porta, celular: () => deps.casa!.eventos.emitir({ tipo: 'mudou', o: 'celular' }) });
+      await new Promise<void>((ok, erro) => { s.once('error', erro); s.listen(0, '127.0.0.1', () => { s.off('error', erro); ok(); }); });
+      return { numero: (s.address() as AddressInfo).port, fechar: () => new Promise<void>(ok => { s.close(() => ok()); s.closeAllConnections(); }) };
+    }, opts.tailscale);
     await deps.casa.celular.abrir();
     deps.casa.entrada = () => deps.casa!.celular!.entrada();
   } else if (deps.casa && publico) deps.casa.entrada = () => ({ porta: publico.porta, endereco: publico.endereco.origin });
@@ -1050,7 +1085,7 @@ function lerCorpo(req: IncomingMessage): Promise<string> {
  * Modo servidor: sem sessão, só a página de entrar. true = pode seguir para o resto. O /mcp não usa cookie (quem
  * chama é outra máquina): pede o NIGHT_MCP_TOKEN, e sem ele configurado fica fechado.
  */
-async function portaDeixa(req: IncomingMessage, res: ServerResponse, url: URL, p: NonNullable<ServerOptions['publico']>): Promise<Quem | null> {
+async function portaDeixa(req: IncomingMessage, res: ServerResponse, url: URL, p: Publico): Promise<Quem | null> {
   const https = p.endereco.protocol === 'https:';
   const proteger = { 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'same-origin' };
   for (const [k, v] of Object.entries(proteger)) res.setHeader(k, v);
@@ -1065,21 +1100,46 @@ async function portaDeixa(req: IncomingMessage, res: ServerResponse, url: URL, p
   if (url.pathname === '/sair' && req.method === 'POST') {
     if (req.headers.origin === undefined) { enviar(res, 403, 'text/plain', 'origem ausente'); return null; }
     p.porta.sair(sessao);
+    p.celular?.();
     enviar(res, 303, 'text/plain', '', { Location: '/entrar', 'Set-Cookie': cookieDaSessao('', https) });
+    return null;
+  }
+  if (p.celular && url.pathname === '/parear' && req.method === 'GET') {
+    // O fragmento não vai em logs, prévias de link ou Referer. Só um POST desta origem gasta o QR.
+    const nonce = randomBytes(16).toString('base64');
+    enviar(res, 200, 'text/html; charset=utf-8', `<!doctype html><meta charset="utf-8"><title>DarkLune</title>
+<form method="post" action="/entrar"><input type="hidden" name="codigo"></form>
+<script nonce="${nonce}">const f=document.forms[0];f.elements.codigo.value=location.hash.slice(1);history.replaceState(null,'','/entrar');f.submit()</script>`,
+      { 'Content-Security-Policy': `default-src 'none'; script-src 'nonce-${nonce}'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'` });
     return null;
   }
   if (url.pathname === '/entrar' && req.method === 'POST') {
     if (req.headers.origin === undefined) { enviar(res, 403, 'text/plain', 'origem ausente'); return null; }
     const c = new URLSearchParams(await lerCorpo(req));
+    const navegador = req.headers['user-agent'] ?? '';
+    const aparelho = (navegador.split('(')[1]?.split(')')[0] || navegador).slice(0, 70);
+    if (p.celular && c.has('codigo')) {
+      const nova = p.porta.parear(c.get('codigo')!, aparelho);
+      if (nova) {
+        p.celular();
+        enviar(res, 303, 'text/plain', '', { Location: '/painel', 'Set-Cookie': cookieDaSessao(nova, https) });
+      }
+      else enviar(res, 401, 'text/html; charset=utf-8', paginaEntrar('', 'QR usado ou vencido. Abra Ajustes no computador e tente de novo.', { pessoas: p.porta.pessoas().length > 0 }));
+      return null;
+    }
     const convite = c.get('convite') ?? '';
     const senha = c.get('senha') ?? '';
     const r = convite && senha !== (c.get('repete') ?? '') ? { ok: false as const, motivo: 'As duas senhas não são iguais.' }
-      : convite ? (p.porta.pessoaDoConvite(convite) ? await p.porta.aceitar(convite, senha) : await p.porta.criarDono(convite, senha)) : await p.porta.entrar(senha, (c.get('nome') ?? '').slice(0, 60));
-    if (r.ok) enviar(res, 303, 'text/plain', '', { Location: '/painel', 'Set-Cookie': cookieDaSessao(r.sessao, https) });
+      : convite ? (p.porta.pessoaDoConvite(convite) ? await p.porta.aceitar(convite, senha) : await p.porta.criarDono(convite, senha, aparelho)) : await p.porta.entrar(senha, (c.get('nome') ?? '').slice(0, 60), aparelho);
+    if (r.ok) {
+      p.celular?.();
+      enviar(res, 303, 'text/plain', '', { Location: '/painel', 'Set-Cookie': cookieDaSessao(r.sessao, https) });
+    }
     else enviar(res, 401, 'text/html; charset=utf-8', paginaEntrar(convite, r.motivo, { pessoas: p.porta.pessoas().length > 0, convidado: p.porta.pessoaDoConvite(convite)?.nome }));
     return null;
   }
   const quem = p.porta.quem(sessao);
+  if (quem && sessao && url.pathname === '/api/casa/eventos') res.once('close', p.porta.aoSair(sessao, () => res.end()));
   const abrindoConvite = url.pathname === '/entrar' && url.searchParams.has('convite');
   if (quem && url.pathname === '/entrar' && !abrindoConvite) { enviar(res, 302, 'text/plain', '', { Location: '/painel' }); return null; }
   if (quem && !abrindoConvite) return quem;

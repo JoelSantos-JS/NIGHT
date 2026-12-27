@@ -21,7 +21,7 @@ test('parar só o Radar preserva o vídeo, lista vazia preserva os dois e sem li
     makeCoordinator: () => ({ decidir: async (d: { kind: string; numero: number }) => {
       cancelados.push(d.kind + d.numero); return { text: 'Parei.' };
     } }),
-  } as unknown as ServerDeps, { port: 0, redes: () => [] });
+  } as unknown as ServerDeps, { port: 0 });
   t.after(() => servidor.close());
   const { pararDeFora } = casa as unknown as { pararDeFora(quais?: string[]): Promise<string[]> };
   await pararDeFora(['radar']);

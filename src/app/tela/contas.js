@@ -257,6 +257,9 @@ function linha(c, anterior, pinta) {
       }, `No limite até ${hora(c.limiteAte)}`) : null,
       h('div.acoes',
         uso.e,
+        c.primeira ? h('span.selo', 'Usada primeiro') : c.ligada && c.estado === 'pronto' ? acao('b.p', 'Usar primeiro', () => mudar({ primeira: true }), {
+          'aria-label': `Usar ${c.nome} primeiro`,
+        }) : null,
         anterior ? acao('b.p', 'Subir', () => mudar({ antes: anterior.id }), {
           'aria-label': `Subir ${c.nome} na ordem`,
         }) : null,
@@ -318,7 +321,7 @@ export function contas(quem, pinta) {
 
   return [h('section.quadro',
     h('h2', 'Contas'),
-    h('p.sub', 'Os bots usam as contas ligadas na ordem da lista. Quando uma chega ao limite, passam para a próxima disponível.'),
+    h('p.sub', 'Os bots usam a conta marcada como primeira. Sem escolha, usam a que tem mais folga. No limite, passam para a próxima.'),
     h('p.sub', 'Entre pelo navegador com a sua assinatura. A conta padrão é a que você usa neste computador.'),
     grupo('claude'),
     grupo('codex')),

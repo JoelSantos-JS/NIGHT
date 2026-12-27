@@ -50,12 +50,20 @@ function detalhe(m) {
 }
 
 function vivo(m, v) {
+  const frentes = ((m.estado === 'feita' ? m.meta.ajuda : v?.ajuda) || []).filter(a => a.pesquisa && a.estado === 'trabalhando');
+  if (frentes.length) {
+    return h('div.vivo-c', h('span.sub', frentes.length === 1 ? '1 frente' : frentes.length + ' frentes'), frentes.map(a => {
+      const fonte = v?.ajuda?.find(f => f.id === a.id)?.ferramenta || a.ferramenta;
+      return h('div.vivo', { dados: { frente: a.id }, style: { 'min-width': '0' } }, h('span.uma', { title: a.objetivo }, a.objetivo), fonte ? h('span.sub.uma', passoCurto(fonte)) : null);
+    }));
+  }
+  if (v?.rascunho && m.estado === 'trabalhando') return h('div.vivo-c', { 'aria-live': 'off' }, markdown(v.rascunho));
   const passo = h('span', app.resumo.pedindo?.includes(m.autor) ? 'esperando o seu sim' : v?.ferramenta ? passoCurto(v.ferramenta) : v?.ajuda?.some((a) => a.estado === 'trabalhando') ? 'esperando a resposta' : 'pensando'); const tempo = h('span.tempo', { dados: { desde: v?.desde || m.mudouEm } }, duracao(v?.desde || m.mudouEm));
   const falas = v?.falas || [];
   return h('div.vivo-c', { 'aria-live': 'off' }, falas.map((f) => markdown(f)), (v?.mostras || []).map(mostra), (v?.ajuda || []).map(ajuda), h('div.vivo', h('span.onda', { 'aria-hidden': 'true' }, h('i'), h('i'), h('i')), passo, tempo));
 }
 /** Quem está com uma parte do trabalho agora. */
-const ajuda = (a) => h('div.ajuda', { class: a.estado }, avatar(app.bot(a.bot), '', a.estado === 'trabalhando' ? 'anda' : ''), h('span.lin-t', h('strong', a.de === undefined ? nomeDe(a.bot) : `${nomeDe(a.de)} pediu a ${nomeDe(a.bot)}`), h('span.sub.uma', a.objetivo)), a.estado === 'trabalhando' ? h('span.sub', a.ferramenta ? passoCurto(a.ferramenta) : 'trabalhando') : h('span.selo', { class: a.estado === 'feito' ? 'vivo-s' : 'perguntar' }, a.estado === 'feito' ? 'entregou' : 'parou'));
+const ajuda = (a) => h('div.ajuda', { class: a.estado }, avatar(app.bot(a.bot), '', a.estado === 'trabalhando' ? 'anda' : ''), h('span.lin-t', h('strong', a.de === undefined || a.de === a.bot ? nomeDe(a.bot) : `${nomeDe(a.de)} pediu a ${nomeDe(a.bot)}`), h('span.sub.uma', a.objetivo)), a.estado === 'trabalhando' ? h('span.sub', a.ferramenta ? passoCurto(a.ferramenta) : 'trabalhando') : h('span.selo', { class: a.estado === 'feito' ? 'vivo-s' : 'perguntar' }, a.estado === 'feito' ? 'entregou' : 'parou'));
 
 /** Perguntas de tocar: uma por vez; na última, vai tudo junto. Sempre dá para escrever outra resposta. */
 function perguntas(m) {
@@ -80,8 +88,8 @@ const andando = (m) => m.estado === 'feita' && !!m.meta.ajuda?.some((a) => a.est
 function linhaDeMensagem(m, ctx, junto) {
   const eu = app.resumo.pessoa || ''; const deGente = m.autor === 'voce'; const meu = deGente && (m.meta.pessoa || '') === eu; const nomeDele = deGente && !meu ? m.meta.pessoa || app.resumo.dono || 'Dono' : null; const b = meu ? null : app.bot(m.autor);
   const corpo = m.estado === 'fila' ? h('p.sub', ctx.ocupado?.(m.autor) ? `Na fila. ${nomeDe(m.autor)} está terminando outro trabalho.` : 'Já vai responder.')
-    : m.estado === 'trabalhando' ? vivo(m, ctx.vivos.get(m.id)) : [deGente ? null : (m.meta.falas || []).map((f) => h('div.fala', markdown(f))), m.texto ? markdown(m.meta.avisoLimite ? traduzir(m.texto) : m.texto) : null, anexos(m.anexos), deGente ? null : perguntas(m), deGente ? null : m.meta.mostras?.filter((a) => a.print || andando(m)).map(mostra), andando(m) ? m.meta.ajuda.map(ajuda) : null, deGente ? null : detalhe(m)];
-  const st = !deGente && STATUS[m.meta.status] ? h('span.selo', { class: m.meta.status }, STATUS[m.meta.status]) : m.estado === 'falhou' ? h('span.selo.bloqueado', 'Falhou') : m.estado === 'parada' ? h('span.selo', 'Parada') : null;
+    : m.estado === 'trabalhando' || (andando(m) && m.meta.ajuda.some(a => a.pesquisa)) ? vivo(m, ctx.vivos.get(m.id)) : [deGente ? null : (m.meta.falas || []).map((f) => h('div.fala', markdown(f))), m.texto ? markdown(m.meta.avisoLimite ? traduzir(m.texto) : m.texto) : null, anexos(m.anexos), deGente ? null : perguntas(m), deGente ? null : m.meta.mostras?.filter((a) => a.print || andando(m)).map(mostra), andando(m) ? m.meta.ajuda.map(ajuda) : null, deGente ? null : detalhe(m)];
+  const st = !andando(m) && !deGente && STATUS[m.meta.status] ? h('span.selo', { class: m.meta.status }, STATUS[m.meta.status]) : m.estado === 'falhou' ? h('span.selo.bloqueado', 'Falhou') : m.estado === 'parada' ? h('span.selo', 'Parada') : null;
   const acoes = [];
   if (eu && (m.estado === 'trabalhando' || m.estado === 'fila') && ctx.meus?.has(m.meta.pedido)) acoes.push(acao('b.p', 'Parar', () => fazer('parar-mensagem', { id: m.id })));
   if (eu) { /* o resto é do dono */ } else if (m.estado === 'trabalhando' && m.autor !== 'night') acoes.push(acao('b.p', 'Parar', () => fazer('parar-mensagem', { id: m.id })));
@@ -103,7 +111,7 @@ function linhaDeMensagem(m, ctx, junto) {
 }
 /** Lista de mensagens + caixa de escrever; serve para a conversa e para o fio. */
 function painel(raiz, canal, fio) {
-  const ctx = { vivos: new Map(), fios: {}, noFio: !!fio, canal, ocupado: (b) => app.resumo.vivos.some((v) => v.bot === b) };
+  const ctx = { vivos: new Map(), fios: {}, noFio: !!fio, canal, ocupado: (b) => app.resumo.vivos.some((v) => v.bot === b && !v.frente) };
   let msgs = []; let maisAntigas = true; let carregando = null;
   const lista = h('div.msgs', { role: 'log', 'aria-label': 'Mensagens' }); const rola = h('div.rola', lista);
   const noFim = () => rola.scrollHeight - rola.scrollTop - rola.clientHeight < 120;
@@ -112,7 +120,7 @@ function painel(raiz, canal, fio) {
     const out = []; let ant = null; ctx.meus = new Set(msgs.filter((m) => m.autor === 'voce' && m.meta.pessoa === app.resumo.pessoa).map((m) => m.id));
     for (const m of msgs) {
       // Recebeu a palavra na ligação e não tinha nada a acrescentar.
-      if (m.meta.passado && /^[\s\-–—.]*$/.test(m.texto || '-') && m.estado === 'feita') continue;
+      if (!andando(m) && (m.meta.passado || m.meta.fala || m.meta.ajuda?.some(a => a.pesquisa)) && /^[\s\-–—.]*(?:[-–—]\s*ok[.!]?)?$/i.test(m.texto || '-') && m.estado === 'feita') continue;
       if (!ant || new Date(ant.criadoEm).toDateString() !== new Date(m.criadoEm).toDateString()) { out.push(h('div.dia', h('span', dia(m.criadoEm)))); ant = null; }
       out.push(linhaDeMensagem(m, ctx, ant && ant.autor === m.autor && ant.meta.pessoa === m.meta.pessoa && new Date(m.criadoEm) - new Date(ant.criadoEm) < 300_000 && !m.meta.rotina)); ant = m;
     }
@@ -121,12 +129,17 @@ function painel(raiz, canal, fio) {
     rola.scrollTop = fim ? rola.scrollHeight : topo + (carregando === 'antes' ? rola.scrollHeight - alt : 0);
   };
   const li = () => { if (document.visibilityState === 'visible') fazer('li', { canal: canal.id }).catch(() => {}); };
+  let leitura = 0, aplicada = 0;
   const carregar = async (forcar) => {
+    const vez = ++leitura;
     const r = await ler('mensagens', { canal: canal.id, fio });
+    if (vez < aplicada) return;
+    aplicada = vez;
     const novas = new Map(r.mensagens.map((m) => [m.id, m]));
     msgs = [...msgs.filter((m) => r.mensagens[0] && m.seq < r.mensagens[0].seq), ...novas.values()]; if (msgs.length < 60) maisAntigas = false;
     ctx.fios = r.fios;
-    for (const c of r.cursos || []) if (!ctx.vivos.has(c.id)) ctx.vivos.set(c.id, { ...r.vivos.find((v) => v.bot === c.bot), ...c });
+    for (const m of novas.values()) if (m.estado !== 'trabalhando' && m.estado !== 'fila' && !andando(m)) ctx.vivos.delete(m.id);
+    for (const c of r.cursos || []) if (novas.get(c.id)?.estado === 'trabalhando' && !ctx.vivos.has(c.id)) ctx.vivos.set(c.id, { ...r.vivos.find((v) => v.bot === c.bot && !v.frente), ...c });
     pinta(forcar); li();
   };
   rola.addEventListener('scroll', async () => {
@@ -146,11 +159,38 @@ function painel(raiz, canal, fio) {
     carregar, foco: caixa.foco,
     ouvir: (e) => {
       if (!fio && e.tipo === 'mudou' && e.o === 'aprovacoes') aprovacoes().catch(() => {});
-      if (e.tipo === 'mensagem' && e.canal === canal.id) carregar().catch(() => {});
-      if (e.tipo === 'resumo') barra();
+      if (e.tipo === 'mensagem' && e.canal === canal.id) {
+        const atual = msgs.find(m => m.id === e.id);
+        if (atual && (atual.estado === 'trabalhando' || atual.estado === 'fila' || andando(atual))) {
+          ler('mensagem', { canal: canal.id, id: e.id }).then(m => {
+            const i = msgs.findIndex(x => x.id === e.id);
+            if (i < 0 || m.mudouEm < msgs[i].mudouEm) return;
+            msgs[i] = m;
+            if (m.estado !== 'trabalhando' && m.estado !== 'fila' && !andando(m)) ctx.vivos.delete(m.id);
+            pinta(); li();
+          }).catch(() => {});
+        } else carregar().catch(() => {});
+      }
+      if (e.tipo === 'resumo') {
+        const atual = app.resumo.canais.find(x => x.id === canal.id);
+        if (atual) canal.bots = atual.bots;
+        barra();
+      }
+      if (e.tipo === 'mudou' && e.o === 'canais') {
+        msgs = [];
+        ctx.vivos.clear();
+        carregar().catch(() => {});
+      }
       if (e.tipo === 'vivo' && e.canal === canal.id) {
-        ctx.vivos.set(e.id, e); const m = msgs.find((x) => x.id === e.id); const el = document.getElementById(`m-${e.id}`)?.querySelector('.vivo-c');
-        if (m && el) { const fim = noFim(); el.replaceWith(vivo(m, e)); if (fim) rola.scrollTop = rola.scrollHeight; } else carregar().catch(() => {});
+        const m = msgs.find(x => x.id === e.id);
+        if (m && m.estado !== 'trabalhando' && m.estado !== 'fila' && !andando(m)) return;
+        ctx.vivos.set(e.id, e);
+        const el = lista.querySelector(`#m-${CSS.escape(e.id)} .vivo-c`);
+        if (m && el) {
+          const fim = noFim(), topo = rola.scrollTop;
+          el.replaceWith(vivo(m, e));
+          rola.scrollTop = fim ? rola.scrollHeight : topo;
+        }
       }
     },
     sair: () => { clearInterval(relogio); document.removeEventListener('visibilitychange', li); caixa.sair(); },
@@ -176,12 +216,12 @@ export function compositor(canal, fio, enviar, mensagens) {
   const por = (fs) => { for (const f of fs.slice(0, 10 - arqs.length)) { const a = { nome: f.name || 'imagem.png', anexo: null }; arqs.push(a); a.espera = subir(f).then((x) => { a.anexo = x; }, (e) => { a.erro = e.message; }).finally(pintaArqs); } pintaArqs(); };
   let ops = []; let sel = 0;
   const fechaSug = () => { sug.hidden = true; ops = []; };
-  const usa = (n) => { const p = ta.selectionStart; const antes = ta.value.slice(0, p).replace(/@[\w-]*$/, `@${n} `); ta.value = antes + ta.value.slice(p); ta.selectionStart = ta.selectionEnd = antes.length; fechaSug(); altura(); ta.focus(); };
+  const usa = (n) => { const p = ta.selectionStart; const antes = ta.value.slice(0, p).replace(/@[^@\n]*$/, `@${n === 'todos' ? n : app.bot(n).nomeExibicao || n} `); ta.value = antes + ta.value.slice(p); ta.selectionStart = ta.selectionEnd = antes.length; fechaSug(); altura(); ta.focus(); };
   const pintaSug = () => { sug.hidden = !ops.length; trocar(sug, ...ops.map((o, i) => h('button', { type: 'button', role: 'option', class: i === sel ? 'sel' : '', onmousedown: (e) => { e.preventDefault(); usa(o.nome); } }, o.nome === 'todos' ? h('span.av.grupo', '@') : avatar(app.bot(o.nome)), h('strong', nomeDe(o.nome)), h('small', o.titulo)))); };
   ta.addEventListener('input', () => {
     altura();
-    const m = canal.tipo === 'grupo' ? /(?:^|\s)@([\w-]*)$/.exec(ta.value.slice(0, ta.selectionStart)) : null;
-    ops = m ? [...canal.bots.map((b) => ({ nome: b, titulo: app.bot(b).titulo || '' })), { nome: 'todos', titulo: 'o grupo inteiro' }].filter((o) => o.nome.startsWith(m[1].toLowerCase())).slice(0, 7) : []; sel = 0; pintaSug();
+    const m = canal.tipo === 'grupo' ? /(?:^|\s)@([^@\n]{0,60})$/u.exec(ta.value.slice(0, ta.selectionStart)) : null;
+    ops = m ? [...canal.bots.map((b) => ({ nome: b, titulo: app.bot(b).titulo || '' })), { nome: 'todos', titulo: 'o grupo inteiro' }].filter(o => [o.nome, nomeDe(o.nome)].some(n => n.slice(0, m[1].length).localeCompare(m[1], 'pt', { sensitivity: 'base' }) === 0)).slice(0, 7) : []; sel = 0; pintaSug();
   });
   ta.addEventListener('blur', fechaSug);
   ta.addEventListener('keydown', (e) => {
@@ -233,7 +273,12 @@ export async function conversa(v, id, fio) {
   const p = painel(v, canal);
   await p.carregar(true); p.foco();
   if (fio) abrirFio({ canal: canal.id, id: fio });
-  return { ouvir: (e) => { p.ouvir(e); fioAberto?.ouvir(e); }, sair: () => { p.sair(); fioAberto?.sair(); fioAberto = null; } };
+  return { ouvir: (e) => {
+    if (e.tipo === 'resumo') {
+      topo.querySelector('h1').textContent = nomeDaConversa(canal);
+      if (canal.tipo === 'direto' && canal.id !== 'night' && !app.resumo.bots.some(b => b.nome === canal.nome)) app.ir('#/equipe');
+    }
+    p.ouvir(e); fioAberto?.ouvir(e); }, sair: () => { p.sair(); fioAberto?.sair(); fioAberto = null; } };
 }
 
 let fioAberto = null;

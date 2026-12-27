@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { ContaChatGpt, type ChavesDaConta } from '../src/app/conta-chatgpt.ts';
-import { pedacos, VozDireta } from '../src/app/voz-direta.ts';
+import { pedacos, VozDireta, sonsDaFala } from '../src/app/voz-direta.ts';
 import { pareceEco, VozAoVivo, type RespostaNight } from '../src/app/voz-ao-vivo.ts';
 import { ordemDeParar } from '../src/bots/intencao.ts';
 
@@ -30,15 +30,48 @@ describe('conta do ChatGPT para a voz', () => {
     const d = new ContaChatGpt({ guarda: guarda(boas({ vence: 0 })), fetch: (async () => new Response('', { status: 400 })) as unknown as typeof fetch });
     await assert.rejects(d.chaves(), /Entre de novo/); assert.equal(d.entrou, false);
   });
+  test('só recusa do modelo ativa a reserva até sair ou trocar de conta', async () => {
+    const g = guarda(boas());
+    let falha = 'invalid SDP';
+    const c = new ContaChatGpt({ guarda: g, fetch: async () => {
+      const erro = falha; falha = '';
+      return erro ? new Response(erro, { status: 400 }) : new Response('v=0 resposta');
+    } });
+    const modelo = async () => (await c.abrirVoz('v=0', '', 'cove')).modelo;
+    await assert.rejects(modelo());
+    assert.equal(await modelo(), 'gpt-live-1.2');
+    falha = 'model_not_found';
+    assert.equal(await modelo(), 'gpt-live-1-codex');
+    assert.equal(await modelo(), 'gpt-live-1-codex');
+    g.guardar(JSON.stringify(boas({ conta: 'outra' })));
+    assert.equal(await modelo(), 'gpt-live-1.2');
+    const antiga = new VozDireta(c);
+    await antiga.pedir('thread/realtime/start', { transport: { sdp: 'v=0' } });
+    antiga.doNavegador({ type: 'error', antes: true, error: { code: 'invalid_sdp' } });
+    assert.equal(await modelo(), 'gpt-live-1.2');
+    c.recusouNaAbertura('gpt-live-1.2');
+    c.sair(); g.guardar(JSON.stringify(boas({ conta: 'outra' })));
+    antiga.doNavegador({ type: 'error', antes: true, error: { code: 'model_not_found' } });
+    assert.equal(await modelo(), 'gpt-live-1.2');
+  });
   test('abre com a voz do bot e só os 4 campos que a conta aceita; voz recusada cai na reserva', async () => {
     const corpos: any[] = [];
     const c = new ContaChatGpt({ guarda: guarda(boas()), fetch: (async (_u: string, i: RequestInit) => { const b = JSON.parse(String(i.body)); corpos.push(b); return b.session.audio.output.voice === 'neer' ? new Response('voice neer not available', { status: 422 }) : new Response('v=0 resposta'); }) as unknown as typeof fetch });
-    assert.deepEqual(await c.abrirVoz('v=0 o', 'regra', 'ember'), { sdp: 'v=0 resposta', voz: 'ember' });
+    assert.deepEqual(await c.abrirVoz('v=0 o', 'regra', 'ember'), { sdp: 'v=0 resposta', voz: 'ember', modelo: 'gpt-live-1.2' });
     assert.deepEqual(Object.keys(corpos[0].session).sort(), ['audio', 'delegation', 'instructions', 'model']);
     assert.equal((await c.abrirVoz('v=0 o', 'regra', 'neer')).voz, 'cove');
+    // Recusou só depois de abrir, pelo canal: a próxima ligação já vai com o modelo que sempre funcionou.
+    c.recusouNaAbertura('gpt-live-1.2');
+    assert.equal((await c.abrirVoz('v=0 o', '', 'ember')).modelo, 'gpt-live-1-codex');
+    c.recusouNaAbertura('gpt-live-1-codex');
+    assert.equal((await c.abrirVoz('v=0 o', '', 'ember')).modelo, 'gpt-live-1-codex');
     const cheio = new ContaChatGpt({ guarda: guarda(boas()), fetch: (async () => new Response('usage limit', { status: 429 })) as unknown as typeof fetch });
     await assert.rejects(cheio.abrirVoz('v=0', '', 'cove'), /limite de voz/);
   });
+});
+
+test('risada e suspiro da voz viram palavra na transcrição', () => {
+  assert.equal(sonsDaFala('Custa caro. [laugh] Foi separado? [sigh] É. [click]'), 'Custa caro. (risos) Foi separado? (suspiro) É.');
 });
 
 describe('ligação direta', () => {

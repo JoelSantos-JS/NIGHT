@@ -177,7 +177,7 @@ test('7. prévia do segundo pedido do mesmo agente fica só na conversa dele', a
   } finally { soltos.clear(); }
 });
 
-test('8. a voz avisa do agente pausado e do pedido recusado sem iniciar nenhum dos dois', async t => {
+test('8. ordem nova do dono solta o agente pausado antes e a voz avisa do que foi recusado', async t => {
   const c = await montarCasa(async () => fim('Vou pedir.\n```night_mandar\n' +
     JSON.stringify(['produto', 'ausente'].map(para => ({ para, objetivo: 'Veja o preço' }))) + '\n```'), bots);
   t.after(() => c.fechar());
@@ -189,8 +189,8 @@ test('8. a voz avisa do agente pausado e do pedido recusado sem iniciar nenhum d
   };
   const m = await conversas.dizer(canal, 'voce', 'Confira o preço', { voz: true });
   await conversas.vez(lead, m, '', false, controle);
-  await c.ate(() => falas.length === 2);
-  assert.match(falas.join(' '), /Produto.*pausado/i);
+  await c.ate(() => c.chamadas.length >= 2 && /ausente/.test(falas.join()));
   assert.match(falas.join(' '), /ausente/);
-  assert.equal(c.chamadas.length, 1);
+  assert.doesNotMatch(falas.join(' '), /pausado/i);
+  assert.equal(conversas.pausado('produto'), false);
 });

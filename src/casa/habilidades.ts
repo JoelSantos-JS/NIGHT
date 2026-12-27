@@ -3,6 +3,7 @@
 
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { lerZip, type ArquivoZip } from './zip.ts';
 import { descricaoDaSkill } from '../bots/skills.ts';
 
@@ -67,6 +68,21 @@ export class Habilidades {
     const p = this.onde(nome);
     return p ? { texto: readFileSync(path.join(p, 'SKILL.md'), 'utf8'), minha: path.dirname(p) === this.minhas } : null;
   }
+
+  // A pasta "minhas" também recebe ZIPs. A assinatura fica fora do pacote e só nasce na escrita local.
+  private assinatura(nome: string) { return path.join(this.minhas, '.locais', nome); }
+  private marcarLocal(nome: string, texto: string) {
+    mkdirSync(path.dirname(this.assinatura(nome)), { recursive: true });
+    writeFileSync(this.assinatura(nome), createHash('sha256').update(texto).digest('hex'));
+  }
+  lerParaEstudo(nome: string): string | null {
+    const h = this.ler(nome);
+    if (!h) return null;
+    // A primeira raiz é do DarkLune. As demais trazem habilidades de terceiros.
+    if (!h.minha) return this.onde(nome) === path.join(this.prontas[0]!, nome) ? h.texto : null;
+    const local = this.assinatura(nome);
+    return existsSync(local) && readFileSync(local, 'utf8') === createHash('sha256').update(h.texto).digest('hex') ? h.texto : null;
+  }
   /** Escreve uma habilidade. Mudar uma que vem com o DarkLune cria a versão do Joel com outro nome. */
   escrever(nome: string, texto: string): void {
     if (!NOME.test(nome)) throw new Error('nome inválido: minúsculas, números e hífen');
@@ -77,6 +93,7 @@ export class Habilidades {
     mkdirSync(path.join(this.minhas, nome), { recursive: true });
     if (p) this.copiar(nome);
     writeFileSync(path.join(this.minhas, nome, 'SKILL.md'), texto);
+    this.marcarLocal(nome, texto);
   }
   private copiar(nome: string): void {
     const alvo = path.join(this.minhas, '.antes', `${nome}-${Date.now()}`);
@@ -88,8 +105,10 @@ export class Habilidades {
     const p = this.onde(nome);
     if (!p) throw new Error('essa habilidade não existe');
     if (!descricaoDaSkill(texto)) throw new Error('a linha "description:" do começo não pode sair');
+    const local = path.dirname(p) === this.minhas && this.lerParaEstudo(nome) !== null;
     this.copiar(nome);
     writeFileSync(path.join(p, 'SKILL.md'), texto);
+    if (local) this.marcarLocal(nome, texto);
   }
 
   async abrirLink(link: string): Promise<{ zip: Buffer; achadas: HabilidadeNoPacote[] }> {

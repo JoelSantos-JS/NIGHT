@@ -2,12 +2,58 @@ import { createHmac, timingSafeEqual, randomInt, randomUUID } from 'node:crypto'
 import { existsSync, renameSync, readFileSync, writeFileSync } from 'node:fs';
 import { enderecoPermitido } from './navegador.ts';
 
-export const ACOES_CHROME = ['abrir', 'ler', 'ver', 'clicar', 'teclar', 'escrever', 'rolar', 'voltar', 'fechar', 'anotar', 'terminar', 'desligar'];
+const versaoExtensao: string = JSON.parse(readFileSync(new URL('../../extensao/manifest.json', import.meta.url), 'utf8')).version;
+const recarregar = 'Recarregue a extensão DarkLune no Edge ou Chrome.';
+let recargaPedida = false;
+
+function exigeAtualizacao(p: Dados) {
+  return p.acao === 'esperar' || p.acao === 'reagir' ||
+    (p.acao === 'teclar' || p.acao === 'conferir' && p.tecla !== undefined) &&
+    (p.item === undefined || p.teclas !== undefined || p.tecla !== undefined && p.tecla !== 'Enter' || !!p.intervaloMs || !!p.segurarMs);
+}
+
+export const ACOES_CHROME = ['abrir', 'pegar', 'ler', 'ver', 'esperar', 'reagir', 'clicar', 'teclar', 'escrever', 'rolar', 'voltar', 'fechar', 'anotar', 'terminar', 'desligar'];
 export const EXIGEM_EFEITO = ['clicar', 'teclar'];
 export const EFEITOS_CHROME = ['nenhum', 'enviar', 'publicar', 'apagar', 'comprar', 'conta'];
 export function consultaChrome(a: Dados) {
   const passos = a.acoes ?? [a];
-  return Array.isArray(passos) && passos.length > 0 && passos.every(p => ['ler', 'ver', 'terminar'].includes(p?.acao));
+  return Array.isArray(passos) && passos.length > 0 && passos.every(p => ['ler', 'ver', 'esperar', 'terminar'].includes(p?.acao));
+}
+export const TECLAS_CHROME = ['Enter', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', ' ', 'Escape', 'Esc', 'Tab'];
+function teclas(a: Dados) {
+  return a.teclas !== undefined ? a.teclas : [a.tecla === undefined ? 'Enter' : a.tecla];
+}
+function condicao(c: Dados) {
+  return { texto: c.texto, item: c.item, controle: c.controle, evento: c.evento };
+}
+function validarPasso(p: Dados, regra = false): string | undefined {
+  const acao = String(p.acao);
+  if (EXIGEM_EFEITO.includes(acao) && (typeof p.efeito !== 'string' || !EFEITOS_CHROME.includes(p.efeito))) return 'Declare o efeito de clicar ou teclar. Use nenhum para navegação.';
+  if (acao === 'teclar') {
+    const seq = teclas(p);
+    if (!Array.isArray(seq) || !seq.length || seq.length > 100 || p.teclas !== undefined && p.tecla !== undefined ||
+        seq.some(t => typeof t !== 'string' || !(TECLAS_CHROME.includes(t) || /^[a-z0-9]$/i.test(t)))) return 'Sequência de teclas inválida.';
+    const { intervaloMs = 0, segurarMs = 0 } = p;
+    if (![intervaloMs, segurarMs].every(n => Number.isSafeInteger(n) && Number(n) >= 0) ||
+        Number(intervaloMs) > 60_000 || Number(intervaloMs) * (seq.length - 1) + Number(segurarMs) * seq.length > 60_000) return 'Tempo de teclas inválido.';
+  }
+  if (regra && (acao !== 'teclar' || p.item !== undefined) && (!Number.isSafeInteger(p.item) || Number(p.item) < 1)) return 'Informe o número do item.';
+  if (regra && acao === 'escrever' && typeof p.texto !== 'string') return 'Informe o texto.';
+  if (acao !== 'esperar' && acao !== 'reagir') return;
+  const espera = acao === 'esperar';
+  if (p.prazoMs !== undefined && (!Number.isSafeInteger(p.prazoMs) || Number(p.prazoMs) < 1 ||
+      Number(p.prazoMs) > (espera ? 30_000 : 60_000))) return 'Prazo inválido.';
+  const valida = (c: any) => c && [c.texto, c.item, c.controle].filter(v => v !== undefined).length === 1 &&
+    (c.item !== undefined ? Number.isSafeInteger(c.item) && c.item > 0 :
+      typeof (c.texto ?? c.controle) === 'string' && (c.texto ?? c.controle).trim().length > 0 && (c.texto ?? c.controle).length <= 500) &&
+    [undefined, 'aparecer', 'sumir', 'mudar'].includes(c.evento);
+  if (espera) return valida(p) ? undefined : 'Informe a condição de espera.';
+  if (!Array.isArray(p.regras) || !p.regras.length || p.regras.length > 10 || p.fim !== undefined && !valida(p.fim)) return 'Use de 1 a 10 regras e uma condição de fim opcional.';
+  for (const r of p.regras) {
+    if (!valida(r?.quando) || !['clicar', 'escrever', 'teclar'].includes(r?.fazer?.acao)) return 'Regra inválida.';
+    const erro = validarPasso(r.fazer, true);
+    if (erro) return erro;
+  }
 }
 const desligada = 'Clique em Ligar na extensão DarkLune do Edge ou Chrome. No primeiro uso, copie o código de Ajustes → Chrome.';
 const hmac = (segredo: string, partes: unknown[]) => createHmac('sha256', segredo).update(JSON.stringify(partes)).digest('hex');
@@ -72,7 +118,7 @@ type Dados = Record<string, unknown>;
 type Aprovar = (resumo: string, detalhe: string, sinal: AbortSignal) => Promise<string | null>;
 type Notas = { anotar(texto: string): Promise<void>; ler(): Promise<string[]> };
 type Par = { origem: string; segredo: string; hora: number };
-type Pedido = { dados: Dados; enviado: boolean; terminar: (r: Dados) => void };
+type Pedido = { dados: Dados; enviado: boolean; terminar: (r: Dados) => void; interromper?: () => void };
 
 export function origemChrome(ip: string, host: string, porta: number, origem: string) {
   return /^(::ffff:)?127\.0\.0\.1$/.test(ip) && host === `127.0.0.1:${porta}` && /^chrome-extension:\/\/[a-p]{32}$/.test(origem);
@@ -86,6 +132,7 @@ export class Chrome {
   private validade = 0;
   private tentativas = 0;
   private ultima = 0;
+  private atualizada = false;
   private espera?: () => void;
   private pedido?: Pedido;
   private ciclo = new AbortController();
@@ -111,6 +158,7 @@ export class Chrome {
 
   parar() {
     this.ultima = 0;
+    this.atualizada = false;
     this.ciclo.abort();
     this.ciclo = new AbortController();
     this.espera?.();
@@ -163,13 +211,35 @@ export class Chrome {
       this.parar();
       return {};
     }
+    // Canal de parada independente enquanto executeScript aguarda a página.
+    if (d.tipo === 'vigiar' && !sinal.aborted) {
+      const p = this.pedido;
+      if (!p?.enviado || d.id !== p.dados.id) return { parar: true };
+      this.ultima = Date.now();
+      return new Promise(resolve => {
+        const fim = () => {
+          clearTimeout(timer);
+          sinal.removeEventListener('abort', fim);
+          p.interromper = undefined;
+          resolve({ parar: this.pedido !== p });
+        };
+        const timer = setTimeout(fim, 12_000);
+        p.interromper = fim;
+        sinal.addEventListener('abort', fim, { once: true });
+      });
+    }
     if (d.tipo !== 'buscar' || sinal.aborted) return null;
     if (d.id !== undefined) {
       if (!this.pedido?.enviado || d.id !== this.pedido.dados.id || typeof d.texto !== 'string') return null;
       this.pedido.terminar(d);
     }
+    this.atualizada = d.versao === versaoExtensao;
     this.ultima = Date.now();
     this.espera?.();
+    if (!this.atualizada && d.versao && d.abas === 0 && !this.ocupada && !this.pedido && !recargaPedida) {
+      recargaPedida = true;
+      return { acao: 'recarregar' };
+    }
     return new Promise(resolve => {
       const fim = () => {
         clearTimeout(timer);
@@ -182,8 +252,12 @@ export class Chrome {
       this.espera = () => {
         const p = this.pedido;
         if (p && !p.enviado) {
-          p.enviado = true;
-          resolve(p.dados);
+          // A extensão pode ter mudado entre a conferência e a entrega.
+          if (!this.atualizada && exigeAtualizacao(p.dados)) p.terminar({ texto: recarregar });
+          else {
+            p.enviado = true;
+            resolve(p.dados);
+          }
         }
         fim();
       };
@@ -199,10 +273,13 @@ export class Chrome {
       const terminar = (r: Dados) => {
         clearTimeout(timer);
         sinal.removeEventListener('abort', cancelar);
+        const pedido = this.pedido;
         this.pedido = undefined;
+        pedido?.interromper?.();
         resolve(r);
       };
-      const timer = setTimeout(cancelar, 20_000);
+      const longo = ['esperar', 'teclar', 'reagir'].includes(String(d.acao));
+      const timer = setTimeout(cancelar, longo ? 80_000 : 20_000);
       sinal.addEventListener('abort', cancelar, { once: true });
       this.pedido = { dados: { ...d, id: randomUUID() }, enviado: false, terminar };
       this.espera?.();
@@ -219,10 +296,11 @@ export class Chrome {
     const erro = (texto: string) => ({ texto, isError: true, feitos });
     if (!Array.isArray(passos) || !passos.length || passos.length > 20 || (a.acoes && a.acao !== undefined)
       || passos.some(p => !p || !ACOES_CHROME.includes(p.acao))) return erro('Use uma ação ou uma sequência de 1 a 20 ações.');
-    if (passos.some(p => EXIGEM_EFEITO.includes(p.acao) && !EFEITOS_CHROME.includes(p.efeito))) {
-      return erro('Declare o efeito de clicar ou teclar Enter. Use nenhum para navegação.');
+    for (const p of passos) {
+      const motivo = validarPasso(p);
+      if (motivo) return erro(motivo);
+      if (this.ligada && !this.atualizada && exigeAtualizacao(p)) return erro(recarregar);
     }
-    if (passos.some(p => p.acao === 'teclar' && p.tecla !== undefined && p.tecla !== 'Enter')) return erro('Use tecla Enter.');
     if (this.ocupada) {
       if (passos.length !== 1 || passos[0].acao !== 'desligar') return erro('O Chrome ainda está ocupado.');
       this.ciclo.abort();
@@ -248,13 +326,15 @@ export class Chrome {
           saida.push(p.acao === 'desligar' ? 'Sem conexão com a extensão. Para garantir o desligamento, clique em Parar nela.' : desligada);
           break;
         }
-        const r = await this.passo(p, sinal, (...args) => {
+        const proximo = passos[feitos.length];
+        const observar = p.acao === 'abrir' && proximo?.acao === 'esperar' && proximo.aba === undefined;
+        const r = await this.passo({ ...p, observar }, sinal, (...args) => {
           pediu = true;
           return aprovar(...args);
         }, conhecidos, notas);
         feito.ok = typeof r !== 'string' && r.ok === true;
         if (typeof r === 'string') { saida.push(r); break; }
-        if (p.acao === 'ler' && r.ok === true) {
+        if (['ler', 'esperar', 'reagir'].includes(p.acao) && r.ok === true) {
           // Só o que já tinha número antes da primeira leitura deste lote.
           const aba = r.aba;
           const antes = conhecidos.get(aba);
@@ -262,7 +342,7 @@ export class Chrome {
           conhecidos.set(aba, new Set(ids.filter(id => !antes || antes.has(id))));
         }
         if (r.executada === true || (feito.ok && !consultaChrome(p))) executou = true;
-        if (r.ok !== true || pediu || p.acao === 'desligar' || passos.length === 1 || ['ler', 'ver', 'abrir', 'clicar', 'teclar', 'fechar'].includes(p.acao)) {
+        if (r.ok !== true || pediu || p.acao === 'desligar' || passos.length === 1 || ['ler', 'ver', 'esperar', 'reagir', 'abrir', 'clicar', 'teclar', 'fechar'].includes(p.acao)) {
           saida.push(String(r.texto));
         }
         // Mesmo com o sim, a autorização termina no alvo conferido.
@@ -270,17 +350,22 @@ export class Chrome {
       }
       // Na retomada da voz, uma ação já feita não pode ser repetida por falha no passo seguinte.
       // Uma recusa ou um efeito sem confirmação sempre é erro, mesmo após uma rolagem.
-      const isError = feitos.some(p => !p.ok && (!executou || pediu || p.efeito !== 'nenhum'));
+      const isError = feitos.some(p => !p.ok && (!executou || pediu || p.efeito !== 'nenhum' || ['esperar', 'reagir'].includes(p.acao)));
       return { texto: saida.join('\n') || 'Feito.', feitos, isError };
     } finally { if (this.ocupada === sinal) this.ocupada = undefined; }
   }
 
-  private async passo(a: Dados, sinal: AbortSignal, aprovar: Aprovar, conhecidos: Map<unknown, Set<number>>, notas?: Notas): Promise<string | Dados> {
+  private async passo(a: Dados, sinal: AbortSignal, aprovar: Aprovar, conhecidos: Map<unknown, Set<number>>, notas?: Notas, regra = false): Promise<string | Dados> {
     const acao = String(a.acao);
     const d: Dados = { acao };
     if (a.aba !== undefined) {
       if (!Number.isSafeInteger(a.aba)) return 'Aba inválida.';
       d.aba = a.aba;
+    }
+    if (acao === 'pegar') d.texto = String(a.texto ?? '').slice(0, 200);
+    if (acao === 'ler' && a.inicio !== undefined) {
+      if (!Number.isSafeInteger(a.inicio) || Number(a.inicio) < 0) return 'Posição de leitura inválida.';
+      d.inicio = a.inicio;
     }
     if (acao === 'abrir') {
       const url = String(a.endereco ?? '').trim();
@@ -295,18 +380,37 @@ export class Chrome {
         if (nao) return nao;
       }
       d.endereco = u.href;
-      if (a.nova === true) d.nova = true;
+      if (a.observar) d.observar = true;
+      if (a.nova === true || (a.aba === undefined && a.nova !== false)) d.nova = true;
     }
     if (acao === 'rolar') d.para = a.para === 'cima' ? 'cima' : 'baixo';
+    if (acao === 'esperar') Object.assign(d, condicao(a), { prazoMs: a.prazoMs ?? 30_000 });
+    if (acao === 'reagir') {
+      const regras = [];
+      for (const r of a.regras as { quando: Dados; fazer: Dados }[]) {
+        const fazer = await this.passo({ ...r.fazer, aba: d.aba }, sinal, aprovar, conhecidos, notas, true);
+        if (typeof fazer === 'string') return fazer;
+        d.aba = fazer.aba;
+        regras.push({ quando: condicao(r.quando), fazer });
+      }
+      Object.assign(d, { regras, prazoMs: a.prazoMs ?? 60_000, fim: a.fim && condicao(a.fim as Dados) });
+    }
     if (EXIGEM_EFEITO.includes(acao) || acao === 'escrever') {
-      if (!Number.isSafeInteger(a.item) || Number(a.item) < 1) return 'Informe o número do item.';
-      d.item = a.item;
-      if (acao === 'teclar') d.tecla = 'Enter';
+      if (acao !== 'teclar' || a.item !== undefined) {
+        if (!Number.isSafeInteger(a.item) || Number(a.item) < 1) return 'Informe o número do item.';
+        d.item = a.item;
+      }
+      if (acao === 'teclar') {
+        const seq = teclas(a) as string[];
+        d.versaoCasa = versaoExtensao;
+        d.tecla = seq.includes('Enter') ? 'Enter' : seq[0];
+        if (a.teclas || a.intervaloMs || a.segurarMs) Object.assign(d, { teclas: seq, intervaloMs: a.intervaloMs ?? 0, segurarMs: a.segurarMs ?? 0 });
+      }
       if (EXIGEM_EFEITO.includes(acao)) d.efeito = a.efeito;
       const r = await this.enviar({ ...d, acao: 'conferir' }, sinal);
       if (!Number.isSafeInteger(r.aba) || (d.aba !== undefined && d.aba !== r.aba) || typeof r.alvo !== 'string' || typeof r.nome !== 'string' || typeof r.url !== 'string') return String(r.texto);
       const antes = conhecidos.get(r.aba) ?? conhecidos.get(undefined);
-      if (antes && !antes.has(Number(a.item))) return 'Confira a lista e use o número em outro pedido.';
+      if (antes && a.item !== undefined && !antes.has(Number(a.item))) return 'Confira a lista e use o número em outro pedido.';
       d.alvo = r.alvo;
       d.aba = r.aba;
       if (acao === 'escrever') {
@@ -326,10 +430,13 @@ export class Chrome {
         const detalhes = [pagina && 'Na página ' + paraCartao(fontePublica(pagina)),
           efeito && 'Efeito informado: ' + a.efeito,
           typeof r.detalhe === 'string' && paraCartao(r.detalhe)];
-        const verbo = acao === 'teclar' ? 'Teclar Enter' : acao === 'clicar' ? 'Clicar' : 'Escrever';
+        const verbo = acao === 'teclar' ? 'Teclar ' + paraCartao((teclas(a) as string[]).join(' ')) : acao === 'clicar' ? 'Clicar' : 'Escrever';
+        if (regra) detalhes.push('A regra vale para uma única execução.');
         const nao = await aprovar(verbo + ' em "' + paraCartao(r.nome) + '"', detalhes.filter(Boolean).join('\n'), sinal);
         if (nao) return nao;
+        d.aprovado = true;
       }
+      if (regra) return d;
     }
     if (acao === 'anotar') {
       const texto = typeof a.texto === 'string' && a.texto.trim();

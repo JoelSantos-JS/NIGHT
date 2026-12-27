@@ -77,12 +77,15 @@ test('a mesma frase enviada duas vezes é atendida uma vez e em silêncio', asyn
 });
 test('a ligação conserva o cartão editado ao reconstruir o painel', () => {
   const js = readFileSync('src/app/tela/voz.js', 'utf8');
-  let cartoes: any[] = [];
-  const tela = runInNewContext(js.slice(js.indexOf('const V ='), js.indexOf('const pararTudo =')) + '\n({ V, faixa })', {
-    $: () => null, document: { body: { append() {} } }, app: { bot() {} },
-    h: (nome: string, ...args: any[]) => ({ nome, args, contains: () => false, querySelector() {}, replaceChildren() {} }),
-    por: (_: unknown, partes: any[]) => { if (partes[1]?.nome === 'div.call-pedidos') cartoes = partes[1].args[1]; },
-    cartaoDeAprovacao: () => ({}), nomeDe() {}, pararTudo() {}, icone() {}, avatar() {},
+  const cartoes: any[] = [];
+  const peca = (nome = '', ...args: any[]) => {
+    const e: any = { nome, args, dataset: {}, children: [], classList: { toggle() {} }, contains: () => false, querySelector() {}, replaceChildren() { e.children = []; }, append(x: any) { e.children.push(x); }, remove() {} };
+    if (nome === 'div.call-pedidos') cartoes.splice(0, 9, ...args[1]);
+    return e;
+  };
+  const tela = runInNewContext(js.slice(js.indexOf('const V ='), js.indexOf('// ---------- Velocidade da fala')) + '\n({ V, faixa })', {
+    $: () => null, document: { body: { append() {} } }, app: { bot() {} }, h: peca, ritmo: () => 'normal', RITMOS: { normal: 'Fala normal' },
+    transcricao: peca, pintarFalas() {}, comoSeLe: () => '', cartaoDeAprovacao: () => ({}), nomeDe() {}, pararTudo() {}, icone() {}, avatar: peca,
   });
   tela.V.ligada = true; tela.V.pedidos.push({ id: 'a' }); tela.faixa();
   cartoes[0].texto = 'corrigido';
@@ -124,4 +127,66 @@ test('grupo em ligação e cópia obrigatória antes de apagar', async (t) => {
     await assert.rejects(apagar(canal));
     assert.ok(await c.casa.store.canal(canal));
   });
+});
+
+function painelDaRecusa() {
+  const js = readFileSync('src/app/tela/voz.js', 'utf8');
+  const aberturas: string[] = [];
+  class Conexao {
+    canal: any = {};
+    localDescription = { sdp: 'v=0' };
+    createDataChannel() { return this.canal; }
+    close() { this.canal.onclose?.(); }
+    addTrack() {}
+    async createOffer() {}
+    async setLocalDescription() {}
+    async setRemoteDescription() {}
+  }
+  const { V, abrirCanal } = runInNewContext(js.slice(js.indexOf('const V ='), js.indexOf('function aoSom')) +
+    js.slice(js.indexOf('function falando('), js.indexOf('async function ligar(')).replace('export ', '') +
+    '\n({ V, abrirCanal })', {
+    clearInterval, clearTimeout, setTimeout, faixa() {}, esperarIce() {}, RTCPeerConnection: Conexao, MediaStream: class {},
+    ligar() { aberturas.push('outra ligação'); },
+    postar: async (rota: string, dados: any) => {
+      if (rota.endsWith('/iniciar')) aberturas.push(dados.reabrir);
+      return { sdp: 'v=0' };
+    },
+  });
+  Object.assign(V, { ligada: true, livre: true, direta: true, mic: { getTracks: () => [] } });
+  const abrir = (dono: any, nome: string) => {
+    dono.sessao = nome;
+    dono.pc = new Conexao();
+    abrirCanal(dono.pc, dono, () => nome);
+    return () => dono.pc.canal.onmessage({ data: JSON.stringify({ type: 'error', error: { code: 'model_not_found' } }) });
+  };
+  return { V, abrir, aberturas };
+}
+
+test('recuperação pendente não toca na próxima ligação', async () => {
+  const { V, abrir, aberturas } = painelDaRecusa();
+  const pendente = Promise.withResolvers<void>();
+  V.conta = pendente.promise;
+  abrir(V, 'antiga')();
+  V.vez++;
+  abrir(V, 'nova');
+  pendente.resolve();
+  await new Promise(ok => setImmediate(ok));
+  assert.deepEqual(aberturas, []);
+  assert.equal(V.sessao, 'nova');
+});
+
+for (const livre of [true, false]) test('recusa reabre só a voz afetada uma vez, livre = ' + livre, async () => {
+  const { V, abrir, aberturas } = painelDaRecusa();
+  V.livre = livre;
+  const principal = abrir(V, 'principal');
+  const convidado = abrir(V.falantes.produto = {}, 'produto');
+  const outra = livre ? V : V.falantes.produto;
+  const pc = outra.pc;
+  const recusar = livre ? convidado : principal;
+  recusar();
+  await new Promise(ok => setImmediate(ok));
+  recusar();
+  await new Promise(ok => setImmediate(ok));
+  assert.deepEqual(aberturas, [livre ? 'produto' : 'principal']);
+  assert.equal(outra.pc, pc);
 });

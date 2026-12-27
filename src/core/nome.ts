@@ -5,7 +5,12 @@ export const PRINCIPAL = 'Dr. Lune';
 export const ID_PRINCIPAL = 'dr-night';
 
 /** Como o nome de um bot é lido e falado: o principal tem nome próprio; os outros, o deles com maiúscula. */
-export const nomeDoBot = (id: string): string => (id === ID_PRINCIPAL ? PRINCIPAL : id.charAt(0).toUpperCase() + id.slice(1));
+let exibicao: ((id: string) => string | undefined) | undefined;
+export function usarNomesDaEquipe(ler: (id: string) => string | undefined): () => void {
+  exibicao = ler;
+  return () => { if (exibicao === ler) exibicao = undefined; };
+}
+export const nomeDoBot = (id: string): string => exibicao?.(id) ?? (id === ID_PRINCIPAL ? PRINCIPAL : id.charAt(0).toUpperCase() + id.slice(1));
 
 const limpo = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const fuga = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

@@ -49,6 +49,30 @@ test('para a resposta antes de apagar', async () => {
   assert.ok(ativo.aborted);
 });
 
+for (const lote of [true, false]) test(`quatro exclusões ${lote ? 'em lista' : 'simultâneas'} mostram um cartão com todos os grupos`, async () => {
+  pediu = true;
+  const ids = await Promise.all(['Um', 'Dois', 'Três', 'Quatro'].map(criar));
+  const cartoes: string[] = [];
+  roteiro = async ({ porta }) => {
+    const listas = lote ? [ids] : ids.map(id => [id]);
+    await Promise.all(listas.map(ids => porta.usar('painel_fazer', { acao: 'grupo-apagar', dados: { ids } })));
+    return fim('Pronto.');
+  };
+  await c.casa.falarNaCall('bot:' + bot, 'Apague os quatro grupos', [bot], () => {}, {
+    aberta: () => true, sinal: new AbortController().signal, presentes: () => [bot], mexer: async () => '',
+    anunciar: a => {
+      cartoes.push(c.casa.aprovacoes.pedido(a.id)!.detalhe);
+      void c.casa.aprovacoes.decidir(a.id, true);
+    },
+  });
+  pediu = false;
+  assert.equal(cartoes.length, 1);
+  for (const id of ids) {
+    assert.ok(cartoes[0]!.includes(id));
+    assert.equal(await c.casa.store.canal(id), null);
+  }
+});
+
 test('painel pede o sim se o dono não mandou e aceita a ordem na ligação', async () => {
   const id = await criar('Antigo');
   let volta = '';

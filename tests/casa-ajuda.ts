@@ -78,9 +78,6 @@ function portaDe(cmd: Comando): Porta {
   return { url: s?.url, token: s?.headers.Authorization, pedir, usar: async (name, args = {}) => { const r = await pedir('tools/call', { name, arguments: args }); const x = r.result; return { texto: (x?.content ?? []).map((c: any) => c.text ?? '').join('\n'), erro: x?.isError === true, resposta: x }; } };
 }
 
-/** Endereços de rede que o DarkLune de teste enxerga (127.0.0.0/8 atende no Linux e no Windows). */
-export const redes: string[] = [];
-
 export async function montarCasa(roteiro: Roteiro, bots: FichaDoBot[] = [ficha('chefe'), ficha('escritor', { titulo: 'Escreve copy de anúncio' }), ficha('leitor', { titulo: 'Lê resultados de campanha' })], opcoes: Partial<OpcoesDaCasa> = {}, servidor: Partial<ServerOptions> = {}) {
   await resetTestDb(TEST_URL);
   const data = mkdtempSync(join(tmpdir(), 'night-casa-'));
@@ -126,7 +123,7 @@ export async function montarCasa(roteiro: Roteiro, bots: FichaDoBot[] = [ficha('
     criarCoordenador: () => ({ handle: async () => ({ text: '', language: 'pt', intent: 'chat', model: 'x' }), decidir: async () => ({ text: '' }), pendingRunInfo: () => null }),
     bots: orquestra, casa,
   } as unknown as ServerDeps;
-  const s = await startNightServer(deps, { port: 0, redes: () => redes, ...servidor });
+  const s = await startNightServer(deps, { port: 0, ...servidor });
   const base = `http://127.0.0.1:${s.port}`;
   const token = /name="night-token" content="([0-9a-f]+)"/.exec(await (await fetch(`${base}/painel`)).text())![1]!;
   const ler = async (oque: string, q: Record<string, string> = {}): Promise<any> => { const r = await fetch(`${base}/api/casa/${oque}?${new URLSearchParams(q)}`); const v = await r.json() as any; if (!r.ok) throw new Error(v.texto); return v; };

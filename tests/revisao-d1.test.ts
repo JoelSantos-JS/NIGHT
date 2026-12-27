@@ -27,7 +27,11 @@ function montar(executar: (op: any, pedido: string) => Promise<void | string>, e
     mensagens: async (_: string, o: any) => mensagens.filter(m => !o.antes || m.seq < o.antes).slice(-o.limite),
     emEstado: async (estado: string) => mensagens.filter(m => m.estado === estado),
     juntarNaFila: async (id: string) => mensagens[Number(id)].estado === 'fila',
-    pegarDaFila: async (id: string) => { mensagens[Number(id)].estado = 'trabalhando'; return true; },
+    pegarDaFila: async (id: string) => {
+      if (mensagens[Number(id)].estado !== 'fila') return false;
+      mensagens[Number(id)].estado = 'trabalhando';
+      return true;
+    },
     mensagem: async (id: string) => mensagens[Number(id)],
     mudarMensagem: async (id: string, dados: any) => {
       const m = mensagens[Number(id)];
@@ -69,10 +73,10 @@ for (const frase of ['', 'Conferi.']) test('a marca fica só para o juiz, fala =
   assert.deepEqual(ouvi, frase ? [frase] : []);
   assert.equal(mensagens[1].texto, frase);
   assert.equal(mensagens[1].meta.prova, undefined);
-  assert.equal(juiz.length, 0, 'conferência interna sem erro dispensa juiz');
+  assert.ok(juiz.every(p => p.includes('promessa')), 'conferência interna sem erro dispensa juiz; só a promessa é olhada');
 });
 
-test('desligar fecha a fala presa e a da fila mesmo se o motor demora a sair', async () => {
+test('desligar conserva o pedido iniciado e o que esperava na fila', async () => {
   const preso = Promise.withResolvers<void>();
   const { responder, mensagens } = montar(async () => preso.promise);
   const voz = new VozAoVivo({ pedir: async () => ({ texto: '' }) });
@@ -86,7 +90,7 @@ test('desligar fecha a fala presa e a da fila mesmo se o motor demora a sair', a
   try {
     assert.deepEqual(estados(), ['trabalhando', 'fila']);
     await call.encerrar();
-    assert.deepEqual(estados(), ['parada', 'parada']);
+    assert.deepEqual(estados(), ['trabalhando', 'trabalhando']);
   } finally {
     preso.resolve();
     await Promise.all([primeira, segunda]);

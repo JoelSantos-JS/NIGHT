@@ -1,20 +1,19 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { after, before, describe, test } from 'node:test';
-import { ficha, fim, montarCasa, redes, type Roteiro } from './casa-ajuda.ts';
+import { ficha, fim, montarCasa, type Roteiro } from './casa-ajuda.ts';
+import { fora, tailscaleFalso } from './tailscale-falso.ts';
 
 const HTTP = readFileSync(new URL('../src/casa/http.ts', import.meta.url), 'utf8');
 
-describe('pessoas convidadas', { skip: process.platform === 'darwin' ? 'o Mac só tem 127.0.0.1' : false }, () => {
-  let c: Awaited<ReturnType<typeof montarCasa>>; let fora = ''; let roteiro: Roteiro = () => fim('certo'); let grupo = ''; let outro = '';
+describe('pessoas convidadas', () => {
+  const { pede, tailscale } = tailscaleFalso();
+  let c: Awaited<ReturnType<typeof montarCasa>>; let roteiro: Roteiro = () => fim('certo'); let grupo = ''; let outro = '';
   before(async () => {
-    redes.length = 0; redes.push('127.0.0.3');
-    c = await montarCasa((x) => roteiro(x), [ficha('chefe'), ficha('escritor', { motor: 'codex', reserva: 'claude', podeFalarCom: ['chefe'], navegador: true, criaBots: true }), ficha('leitor')]);
-    fora = c.base.replace('127.0.0.1', '127.0.0.3');
+    c = await montarCasa((x) => roteiro(x), [ficha('chefe'), ficha('escritor', { motor: 'codex', reserva: 'claude', podeFalarCom: ['chefe'], navegador: true, criaBots: true }), ficha('leitor')], {}, { tailscale });
     grupo = (await c.fazer('grupo-novo', { nome: 'Loja', bots: ['escritor'] })).id; outro = (await c.fazer('grupo-novo', { nome: 'Segredo', bots: ['leitor'] })).id;
   });
-  after(async () => { redes.length = 0; await c.fechar(); });
-  const pede = (url: string, o: RequestInit = {}) => fetch(url, { redirect: 'manual', ...o });
+  after(async () => { await c.fechar(); });
   const entrar = (d: Record<string, string>) => pede(`${fora}/entrar`, { method: 'POST', headers: { origin: fora }, body: new URLSearchParams(d) });
   const doLink = (l: string) => new URL(l).searchParams.get('convite')!;
   const SENHA = 'senha da ana aqui';
@@ -32,9 +31,9 @@ describe('pessoas convidadas', { skip: process.platform === 'darwin' ? 'o Mac s�
 
   test('só convida depois da senha do dono; o convite cria a senha uma vez e a entrada pede o nome', async () => {
     await assert.rejects(c.fazer('pessoa-convidar', { nome: 'Ana', canais: [grupo] }), /ligue o acesso/);
-    const e = await c.fazer('celular-ligar', { sim: true }); assert.equal((await c.ler('pessoas')).pode, false);
+    await c.fazer('celular-ligar', { sim: true }); assert.equal((await c.ler('pessoas')).pode, false);
     await assert.rejects(c.fazer('pessoa-convidar', { nome: 'Ana', canais: [grupo] }), /crie primeiro a sua senha/);
-    assert.equal((await entrar({ convite: doLink(e.abrir), senha: 'senha do dono', repete: 'senha do dono' })).status, 303);
+    assert.equal((await entrar({ convite: doLink((await c.fazer('celular-senha')).link), senha: 'senha do dono', repete: 'senha do dono' })).status, 303);
     await assert.rejects(c.fazer('pessoa-convidar', { nome: 'Ana', canais: ['bot:chefe', 'night'] }), /pelo menos um grupo/);
     const conv = await c.fazer('pessoa-convidar', { nome: 'Ana', canais: [grupo, 'bot:chefe'] }); id = conv.id;
     await assert.rejects(c.fazer('pessoa-convidar', { nome: 'ANA', canais: [grupo] }), /já existe/);
@@ -51,13 +50,24 @@ describe('pessoas convidadas', { skip: process.platform === 'darwin' ? 'o Mac s�
     const r = (await ana.ler('resumo')).d; assert.deepEqual(r.canais.map((x: any) => x.id), [grupo]); assert.deepEqual(r.bots.map((b: any) => b.nome), ['escritor']); assert.equal(r.pessoa, 'Ana');
     for (const canal of [outro, 'bot:chefe', 'night']) { assert.equal((await ana.ler('mensagens', { canal })).status, 404, canal); assert.equal((await ana.faz('enviar', { canal, texto: 'oi' })).status, 404, canal); }
     const [ler, faz] = [HTTP.slice(HTTP.indexOf('async function ler('), HTTP.indexOf('async function fazer(')), HTTP.slice(HTTP.indexOf('async function fazer('), HTTP.indexOf('export async function rotaDaCasa('))];
-    const casos = (t: string) => [...t.matchAll(/case '([\w-]+)'/g)].map((m) => m[1]!); const deixa = new Set(['resumo', 'mensagens', 'arquivo', 'enviar', 'li', 'reagir', 'parar-mensagem']);
+    const casos = (t: string) => [...t.matchAll(/case '([\w-]+)'/g)].map((m) => m[1]!); const deixa = new Set(['resumo', 'mensagens', 'mensagem', 'arquivo', 'enviar', 'li', 'reagir', 'parar-mensagem']);
     assert.ok(casos(ler).length > 25 && casos(faz).length > 60);
     for (const x of [...casos(ler), 'copia', 'doc-pdf', 'navegador-tela']) if (!deixa.has(x)) assert.equal((await ana.ler(x)).status, 403, `ler ${x}`);
     for (const x of casos(faz)) if (!deixa.has(x)) assert.equal((await ana.faz(x)).status, 403, `fazer ${x}`);
     const corpo = JSON.stringify({ token: ana.token, tela: 'chat', texto: 'x', tipo: 'rodar' });
     for (const rota of ['/api/pedir', '/api/decidir', '/api/voz/iniciar', '/api/openbot/responder']) assert.equal((await ana.cru(rota, { method: 'POST', body: corpo })).status, 403, rota);
     assert.equal((await ana.cru('/api/estado')).status, 403); assert.equal((await ana.cru('/mcp', { method: 'POST', body: '{}' })).status, 401);
+  });
+
+  test('por ID, só lê mensagem visível do grupo dela e sem dados internos', async () => {
+    const criar = (canal: string, meta: Record<string, unknown>) => c.casa.store.criarMensagem({ canal, autor: 'voce', texto: 'teste', meta });
+    const ler = (id: string) => ana.ler('mensagem', { canal: grupo, id });
+    const m = await criar(grupo, { tokens: 12 });
+    const visivel = await ler(m.id);
+    assert.equal(visivel.d.texto, 'teste');
+    assert.deepEqual(visivel.d.meta, {});
+    assert.equal((await ler((await criar(outro, {})).id)).status, 404);
+    assert.equal((await ler((await criar(grupo, { semNovidade: true })).id)).status, 404);
   });
 
   test('o pedido dela roda sem terminal, memória, ferramentas nem outros bots; o do dono continua igual', async () => {

@@ -4,6 +4,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { lerJsonCodex } from '../src/bots/transcricao.ts';
 import { Estudo, type Trabalho } from '../src/casa/estudo.ts';
 import { ficha, fim, montarCasa, type Roteiro } from './casa-ajuda.ts';
 
@@ -37,6 +38,20 @@ test('na outra semana ele julga: não valeu, volta como era', async () => {
   await assert.rejects(e.pronto('design', { nada_novo: true, a_passada_valeu: 'nao' }), /por que valeu/); assert.match(await e.pronto('design', { nada_novo: true, a_passada_valeu: 'nao', por_que_valeu: 'os títulos ficaram vagos' }), /voltou como era/);
   assert.deepEqual(x.desfez, ['m1']); assert.equal(e.ver().linhas[0]!.valeu, 'nao'); assert.equal(await e.voltar(e.ver().linhas[0]!.id), 'Isso já voltou como era.');
 });
+test('o estudo semanal descarta as rodadas de mini agente, frente e síntese gravadas no banco', async t => {
+  const c = await montarCasa(() => fim('Pronto.'), [ficha('dr-night', { comanda: true })]);
+  t.after(() => c.fechar());
+  await c.fazer('habilidade-escrever', { nome: 'pagina', texto: '---\nname: pagina\ndescription: Monta páginas.\n---\n1. Confira o título.' });
+  await c.fazer('bot-salvar', { ficha: ficha('design', { skills: ['pagina'] }) });
+  const bot = c.casa.bot('design')!;
+  await c.botStore.registrar(bot);
+  for (const origem of ['mini', 'pesquisa', 'sintese'] as const) {
+    const r = await c.botStore.iniciarRodada({ bot, pedido: 'Consultar preços', origem });
+    await c.botStore.terminarRodada(r.id, { estado: 'terminou', transcricao: lerJsonCodex(''), resultado: 'Pronto.', veredito: 'pronto' });
+  }
+  assert.deepEqual(await c.casa.estudo.juntar(), []);
+});
+
 test('na casa: o bot lê, melhora a habilidade de verdade, o dono vê a linha e desfaz', async () => {
   let roteiro: Roteiro = () => fim('Status: pronto\nResultado: feito\nProva: li'); let nomes: string[] = [];
   const c = await montarCasa((x) => roteiro(x), [ficha('dr-night', { comanda: true })], {});

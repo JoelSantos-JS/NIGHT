@@ -1,11 +1,39 @@
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { runInNewContext } from 'node:vm';
 import { arquivoDaTela, paginaDoPainel, versaoDaTela } from '../src/app/tela.ts';
 
 const PASTA = new URL('../src/app/tela/', import.meta.url);
 const js = Object.fromEntries(readdirSync(PASTA).filter((n) => n.endsWith('.js')).map((n) => [n, readFileSync(new URL(n, PASTA), 'utf8')]));
 const http = readFileSync(new URL('../src/casa/http.ts', import.meta.url), 'utf8');
+
+test('conclusão fora das últimas 60 busca só a mensagem e limpa o rascunho', async () => {
+  const m = { id: 'antiga', seq: 1, estado: 'trabalhando', meta: {} };
+  const novas = Array.from({ length: 60 }, (_, i) => ({ ...m, seq: i + 2, id: String(i), estado: 'feita' }));
+  const pedidos: string[] = [];
+  let exibida = '';
+  const painel = runInNewContext(js['conversa.js']!.match(/function painel\([\s\S]*?\n}/)![0] + '\npainel', {
+    app: { resumo: { pessoa: 'visitante' } }, h: () => ({ addEventListener() {}, querySelectorAll: () => [] }),
+    document: { addEventListener() {} }, juntar() {}, trocar() {}, dia() {}, andando: () => false,
+    setInterval() {}, compositor: () => ({}),
+    linhaDeMensagem(x: typeof m, ctx: any) {
+      if (x.id === m.id) exibida = ctx.vivos.get(x.id)?.rascunho || (x as any).texto;
+    },
+    async ler(rota: string, q: { id?: string }) {
+      pedidos.push(rota + '/' + (q.id ?? ''));
+      if (rota === 'mensagem') return { ...m, estado: 'feita', texto: 'Pronto.' };
+      return { mensagens: pedidos.length === 1 ? [m] : novas, vivos: [], cursos: [{ id: m.id, rascunho: 'Parcial' }] };
+    },
+  })({}, { id: 'grupo' });
+  await painel.carregar();
+  await painel.carregar();
+  assert.equal(exibida, 'Parcial');
+  painel.ouvir({ tipo: 'mensagem', canal: 'grupo', id: m.id });
+  await new Promise(ok => setImmediate(ok));
+  assert.deepEqual(pedidos.slice(2), ['mensagem/antiga']);
+  assert.equal(exibida, 'Pronto.');
+});
 
 test('a página sai com o token deste início, sem nenhum código dentro dela', () => {
   const p = paginaDoPainel('ab12', { sair: true });

@@ -106,6 +106,7 @@ describe('conversas pelo servidor', () => {
     roteiro = () => fim('Fechado.'); await c.fazer('responder-perguntas', { id: m.id, respostas: ['R$ 27'] });
     await c.ate(() => /R\$ 27/.test(c.chamadas.at(-1)!.pedido)); await assert.rejects(c.fazer('responder-perguntas', { id: m.id, respostas: ['R$ 19'] }), /já respondeu/);
     await c.ate(async () => (await c.ler('mensagens', { canal: 'bot:escritor' })).mensagens.at(-1).texto === 'Fechado.');
+    assert.equal((await c.ler('mensagens', { canal: 'bot:escritor' })).mensagens.at(-2).meta.digitou, true);
   });
 
   test('ao vivo: o passo de agora chega pela linha de eventos', async () => {

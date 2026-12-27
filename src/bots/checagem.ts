@@ -220,9 +220,9 @@ function regrasDaRodada(e: EntradaDaConferencia): Conferencia {
     const verificacao = comando && [...e.bot.secoes['Pronto quando'].matchAll(VERIFICACAO)].some(m => ultima.alvo.includes(m[1]!));
     const local = ultima.nome === 'arquivo' || ultima.nome === 'Read' || PESQUISA.test(ultima.nome)
       || (comando && ultima.codigo !== undefined && !verificacao);
-    const leitura = ['arquivo_ler', 'documento_ler', 'procurar', 'app_ver', 'navegador_ver']
+    const leitura = ultima.leitura || ['arquivo_ler', 'documento_ler', 'procurar', 'app_ver', 'navegador_ver']
       .some(nome => ultima.nome === 'mcp:night/' + nome || ultima.nome === 'mcp__night__' + nome);
-    negativo = (local || leitura) && negativoRelatado(ultima, t.resultado);
+    negativo = !ultima.leitura && (local || leitura) && negativoRelatado(ultima, t.resultado);
     if ((local || leitura) && !negativo) {
       if (e.cobrado) return { ...base, veredito: bloco.status === 'perguntar' ? 'perguntar' : 'bloqueado', falta: ['a alternativa também falhou'] };
       return { ...base, veredito: 'continuar', falta: ['a última ferramenta falhou. Confira o que já saiu e tente outro caminho permitido para o que falta. Não repita ações incertas, não contorne recusas nem aprovações. Se depender do Joel, explique o que falta'] };
@@ -430,9 +430,9 @@ Só esta nova resposta chega a quem pediu: escreva a entrega inteira de novo, co
 
 // ---------- Juízes pela assinatura (sem API paga) ----------
 
-function rodar(bin: string, args: string[], cwd: string, tempoMs: number): Promise<{ code: number | null; stdout: string; stderr: string }> {
+function rodar(bin: string, args: string[], cwd: string, tempoMs: number, extra: Record<string, string> = {}): Promise<{ code: number | null; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
-    const child = abrirCli(bin, args, { cwd, env: agentEnv() });
+    const child = abrirCli(bin, args, { cwd, env: { ...agentEnv(), ...extra } });
     let stdout = '';
     let stderr = '';
     const timer = setTimeout(() => child.kill(), tempoMs);
@@ -448,14 +448,14 @@ export class JuizClaude implements Juiz {
   readonly motor = 'claude' as const;
   readonly id: string;
   /** `origem`: com que nome o gasto entra na medição de tokens (juiz, transcricao, resumo-conversa). */
-  constructor(private readonly modelo = process.env.NIGHT_BOTS_JUIZ_CLAUDE_MODEL ?? 'haiku', private readonly bin = findClaudeBin(), private readonly tempoMs = 120_000, private readonly origem = 'juiz') {
+  constructor(private readonly modelo = process.env.NIGHT_BOTS_JUIZ_CLAUDE_MODEL ?? 'haiku', private readonly bin = findClaudeBin(), private readonly tempoMs = 120_000, private readonly origem = 'juiz', private readonly env?: () => Record<string, string>) {
     this.id = `juiz:claude:${modelo}`;
   }
   async perguntar(prompt: string): Promise<string> {
     const pasta = mkdtempSync(path.join(tmpdir(), 'night-juiz-'));
     try {
       const r = await rodar(this.bin, ['-p', prompt, '--model', this.modelo, '--tools', '', '--setting-sources', 'project',
-        '--strict-mcp-config', '--output-format', 'json', '--no-session-persistence'], pasta, this.tempoMs);
+        '--strict-mcp-config', '--output-format', 'json', '--no-session-persistence'], pasta, this.tempoMs, this.env?.());
       const parsed = JSON.parse(r.stdout) as { result?: string; is_error?: boolean };
       const uso = usoDoClaude(parsed);
       if (uso) contarUso({ origem: this.origem, modelo: `claude:${this.modelo}`, ...uso });
@@ -471,7 +471,7 @@ export class JuizClaude implements Juiz {
 export class JuizCodex implements Juiz {
   readonly motor = 'codex' as const;
   readonly id: string;
-  constructor(private readonly modelo = process.env.NIGHT_BOTS_JUIZ_CODEX_MODEL ?? 'gpt-6-luna', private readonly bin = findCodexBin(), private readonly tempoMs = 120_000, private readonly origem = 'juiz') {
+  constructor(private readonly modelo = process.env.NIGHT_BOTS_JUIZ_CODEX_MODEL ?? 'gpt-6-luna', private readonly bin = findCodexBin(), private readonly tempoMs = 120_000, private readonly origem = 'juiz', private readonly env?: () => Record<string, string>) {
     this.id = `juiz:codex:${modelo}`;
   }
   async perguntar(prompt: string): Promise<string> {
@@ -480,7 +480,7 @@ export class JuizCodex implements Juiz {
     const saida = path.join(pasta, 'veredito.txt');
     try {
       const r = await rodar(this.bin, ['exec', '--json', '--model', this.modelo, '-c', 'model_reasoning_effort="low"', '--sandbox', 'read-only',
-        '--skip-git-repo-check', '--ephemeral', '-C', pasta, '-o', saida, prompt], pasta, this.tempoMs);
+        '--skip-git-repo-check', '--ephemeral', '-C', pasta, '-o', saida, prompt], pasta, this.tempoMs, this.env?.());
       const uso = usoDoCodex(r.stdout);
       if (uso) contarUso({ origem: this.origem, modelo: `codex:${this.modelo}`, ...uso });
       const texto = existsSync(saida) ? readFileSync(saida, 'utf8').trim() : '';

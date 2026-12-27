@@ -88,7 +88,7 @@ test('duas falas saem na ordem sem ocupar a vaga de trabalho', async () => {
   assert.deepEqual(call.ouvidas, ['Uma', 'Duas']);
 });
 
-test('descarta a fala em curso e a que esperava ao desligar', async () => {
+test('desligar cala a voz e termina por escrito o que o dono já tinha pedido', async () => {
   const call = ligar();
   const pedidos: string[] = [];
   let soltar!: () => void;
@@ -102,7 +102,7 @@ test('descarta a fala em curso e a que esperava ao desligar', async () => {
     }
     const pedido = c.casa.conversas.pedidoDele(bot);
     pedidos.push(pedido);
-    if (pedido === 'Primeira') await new Promise((ok) => sinal.addEventListener('abort', ok, { once: true }));
+    if (pedido === 'Primeira') await preso;
     return fim(pedido);
   };
   const trabalho = c.conversar(direto, 'Confira dezembro');
@@ -113,11 +113,13 @@ test('descarta a fala em curso e a que esperava ao desligar', async () => {
   await c.ate(async () => (await c.casa.store.emEstado('fila', bot)).length);
   call.desligar();
   const nova = ligar();
-  await Promise.all([primeira, segunda, nova.falar('Outra ligação')]);
+  await nova.falar('Outra ligação');
   soltar();
+  await Promise.all([primeira, segunda]);
   assert.equal((await trabalho)[0].texto, 'Terminei depois.');
   assert.equal(trabalhoAtivo!.aborted, false);
-  assert.deepEqual(pedidos, ['Primeira', 'Outra ligação']);
+  assert.deepEqual([...pedidos].sort(), ['Outra ligação', 'Primeira', 'Segunda']);
+  await c.ate(async () => { const textos = (await c.casa.store.mensagens(canal)).map((m) => m.texto); return pedidos.every((p) => textos.filter((t) => t === p).length === 2); });
   assert.deepEqual(call.ouvidas, []);
   assert.deepEqual(nova.ouvidas, ['Outra ligação']);
 });

@@ -1,11 +1,35 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import { cookieDaSessao, enderecoDoServidor, Porta, sessaoDoCookie } from '../src/app/porta.ts';
 import { startNightServer, type ServerDeps } from '../src/app/server.ts';
+import { rotasDoLider } from '../src/casa/http.ts';
+
+test('QR entra uma vez, vence em cinco minutos e cada aparelho pode sair sozinho', () => {
+  let agora = Date.now();
+  const pasta = mkdtempSync(join(tmpdir(), 'porta-qr-'));
+  try {
+    const porta = new Porta(join(pasta, 'dono.json'), () => agora);
+    const vencido = porta.codigo();
+    agora += 300_000;
+    assert.equal(porta.parear(vencido, 'A'), null);
+    const codigo = porta.codigo();
+    agora += 299_999;
+    const a = porta.parear(codigo, 'A')!;
+    assert.ok(porta.sessaoVale(a));
+    assert.equal(porta.parear(codigo, 'B'), null);
+    const b = porta.parear(porta.codigo(), 'B')!;
+    const lista = porta.aparelhos();
+    assert.equal(lista.length, 2);
+    porta.tirarAparelho(lista.find(x => x.nome === 'A')!.id);
+    assert.equal(porta.quem(a), null);
+    assert.equal(porta.quem(b), 'dono');
+    assert.ok(!readFileSync(join(pasta, 'dono.json'), 'utf8').includes(codigo));
+  } finally { rmSync(pasta, { recursive: true, force: true }); }
+});
 
 const novo = () => join(mkdtempSync(join(tmpdir(), 'night-porta-')), 'dono.json');
 const SENHA = 'uma senha comprida';
@@ -21,6 +45,35 @@ describe('porta do modo servidor', () => {
     assert.equal(p.convidar(), null);
     const disco = readFileSync(f, 'utf8');
     for (const s of [SENHA, c2, a.ok ? a.sessao : 'x']) assert.ok(!disco.includes(s));
+  });
+
+  test('arquivar o grupo renova o fluxo do convidado sem retirar o convite', async () => {
+    const porta = new Porta(novo());
+    await porta.criarDono(porta.convidar()!, SENHA);
+    const { convite } = porta.convidarPessoa('Visitante', ['a']);
+    const r = await porta.aceitar(convite, SENHA);
+    assert.ok(r.ok);
+    let fechados = 0;
+    porta.aoSair(r.sessao, () => fechados++);
+    const rotas = rotasDoLider({ entrada: () => ({ porta }), eventos: { emitir() {} },
+      store: { canal: async () => ({ id: 'a', tipo: 'grupo', arquivado: false }), mudarCanal() {} },
+    } as unknown as Parameters<typeof rotasDoLider>[0]);
+    await rotas.fazer('grupo-mudar', { id: 'a', arquivado: true });
+    assert.equal(fechados, 1);
+    assert.deepEqual(porta.pessoas()[0]?.canais, ['a']);
+  });
+
+  test('tirar o acesso ao grupo encerra o fluxo de eventos aberto do convidado', async () => {
+    const p = new Porta(novo());
+    const dono = await p.criarDono(p.convidar()!, SENHA);
+    const { convite, pessoa } = p.convidarPessoa('Visitante', ['a', 'b']);
+    const r = await p.aceitar(convite, SENHA);
+    assert.ok(dono.ok && r.ok);
+    const fechados: string[] = [];
+    p.aoSair(dono.sessao, () => fechados.push('dono'));
+    p.aoSair(r.sessao, () => fechados.push('visitante'));
+    p.mudarPessoa(pessoa.id, ['b']);
+    assert.deepEqual(fechados, ['visitante']);
   });
 
   test('senha errada demora cada vez mais; certa entra; sessão vence e sai', async () => {

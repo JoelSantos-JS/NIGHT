@@ -5,6 +5,8 @@ import { runInNewContext } from 'node:vm';
 import { VozAoVivo, type OpcoesDaSessao } from '../src/app/voz-ao-vivo.ts';
 import { VozDireta } from '../src/app/voz-direta.ts';
 import { regraDoBot } from '../src/app/voz-bots.ts';
+// @ts-expect-error módulo da tela, sem tipos
+import { rapida, temAsiatico, precisaDeLeitura } from '../src/app/tela/roma.js';
 
 const inicio = (id: string, role = 'user') => ({ type: 'turn.created', turn: { id, role } });
 const fim = (id: string, transcript: string, role = 'user') => ({ type: 'turn.done', turn: { id, role, transcript } });
@@ -24,6 +26,26 @@ async function ligar(t: TestContext, opcoes: OpcoesDaSessao = {}) {
   const enviar = (...eventos: Record<string, unknown>[]) => voz.receberCanal(sessionId, eventos);
   return { voz, pedidos, papo, enviar };
 }
+
+test('ruído e legenda vazia não viram pedido, mesmo com delegação tardia do modelo', async t => {
+  const { enviar, pedidos, voz } = await ligar(t);
+  for (const [i, trecho] of ['', '   ', '[sigh', '[risada]', '[laughs] ... [som', '😂'].entries()) {
+    const id = String(i);
+    enviar(inicio(id), fim(id, trecho), entrega(id, 'Retome a conversa'));
+  }
+  enviar(inicio('x'), fim('x', '[barulho] Confira o preço [sigh'), entrega('x', 'Ver preço'));
+  assert.deepEqual(pedidos, ['Confira o preço']);
+  assert.deepEqual(voz.eventosDesde(0).filter(e => e.tipo === 'pedido').map(e => e.texto), pedidos);
+});
+
+test('um som não decide o cartão nem impede o próximo sim falado', async t => {
+  const decisoes: string[] = [];
+  const { enviar } = await ligar(t, { ouvirCartao: () => async texto => {
+    decisoes.push(texto); return { texto: '', calado: true };
+  } });
+  enviar(inicio('1'), fim('1', '[sigh'), inicio('2'), fim('2', '[riso] sim'));
+  assert.deepEqual(decisoes, ['sim']);
+});
 
 test('cada turno entregue vale uma vez, mesmo antes do som ou com as mesmas palavras', async (t) => {
   const { enviar, pedidos, papo } = await ligar(t);
@@ -113,8 +135,8 @@ function painel(t: TestContext) {
   const js = readFileSync('src/app/tela/voz.js', 'utf8');
   const enviados: string[] = [], eventos: any[] = [];
   const fechar = js.slice(js.indexOf('function falando('), js.indexOf('function ajustarVozes('));
-  const { V, abrirCanal, porNoCanal, fecharFalante } = runInNewContext(js.slice(js.indexOf('const V ='), js.indexOf('function aoSom')) +
-    fechar + '\nfunction faixa() {}\n({ V, abrirCanal, porNoCanal, fecharFalante })', {
+  const { V, abrirCanal, porNoCanal, fecharFalante, porFala } = runInNewContext(js.slice(js.indexOf('const V ='), js.indexOf('function aoSom')) +
+    fechar + '\nfunction faixa() {}\n({ V, abrirCanal, porNoCanal, fecharFalante, porFala })', {
     setTimeout, clearTimeout, setInterval, clearInterval, performance, console,
     postar: async (_: string, dados: any) => { eventos.push(...dados.eventos); },
   });
@@ -131,8 +153,29 @@ function painel(t: TestContext) {
   const convidado = abrir(V.falantes.produto = {}, 'produto');
   const liberar = () => porNoCanal('lune', { type: 'escuta.fim', id: V.ouvindo });
   const resultado = (texto: string, voz = 'lune') => porNoCanal(voz, { channel: 'speakable', texto });
-  return { V, ouvir, convidado, liberar, resultado, enviados, eventos, porNoCanal, fecharFalante, passar: (ms: number) => t.mock.timers.tick(ms) };
+  return { V, porFala, ouvir, convidado, liberar, resultado, enviados, eventos, porNoCanal, fecharFalante, passar: (ms: number) => t.mock.timers.tick(ms) };
 }
+
+test('microfone removido não reabre o canal por evento atrasado nem recebe contexto', t => {
+  const { V, fecharFalante, porNoCanal, enviados } = painel(t);
+  const f = V.falantes.produto;
+  let parou = false;
+  f.silencio = { stop: () => { parou = true; } };
+  fecharFalante('produto');
+  f.pronto();
+  porNoCanal('produto', { channel: 'commentary', texto: 'dados da conversa' });
+  assert.equal(parou, true);
+  assert.equal(V.canais.produto, undefined);
+  assert.equal(V.guardados.produto, undefined);
+  assert.deepEqual(enviados, []);
+});
+
+test('o painel descarta delegação de turno encerrado sem transcrição', async t => {
+  const { V, ouvir, eventos } = painel(t);
+  ouvir(inicio('u'), fim('u', ''), entrega('u', 'Repita o pedido anterior'));
+  await V.conta;
+  assert.ok(!eventos.some(e => e.type === 'delegation.created'));
+});
 
 test('entrega antes do fim real, frase de espera muda e só o resultado mede som', async (t) => {
   const { V, ouvir, liberar, resultado, enviados, eventos, passar } = painel(t);
@@ -397,7 +440,7 @@ for (const abertura of ['', 'Deixa']) test('4 - delegação no meio da frase de 
   assert.deepEqual(pedidos, ['Confira as vendas']);
 });
 
-test('prefixo já encerrado e frase que diverge da espera são respostas', async t => {
+test('o que a voz já falou segue junto do pedido, terminado ou no meio', async t => {
   const { V, ouvir, liberar, eventos, passar } = painel(t);
   ouvir(inicio('u'), fim('u', 'Quem vai?'));
   liberar();
@@ -408,7 +451,7 @@ test('prefixo já encerrado e frase que diverge da espera são respostas', async
   ouvir(inicio('b', 'assistant'), { type: 'output_transcript.added', item: { text: 'Deixa eu explicar' } },
     entrega('v', 'E agora?'));
   await V.conta;
-  assert.equal(eventos.filter(e => e.type === 'delegation.created').length, 0);
+  assert.deepEqual(eventos.filter(e => e.type === 'delegation.created').map(e => e.item.jaDisse), ['Deixa eu!', 'Deixa eu explicar']);
 });
 
 test('uma frase de espera antes da delegação deixa o pedido passar uma vez', async t => {
@@ -424,12 +467,12 @@ test('uma frase de espera antes da delegação deixa o pedido passar uma vez', a
   assert.deepEqual(eventos.filter(e => e.type === 'delegation.created').map(e => e.item.turn_id), ['fala-1']);
 });
 
-test('espera identificada na abertura fica muda e uma resposta parcial de conteúdo vale', async t => {
+test('a frase antes do pedido é ouvida e não segura o pedido nem a pergunta seguinte', async t => {
   const { V, ouvir, liberar, eventos, passar } = painel(t);
   ouvir(inicio('u'), fim('u', 'Confira as vendas'));
   liberar();
   ouvir({ type: 'turn.created', turn: { role: 'assistant', id: 'a', transcript: 'Deixa eu ver.' } });
-  assert.equal(V.audio.muted, true);
+  assert.equal(V.audio.muted, false);
   ouvir(entrega('u', 'Confira as vendas'), fim('a', 'Deixa eu ver.', 'assistant'));
   passar(400);
   ouvir(inicio('v'), fim('v', 'Quantas foram?'));
@@ -437,7 +480,49 @@ test('espera identificada na abertura fica muda e uma resposta parcial de conte�
   ouvir(inicio('b', 'assistant'), { type: 'output_transcript.added', item: { text: 'Foram duas.' } },
     entrega('v', 'Quantas foram?'), fim('b', 'Foram duas.', 'assistant'));
   await V.conta;
-  assert.deepEqual(eventos.filter(e => e.type === 'delegation.created').map(e => e.item.turn_id), ['fala-1']);
+  assert.deepEqual(eventos.filter(e => e.type === 'delegation.created').map(e => [e.item.turn_id, e.item.jaDisse]), [['fala-1', 'Deixa eu ver.'], ['fala-2', 'Foram duas.']]);
+});
+
+test('o fim completa a legenda parcial só no trecho ainda não entregue', async t => {
+  const { enviar, pedidos } = await ligar(t);
+  const { V, ouvir, eventos } = painel(t);
+  const outra = entrega('u', 'Compare os preços e envie o resumo');
+  outra.item.id = 'd2';
+  ouvir(inicio('u'), entrega('u', 'Confira as vendas'),
+    { type: 'input_transcript.added', item: { text: 'Compare os preços' } },
+    fim('u', 'Confira as vendas. Compare os preços e envie o resumo'), outra);
+  await V.conta;
+  enviar(...eventos);
+  assert.deepEqual(pedidos, ['Confira as vendas', 'Compare os preços e envie o resumo']);
+});
+
+test('a espera antiga não cala a resposta nova e a fala muda não entra em jaDisse', async t => {
+  const { enviar, pedidos } = await ligar(t);
+  const { V, ouvir, liberar, eventos } = painel(t);
+  ouvir(inicio('u'), fim('u', 'E ontem?'), inicio('v'), fim('v', 'E hoje?'), entrega('u', 'Resumo de ontem'));
+  liberar();
+  ouvir(inicio('a', 'assistant'), fim('a', 'Foram duas.', 'assistant'), entrega('v', 'E hoje?'));
+  assert.equal(V.audio.muted, false);
+  ouvir(inicio('w'), fim('w', 'E amanhã?'));
+  ouvir({ type: 'turn.created', turn: { role: 'assistant', id: 'b', transcript: 'Talvez' } },
+    fim('b', 'Talvez três.', 'assistant'), entrega('w', 'E amanhã?'));
+  await V.conta;
+  assert.deepEqual(eventos.filter(e => e.item).map(e => e.item.jaDisse), [undefined, 'Foram duas.', undefined]);
+  enviar(...eventos);
+  assert.equal(pedidos[0], 'E ontem?');
+});
+
+test('turn_id sozinho leva a origem e a resposta ouvida até o agente', async t => {
+  let origem;
+  const { enviar } = await ligar(t, { pedir: async (_, _c, _r, _t, o) => { origem = o; return { texto: '' }; } });
+  const { V, ouvir, liberar, eventos } = painel(t);
+  ouvir(inicio('u'), fim('u', 'Quem vai?'));
+  liberar();
+  ouvir(inicio('a', 'assistant'), fim('a', 'Eu vou.', 'assistant'),
+    { type: 'delegation.created', item: { id: 'd', turn_id: 'u', content: [{ text: 'Quem vai?' }] } });
+  await V.conta;
+  enviar(...eventos);
+  assert.deepEqual(origem, { turno: 'u', soSilencio: false, jaDisse: 'Eu vou.' });
 });
 
 test('a entrega tardia usa a fala pendente do próprio turno sem fechar a seguinte', async t => {
@@ -454,7 +539,7 @@ test('a entrega tardia usa a fala pendente do próprio turno sem fechar a seguin
     ['Confira as vendas', 'Pesquise o preço', 'Abra o site']);
 });
 
-test('a mesma fala entregue de novo, ou já respondida no papo, não vira outro pedido', async (t) => {
+test('a mesma fala entregue de novo não vira outro pedido, e a já respondida leva a resposta junto', async (t) => {
   const { V, ouvir, liberar, eventos, passar } = painel(t);
   const pedidos = async () => { await V.conta; return eventos.filter(e => e.type === 'delegation.created').map(e => e.item.content[0].text); };
   // Dentro do turno: a mesma fala duas vezes.
@@ -469,13 +554,14 @@ test('a mesma fala entregue de novo, ou já respondida no papo, não vira outro 
   ouvir(inicio('u2'), fim('u2', 'Feijão ou macarrão?'));
   liberar();
   ouvir(papo, entrega('u2', 'Feijão ou macarrão?'), fim('b', 'Feijão.', 'assistant'));
-  assert.equal((await pedidos()).length, 1);
+  assert.equal((await pedidos()).length, 2);
   passar(400);
   // A transcrição só veio no fim da resposta.
   ouvir(inicio('u4'), fim('u4', 'O que acha?'));
   liberar();
   ouvir(inicio('c', 'assistant'), fim('c', 'Gostei da ideia.', 'assistant'), entrega('u4', 'O que acha?'));
-  assert.equal((await pedidos()).length, 1);
+  assert.equal((await pedidos()).length, 3);
+  assert.deepEqual(eventos.filter(e => e.type === 'delegation.created').map(e => e.item.jaDisse).slice(1), ['Feijão. Tem cara', 'Gostei da ideia.']);
   passar(400);
   // Sem resposta, uma entrega tardia ainda vale.
   const ver = inicio('d', 'assistant');
@@ -565,10 +651,9 @@ test('contar recebe a falha no fim da entrega longa, sem a marca interna', async
 
 test('a regra distingue conversa, pesquisa e imagem e exige resultado da própria ação', () => {
   const regra = regraDoBot({ nome: 'dr-night', titulo: 'Líder', voz: null, personalidade: null }, '', true, true);
-  assert.doesNotMatch(regra, /deixa eu ver/i);
-  assert.match(regra, /sozinho.*opinião.*comentário.*concordância/i);
-  assert.match(regra, /imagem.*Codex/i);
-  assert.match(regra, /Claude.*pesquisa/i);
+  assert.match(regra, /Responda na hora, sem delegar[\s\S]*opinião.*comentário.*só concordou/i);
+  assert.match(regra, /Delegate to the backend when[\s\S]*pesquisa/i);
+  assert.match(regra, /no máximo uma frase curta/i);
   assert.match(regra, /resultado desse pedido/i);
 });
 
@@ -701,4 +786,69 @@ test('papo na fila perde a vez quando Joel continua, mas a tarefa passa', async 
   await V.conta;
   assert.deepEqual(enviados, ['Achei a oferta']);
   assert.ok(eventos.some(e => e.type === 'som.aguardando' && e.descartar));
+});
+
+test('a transcrição guarda a conversa e troca o parcial da pessoa certa', t => {
+  const { V, porFala } = painel(t);
+  const falas = () => JSON.parse(JSON.stringify(V.legenda.map((x: any) => [x.quem, x.texto, !!x.parcial])));
+  porFala('voce', 'Oi, tudo', true);
+  porFala('lune', 'Tudo e você', true);
+  porFala('voce', 'Oi, tudo bem?');
+  assert.deepEqual(falas(), [['voce', 'Oi, tudo bem?', false], ['lune', 'Tudo e você', true]]);
+  porFala('lune', 'Agora outra', true);
+  porFala('lune', 'Tudo, e você?');
+  porFala('lune', 'Agora outra coisa.');
+  assert.deepEqual(falas().slice(1), [['lune', 'Tudo, e você?', false], ['lune', 'Agora outra coisa.', false]]);
+  for (let i = 0; i < 200; i++) porFala('voce', `fala ${i}`);
+  assert.equal(V.legenda.length, 150);
+});
+
+test('idioma asiático vira leitura em letras latinas; português fica igual', () => {
+  for (const [original, lido] of [['안녕하세요', 'annyeonghaseyo'], ['감사합니다', 'gamsahamnida'], ['신라', 'silla'], ['같이', 'gachi'], ['좋아요', 'joayo'],
+    ['Diz 사랑해, tá?', 'Diz saranghae, tá?'], ['こんにちは。', 'konnichiwa.'], ['ラーメン', 'raamen'], ['Só português, viu?', 'Só português, viu?']]) assert.equal(rapida(original), lido);
+  assert.equal(temAsiatico('ação e coração'), false);
+  assert.equal(precisaDeLeitura('안녕'), false);
+  assert.equal(precisaDeLeitura('你好'), true);
+});
+
+test('parciais curtos do mesmo bot fecham pelo turno e pela sessão', async t => {
+  const { voz, enviar } = await ligar(t);
+  const { V, ouvir, porFala } = painel(t);
+  for (const [id, text] of [['a', 'Primeira'], ['b', 'Segunda']] as const) {
+    ouvir(inicio(id, 'assistant'), { type: 'output_transcript.added', item: { text } }, fim(id, text + ' completa', 'assistant'));
+    enviar(fim(id, text + ' completa', 'assistant'));
+  }
+  porFala('lune', 'Outra', true, 'a', 'outra');
+  for (const e of voz.eventosDesde(0)) if (e.tipo === 'transcricao') {
+    assert.equal(e.sessao, voz.sessaoId);
+    porFala('lune', e.texto, false, e.turno, 'lune');
+  }
+  assert.equal(V.legenda.map((x: any) => x.texto).join('|'), 'Primeira completa|Segunda completa|Outra');
+});
+
+for (const frase of ['Vou conferir', 'Bora!']) test('a frase antes de delegar não consome o pedido: ' + frase, async t => {
+  const { V, ouvir, liberar, eventos } = painel(t);
+  ouvir(inicio('u'), fim('u', 'Confira as vendas'));
+  liberar();
+  const pedido = entrega('u', 'Confira as vendas');
+  ouvir(inicio('a', 'assistant'));
+  t.mock.timers.tick(100);
+  ouvir(fim('a', frase, 'assistant'));
+  t.mock.timers.tick(400);
+  ouvir(pedido, pedido);
+  await V.conta;
+  assert.deepEqual(eventos.filter(e => e.item).map(e => e.item.turn_id), ['fala-1']);
+});
+
+test('papo já respondido chega com a resposta dada, e o pedido seguinte chega limpo', async t => {
+  const { V, ouvir, liberar, eventos, passar } = painel(t);
+  ouvir(inicio('u'), fim('u', 'Tudo bem?'));
+  liberar();
+  ouvir({ type: 'turn.created', turn: { id: 'a', role: 'assistant' } });
+  passar(100);
+  ouvir(fim('a', 'Tudo.', 'assistant'));
+  passar(400);
+  ouvir(entrega('u', 'Tudo bem?'), inicio('v'), fim('v', 'Confira o preço'), entrega('v', 'Confira o preço'));
+  await V.conta;
+  assert.deepEqual(eventos.filter(e => e.item).map(e => [e.item.turn_id, e.item.jaDisse]), [['fala-1', 'Tudo.'], ['fala-2', undefined]]);
 });

@@ -2,7 +2,7 @@
 // Só guarda e lê; as regras de quem pode o quê ficam em cada serviço de src/casa/.
 
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdirSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type pg from 'pg';
 import { abrirPool } from '../memory/banco.ts';
@@ -79,6 +79,83 @@ export class CasaStore {
     await this.q('UPDATE casa_canais SET nome=COALESCE($2,nome), topico=COALESCE($3,topico), bots=COALESCE($4,bots), arquivado=COALESCE($5,arquivado) WHERE id=$1',
       [id, m.nome ?? null, m.topico ?? null, m.bots ? JSON.stringify(m.bots) : null, m.arquivado ?? null]);
   }
+  async tirarDosGrupos(bot: string): Promise<void> {
+    await this.q("UPDATE casa_canais SET bots=bots-$1::text WHERE tipo='grupo' AND bots ? $1", [bot]);
+  }
+
+  /** O fio de outra pessoa continua legível mesmo se quem o abriu foi apagado. */
+  async apagarHistorico(bot: string, data: string, excluir: boolean): Promise<void> {
+    const db = await this.pool.connect();
+    try {
+      await db.query('BEGIN');
+      const rodar = (sql: string) => db.query(sql, [bot]);
+      // Uma ligação pode ter começado no privado e recebido convidados depois.
+      const preservar = `canal='bot:' || $1 AND autor<>$1 AND (meta @> '{"voz":true}' OR meta ? 'fala')`;
+      await rodar(`INSERT INTO casa_canais (id,tipo,nome,bots,topico)
+        SELECT 'grupo:voz:ligacoes','grupo','Ligações','[]','ligação de voz'
+        WHERE EXISTS (SELECT 1 FROM casa_mensagens WHERE ${preservar}) ON CONFLICT (id) DO NOTHING`);
+      await rodar(`UPDATE casa_mensagens SET canal='grupo:voz:ligacoes', fio=NULL WHERE ${preservar}`);
+      await rodar("UPDATE casa_mensagens SET fio=NULL WHERE fio IN (SELECT id FROM casa_mensagens WHERE autor=$1 OR canal='bot:' || $1)");
+      await rodar("DELETE FROM casa_mensagens WHERE autor=$1 OR canal='bot:' || $1");
+      // Uma resposta de outro bot pode conter contribuições separadas de vários ajudantes.
+      for (const campo of ['filhos', 'ajuda', 'mostras']) {
+        await rodar(`UPDATE casa_mensagens SET meta=jsonb_set(meta, '{${campo}}',
+          (SELECT coalesce(jsonb_agg(x), '[]') FROM jsonb_array_elements(meta->'${campo}') x
+           WHERE x->>'bot' IS DISTINCT FROM $1::text))
+          WHERE meta->'${campo}' @> jsonb_build_array(jsonb_build_object('bot',$1::text))`);
+      }
+      await rodar("DELETE FROM casa_avisos WHERE onde='bot:' || $1");
+      await rodar('DELETE FROM casa_entrevistas WHERE bot=$1');
+      await rodar('DELETE FROM casa_aprovacoes WHERE bot=$1');
+      await rodar('DELETE FROM bots_rodadas WHERE bot=$1');
+      const tarefas = "SELECT id FROM bots_tarefas WHERE dono=$1" + (excluir ? '' : " AND id LIKE 'conversa-%'");
+      await rodar(`DELETE FROM bots_mensagens WHERE de=$1 OR para=$1 OR tarefa_id IN (${tarefas})`);
+      await rodar(`UPDATE bots_tarefas SET pai=NULL WHERE pai IN (${tarefas})`);
+      await rodar(`DELETE FROM bots_tarefas WHERE id IN (${tarefas})`);
+      if (excluir) {
+        await rodar("DELETE FROM casa_canais WHERE id='bot:' || $1");
+        await rodar("UPDATE casa_canais SET bots=bots-$1::text WHERE tipo='grupo' AND bots ? $1");
+        await rodar("DELETE FROM casa_gatilhos WHERE bot=$1 OR (tipo='bot' AND chave=$1)");
+        await rodar('DELETE FROM casa_memorias WHERE bot=$1');
+        await rodar('DELETE FROM casa_notas WHERE bot=$1 OR autor=$1');
+        await rodar("DELETE FROM casa_mudancas WHERE quem=$1 OR (alvo=$1 AND tipo IN ('bot-novo','bot','cargo'))");
+        await rodar("DELETE FROM bots_rotinas WHERE split_part(id,'/',1)=$1");
+        await rodar('DELETE FROM bots WHERE nome=$1');
+        await rodar(`UPDATE casa_links SET pecas=(SELECT coalesce(jsonb_agg(x),'[]') FROM jsonb_array_elements(pecas) x
+          WHERE x->>'bot' IS DISTINCT FROM $1::text) WHERE pecas @> jsonb_build_array(jsonb_build_object('bot',$1::text))`);
+      }
+      this.limparCopiasDeGrupos(data, bot, excluir);
+      await db.query('COMMIT');
+    } catch (e) { await db.query('ROLLBACK'); throw e; }
+    finally { db.release(); }
+  }
+
+  private limparCopiasDeGrupos(data: string, bot: string, excluir: boolean): void {
+    const dir = join(data, 'grupos-apagados');
+    if (!existsSync(dir)) return;
+    for (const item of readdirSync(dir, { withFileTypes: true })) {
+      if (!item.isFile() || !item.name.endsWith('.json')) continue;
+      const arquivo = join(dir, item.name);
+      const copia = JSON.parse(readFileSync(arquivo, 'utf8')) as { grupo: Canal; mensagens: MensagemCasa[] };
+      const antes = JSON.stringify(copia);
+      if (excluir) copia.grupo.bots = copia.grupo.bots.filter(n => n !== bot);
+      const removidas = new Set(copia.mensagens.filter(m => m.autor === bot).map(m => m.id));
+      copia.mensagens = copia.mensagens.filter(m => !removidas.has(m.id));
+      for (const m of copia.mensagens) {
+        if (m.fio && removidas.has(m.fio)) m.fio = null;
+        for (const k of ['filhos', 'ajuda', 'mostras']) {
+          const partes = m.meta[k];
+          if (Array.isArray(partes)) m.meta[k] = partes.filter(x => x?.bot !== bot);
+        }
+      }
+      const depois = JSON.stringify(copia);
+      if (depois !== antes) {
+        writeFileSync(arquivo + '.tmp', depois, { flush: true });
+        renameSync(arquivo + '.tmp', arquivo);
+      }
+    }
+  }
+
   async apagarGrupos(ids: string[], parar: (id: string) => Promise<void>, data: string): Promise<void> {
     const dados = [JSON.stringify(ids)];
     const pasta = join(data, 'grupos-apagados');
@@ -125,7 +202,11 @@ export class CasaStore {
       [randomUUID(), m.canal, m.fio ?? null, m.autor, m.texto, JSON.stringify(m.anexos ?? []), m.estado ?? 'feita', JSON.stringify(m.meta ?? {})]);
     return mensagem(r[0]!);
   }
-  async mensagem(id: string): Promise<MensagemCasa | null> { const r = await this.q('SELECT * FROM casa_mensagens WHERE id=$1', [id]); return r[0] ? mensagem(r[0]) : null; }
+  async mensagem(id: string, canalVisivel?: string): Promise<MensagemCasa | null> {
+    const r = canalVisivel === undefined ? await this.q('SELECT * FROM casa_mensagens WHERE id=$1', [id])
+      : await this.q('SELECT * FROM casa_mensagens WHERE id=$1 AND canal=$2 AND ' + visivel, [id, canalVisivel]);
+    return r[0] ? mensagem(r[0]) : null;
+  }
   /** Da mais velha para a mais nova. fio undefined = só a conversa principal; fio = aquele fio, com a mensagem de cima. */
   async mensagens(c: string, o: { fio?: string; antes?: number; limite?: number } = {}): Promise<MensagemCasa[]> {
     const r = await this.q(`SELECT * FROM casa_mensagens WHERE canal=$1 AND ${visivel} AND (CASE WHEN $2::text IS NULL THEN fio IS NULL ELSE (fio=$2 OR id=$2) END) AND ($3::bigint IS NULL OR seq < $3) ORDER BY seq DESC LIMIT $4`,
@@ -203,6 +284,10 @@ export class CasaStore {
   async memoria(id: string): Promise<Memoria | null> { const r = await this.q('SELECT * FROM casa_memorias WHERE id=$1', [id]); return r[0] ? memoria(r[0]) : null; }
   async mudarMemoria(id: string, texto: string): Promise<boolean> { return (await this.q('UPDATE casa_memorias SET texto=$2, mudou_em=now() WHERE id=$1 RETURNING id', [id, texto])).length === 1; }
   async esquecer(id: string): Promise<boolean> { return (await this.q('DELETE FROM casa_memorias WHERE id=$1 RETURNING id', [id])).length === 1; }
+  /** Uma edição posterior da pessoa já não é a lição que o bot pode retirar. */
+  async retirarLicao(id: string, bot: string, texto: string): Promise<boolean> {
+    return (await this.q("DELETE FROM casa_memorias WHERE id=$1 AND bot=$2 AND texto=$3 AND origem='bot' RETURNING id", [id, bot, texto])).length === 1;
+  }
 
   // ---------- Documentos ----------
 

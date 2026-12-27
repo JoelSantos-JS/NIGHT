@@ -7,13 +7,40 @@ const AUT = [['investigar', 'Só lê e responde'], ['rascunho', 'Cria e muda arq
 
 const etiqueta = (n) => ({ pede: h('span.selo.perguntar', 'espera você'), anda: h('span.selo.anda', 'trabalhando') }[faseDe(n)] || null);
 
+function apagar(bot, nome, historico = false) {
+  const titulo = historico ? 'Apagar histórico' : 'Apagar de vez';
+  const detalhe = historico
+    ? 'Apaga a conversa direta e as falas dele nos grupos e ligações. O bot e as memórias ficam.'
+    : 'O bot sai da equipe e da ligação. Apaga arquivos, cópias arquivadas, conversas, memórias, tarefas e rotinas. Nos grupos, só as falas dele somem.';
+  return acao('b.perigo', titulo, async () => {
+    if (!await confirmar(`${titulo} — ${nome}?`, detalhe, titulo, true)) return;
+    const r = await fazer(historico ? 'bot-apagar-historico' : 'bot-apagar', { bot });
+    await resumo();
+    if (!historico) app.ir('#/equipe');
+    return r;
+  });
+}
+
 export async function equipe(v) {
+  const arquivados = h('section.quadro', { hidden: true });
+  const atualizarArquivo = async () => {
+    const lista = await ler('bots-guardados');
+    arquivados.hidden = !lista.length;
+    trocar(arquivados, h('h2', 'Bots arquivados'), lista.map(b => {
+      const nome = b.nomeExibicao || nomeDe(b.nome);
+      return h('div.lin', h('span.lin-t', h('strong', nome), h('small', b.nome)), h('div.acoes', apagar(b.nome, nome, true), apagar(b.nome, nome)));
+    }));
+  };
   const pinta = () => trocar(v, cabeca('Equipe', 'Cada um tem uma função. Quem cuida deles é o Dr. Lune.', acao('b', 'Trazer de outro programa', trazer), h('a.b.forte', { href: '#/novo-bot' }, 'Criar bot')),
     app.resumo.quebrados?.length ? h('section.quadro', h('h2', 'Fora da equipe por erro no arquivo'), app.resumo.quebrados.map((e) => h('p.sub', e))) : null,
     app.resumo.bots.filter((b) => b.comanda).map((b) => h('a.lider', { href: `#/bot/${b.nome}` }, avatar(b, 'grande', faseDe(b.nome)), h('div', h('strong', nomeDe(b.nome)), h('span.sub', 'Recebe qualquer pedido, decide quem faz, cria e melhora os outros.')), etiqueta(b.nome))),
-    h('div.grade', app.resumo.bots.filter((b) => !b.comanda).map((b) => h('a.cartao', { href: `#/bot/${b.nome}` }, avatar(b, '', faseDe(b.nome)), h('strong', nomeDe(b.nome)), h('span.sub', b.titulo), etiqueta(b.nome)))));
+    h('div.grade', app.resumo.bots.filter((b) => !b.comanda).map((b) => h('a.cartao', { href: `#/bot/${b.nome}` }, avatar(b, '', faseDe(b.nome)), h('strong', nomeDe(b.nome)), h('span.sub', b.titulo), etiqueta(b.nome)))), arquivados);
   pinta();
-  return { ouvir: (e) => { if (e.tipo === 'resumo') pinta(); } };
+  await atualizarArquivo();
+  return { ouvir: (e) => {
+    if (e.tipo === 'resumo') pinta();
+    if (e.tipo === 'mudou' && e.o === 'bots') atualizarArquivo().catch(e => recado(e.message, true));
+  } };
 }
 
 function trazer() {
@@ -33,7 +60,7 @@ function trazer() {
 /** O arquivo quebra a linha no meio da frase; na tela o parágrafo corre inteiro. */
 const corrido = (t) => t.replace(/([^\n])\n(?!\s*(?:\n|[-*#]|\d+[.)]))[ \t]*/g, '$1 ');
 
-const VAZIA = { nome: '', titulo: '', motor: 'auto', modelo: '', provedor: '', reserva: '', autonomia: 'rascunho', voz: '', skills: [], podeFalarCom: [], conectores: [], web: false, criaBots: false, navegador: false, limiteMes: null, cor: '', icone: '', secoes: { Papel: '', Personalidade: '', Entradas: '- O pedido do Joel, como ele escreveu.', 'Saída': '- O que foi pedido, com o caminho de cada arquivo.', 'Pronto quando': '- O pedido foi atendido inteiro e conferido.', Pode: '', 'Pergunta antes': '', Nunca: '- Gastar dinheiro, publicar ou mandar mensagem sem o sim do Joel.\n- Inventar número ou resultado.', Rotinas: '' } };
+const VAZIA = { nome: '', titulo: '', motor: 'auto', modelo: '', provedor: '', reserva: '', autonomia: 'rascunho', voz: '', skills: [], podeFalarCom: [], conectores: [], web: false, criaBots: false, navegador: false, limiteMes: null, cor: '', icone: '', secoes: { Papel: '', Personalidade: '', Entradas: '- O pedido do Joel, como ele escreveu.', 'Saída': '- O que foi pedido, com o caminho de cada arquivo.', 'Pronto quando': '- O pedido foi atendido inteiro e conferido.', Pode: '', 'Pergunta antes': '', Nunca: '', Rotinas: '' } };
 
 export async function novoBot(v) {
   const t = area('', { rows: 4, maxLength: 3000, placeholder: 'Um bot que lê os comentários dos meus anúncios toda manhã e me diz as 3 dúvidas que mais aparecem.' });
@@ -50,9 +77,9 @@ async function formulario(f, salvar, novo) {
   const cor = h('input', { type: 'color', value: f.cor || '#5b7cfa' }); let corMexida = !!f.cor; cor.oninput = () => { corMexida = true; }; const ico = texto(f.icone, { maxLength: 8, placeholder: 'A ou 🦊' });
   const lim = texto(f.limiteMes ? Math.round(f.limiteMes / 1000) : '', { type: 'number', min: 1, inputMode: 'numeric', placeholder: 'sem limite' });
   const web = liga('Pesquisar na internet', f.web); const nav = liga('Navegador próprio', f.navegador); const cria = liga('Montar bots e habilidades novos (com o seu sim)', f.criaBots);
-  const hab = varias(f.skills, o.habilidades.map((s) => [s.nome, s.nome, s.descricao])); const fala = varias(f.podeFalarCom, o.bots.filter((b) => b.nome !== f.nome).map((b) => [b.nome, b.nome, b.titulo])); const con = varias(f.conectores, o.conectores.map((c) => [c.id, c.nome + (c.pronto ? '' : ' (falta entrar)')]));
+  const hab = varias(f.skills, o.habilidades.map((s) => [s.nome, s.nome, s.descricao])); const fala = varias(f.podeFalarCom, o.bots.filter((b) => b.nome !== f.nome).map((b) => [b.nome, nomeDe(b.nome), b.titulo])); const con = varias(f.conectores, o.conectores.map((c) => [c.id, c.nome + (c.pronto ? '' : ' (falta entrar)')]));
   const s = {}; const sec = (k, rotulo, dica, linhas = 4) => campo(rotulo, (s[k] = area(f.secoes[k], { rows: linhas })), dica);
-  return h('div.form', h('div.par', campo('Nome', nome, novo ? 'Minúsculas, números e hífen.' : null), campo('O que faz, em uma linha', titulo)),
+  return h('div.form', h('div.par', campo('Identificador', nome, novo ? 'Minúsculas, números e hífen.' : null), campo('O que faz, em uma linha', titulo)),
     sec('Papel', 'Papel', 'Quem ele é e como trabalha. É a instrução principal.', 7), sec('Personalidade', 'Jeito de falar', 'Vale no texto e na voz.', 2),
     h('div.par', campo('Quem pensa', motor), campo('Modelo', modelo, 'Vazio usa o padrão.')), h('div.par', campo('Se chegar no limite, assume', reserva), campo('O quanto pode fazer', aut)),
     h('div.par', campo('Limite por mês, em mil tokens', lim), campo('Voz', voz, 'Ele fala de si no gênero da voz.')), h('div.ligas', web.e, nav.e, cria.e, o.navegador ? null : h('small', 'Este computador não tem Edge nem Chrome: o navegador não vai abrir.')),
@@ -79,8 +106,17 @@ export async function paginaDoBot(v, nome, aba = 'geral') {
     const nav = h('nav.abas', abas.map(([id, n]) => h('a', { href: `#/bot/${nome}/${id}`, class: id === aba ? 'ativa' : '' }, n)));
     let c;
     if (aba === 'mudar') {
-      c = h('div.estreita', h('section.quadro', await formulario(f, async (x) => { const r = await fazer('bot-salvar', { ficha: x }); await resumo(); await pinta(); return r; }, false)),
+      const apelido = texto(f.nomeExibicao || nomeDe(nome), { maxLength: 60 });
+      c = h('div.estreita', h('section.quadro', campo('Nome de exibição', apelido),
+        h('div.acoes', acao('b.forte', 'Renomear', async () => {
+          const r = await fazer('bot-renomear', { bot: nome, nome: apelido.value.trim() });
+          f.nomeExibicao = r.nomeExibicao;
+          await resumo();
+          topo.querySelector('h1').textContent = nomeDe(nome);
+          return r;
+        }))), h('section.quadro', await formulario(f, async (x) => { const r = await fazer('bot-salvar', { ficha: x }); await resumo(); await pinta(); return r; }, false)),
         d.versoes.length ? h('details.quadro', h('summary', `Versões anteriores (${d.versoes.length})`), d.versoes.map((id) => h('div.lin', h('span.lin-t', new Date(id.replace(/T(\d\d)-(\d\d)-(\d\d)-(\d+)Z/, 'T$1:$2:$3.$4Z')).toLocaleString('pt-BR')), acao('b.p', 'Ver', async () => { const x = await ler('versao-do-bot', { nome, id }); janela('Versão', h('pre', x.texto), { larga: true }); }), acao('b.p', 'Voltar para esta', async () => { const r = await fazer('bot-voltar-versao', { bot: nome, id }); await pinta(); return r; })))) : null,
+        h('section.quadro', h('h2', 'Apagar dados'), h('div.acoes', apagar(nome, nomeDe(nome), true), apagar(nome, nomeDe(nome)))),
         h('section.quadro', h('h2', 'Tirar da equipe'), h('p.sub', 'A pasta dele fica guardada e a conversa continua no histórico.'), acao('b.perigo', 'Tirar da equipe', async () => { if (!(await confirmar(`Tirar ${nomeDe(nome)} da equipe?`, 'As rotinas dele param e quem pedia trabalho a ele deixa de pedir. A pasta fica guardada.', 'Tirar', true))) return; const r = await fazer('bot-guardar', { bot: nome }); await resumo(); app.ir('#/equipe'); return r; })));
     } else if (aba === 'memoria') {
       const regra = texto('', { maxLength: 500, placeholder: 'Nunca use a palavra garantido' });

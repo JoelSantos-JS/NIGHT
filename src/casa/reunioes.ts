@@ -87,7 +87,7 @@ export class Reunioes {
     const inicio = Date.now();
     const nenhuma = { trabalhos: [], reuniao: null, fim: Promise.resolve() };
     const conversa = (await store.mensagens(canal, { limite: 200 })).filter(m =>
-      m.seq >= desde && m.estado === 'feita' && m.texto && !m.meta.pessoaId && Date.parse(m.criadoEm) > conversas.paradoEm);
+      m.seq >= desde && (m.meta.desdeCall === undefined || Number(m.meta.desdeCall) === desde) && m.estado === 'feita' && m.texto && !m.meta.pessoaId && Date.parse(m.criadoEm) > conversas.paradoEm);
     const candidatos = conversa.filter(m => this.o.bot(m.autor) && typeof m.meta.combinado === 'string' && conversas.podeSeguir(m.autor, Date.parse(m.criadoEm)));
     if (!perguntar || !conversa.some(m => m.autor === VOCE)) return nenhuma;
     const dados = conversa.map(m => ({ quem: m.autor === VOCE ? 'Joel' : m.autor, texto: corta(m.texto, m.autor === VOCE ? 1200 : 180),

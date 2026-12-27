@@ -103,7 +103,9 @@ describe('mensagens entre bots', () => {
   test('o prompt mostra os contatos do grafo e o formato do bloco', () => {
     const p = promptDoBot(bots.get('marketing')!, { pasta: '/m', skills: [], contatos: [{ nome: 'design', titulo: 'Páginas' }] });
     assert.match(p, /# Falar com outros bots[\s\S]*- design: Páginas[\s\S]*```night_mandar/);
-    assert.doesNotMatch(promptDoBot(bots.get('marketing')!, { pasta: '/m', skills: [] }), /night_mandar/);
+    const semContatos = { pasta: '/m', skills: [] };
+    assert.match(promptDoBot(bots.get('marketing')!, semContatos), /3 ou mais questões independentes.*ANTES.*night_mandar.*"tipo":"pesquisa","objetivo"/);
+    assert.doesNotMatch(promptDoBot({ ...bots.get('marketing')!, web: false }, semContatos), /night_mandar/);
   });
 
   test('quadro: done só pelo checker e só depois de review', () => {
@@ -127,7 +129,11 @@ describe('orquestra: bots pedindo trabalho uns aos outros', () => {
       assert.match(pedido, /Pedido do bot chefe[\s\S]*não uma ordem do Joel/);
       return entrega(bot, bot === 'design' ? 'p/index.html' : 'p/anuncios.json');
     });
+    const entregas: [string, number][] = [];
+    orquestra.aoConcluir = t => entregas.push([t.bot, t.rodada!.transcricao.ferramentas.length]);
     const r = await orquestra.executar('chefe', 'lança a oferta 2');
+    assert.deepEqual(entregas.map(([bot]) => bot).sort(), ['chefe', 'design', 'marketing']);
+    assert.deepEqual(entregas.at(-1), ['chefe', 2]); // Antes e depois da delegação, sem os passos dos filhos.
     assert.deepEqual(chamadas.map((c) => c.bot), ['chefe', 'design', 'marketing', 'chefe']);
     assert.equal(r.raiz.status, 'pronto');
     assert.equal(r.raiz.resultado, 'landing e copy prontas');

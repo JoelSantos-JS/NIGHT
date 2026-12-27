@@ -36,8 +36,8 @@ test('o Dr. Lune resolve defeito, separa ideia e consulta sob demanda', () => {
 test('conversa, classificação e auxiliares usam Codex', () => {
   const fonte = ler('src/app/bootstrap.ts');
   assert.ok(fonte.includes('const chatters = [new CodexChat()]'));
-  assert.ok(fonte.includes("new ClaudeResearch().ask(pedido, 'pt-BR')"));
-  assert.ok(fonte.includes("'segunda-opiniao').perguntar(pergunta)"));
+  assert.ok(fonte.includes('pesquisar(pedido, { contas: contasDeIA'));
+  assert.ok(fonte.includes("'segunda-opiniao', contaDo('claude')).perguntar(pergunta)"));
   assert.ok(!fonte.includes('bots.juntas('));
   for (const origem of ['transcricao', 'resumo-conversa', 'escolha', 'leitor', 'comprovantes']) {
     assert.ok(fonte.split('\n').some(l => l.includes('new JuizCodex(undefined, undefined,') && l.includes("'" + origem + "'")), origem);

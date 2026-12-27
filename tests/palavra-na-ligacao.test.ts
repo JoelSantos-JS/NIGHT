@@ -62,8 +62,8 @@ test('ligação do Joel com Marketing, da entrada à resposta sem repetir o nome
   await lune.dizer(convite, true);
   const produto = await abrir('produto');
   const marketing = await abrir('marketing');
-  assert.match(regras.at(-1)!, /Função de marketing.*Bem direta.*Converse com Joel/);
-  assert.match(marketing.recados(), /Joel.*Traz o agente.*speakable.*[Cc]umprimente/);
+  assert.match(regras.at(-1)!, /Função de marketing[\s\S]*Bem direta[\s\S]*Você é essa pessoa, não um assistente/);
+  assert.match(marketing.recados(), /Joel.*Traz o agente.*speakable.*direto no assunto.*sem se apresentar/);
   assert.doesNotMatch(produto.recados(), /speakable/);
   await marketing.responder('Oi, vamos falar da campanha.');
   await marketing.dizer('E aí, marketing');
@@ -119,8 +119,81 @@ test('trazer quem já está passa a palavra, e a entrega de fundo é contada por
   entregar('Produto entregou:\n# Panela & Prosa\n\n## Sumário\n1. Cuscuz');
   for (let i = 0; i < 40 && !/Cuscuz/.test(lune.recados()); i++) await new Promise(ok => setTimeout(ok, 50));
   const recados = lune.recados();
-  assert.match(recados, /speakable.*Conte em duas frases.*Panela & Prosa.*Cuscuz/);
+  assert.match(recados, /speakable.*Conte em uma frase.*Panela & Prosa.*Cuscuz/);
   assert.doesNotMatch(recados, /exatamente isto e nada mais: Produto/);
+});
+
+test('a pergunta ditada chega com instrução de busca e procurar recupera histórico e memória na ligação', async t => {
+  let achados = '';
+  const c = await montarCasa(async ({ porta }) => {
+    achados = (await porta.usar('procurar', { texto: 'padaria' })).texto;
+    return fim('Encontrei a conversa e a decisão.');
+  }, [ficha(lead, { comanda: true }), ficha('produto')]);
+  const canal = 'bot:' + lead;
+  const { call, lune } = await ligar(t, {
+    abrir: async () => ({ canal, desde: 1 }), gravar: gravarPapo(c.casa), responder: conversaDaEquipe(c.casa),
+  });
+  c.casa.ligacao = { canal, aberta: () => [lead], mexer: p => call.mexer(p) };
+  try {
+    await c.casa.conversas.dizer('bot:produto', 'voce', 'Na padaria a ideia era economizar tempo na abertura.');
+    await c.casa.store.lembrar({ bot: lead, texto: 'Na padaria Joel assume as perguntas importantes.', origem: 'teste' });
+    await lune.dizer('Lembra do tema de ontem? Que era a padaria', true);
+    await c.ate(() => achados);
+    assert.match(c.chamadas[0]!.pedido, /procurar.*histórico.*memória/i);
+    assert.match(c.chamadas[0]!.sistema, /já conversaram.*procurar/i);
+    assert.match(achados, /economizar tempo na abertura/);
+    assert.match(achados, /assume as perguntas importantes/);
+  } finally { await call.desligarPeloPainel(); await c.fechar(); }
+});
+
+test('a porta oferece e entrega as posições da roda', async t => {
+  let ferramentas: { name: string; inputSchema: { properties: Record<string, unknown> } }[] = [];
+  let pedido = '', resposta = '';
+  const c = await montarCasa(async ({ porta, pedido: texto }) => {
+    pedido = texto;
+    ferramentas = (await porta.pedir('tools/list')).result.tools;
+    resposta = (await porta.usar('ligacao', { acao: 'roda', bots: [lead, 'produto'], fala: 'Proposta',
+      posicoes: { [lead]: 'contra', produto: 'a favor' } })).texto;
+    return fim('-');
+  }, [ficha(lead, { comanda: true }), ficha('produto')]);
+  const canal = 'bot:' + lead;
+  const { call, lune, abrir } = await ligar(t, {
+    abrir: async () => ({ canal, desde: 1 }), gravar: gravarPapo(c.casa), responder: conversaDaEquipe(c.casa),
+  });
+  c.casa.ligacao = { canal, aberta: () => [lead, ...call.convidados], mexer: p => call.mexer(p) };
+  try {
+    await lune.dizer('Discutam com um a favor e outro contra', true);
+    await c.ate(() => resposta);
+    assert.match(resposta, /Roda iniciada/);
+    const produto = await abrir('produto');
+    await c.ate(() => produto.recados().includes('speakable'));
+    assert.match(produto.recados(), /Sua posição: a favor/);
+    assert.match(pedido, /posicoes/);
+    assert.ok(ferramentas.find(f => f.name === 'ligacao')?.inputSchema.properties.posicoes);
+  } finally { await call.desligarPeloPainel(); await c.fechar(); }
+});
+
+test('trechos da entrega escrita não voltam ao chat e uma resposta curta continua aparecendo', async t => {
+  const textos: string[] = [];
+  const { call, lune } = await ligar(t, {
+    responder: async (_, __, ___, ____, falar) => falar(lead, 'Sim, visitei a exposição de fósseis. A entrada é gratuita.'),
+    gravar: async (_, __, autor, texto) => {
+      if (autor === lead) textos.push(texto);
+      return { autor, texto } as any;
+    },
+  });
+  await lune.dizer('Conhece o museu?', true);
+  await lune.dizer('Entendi.');
+  await lune.responder('EXPOSIÇÃO de fosseis, a entrada é gratuita!');
+  await lune.dizer('Certo.');
+  await lune.responder('a entrada.');
+  await lune.dizer('É pago ou é gratuita?');
+  await lune.responder('É gratuita.');
+  await lune.dizer('Abre hoje?');
+  await lune.responder('Sim.');
+  await lune.responder('Até as cinco.');
+  await call.desligarPeloPainel();
+  assert.deepEqual(textos, ['É gratuita.', 'Sim.', 'Até as cinco.']);
 });
 
 test('a ferramenta passa a pergunta, a gravação junta trechos e mantém a interjeição', async t => {

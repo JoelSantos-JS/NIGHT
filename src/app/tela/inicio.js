@@ -50,6 +50,7 @@ export async function inicio(v) {
     const prox = i.rotinas.map((r) => ({ ...r, d: proxima(r) })).filter((r) => r.d).sort((a, b) => a.d - b.d).slice(0, 5);
     const horaDoDia = new Date().getHours(); const ola = `${horaDoDia < 5 || horaDoDia >= 18 ? 'Boa noite' : horaDoDia < 12 ? 'Bom dia' : 'Boa tarde'}${nome}.`; const total = n + pendOb.length;
     const chefe = app.resumo.bots.find((b) => b.comanda); const time = app.resumo.bots.filter((b) => b !== chefe); const peso = (b) => ({ pede: 0, anda: 1 }[faseDe(b.nome)] ?? 2);
+    const frentes = i.vivos.filter(t => t.frente);
     caixa?.sair(); caixa = chefe ? compositor({ id: `bot:${chefe.nome}`, nome: chefe.nome, tipo: 'direto', bots: [chefe.nome] }, 'inicio', async (d) => { await fazer('enviar', { canal: `bot:${chefe.nome}`, ...d }); app.ir(`#/conversa/${encodeURIComponent(`bot:${chefe.nome}`)}`); }) : null;
     const pedidos = total ? h('section.bloco', h('div.bloco-t', h('h2', total > 1 ? `${total} coisas precisam de você` : 'Uma coisa precisa de você')),
       i.aprovacoes.map((a) => cartaoDeAprovacao(a, de())), decisoes.map((d) => cartaoDeDecisao(d, de())),
@@ -59,8 +60,15 @@ export async function inicio(v) {
       pedidos,
       i.paineis?.length ? h('section.bloco', h('div.bloco-t', h('h2', 'Painéis')), i.paineis.map((p) => h('a.lin', { href: `#/arquivo/${p.bot}/${p.arquivo.split('/').map(encodeURIComponent).join('/')}` }, avatar(app.bot(p.bot), 'p'), h('span.lin-t', h('strong', p.nome), h('span.sub', p.erro ? 'Uma fonte não respondeu' : p.atualizado ? `Atualizado ${quando(p.atualizado)}` : 'Ainda sem dado'))))) : null,
       i.sugestoes?.length ? h('section.bloco', h('div.bloco-t', h('h2', 'O Dr. Lune sugere')), i.sugestoes.map((s) => cartaoDeSugestao(s, de()))) : null,
-      h('section.bloco', h('div.bloco-t', h('h2', 'O time agora'), app.resumo.vivos.length ? acao('b.p.para', 'Parar tudo', () => fazer('parar-tudo', {})) : null, h('a', { href: '#/equipe' }, 'Ver todos')),
-        time.length ? h('div.ceu', time.map((b, k) => [b, k]).sort((x, y) => peso(x[0]) - peso(y[0]) || x[1] - y[1]).map(([b]) => { const f = faseDe(b.nome); const t = app.resumo.vivos.find((x) => x.bot === b.nome); return h('a', { href: `#/conversa/${encodeURIComponent(`bot:${b.nome}`)}`, title: t?.pedido || b.titulo }, avatar(b, 'medio', f), h('span.uma', nomeDe(b.nome)), h('small', { class: f }, f === 'pede' ? 'espera você' : t ? h('span.tempo', { dados: { desde: t.desde } }, duracao(t.desde)) : 'livre')); })) : h('p.sub', 'O time ainda está vazio. Peça ao Dr. Lune para montar.')),
+      h('section.bloco', h('div.bloco-t', h('h2', 'O time agora'), i.vivos.length ? acao('b.p.para', 'Parar tudo', () => fazer('parar-tudo', {})) : null, h('a', { href: '#/equipe' }, 'Ver todos')),
+        time.length || frentes.length ? h('div.ceu',
+          frentes.map(t => h('a', { href: `#/conversa/${encodeURIComponent(`bot:${t.bot}`)}`, dados: { frente: t.frente }, title: t.pedido },
+            avatar(app.bot(t.bot), 'medio', 'anda'), h('span.uma', { style: { 'max-width': '100%' } }, t.pedido), h('small.anda', h('span.tempo', { dados: { desde: t.desde } }, duracao(t.desde))))),
+          time.map((b, k) => [b, k]).sort((x, y) => peso(x[0]) - peso(y[0]) || x[1] - y[1]).map(([b]) => {
+            const f = faseDe(b.nome);
+            const t = i.vivos.find(x => x.bot === b.nome && !x.frente);
+            return h('a', { href: `#/conversa/${encodeURIComponent(`bot:${b.nome}`)}`, title: t?.pedido || b.titulo }, avatar(b, 'medio', f), h('span.uma', nomeDe(b.nome)), h('small', { class: f }, f === 'pede' ? 'espera você' : t ? h('span.tempo', { dados: { desde: t.desde } }, duracao(t.desde)) : 'livre'));
+          })) : h('p.sub', 'O time ainda está vazio. Peça ao Dr. Lune para montar.')),
       h('div.dois',
         h('section.quadro', h('h2', 'A seguir'), i.pausada ? h('p.sub', 'As rotinas estão pausadas.') : prox.length ? prox.map((r) => h('a.lin', { href: '#/rotinas' }, avatar(app.bot(r.bot)), h('span.lin-t', h('strong', r.nome), h('span.sub', quandoVem(r.d))))) : h('p.sub', 'Nada marcado. Diga a um bot "todo dia às 8" e ele faz sozinho.'),
           rotinasNovas.length ? h('a.lin', { href: '#/rotinas' }, h('span.lin-t', h('strong', rotinasNovas.length > 1 ? `${rotinasNovas.length} rotinas esperando para ligar` : 'Uma rotina esperando para ligar'), h('span.sub', 'Só rodam depois do seu sim.'))) : null),

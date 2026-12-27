@@ -16,7 +16,7 @@ test('a tela mostra só a última parada junto da fila e continua pelo id, com o
     contaDaVoz: {}, servidorSubiu() {},
     principal: { bot: () => ({ nome: 'lider' }) }, conversas: { pausado: () => false },
   } as unknown as Casa;
-  const servidor = await startNightServer({ casa } as ServerDeps, { port: 0, redes: () => [] });
+  const servidor = await startNightServer({ casa } as ServerDeps, { port: 0 });
   t.after(() => servidor.close());
   const endereco = new URL(servidor.painelUrl).origin;
   const pagina = await (await fetch(servidor.painelUrl)).text();

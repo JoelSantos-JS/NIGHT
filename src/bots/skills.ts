@@ -61,21 +61,30 @@ function lerManifesto(destino: string): Manifesto {
  * Copia as skills listadas de `origem/<skill>` para as duas pastas dentro de `pastaBot`.
  * Skill que saiu da lista do bot é apagada da cópia, a não ser que tenha arquivo editado à mão.
  */
-export function sincronizarSkills(origem: OrigemSkills, skills: readonly string[], pastaBot: string): ResultadoSync {
+export function sincronizarSkills(origem: OrigemSkills, skills: readonly string[], pastaBot: string, versao?: (hash: string) => void): ResultadoSync {
   const resultado: ResultadoSync = { copiadas: [], preservados: [], removidas: [] };
+  // As duas CLIs recebem a mesma origem. Leia e calcule cada hash uma vez por sincronização.
+  const fontes = new Map<string, { arq: string; caminho: string; hash: string }[]>();
+  const atuais: string[] = [];
   for (const rel of PASTAS_DE_SKILL) {
     const destino = path.join(pastaBot, rel);
     mkdirSync(destino, { recursive: true });
     const antes = lerManifesto(destino);
     const depois: Manifesto = {};
     for (const skill of skills) {
-      const fonte = pastaDaSkill(origem, skill);
-      if (!fonte) throw new Error(`skill "${skill}" não tem SKILL.md em ${[origem].flat().join(' nem em ')}`);
+      let arquivos = fontes.get(skill);
+      if (!arquivos) {
+        const fonte = pastaDaSkill(origem, skill);
+        if (!fonte) throw new Error(`skill "${skill}" não tem SKILL.md em ${[origem].flat().join(' nem em ')}`);
+        arquivos = arquivosDe(fonte).map(arq => {
+          const caminho = path.join(fonte, arq);
+          return { arq, caminho, hash: sha(readFileSync(caminho)) };
+        });
+        fontes.set(skill, arquivos);
+      }
       depois[skill] = {};
-      for (const arq of arquivosDe(fonte)) {
-        const dados = readFileSync(path.join(fonte, arq));
+      for (const { arq, caminho, hash: hashNovo } of arquivos) {
         const alvo = path.join(destino, skill, arq);
-        const hashNovo = sha(dados);
         const hashAntigo = antes[skill]?.[arq];
         if (existsSync(alvo)) {
           const atual = sha(readFileSync(alvo));
@@ -85,14 +94,16 @@ export function sincronizarSkills(origem: OrigemSkills, skills: readonly string[
           }
           // Editado à mão: a cópia não bate com o que o DarkLune escreveu da última vez.
           if (hashAntigo === undefined || atual !== hashAntigo) {
+            atuais.push(atual);
             resultado.preservados.push(`${rel}/${skill}/${arq}`);
             depois[skill][arq] = hashAntigo ?? atual;
             continue;
           }
         }
         mkdirSync(path.dirname(alvo), { recursive: true });
+        const dados = readFileSync(caminho);
         writeFileSync(alvo, dados);
-        depois[skill][arq] = hashNovo;
+        depois[skill][arq] = sha(dados);
       }
       if (rel === PASTAS_DE_SKILL[0]) resultado.copiadas.push(skill);
     }
@@ -103,6 +114,10 @@ export function sincronizarSkills(origem: OrigemSkills, skills: readonly string[
         return existsSync(alvo) && sha(readFileSync(alvo)) !== h;
       });
       if (editado) {
+        if (versao) {
+          const pasta = path.join(destino, skill);
+          for (const arq of arquivosDe(pasta)) atuais.push(arq, sha(readFileSync(path.join(pasta, arq))));
+        }
         resultado.preservados.push(`${rel}/${skill}`);
         depois[skill] = arquivos;
         continue;
@@ -110,10 +125,12 @@ export function sincronizarSkills(origem: OrigemSkills, skills: readonly string[
       rmSync(path.join(destino, skill), { recursive: true, force: true });
       if (rel === PASTAS_DE_SKILL[0]) resultado.removidas.push(skill);
     }
+    if (versao) atuais.push(JSON.stringify(depois));
     if (JSON.stringify(antes) !== JSON.stringify(depois)) {
       writeFileSync(path.join(destino, MANIFESTO), `${JSON.stringify(depois, null, 2)}\n`);
     }
   }
+  versao?.(sha(atuais.join('')));
   return resultado;
 }
 

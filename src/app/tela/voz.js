@@ -4,21 +4,39 @@ import { $, h, por, icone, postar, fazer, recado, menu, avatar, duracao, nomeDe,
 import { cartaoDeAprovacao } from './inicio.js';
 import { app } from './app.js';
 import { escutarTom } from './tom.js';
+import { temAsiatico, rapida, precisaDeLeitura, leitura } from './roma.js';
 
 const V = { pedidos: [], pc: null, mic: null, audio: null, sessao: null, com: null, ligada: false, ligando: false, mudo: false, timer: null, consultando: false, desde: 0, vez: 0, falantes: {}, legenda: [], estado: '', chamados: [], pequena: false, comecou: null, canais: {}, guardados: {}, desdeCanal: 0, conta: Promise.resolve() };
 
 // Na voz direta (conta do ChatGPT ligada no DarkLune), os recados entre o DarkLune e a voz passam pelo canal da ligação,
 // que só o navegador alcança: ele põe lá o que o servidor manda e conta ao servidor o que a voz pediu.
 const cartoes = new Map();
+const sessoesFechadas = new Set();
 V.vozes = [];
 V.falando = null;
 const CONTAR = ['delegation.created', 'turn.created', 'turn.done', 'session.closed', 'error'];
+/** Escreve na transcrição. A frase inteira do servidor assume o lugar do que foi aparecendo durante a fala. */
+function porFala(quem, texto, parcial = false, turno, sessao) {
+  const mesma = turno && V.legenda.find(x => x.quem === quem && x.turno === turno && x.sessao === sessao);
+  if (parcial) {
+    if (mesma) return mesma;
+    for (const x of V.legenda) if (x.quem === quem) x.parcial = false;
+    const nova = { quem, texto, turno, sessao, em: Date.now(), parcial: true, espera: true };
+    V.legenda = [...V.legenda, nova].slice(-150);
+    return nova;
+  }
+  const abertas = V.legenda.filter(x => x.quem === quem && x.espera && (!turno || !x.turno) && (!sessao || x.sessao === sessao));
+  const comeco = letras(texto).slice(0, 12);
+  const dela = mesma || abertas.find(x => comeco.startsWith(letras(x.texto).slice(0, 12))) || abertas.at(-1);
+  if (dela) return Object.assign(dela, { texto, turno, sessao, parcial: false, espera: false });
+  const nova = { quem, texto, turno, sessao, em: Date.now() };
+  // O que você disse vem antes da resposta que já começou a aparecer.
+  let fim = V.legenda.length;
+  if (quem === 'voce') while (fim && V.legenda[fim - 1].parcial) fim--;
+  V.legenda = [...V.legenda.slice(0, fim), nova, ...V.legenda.slice(fim)].slice(-150);
+  return nova;
+}
 const letras = t => String(t ?? '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
-// O protocolo dá o mesmo turno a uma resposta curta e à espera antes da delegação.
-const soEspera = (texto, aberta = false) => {
-  const trecho = letras(texto);
-  return aberta ? 'deixaeuver'.startsWith(trecho) : trecho === 'deixaeuver';
-};
 const pedeSilencio = (texto) => /^[\s,.!]*(?:para|sil[eê]ncio)[\s,.!]*$/i.test(texto)
   || (V.livre && /^[\s,.!]*(?:parar|pera a[ií]|aguenta)[\s,.!]*$/i.test(texto));
 
@@ -116,6 +134,7 @@ function ouvirDono(id) {
   if (!V.soou) for (const v of [V, ...Object.values(V.falantes)]) if (v.audio) v.audio.muted = true;
 }
 function porNoCanal(s, e) {
+  if (sessoesFechadas.has(s)) return;
   // Recado local na mesma ordem das falas. Nunca vai para a OpenAI.
   if (V.livre && V.palavra && s !== comPalavra()?.sessao &&
       (e.channel === 'speakable' || e.type === 'som.cortar' || e.type === 'escuta.fim')) return;
@@ -340,6 +359,7 @@ function abrirCanal(pc, dono, quem) {
   dono.contar = contar;
   dono.espera = null;
   const pronto = () => {
+    if (dono.pc !== pc || dono.fechou || (dono !== V && V.falantes[quem()] !== dono)) return;
     const s = dono.sessao;
     if (!s) return;
     V.canais[s] = c;
@@ -359,12 +379,16 @@ function abrirCanal(pc, dono, quem) {
   c.onopen = pronto; dono.pronto = pronto; let parcial = null;
   let entrada = '', saida = '', turnoDoJoel, fechado = '', ultimaFala, ultimoTurno, respondendo;
   const turnos = new Map();
+  const registrarFala = texto => {
+    if (respondendo && texto && dono.turno && !dono.ignorados?.has(dono.turno) &&
+        V.som === dono.sessao && dono.audio?.muted === false) respondendo.disse = texto;
+  };
   function dadosDoTurno(id) {
-    if (!turnos.has(id)) turnos.set(id, { pedidos: new Set() });
+    if (!turnos.has(id)) turnos.set(id, { pedidos: new Set(), transcritas: new Set() });
     return turnos.get(id);
   }
   if (dono !== V) c.onclose = dono.caiu = () => {
-    if (!V.livre || V.falantes[quem()] !== dono || dono.fechou) return;
+    if (!V.livre || dono.pc !== pc || V.falantes[quem()] !== dono || dono.fechou) return;
     dono.fechou = true;
     if (dono === comPalavra()) fecharFala();
     contar({ type: 'session.closed' });
@@ -389,7 +413,11 @@ function abrirCanal(pc, dono, quem) {
     if (dono.pc !== pc || dono !== comPalavra()) return dono.esquecerFala();
     const turn = { id: fala, role: 'user', transcript: entrada };
     ultimaFala = entrada.trim() ? fala : null;
-    if (V.livre && entrada.trim()) fechado = (fechado + ' ' + entrada.trim()).trim();
+    if (V.livre && entrada.trim()) {
+      fechado = (fechado + ' ' + entrada.trim()).trim();
+      // O silêncio pode fechar a fala antes de chegar o resumo.
+      if (turnoDoJoel) dadosDoTurno(turnoDoJoel).transcritas.add(letras(entrada));
+    }
     fala = null; entrada = ''; parcial = null;
     V.fim = performance.now();
     if (pedeSilencio(turn.transcript)) silenciar();
@@ -425,10 +453,21 @@ function abrirCanal(pc, dono, quem) {
     if (dono.fechou || dono.pc !== pc || (dono !== V && V.falantes[quem()] !== dono)) return;
     let e; try { e = JSON.parse(data); } catch { return; }
     if (!e || typeof e.type !== 'string') return;
+    if (e.type === 'session.started') dono.iniciada = true;
+    if (e.type === 'error' && V.direta && !dono.iniciada && !dono.refeita) {
+      const erro = e.error || {};
+      if (erro.param === 'model' || /^(?:invalid_model|unsupported_model|model_(?:not_found|unsupported|not_supported|not_allowed|not_available|access_denied|permission_denied|unavailable))$/.test(erro.code)) {
+        dono.refeita = true;
+        contar({ type: 'error', antes: true, error: { code: 'unsupported_model' } });
+        return void reabrirVoz(dono, quem);
+      }
+    }
     const ouve = dono === comPalavra();
     if (V.livre && !ouve && (e.turn?.role === 'user' || e.type === 'input_transcript.added' || e.type === 'delegation.created')) return;
     const porFalas = V.livre || (V.direta && V.pelaTranscricao && dono === V);
+    if (V.livre && e.type === 'input_transcript.added' && turnos.get(e.item?.turn_id ?? e.turn_id)?.fechado) return;
     if (porFalas && e.turn?.role === 'user') {
+      if (V.livre && turnos.get(e.turn.id)?.fechado) return;
       if (e.type === 'turn.created') {
         if (V.livre) {
           // A primeira palavra chega antes de a OpenAI abrir o turno: ela já é desta fala.
@@ -439,17 +478,25 @@ function abrirCanal(pc, dono, quem) {
         if (typeof e.turn.transcript !== 'string' || e.turn.transcript.trim()) abrirFala();
       } else if (e.type === 'turn.done') {
         if (V.livre) {
-          if ((turnoDoJoel && e.turn.id !== turnoDoJoel) || turnos.get(e.turn.id)?.fechado) return;
+          if (turnoDoJoel && e.turn.id !== turnoDoJoel) return;
           // O fim real inclui também as falas que já entregamos neste turno.
           const total = e.turn.transcript?.trim() || '';
-          if ((fala || turnoDoJoel) && !entrada.trim() && total.startsWith(fechado)) {
-            entrada = total.slice(fechado.length).trim();
-            if (entrada) abrirFala();
+          if ((fala || turnoDoJoel) && total) {
+            // A pontuação entre trechos pode aparecer só no fim.
+            const trecho = entrada.trim();
+            const inicio = trecho ? total.indexOf(trecho, fechado.length) : -1;
+            const corte = inicio >= 0 && letras(total.slice(0, inicio)) === letras(fechado) ? inicio
+              : total.startsWith(fechado) ? fechado.length : -1;
+            const resto = corte < 0 ? '' : total.slice(corte).trim();
+            if (letras(resto) && !trecho.startsWith(resto)) {
+              entrada = resto;
+              abrirFala();
+            }
           }
-          turnoDoJoel = null;
         } else if (fala && !entrada.trim()) entrada = e.turn.transcript || '';
         fecharFala();
         if (V.livre) {
+          turnoDoJoel = null;
           // Uma delegação ainda pode chegar depois de Joel começar o turno seguinte.
           ultimoTurno = dadosDoTurno(e.turn.id);
           ultimoTurno.pendente = ultimaFala;
@@ -465,7 +512,7 @@ function abrirCanal(pc, dono, quem) {
       if (pedeSilencio(entrada)) silenciar();
     }
     if ((V.direta || V.pelaTranscricao) && ouve && e.turn?.role === 'user') {
-      if (V.direta && e.type === 'turn.created') ouvirDono(e.turn.id);
+      if (V.direta && e.type === 'turn.created') { turnoDoJoel = e.turn.id; ouvirDono(e.turn.id); }
       if (e.type === 'turn.done') {
         V.fim = performance.now();
         if (typeof e.turn.transcript !== 'string' || !e.turn.transcript.trim()) e.turn.transcript = entrada;
@@ -478,8 +525,7 @@ function abrirCanal(pc, dono, quem) {
       if (e.type === 'turn.created') {
         // A abertura pode trazer o começo da mesma frase que continua nos deltas.
         saida = e.turn.transcript || '';
-        respondendo = !V.leitura && !turnoDoJoel ? ultimoTurno : null;
-        if (respondendo && saida) respondendo.resposta = saida;
+        respondendo = null;
         dono.turno = e.turn.id;
         largarVelho(dono);
         if (V.livre && V.leitura?.s === dono.sessao) {
@@ -495,7 +541,7 @@ function abrirCanal(pc, dono, quem) {
         }
         if (V.livre && ouve) {
           clearTimeout(V.aguardaPapo); V.aguardaPapo = null;
-          if (!V.leitura && (dono.espera || V.cartao || V.falando || dono.ordemLivre === 'cancelada' || soEspera(e.turn.transcript))) {
+          if (!V.leitura && (dono.espera || V.cartao || V.falando || dono.ordemLivre === 'cancelada')) {
             sobrou(dono);
             return;
           }
@@ -505,9 +551,11 @@ function abrirCanal(pc, dono, quem) {
         // Na retomada, liberarSom mantém o áudio mudo até escuta.fim desta fala.
         if (V.livre && ouve && !V.som && (!V.quieto || (V.retomar && V.ouvindo))) liberarSom(dono.sessao, true);
         if (V.som !== dono.sessao) { sobrou(dono); return; }
+        if (!V.leitura && !dono.ordemLivre && !turnoDoJoel) respondendo = ultimoTurno;
+        registrarFala(saida);
       } else if (e.type === 'turn.done') {
         if (V.livre && dono.turno === e.turn.id && (!e.turn.transcript?.trim() || saida.endsWith(e.turn.transcript))) e.turn.transcript = saida;
-        if (respondendo && dono.turno === e.turn.id && V.papo && e.turn.transcript) respondendo.resposta = e.turn.transcript;
+        if (dono.turno === e.turn.id) registrarFala(e.turn.transcript);
         if (dono.turno === e.turn.id) dono.turno = null;
         if (dono.velho === e.turn.id) largarVelho(dono);
         if (dono.sobra === e.turn.id) acabouSobra(dono);
@@ -515,20 +563,23 @@ function abrirCanal(pc, dono, quem) {
           if (V.livre && dono.informado === e.turn.id) contar({ type: 'turn.done', turn: { id: e.turn.id, role: 'assistant', papo: dono.eraPapo, transcript: dono.eraPapo ? (saida || e.turn.transcript) : undefined } });
           return;
         }
-      }
-      // O fim da geração pode chegar antes dos últimos pacotes de áudio.
-      if (e.type === 'turn.done' && !dono.turno && V.som === dono.sessao) {
-        medirCauda(dono, e.turn.id);
+        // Texto pronto ainda não é resposta ouvida.
+        if (!dono.turno && V.som === dono.sessao) medirCauda(dono, e.turn.id);
       }
     }
     if (V.direta && e.type === 'output_transcript.added' && V.som !== dono.sessao) return;
     if (V.livre && e.type === 'output_transcript.added' && typeof e.item?.text === 'string') {
       saida += e.item.text;
-      if (respondendo && V.papo && dono.turno) respondendo.resposta = saida;
+      registrarFala(saida);
     }
     // A legenda anda junto com a fala; a frase inteira chega depois pelo servidor.
     const papel = e.type === 'output_transcript.added' ? quem() : e.type === 'input_transcript.added' && ouve ? 'voce' : null;
-    if (papel && typeof e.item?.text === 'string') { if (parcial?.quem !== papel || Date.now() - parcial.em > 4000) { parcial = { quem: papel, texto: '', em: 0, parcial: true }; V.legenda = [...V.legenda, parcial].slice(-2); } parcial.texto = (parcial.texto + e.item.text).slice(-400); parcial.em = Date.now(); faixa(); }
+    if (papel && typeof e.item?.text === 'string') {
+      const turno = papel === 'voce' ? fala || turnoDoJoel : e.item.turn_id || e.turn_id || dono.turno;
+      if (parcial?.quem !== papel || parcial.turno !== turno || (!turno && Date.now() - parcial.em > 4000))
+        parcial = porFala(papel, '', true, turno, dono.sessao);
+      if (parcial.espera) { parcial.texto += e.item.text; parcial.em = Date.now(); faixa(); }
+    }
     if (e.type === 'turn.done') parcial = null;
     if (!CONTAR.includes(e.type)) return;
     if (e.type === 'turn.created' || e.type === 'turn.done') {
@@ -548,7 +599,8 @@ function abrirCanal(pc, dono, quem) {
         // O cartão só recebe a transcrição do microfone. Não feche a fala com o resumo do modelo.
         if (haCartao()) return aguardar(e.item.id);
       }
-      let turno = e.item?.user_bidi_turn_id ?? e.item?.turn_id ?? e.turn_id;
+      const original = e.item?.user_bidi_turn_id ?? e.item?.turn_id ?? e.turn_id;
+      let turno = original ?? (V.livre ? turnoDoJoel : undefined);
       let silencio = false, tarefa = false;
       const conteudo = e.item?.content?.[0];
       if (V.livre && typeof conteudo?.text === 'string' && conteudo.text.trimStart().startsWith('{')) {
@@ -561,15 +613,18 @@ function abrirCanal(pc, dono, quem) {
           }
         } catch { /* Uma delegação comum pode conter texto livre. */ }
       }
-      const dados = V.livre && turno ? dadosDoTurno(turno) : null;
+      let dados = V.livre && turno ? dadosDoTurno(turno) : null;
+      const chave = letras(conteudo?.text);
+      // Entre turnos, o resumo sem id ainda pode atender a última fala pendente.
+      if (V.livre && !turno && !fala && !ultimaFala && ultimoTurno) {
+        if (ultimoTurno.pendente) dados = ultimoTurno;
+        else if (ultimoTurno.pedidos.has(chave) || ultimoTurno.transcritas.has(chave)) return aguardar(e.item.id);
+      }
       if (dados) {
-        const texto = letras(e.item?.content?.[0]?.text);
-        const aberta = dados === respondendo && V.papo && dono.turno;
-        const respondeu = letras(dados.resposta) && !soEspera(dados.resposta, aberta);
-        const atendido = dados.fechado && !dados.pendente && dados.pedidos.size;
-        if (dados.pedidos.has(texto) || respondeu || atendido) return aguardar(e.item.id);
-        if (aberta) { sobrou(dono); liberarSom(null); }
-        dados.pedidos.add(texto);
+        const atendido = dados.fechado && !dados.pendente;
+        if (dados.pedidos.has(chave) || atendido) return aguardar(e.item.id);
+        if (turno === turnoDoJoel && !fala && !ultimaFala && dados.transcritas.has(chave)) return aguardar(e.item.id);
+        dados.pedidos.add(chave);
       }
       if (dados?.fechado) {
         turno = dados.pendente;
@@ -589,16 +644,19 @@ function abrirCanal(pc, dono, quem) {
       }
       if (V.livre) {
         // A entrega já decidiu quem responde. Não abra o som para uma frase de espera.
-        dono.espera = silencio ? 'silencio' : 'resultado';
+        if (turno === dono.ultimaEntrada) dono.espera = silencio ? 'silencio' : 'resultado';
         if (silencio) {
-          silenciar();
-          if (!tarefa && (!e.item?.user_bidi_turn_id || dados.pedidos.size < 2)) return aguardar(e.item.id);
+          if (turno === dono.ultimaEntrada) silenciar();
+          if (!tarefa && (!original || dados.pedidos.size < 2)) return aguardar(e.item.id);
         }
       }
+      // O serviço não diz se a frase que a voz soltou era a resposta ou só um "já vou". Quem recebe o pedido decide.
+      if (dados && respondendo === dados) registrarFala(saida);
+      const jaDisse = !silencio && !tarefa && dados?.disse?.trim();
       // O id local identifica o trecho transcrito. O original liga trechos da mesma fala.
       contar({ type: e.type, item: { id: e.item?.id, turn_id: turno, content: e.item?.content,
-        ...(V.livre && e.item?.user_bidi_turn_id ? { user_bidi_turn_id: e.item.user_bidi_turn_id } : {}),
-        ...(silencio && !tarefa ? { soSilencio: true } : {}), ...(tarefa ? { tarefa } : {}) } });
+        ...(V.livre && original ? { user_bidi_turn_id: original } : {}),
+        ...(silencio && !tarefa ? { soSilencio: true } : {}), ...(jaDisse ? { jaDisse } : {}), ...(tarefa ? { tarefa } : {}) } });
     } else contar({ type: e.type, error: { code: e.error?.code } });
   };
 }
@@ -626,38 +684,114 @@ function faixa() {
   if (f && f.classList.contains('call') === V.pequena) { f.remove(); f = null; }
   if (!f) { f = h(V.pequena ? 'div.voz' : 'div.call', { id: 'voz', role: 'region', 'aria-label': 'Ligação' }); document.body.append(f); }
   const lead = V.lead || 'night'; const ult = V.legenda.at(-1);
-  const fala = (V.livre && V.palavra) || V.falando || (ult && !V.chamados.includes(ult.quem) && Date.now() - ult.em < 6000 ? ult.quem : null);
+  const presentes = [lead, ...V.chamados];
+  const titulo = V.chamados.length ? [V.pequena ? 'Na ligação' : 'Ligação com o time', ` · ${presentes.length} bots`] : `Ligação com ${nomeDe(lead)}`;
+  const fala = (V.livre && V.palavra) || V.falando || (ult && presentes.includes(ult.quem) && Date.now() - ult.em < 6000 ? ult.quem : null);
   const mudar = (v) => { V.pequena = v; faixa(); };
   const mudo = () => { V.mudo = !V.mudo; microfones(); faixa(); };
   const foco = f.contains(document.activeElement) ? document.activeElement.dataset.b : null;
+  // Só o que mudou é refeito: clique, foco, rolagem e animação sobrevivem ao relógio e a cada palavra que chega.
+  let n = 0;
+  const parte = (sinal, criar) => {
+    const velho = f.children[n++];
+    if (velho && velho.dataset.sinal === sinal) return;
+    const e = criar(); e.dataset.sinal = sinal;
+    if (velho) velho.replaceWith(e); else f.append(e);
+  };
+  const m = V.mudo ? 'Ligar microfone' : 'Mudo';
   if (V.pequena) {
-    f.replaceChildren(); por(f, [avatar(app.bot(fala && fala !== 'voce' ? fala : lead), '', fala && fala !== 'voce' ? 'fala' : ''), h('button.voz-t', { type: 'button', title: 'Abrir a ligação', onclick: () => mudar(false) }, h('strong', 'Na ligação'), h('span.sub.uma', ult ? ult.texto : V.estado)),
-      h('button.b.p', { type: 'button', 'aria-pressed': String(V.mudo), dados: { b: 'mudo' }, onclick: mudo }, V.mudo ? 'Ligar microfone' : 'Mudo'), h('button.b.p', { type: 'button', dados: { b: 'para' }, onclick: pararTudo }, 'Parar tudo'), h('button.b.p.perigo', { type: 'button', dados: { b: 'sair' }, onclick: () => desligar() }, 'Desligar')]);
+    const t = titulo.toString(); const diz = ult?.texto ? comoSeLe(ult) : V.estado;
+    parte(`a ${fala || lead} ${!!fala}`, () => avatar(app.bot(fala || lead), '', fala ? 'fala' : ''));
+    parte(`t ${t} ${diz}`, () => h('button.voz-t', { type: 'button', 'aria-label': 'Abrir a ligação', title: presentes.map(nomeDe).join(', '), onclick: () => mudar(false) }, h('strong', titulo), h('span.sub.uma', diz)));
+    parte(m, () => h('button.b.p', { type: 'button', 'aria-pressed': String(V.mudo), dados: { b: 'mudo' }, onclick: mudo }, m));
+    parte('para', () => h('button.b.p', { type: 'button', dados: { b: 'para' }, onclick: pararTudo }, 'Parar tudo'));
+    parte('sair', () => h('button.b.p.perigo', { type: 'button', dados: { b: 'sair' }, onclick: () => desligar() }, 'Desligar'));
   } else {
-    const astro = (n, k) => h('div.astro', { title: V.livre && V.palavra === n ? 'Com a palavra' : '', class: `${k < 0 ? 'meio' : 'volta'} ${fala === n ? 'fala' : ''} ${V.livre && V.palavra === n ? 'palavra' : ''}`, style: k < 0 ? {} : { '--g': `${-90 + (360 / V.chamados.length) * k}deg` } }, avatar(app.bot(n), k < 0 ? 'grande' : 'medio'), h('span', nomeDe(n)));
+    const astro = (b, k) => h('div.astro', { title: V.livre && V.palavra === b ? 'Com a palavra' : '', class: `${k < 0 ? 'meio' : 'volta'} ${fala === b ? 'fala' : ''} ${V.livre && V.palavra === b ? 'palavra' : ''}`, style: k < 0 ? {} : { '--g': `${-90 + (360 / V.chamados.length) * k}deg` } }, avatar(app.bot(b), k < 0 ? 'grande' : 'medio'), h('span', nomeDe(b)));
     const ids = V.pedidos.map((a) => a.id).join(',');
-    const painel = f.querySelector('.call-pedidos');
-    // O relógio atualiza a cada segundo. Preserve foco, rolagem e texto em edição.
-    if (painel && painel.dataset.ids === ids) {
-      painel.previousElementSibling.replaceWith(topo());
-      painel.nextElementSibling.replaceWith(legenda());
-      f.lastElementChild.replaceWith(botoes());
-      return;
-    }
-    function topo() { return h('div.call-topo', h('div', h('strong', V.chamados.length ? 'Ligação com o time' : `Ligação com ${nomeDe(lead)}`), h('span.sub', V.ligando ? 'Conectando…' : V.mudo ? 'Seu microfone está desligado' : V.comecou ? duracao(V.comecou) : '')), h('button.b', { type: 'button', dados: { b: 'menor' }, onclick: () => mudar(true) }, 'Diminuir')); }
-    const meio = ids ? h('div.call-pedidos', { dados: { ids } }, V.pedidos.map((a) => {
+    f.classList.toggle('com-falas', V.legenda.some((x) => x.texto.trim()));
+    const agora = V.ligando ? 'Conectando…' : V.mudo ? 'Seu microfone está desligado' : V.comecou ? duracao(V.comecou) : '';
+    parte(`topo ${titulo} ${ids} ${agora}`, () => h('div.call-topo', h('div', h('strong', titulo), ids && V.chamados.length ? h('span.sub', presentes.map(nomeDe).join(', ')) : null, h('span.sub', agora)), h('button.b', { type: 'button', dados: { b: 'menor' }, onclick: () => mudar(true) }, 'Diminuir')));
+    parte(ids ? `pedidos ${ids}` : `orbita ${presentes} ${fala} ${V.livre && V.palavra}`, () => ids ? h('div.call-pedidos', { dados: { ids } }, V.pedidos.map((a) => {
       // O próprio cartão guarda assunto, texto e o estado de edição.
       if (!cartoes.has(a.id)) cartoes.set(a.id, cartaoDeAprovacao(a, () => {
         V.pedidos = V.pedidos.filter((x) => x.id !== a.id);
         faixa();
       }));
       return cartoes.get(a.id);
-    })) : h('div.orbita', { class: V.chamados.length ? '' : 'so' }, astro(lead, -1), V.chamados.map(astro));
-    function legenda() { return h('div.legenda', { 'aria-live': 'polite' }, ult ? [h('span.sub', ult.quem === 'voce' ? 'Você' : nomeDe(ult.quem)), h('p', ult.texto)] : h('p.sub', V.ligando ? 'Preparando a voz.' : V.dica)); }
-    function botoes() { return h('div.call-b', h('button', { type: 'button', 'aria-pressed': String(V.mudo), dados: { b: 'mudo' }, onclick: mudo }, h('span', icone('mic')), h('span', V.mudo ? 'Ligar microfone' : 'Mudo')), h('button', { type: 'button', dados: { b: 'para' }, onclick: pararTudo }, h('span', icone('parar')), h('span', 'Parar o time')), h('button.sair', { type: 'button', dados: { b: 'sair' }, onclick: () => desligar() }, h('span', icone('x')), h('span', 'Desligar'))); }
-    f.replaceChildren(); por(f, [topo(), meio, legenda(), botoes()]);
+    })) : h('div.orbita', { class: V.chamados.length ? '' : 'so' }, astro(lead, -1), V.chamados.map(astro)));
+    parte('falas', transcricao);
+    const v = ritmo();
+    parte(`botoes ${m} ${v}`, () => {
+      const b = (id, ic, nome, onclick, extra = {}) => h(`button${id === 'sair' ? '.sair' : ''}`, { type: 'button', dados: { b: id }, onclick, ...extra }, h('span', icone(ic)), h('span', nome));
+      return h('div.call-b', b('mudo', 'mic', m, mudo, { 'aria-pressed': String(V.mudo) }),
+        b('ritmo', 'ritmo', RITMOS[v], () => { mudarRitmo(); faixa(); }, { title: 'Mudar a velocidade da fala' }),
+        b('para', 'parar', 'Parar o time', pararTudo), b('sair', 'x', 'Desligar', () => desligar()));
+    });
+    pintarFalas(f.children[2], V.ligando ? 'Preparando a voz.' : V.dica);
   }
-  if (foco) f.querySelector(`[data-b="${foco}"]`)?.focus();
+  if (foco && !f.contains(document.activeElement)) f.querySelector(`[data-b="${foco}"]`)?.focus();
+}
+
+// ---------- Velocidade da fala ----------
+const RITMOS = { calma: 'Fala calma', normal: 'Fala normal', rapida: 'Fala rápida', muito: 'Fala bem rápida' };
+const ritmo = () => { const r = localStorage.getItem('night-ritmo'); return Object.hasOwn(RITMOS, r ?? '') ? r : 'normal'; };
+function mudarRitmo() {
+  const nomes = Object.keys(RITMOS); const r = nomes[(nomes.indexOf(ritmo()) + 1) % nomes.length];
+  if (!V.sessao) localStorage.setItem('night-ritmo', r);
+  else postar('/api/voz/ritmo', { sessionId: V.sessao, ritmo: r }).catch((e) => recado(e.message, true));
+}
+
+// ---------- Transcrição ao vivo ----------
+/** Durante a fala, a risada ainda vem como [laugh]. O servidor manda a frase pronta depois. */
+const semMarca = (x) => x.parcial && x.quem !== 'voce' ? x.texto.replace(/\s*\[(?:laugh\w*|chuckle\w*|giggle\w*)\]/gi, ' (risos)').replace(/\s*\[[a-z ]*\]?/gi, '') : x.texto;
+/** Idioma asiático aparece como se lê. O original fica a um toque. */
+function comoSeLe(x) {
+  if (!temAsiatico(x.texto)) return semMarca(x);
+  if (x.lida?.de === x.texto) return x.lida.texto;
+  if (!x.parcial && precisaDeLeitura(x.texto) && x.pedida !== x.texto) {
+    const de = x.pedida = x.texto;
+    leitura(de, (t) => fazer('romanizar', { texto: t }).then((r) => r.texto)).then((texto) => { if (texto && x.texto === de) { x.lida = { de, texto }; faixa(); } });
+  }
+  return rapida(x.texto);
+}
+function transcricao() {
+  if (V.falas) return V.falas;
+  const lista = h('ol', { role: 'log', 'aria-live': 'polite', 'aria-label': 'Transcrição da ligação', tabindex: '0' });
+  const descer = () => { lista.scrollTop = lista.scrollHeight; };
+  const fim = h('button.b.p.ao-fim', { type: 'button', hidden: true, onclick: descer }, 'Ir para o fim');
+  const noFim = () => lista.scrollHeight - lista.scrollTop - lista.clientHeight < 70;
+  lista.addEventListener('scroll', () => { if (!V.falas) return; V.falas.preso = noFim(); fim.hidden = V.falas.preso; }, { passive: true });
+  new ResizeObserver(() => { if (V.falas?.preso) descer(); }).observe(lista);
+  V.falas = Object.assign(h('div.falas', h('p.sub.dica'), lista, fim), { preso: true, descer });
+  return V.falas;
+}
+function linhaDaFala(x) {
+  const eu = x.quem === 'voce';
+  const p = h('p'), original = h('p.original', { hidden: true });
+  const ver = h('button.lk', { type: 'button', hidden: true, onclick: () => { x.aberta = !x.aberta; faixa(); } });
+  return Object.assign(h('li', { class: eu ? 'eu' : '' }, eu ? null : avatar(app.bot(x.quem)), h('div', h('span.quem', eu ? 'Você' : nomeDe(x.quem)), p, original, ver)), { p, original, ver });
+}
+function pintarFalas(caixa, dica) {
+  const lista = caixa.querySelector('ol'), falas = V.legenda.filter((x) => x.texto.trim());
+  const d = caixa.querySelector('.dica'); d.hidden = falas.length > 0; if (d.textContent !== dica) d.textContent = dica;
+  falas.forEach((x, i) => {
+    const li = x.li ||= linhaDaFala(x);
+    li.classList.toggle('segue', falas[i - 1]?.quem === x.quem);
+    li.classList.toggle('parcial', !!x.parcial);
+    const t = comoSeLe(x), outro = t !== x.texto;
+    if (li.p.textContent !== t) li.p.textContent = t;
+    if (li.ver.hidden === outro) li.ver.hidden = !outro;
+    li.original.hidden = !outro || !x.aberta;
+    if (outro) {
+      if (li.original.textContent !== x.texto) li.original.textContent = x.texto;
+      const nome = x.aberta ? 'Esconder o original' : 'Ver o original';
+      if (li.ver.dataset.nome !== nome) { li.ver.dataset.nome = nome; li.ver.replaceChildren(); por(li.ver, [nome]); }
+    }
+    if (lista.children[i] !== li) lista.insertBefore(li, lista.children[i] || null);
+  });
+  while (lista.children.length > falas.length) lista.lastChild.remove();
+  if (caixa.preso) caixa.descer();
 }
 const pararTudo = () => fazer('parar-tudo', {}).then((r) => recado(r.texto), (e) => recado(e.message, true));
 function falando(bot) {
@@ -667,14 +801,21 @@ function falando(bot) {
 function fecharFalante(nome) {
   const f = V.falantes[nome];
   if (!f) return;
+  f.fechou = true;
+  f.esquecerFala?.();
+  f.silencio?.stop();
   if (V.filaLivre) V.filaLivre = V.filaLivre.filter(x => x.s !== f.sessao);
   if (V.som && V.som === f.sessao) fimDaLeitura(false);
   else if (V.livre) lerProxima();
   clearTimeout(f.limite); f.presas = []; f.sobra = f.turno = f.velho = null;
   delete V.falantes[nome];
   if (V.falando === nome) falando(null);
-  if (f.sessao) { delete V.canais[f.sessao]; delete V.guardados[f.sessao]; }
-  f.surdo?.(); f.silencio?.stop(); f.pc.close();
+  if (f.sessao) {
+    sessoesFechadas.add(f.sessao);
+    delete V.canais[f.sessao];
+    delete V.guardados[f.sessao];
+  }
+  f.surdo?.(); f.pc?.close();
   if (f.audio) { f.audio.pause(); f.audio.srcObject = null; f.audio.remove(); }
 }
 function ajustarVozes(bots) {
@@ -691,9 +832,10 @@ export async function desligar(erro) {
   liberarSom(null); V.tempos = []; V.fim = null; V.ouvindo = null; V.retidas = []; V.contar = null; clearTimeout(V.limite); V.turno = V.sobra = V.velho = null; V.ignorados = null; V.presas = [];
   clearInterval(V.timer); for (const t of V.mic?.getTracks() || []) t.stop();
   falando(null); ajustarVozes([]);
+  sessoesFechadas.clear();
   V.surdo?.(); V.surdo = null; V.pc?.close(); V.audio?.remove();
   V.consultando = false;
-  Object.assign(V, { pedidos: [], pc: null, mic: null, audio: null, sessao: null, ligada: false, ligando: false, mudo: false, timer: null, desde: 0, legenda: [], chamados: [], pequena: false, comecou: null, canais: {}, guardados: {}, desdeCanal: 0 });
+  Object.assign(V, { pedidos: [], pc: null, mic: null, audio: null, sessao: null, ligada: false, ligando: false, mudo: false, timer: null, desde: 0, legenda: [], falas: null, chamados: [], pequena: false, comecou: null, canais: {}, guardados: {}, desdeCanal: 0 });
   faixa(); if (erro) recado(`Voz: ${erro}`, true);
   if (s) {
     // Dê tempo à última transcrição que já saiu da caixa, mesmo no clique de desligar.
@@ -701,10 +843,44 @@ export async function desligar(erro) {
     await postar('/api/voz/parar', { sessionId: s }).catch(() => {});
   }
 }
+// Refaz só a conexão recusada. A sessão, o microfone e os convidados continuam os mesmos.
+async function reabrirVoz(dono, quem) {
+  const vez = V.vez, sessao = dono.sessao, antiga = dono.pc;
+  const atual = () => vez === V.vez && (V.ligada || V.ligando) && dono.sessao === sessao &&
+    (dono === V || V.falantes[quem()] === dono);
+  delete V.canais[sessao];
+  dono.pc = null;
+  antiga.close();
+  await V.conta;
+  if (!atual()) return;
+  try {
+    const pc = dono.pc = new RTCPeerConnection();
+    if (dono === V) for (const t of V.mic.getTracks()) pc.addTrack(t, V.mic);
+    else pc.addTrack(dono.silencio, new MediaStream([dono.silencio]));
+    abrirCanal(pc, dono, quem);
+    pc.ontrack = e => { if (atual()) aoSom(dono, e.streams[0] || new MediaStream([e.track])); };
+    pc.onconnectionstatechange = () => {
+      if (atual() && pc.connectionState === 'failed') {
+        if (dono === V) desligar();
+        else dono.caiu();
+      }
+    };
+    await pc.setLocalDescription(await pc.createOffer());
+    await esperarIce(pc, 2000);
+    if (!atual()) return;
+    const r = await postar('/api/voz/iniciar', { sessionId: V.sessao, reabrir: sessao, sdp: pc.localDescription.sdp });
+    if (!atual()) return;
+    await pc.setRemoteDescription({ type: 'answer', sdp: r.sdp });
+  } catch {
+    if (!atual()) return;
+    if (dono === V) await desligar();
+    else dono.caiu();
+  }
+}
 async function ligar(com, quem = com ? { bot: com } : {}) {
   if (V.ligada || V.ligando) return desligar();
   const vez = ++V.vez; const minha = () => vez === V.vez;
-  V.ligando = true; V.com = com; V.lead = quem.bot || ''; V.estado = 'Conectando…'; V.chamados = []; V.dica = V.lead === 'dr-night' || app.bot(V.lead).comanda ? 'Pode falar do seu jeito: ele chama quem você quiser para a ligação.' : 'Pode falar do seu jeito.'; faixa();
+  V.ligando = true; V.iniciada = V.refeita = false; V.com = com; V.quem = quem; V.lead = quem.bot || ''; V.estado = 'Conectando…'; V.chamados = []; V.dica = V.lead === 'dr-night' || app.bot(V.lead).comanda ? 'Pode falar do seu jeito: ele chama quem você quiser para a ligação.' : 'Pode falar do seu jeito.'; faixa();
   try {
     const mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }).catch(() => { throw new Error('o navegador não deu acesso ao microfone'); });
     if (!minha()) { for (const t of mic.getTracks()) t.stop(); return; }
@@ -715,7 +891,7 @@ async function ligar(com, quem = com ? { bot: com } : {}) {
     pc.onconnectionstatechange = () => { if (pc === V.pc && pc.connectionState === 'failed') desligar('a conexão de áudio caiu'); };
     await pc.setLocalDescription(await pc.createOffer()); await esperarIce(pc, 2000);
     if (!minha()) return;
-    const r = await postar('/api/voz/iniciar', { sdp: pc.localDescription.sdp, ...quem });
+    const r = await postar('/api/voz/iniciar', { sdp: pc.localDescription.sdp, ritmo: ritmo(), ...quem });
     if (!minha()) { if (r?.sessionId) postar('/api/voz/parar', { sessionId: r.sessionId }).catch(() => {}); return; }
     // Guarda já: se algo falhar daqui em diante, o desligar avisa o servidor.
     V.sessao = r?.sessionId || null; V.porVez = r?.porVez === true; V.direta = r?.direta === true; V.pelaTranscricao = !!r?.pelaTranscricao; V.livre = !!r?.livre && V.direta; if (V.livre && r.lead) V.lead = r.lead; V.palavra = V.livre ? V.lead : null; V.quieto = false; V.tempos = []; V.pronto?.();
@@ -734,7 +910,7 @@ async function falante(nome, deNovo = false) {
     calar(f); if (V.livre) microfones(); abrirCanal(f.pc, f, () => nome);
     f.pc.ontrack = (e) => { if (vale()) aoSom(f, e.streams[0] || new MediaStream([e.track]), () => { V.estado = 'O navegador bloqueou o som: clique na página'; faixa(); }); };
     f.pc.onconnectionstatechange = () => {
-      if (!vale() || f.pc.connectionState !== 'failed') return;
+      if (!vale() || !f.pc || f.pc.connectionState !== 'failed') return;
       if (V.livre && f.sessao) f.caiu();
       fecharFalante(nome);
       if (!V.livre && V.ligada && V.vozes.includes(nome)) falante(nome);
@@ -747,7 +923,7 @@ async function falante(nome, deNovo = false) {
     f.sessao = r.sessionId; f.pronto?.();
     if (vale()) await f.pc.setRemoteDescription({ type: 'answer', sdp: r.sdp });
   } catch (e) {
-    if (V.falantes[nome] !== f) return;
+    if (V.falantes[nome] !== f || f.refeita) return;
     fecharFalante(nome);
     if (!deNovo) setTimeout(() => {
       if (vez === V.vez && V.ligada && V.vozes.includes(nome) && !V.falantes[nome]) falante(nome, true);
@@ -763,19 +939,21 @@ async function consultar() {
     V.pedidos = r?.aprovacoes || [];
     for (const e of r?.eventos || []) {
       if (typeof e.n === 'number') V.desde = Math.max(V.desde, e.n);
-      if (e.tipo === 'transcricao' || e.tipo === 'aviso') V.legenda = [...V.legenda.filter((x) => !x.parcial), { quem: e.papel === 'voce' ? 'voce' : e.quem || V.lead || 'night', texto: String(e.texto || ''), em: Date.now() }].slice(-2);
+      if (e.tipo === 'transcricao' || e.tipo === 'aviso') porFala(e.papel === 'voce' ? 'voce' : e.quem || V.lead || 'night', String(e.texto || ''), false, e.turno, e.sessao);
       else if (e.tipo === 'chamar') {
         const b = V.chamados = (e.bots || []).map(String);
         if (V.falando && !b.includes(V.falando)) falando(null);
         if (V.vozes.some((n) => !b.includes(n))) ajustarVozes(V.vozes.filter((n) => b.includes(n)));
         if (!V.porVez) ajustarVozes(b); /* servidor velho */ V.estado = b.length ? `Na ligação: ${b.join(', ')}` : 'Ouvindo';
       }
+      else if (e.tipo === 'ritmo') { if (Object.hasOwn(RITMOS, e.ritmo)) localStorage.setItem('night-ritmo', e.ritmo); }
       else if (e.tipo === 'palavra') passarPalavra(e.bot);
       else if (e.tipo === 'vozes') ajustarVozes((e.bots || []).map(String));
       else if (e.tipo === 'textoPronto' && V.direta) V.tempos.push(e);
       else if (e.tipo === 'falando') falando(V.vozes.includes(e.bot) ? e.bot : null);
       else if (e.tipo === 'fim') { await desligar(e.erro); return; }
     }
+    if (V.livre && V.palavra !== V.lead && !V.chamados.includes(V.palavra)) passarPalavra(V.lead);
     for (const c of r?.canal || []) { V.desdeCanal = Math.max(V.desdeCanal, c.n); porNoCanal(c.s, c.e); }
     if (r?.ativa === false) await desligar(); else { faixa(); setTimeout(consultar, 60); }
   } catch { /* o servidor está reiniciando: tenta no próximo segundo */ } finally { if (vez === V.vez) V.consultando = false; }

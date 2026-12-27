@@ -27,6 +27,16 @@ function programa(rodar?: Rodar) {
 const TESTE = "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\nimport { meia } from '../src/conta.ts';\ntest('metade de 4 é 2', () => assert.equal(meia(4), 2));\n";
 const CERTO = 'export const meia = (n: number): number => n / 2;\n';
 
+test('a tela só alcança seus consumidores e o núcleo alcança toda a bateria', () => {
+  const { raiz, por } = programa();
+  por('tests/painel.test.ts', "import '../src/app/tela/painel.js'");
+  por('tests/menu.test.ts', "import '../src/app/tela/menu.js'");
+  por('tests/tipo.test.ts', "import type { Conta } from '../src/conta.ts'");
+  assert.deepEqual(testesQueTocam(raiz, ['src/app/tela/menu.js']), ['tests/menu.test.ts']);
+  assert.deepEqual(testesQueTocam(raiz, ['src/conta.ts']), ['tests/uso.test.ts']);
+  assert.equal(testesQueTocam(raiz, ['src/casa/aprovacoes.ts']).length, 5);
+});
+
 test('paralelismo respeita a memória livre e reserva um núcleo', () => {
   const gb = 2 ** 30;
   assert.deepEqual([1, 3.5, 4, 12].map(n => paralelismo(n * gb, 12)), [2, 3, 4, 4]);

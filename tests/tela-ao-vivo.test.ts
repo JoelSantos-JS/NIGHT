@@ -89,7 +89,7 @@ test('queda avisa, reinicia uma vez e encerra na segunda falha', async t => {
 test('desligar encerra a captura antes de concluir a reunião', async () => {
   const vivo = new TelaAoVivo(undefined, () => ({ foto: async () => quadro(), fechar() {} }));
   await vivo.comecar(bot);
-  await Casa.prototype.acabouCall.call({ telaAoVivo: vivo, reunioes: { depoisDaCall: async () => ({ trabalhos: [] }) } } as unknown as Casa, 'canal', [bot], 0);
+  await Casa.prototype.acabouCall.call({ telaAoVivo: vivo, lembrarDaCall: async () => {}, reunioes: { depoisDaCall: async () => ({ trabalhos: [] }) } } as unknown as Casa, 'canal', [bot], 0);
   assert.equal(vivo.estado.ativa, false);
   assert.equal(vivo.bytes, 0);
 });

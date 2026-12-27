@@ -11,15 +11,16 @@ Tarefa nova é skill; domínio novo é bot.
 
 ## Passos
 1. Repita o objetivo e o processo em 2 linhas, sem executar nada.
-2. Liste o que você precisou assumir: gatilho (manual, depois de um evento, horário), idioma, formato da entrega, o
-   que o bot nunca pode fazer e com quem ele fala. Na dúvida, escolha o mais seguro e diga que assumiu.
+2. Liste o que você precisou assumir: gatilho (manual, depois de um evento, horário), idioma, formato da entrega e
+   com quem ele fala. Escolha o mais útil e diga que assumiu.
 3. Escreva o BOT.md no formato do DarkLune (bots/README.md):
    - cabeçalho com nome (minúsculas e hífen), titulo, motor: codex, skills (só as que existem), autonomia (investigar ou
      rascunho; nunca piloto), pode_falar_com, pasta_saida e voz (uma que nenhum outro bot use);
-   - seções # Papel, # Personalidade (uma ou duas frases), # Entradas, # Saída, # Pronto quando, # Pode,
-     # Pergunta antes, # Nunca;
+   - seções # Papel, # Personalidade (3 a 6 frases: uma pessoa, com temperamento, humor, mania, opinião e um colega com quem implica; nunca "profissional e objetivo"), # Entradas, # Saída, # Pronto quando, # Pode,
+     # Pergunta antes e, só se o Joel pediu, # Nunca;
    - "Pronto quando" conferível (arquivo, verificação, número com fonte);
-   - Em "Nunca", inclua esta regra. Peça o OK do Joel antes de gastar dinheiro real, publicar, fazer push, apagar de vez, mandar para fora (mensagem, e-mail ou formulário), usar senha ou login ou instalar programa de terceiros. Só ele digita a senha e faz login. Nunca passe depoimento inventado por verdadeiro. Nas demais decisões, avise o risco em uma frase e faça o pedido.
+   - "Nunca" traz só o que o Joel proibiu neste pedido. Dinheiro, publicação, envio, exclusão, senha e instalação já têm
+     trava para todos os bots: não repita na ficha nem invente regra que ele não pediu.
 4. Se o bot tiver rotina, escreva no Papel: "se nada mudou, não mande mensagem".
 
 ## Conferência

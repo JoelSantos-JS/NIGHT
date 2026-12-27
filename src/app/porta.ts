@@ -2,7 +2,7 @@
 // login. Um dono só. A primeira conta nasce por um link de uso único, impresso ao ligar; do link, da senha e das
 // sessões só o hash fica no disco (NIGHT_DATA/dono.json).
 //
-// No app de computador isto não entra: o servidor atende só em 127.0.0.1, como sempre.
+// No computador, só a entrada exclusiva do Tailscale usa esta porta. O QR abre uma sessão sem criar senha.
 
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
@@ -17,12 +17,13 @@ const MAX_SESSOES = 10;
 interface Guardado {
   convite?: { hash: string; vence: string };
   dono?: { sal: string; senha: string; criado: string };
-  sessoes?: { hash: string; criada: string; pessoa?: string }[];
+  sessoes?: { hash: string; criada: string; pessoa?: string; aparelho?: string }[];
   /** Quem o dono convidou: entra só nos grupos dele. */
   pessoas?: { id: string; nome: string; canais: string[]; criado: string; sal?: string; senha?: string; convite?: { hash: string; vence: string } }[];
 }
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
+const idDoAparelho = (hash: string) => sha(hash).slice(0, 24);
 const igual = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 const derivar = (senha: string, sal: string) => new Promise<string>((ok, erro) => {
   scrypt(senha.normalize('NFKC'), Buffer.from(sal, 'hex'), 32, { N: 32_768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 }, (e, k) => (e ? erro(e) : ok(k.toString('hex'))));
@@ -36,6 +37,8 @@ const nomeIgual = (a: string, b: string) => a.trim().toLocaleLowerCase('pt-BR') 
 export type Entrada = { ok: true; sessao: string } | { ok: false; motivo: string };
 
 export class Porta {
+  private qr: { codigo: string; vence: number } | null = null;
+  private readonly fluxos = new Map<() => void, string>();
   private erros = 0;
   private liberaEm = 0;
   constructor(private readonly arquivo: string, private readonly agora: () => number = Date.now) {}
@@ -48,6 +51,43 @@ export class Porta {
     mkdirSync(path.dirname(this.arquivo), { recursive: true });
     writeFileSync(`${this.arquivo}.novo`, JSON.stringify(g, null, 2), { mode: 0o600 });
     renameSync(`${this.arquivo}.novo`, this.arquivo);
+    for (const [fechar, hash] of this.fluxos) if (!g.sessoes?.some(s => s.hash === hash)) fechar();
+  }
+
+  /** O QR só existe na memória deste processo. Ler a tela de novo não estende o prazo. */
+  codigo(): string {
+    if (!this.qr || this.qr.vence <= this.agora()) this.qr = { codigo: randomBytes(16).toString('base64url'), vence: this.agora() + 300_000 };
+    return this.qr.codigo;
+  }
+
+  cancelarCodigo(): void { this.qr = null; }
+
+  parear(codigo: string, aparelho: string): string | null {
+    if (!this.qr || this.qr.vence <= this.agora() || !igual(sha(codigo), sha(this.qr.codigo))) return null;
+    this.qr = null;
+    return this.abrirSessao(undefined, aparelho);
+  }
+
+  aparelhos() {
+    return this.vivas(this.ler()).filter(s => !s.pessoa).map(s => ({ id: idDoAparelho(s.hash), nome: s.aparelho || 'Navegador', desde: s.criada }));
+  }
+
+  idDaSessao(sessao: string): string { return idDoAparelho(sha(sessao)); }
+
+  tirarAparelho(id: string): void {
+    const g = this.ler();
+    this.gravar({ ...g, sessoes: this.vivas(g).filter(s => s.pessoa || idDoAparelho(s.hash) !== id) });
+  }
+
+  /** Também encerra o fluxo de eventos que já estava aberto quando o aparelho saiu. */
+  aoSair(sessao: string, fechar: () => void): () => void {
+    this.fluxos.set(fechar, sha(sessao));
+    return () => this.fluxos.delete(fechar);
+  }
+
+  esquecerSenha(): void {
+    this.cancelarCodigo();
+    this.gravar({});
   }
 
   temDono(): boolean { return this.ler().dono !== undefined; }
@@ -94,6 +134,14 @@ export class Porta {
     this.gravar({ ...g, sessoes: (g.sessoes ?? []).filter((s) => s.pessoa !== id) });
     return convite;
   }
+  // O SSE guarda os grupos da abertura. Reabra com as permissões atuais.
+  private renovarFluxos(g: Guardado, id: string) {
+    for (const [fechar, hash] of this.fluxos) if (g.sessoes?.some(s => s.hash === hash && s.pessoa === id)) fechar();
+  }
+  renovarFluxosDoGrupo(id: string): void {
+    const g = this.ler();
+    for (const p of g.pessoas ?? []) if (p.canais.includes(id)) this.renovarFluxos(g, p.id);
+  }
   mudarPessoa(id: string, canais: string[]): void {
     const g = this.ler();
     const p = g.pessoas?.find((x) => x.id === id);
@@ -101,12 +149,14 @@ export class Porta {
     if (!canais.length) throw new Error('escolha pelo menos um grupo');
     p.canais = [...new Set(canais)];
     this.gravar(g);
+    this.renovarFluxos(g, id);
   }
   esquecerGrupos(ids: string[]): void {
     const g = this.ler();
     if (!g.pessoas?.some((p) => p.canais.some((id) => ids.includes(id)))) return;
     for (const p of g.pessoas) p.canais = p.canais.filter((id) => !ids.includes(id));
     this.gravar(g);
+    for (const p of g.pessoas) this.renovarFluxos(g, p.id);
   }
   tirarPessoa(id: string): void {
     const g = this.ler();
@@ -136,7 +186,7 @@ export class Porta {
   }
 
   /** Cria o dono com o convite (que some) e já abre a sessão. */
-  async criarDono(convite: string, senha: string): Promise<Entrada> {
+  async criarDono(convite: string, senha: string, aparelho?: string): Promise<Entrada> {
     const espera = this.espera();
     if (espera) return espera;
     if (!this.conviteVale(convite)) return this.errou('Este link não vale mais. Reinicie o servidor para receber outro.');
@@ -145,11 +195,11 @@ export class Porta {
     const hash = await derivar(senha, sal);
     // Dois pedidos ao mesmo tempo com o mesmo link: só o primeiro vira dono.
     if (!this.conviteVale(convite)) return { ok: false, motivo: 'Este link não vale mais.' };
-    this.gravar({ dono: { sal, senha: hash, criado: new Date(this.agora()).toISOString() }, sessoes: [] });
-    return { ok: true, sessao: this.abrirSessao() };
+    this.gravar({ dono: { sal, senha: hash, criado: new Date(this.agora()).toISOString() }, sessoes: this.vivas(this.ler()) });
+    return { ok: true, sessao: this.abrirSessao(undefined, aparelho) };
   }
 
-  async entrar(senha: string, nome = ''): Promise<Entrada> {
+  async entrar(senha: string, nome = '', aparelho?: string): Promise<Entrada> {
     const espera = this.espera();
     if (espera) return espera;
     const { dono: oDono, pessoas } = this.ler();
@@ -158,8 +208,10 @@ export class Porta {
     const dono = nome.trim() ? { sal: pessoa?.sal ?? '00'.repeat(16), senha: pessoa?.senha ?? '' } : oDono;
     if (!dono) return { ok: false, motivo: 'Este DarkLune ainda não tem dono: use o link que apareceu ao ligar o servidor.' };
     if (senha.length > 200 || !igual(await derivar(senha, dono.sal), dono.senha)) return this.errou(nome.trim() ? 'Nome ou senha errados.' : 'Senha errada.');
+    const atual = this.ler();
+    if ((pessoa ? atual.pessoas?.find(p => p.id === pessoa.id) : atual.dono)?.senha !== dono.senha) return this.errou('Senha errada.');
     this.erros = 0;
-    return { ok: true, sessao: this.abrirSessao(pessoa?.id) };
+    return { ok: true, sessao: this.abrirSessao(pessoa?.id, aparelho) };
   }
 
   private espera(): Entrada | null {
@@ -176,12 +228,12 @@ export class Porta {
 
   private vivas(g: Guardado) { return (g.sessoes ?? []).filter((s) => this.agora() - Date.parse(s.criada) < DIAS * 86_400_000); }
 
-  private abrirSessao(pessoa?: string): string {
+  private abrirSessao(pessoa?: string, aparelho?: string): string {
     const sessao = randomBytes(32).toString('base64url');
     const g = this.ler();
     // O limite é por pessoa: convidado entrando muitas vezes não tira o dono dos aparelhos dele.
     const vivas = this.vivas(g);
-    const minhas = [...vivas.filter((s) => s.pessoa === pessoa), { hash: sha(sessao), criada: new Date(this.agora()).toISOString(), ...(pessoa ? { pessoa } : {}) }].slice(-MAX_SESSOES);
+    const minhas = [...vivas.filter((s) => s.pessoa === pessoa), { hash: sha(sessao), criada: new Date(this.agora()).toISOString(), ...(pessoa ? { pessoa } : { aparelho }) }].slice(-MAX_SESSOES);
     this.gravar({ ...g, sessoes: [...vivas.filter((s) => s.pessoa !== pessoa), ...minhas] });
     return sessao;
   }

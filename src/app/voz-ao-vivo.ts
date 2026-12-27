@@ -29,7 +29,7 @@ import type { Vozes } from '../bots/genero.ts';
 
 /** O que a voz ao vivo pede ao DarkLune. `depois` = resposta que chega mais tarde (pesquisa). */
 export interface RespostaNight { texto: string; calado?: true; depois?: Promise<string> }
-export interface OrigemDaFala { turno: string; soSilencio: boolean }
+export interface OrigemDaFala { turno: string; soSilencio: boolean; /** O que a voz já falou antes de entregar o pedido. */ jaDisse?: string }
 
 export interface VozAoVivoDeps {
   pedir(texto: string): Promise<RespostaNight>;
@@ -87,12 +87,13 @@ export interface OpcoesDaSessao {
 }
 
 export type EventoVoz =
-  | { n: number; tipo: 'transcricao'; papel: 'voce' | 'night'; texto: string; quem?: string }
+  | { n: number; tipo: 'transcricao'; papel: 'voce' | 'night'; texto: string; quem?: string; turno?: string; sessao?: string }
   | { n: number; tipo: 'chamar'; bots: string[] }
   | { n: number; tipo: 'vozes'; bots: string[] }
   | { n: number; tipo: 'palavra'; bot: string }
   | { n: number; tipo: 'falando'; bot: string | null }
   | { n: number; tipo: 'textoPronto'; bot: string; ms: number }
+  | { n: number; tipo: 'ritmo'; ritmo: string }
   | { n: number; tipo: 'aviso'; texto: string }
   | { n: number; tipo: 'pedido'; texto: string }
   | { n: number; tipo: 'resposta'; texto: string }
@@ -106,6 +107,7 @@ export interface RpcMensagem { id?: number | string; method?: string; params?: R
 
 export interface RpcCliente {
   iniciar(): void;
+  readonly fimDoProcesso?: Promise<void>;
   pedir(method: string, params: object, timeoutMs?: number): Promise<Record<string, unknown>>;
   avisar(method: string, params?: object): void;
   responder(id: number | string, result: object): void;
@@ -118,8 +120,10 @@ export interface RpcCliente {
   parar(): void;
   /** Voz ligada direto na conta (src/app/voz-direta.ts): sem ponte, e a regra vai já na abertura. */
   readonly direta?: boolean;
+  readonly modelo?: string | null;
   readonly voz?: string | null;
   preparar?(regra: string): void;
+  reabrir?(sdp: string): Promise<string>;
   doNavegador?(e: Record<string, unknown>): void;
   /** Só na voz direta: manda a voz largar a fala que está soando agora. */
   cortar?(): void;
@@ -131,6 +135,7 @@ let nDoCanal = 0;
 
 export class CodexRpc extends EventEmitter implements RpcCliente {
   private proc: ChildProcess | null = null;
+  fimDoProcesso?: Promise<void>;
   private seq = 0;
   private readonly pendentes = new Map<number, { ok: (r: Record<string, unknown>) => void; falha: (e: Error) => void; timer: NodeJS.Timeout }>();
 
@@ -139,6 +144,11 @@ export class CodexRpc extends EventEmitter implements RpcCliente {
   iniciar(): void {
     const proc = spawn(this.bin, this.op?.args ?? ['app-server'], { cwd: this.cwd, env: this.op?.env ?? agentEnv(), detached: !!this.op?.matarArvore && process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     this.proc = proc;
+    // parar() solta a referência antes de o processo liberar o arquivo da sessão.
+    this.fimDoProcesso = new Promise(resolve => {
+      proc.once('exit', () => resolve());
+      proc.once('error', () => { if (!proc.pid) resolve(); });
+    });
     proc.stdin?.on('error', () => this.pararPorErro());
     proc.stderr?.resume(); // o log do Codex pode ter dados da conta: não vai para a tela
     readline.createInterface({ input: proc.stdout! }).on('line', (linha) => this.receber(linha));
@@ -257,8 +267,7 @@ const SILENCIO = 'Fique em silêncio. Não leia este recado nem responda. Quem r
 
 const INSTRUCOES_PONTE = 'Você só repassa pedidos. Para cada pedido do usuário, chame pedir_ao_night uma vez, com o pedido '
   + 'exatamente como ele falou. Nunca responda por conta própria. O resultado da ferramenta é a resposta do DarkLune, e uma voz '
-  + `vai falar a sua resposta. Se a primeira linha do resultado for ${MARCA_LONGA}, responda com um resumo de no máximo 80 `
-  + 'palavras, no idioma da resposta, só com fatos dela, em frases simples, e termine dizendo que o resto está no painel. '
+  + `vai falar a sua resposta. Se a primeira linha do resultado for ${MARCA_LONGA}, resuma em uma frase no idioma da resposta, só com fatos dela. `
   + 'Se o resultado mandar ficar em silêncio, não diga nada. Nos demais casos, sem essa marca, responda com o resultado inteiro, palavra por palavra.';
 
 /** Primeira mensagem para a voz: quem ela é e que tudo vai para o DarkLune. A voz lê como se fosse do usuário. */
@@ -283,13 +292,14 @@ interface Sessao {
   pasta: string;
   threadId: string | null;
   viva: boolean;
+  cancelarAbertura?: () => void;
   /** Fala uma de cada vez, na ordem em que as respostas chegam. */
   fila: Promise<void>;
   /** Sobe a cada corte: o que foi enfileirado antes dele não fala mais. */
   corte: number;
   rascunho?: { texto: string; timer: NodeJS.Timeout; enviar(): Promise<void> };
   semSom?: string;
-  transcrita?: { id: string; texto: string };
+  transcritas?: Map<string, string>;
   interjeicoes?: string[];
   papo?: string[];
   semPapo?: string;
@@ -322,6 +332,19 @@ interface Sessao {
 }
 
 const soPalavras = (t: string) => t.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+/** O transcritor intercala marcações de som e pode cortar o último colchete. */
+function falaDoMicrofone(texto: string): string {
+  if (!texto.includes('[')) return soPalavras(texto).length ? texto.trim() : '';
+  let fala = '', nivel = 0;
+  for (const caractere of texto) {
+    if (caractere === '[') nivel++;
+    else if (caractere === ']' && nivel) {
+      nivel--;
+      if (!nivel) fala += ' ';
+    } else if (!nivel) fala += caractere;
+  }
+  return soPalavras(fala).length ? fala.trim() : '';
+}
 /** O microfone pegou a caixa de som: quase as mesmas palavras do que um bot acabou de dizer. */
 export function pareceEco(ouvido: string, ditas: readonly string[]): boolean {
   const o = soPalavras(ouvido); if (o.length < 4) return false;
@@ -332,6 +355,7 @@ export class VozAoVivo {
   private sessao: Sessao | null = null;
   private ultimaSessao: string | null = null;
   private eventos: EventoVoz[] = [];
+  private readonly participantes = new Map<string, EventoVoz>();
   private n = 0;
   private canal: { n: number; s: string; e: Record<string, unknown> }[] = [];
 
@@ -376,11 +400,21 @@ export class VozAoVivo {
     return true;
   }
 
+  async mudarRitmo(text: string): Promise<boolean> {
+    const s = this.sessao;
+    if (!s?.viva || !s.threadId) return false;
+    try {
+      if (s.rpc.direta) await s.rpc.pedir('thread/realtime/commentary', { threadId: s.threadId, text });
+      else await s.rpc.pedir('thread/realtime/appendText', { threadId: s.threadId, role: 'user', text });
+      return s.viva;
+    } catch { return false; }
+  }
+
   receberPalavra(contexto: string, ordem: string): boolean {
     const s = this.sessao;
     if (!s || !this.receberContexto(contexto)) return false;
     delete s.ultimoTurno;
-    delete s.transcrita;
+    delete s.transcritas;
     if (ordem) void s.rpc.pedir('thread/realtime/responder', { threadId: s.threadId, text: ordem });
     return true;
   }
@@ -429,9 +463,14 @@ export class VozAoVivo {
   }
 
   /** O que esta voz tem para o navegador pôr no canal da ligação, depois do número `desde`. */
-  canalDesde(desde: number): { n: number; s: string; e: Record<string, unknown> }[] { return this.canal.filter((c) => c.n > desde); }
+  canalDesde(desde: number): { n: number; s: string; e: Record<string, unknown> }[] {
+    // Só descarte recados que o painel já recebeu.
+    if (this.canal.length > MAX_EVENTOS) this.canal = this.canal.filter(c => c.n > desde);
+    return this.canal.filter(c => c.n > desde);
+  }
   private aoPainel(s: Sessao, e: Record<string, unknown>): void {
-    this.canal = [...this.canal, { n: ++nDoCanal, s: s.id, e }].slice(-MAX_EVENTOS);
+    if (!s.viva || this.sessao !== s) return;
+    this.canal.push({ n: ++nDoCanal, s: s.id, e });
     sino.emit('novo');
   }
   /** O navegador conta o que passou no canal da ligação. false = não é desta voz. */
@@ -577,12 +616,19 @@ export class VozAoVivo {
   /** Eventos depois do número `desde` (o painel pergunta de tempos em tempos). */
   eventosDesde(desde: number): EventoVoz[] {
     if (this.sessao) this.sessao.batida = Date.now();
+    const primeiro = this.eventos[0]?.n;
+    if (primeiro && desde < primeiro - 1) {
+      const antigos = [...this.participantes.values()].filter(e => e.n > desde && e.n < primeiro);
+      return [...antigos.sort((a, b) => a.n - b.n), ...this.eventos];
+    }
     return this.eventos.filter((e) => e.n > desde);
   }
 
   private registrar(e: DistEventoVoz): void {
     if (e.tipo === 'transcricao' || e.tipo === 'textoPronto') this.sessao?.opcoes.aoEvento?.(e);
-    this.eventos.push({ ...e, n: ++this.n } as EventoVoz);
+    const evento = { ...e, n: ++this.n } as EventoVoz;
+    if (e.tipo === 'chamar' || e.tipo === 'vozes' || e.tipo === 'palavra') this.participantes.set(e.tipo, evento);
+    this.eventos.push(evento);
     if (this.eventos.length > MAX_EVENTOS) this.eventos = this.eventos.slice(-MAX_EVENTOS);
     sino.emit('novo');
   }
@@ -591,7 +637,7 @@ export class VozAoVivo {
   async iniciar(sdpOferta: string, opcoes: OpcoesDaSessao = {}): Promise<{ sessionId: string; sdp: string }> {
     if (this.sessao) await this.parar(this.sessao.id);
     // Sessão nova começa limpa: o "fim" da anterior não pode derrubar o painel que acabou de ligar.
-    this.eventos = []; this.canal = [];
+    this.eventos = []; this.canal = []; this.participantes.clear();
     const pasta = mkdtempSync(path.join(tmpdir(), 'night-voz-'));
     let rpc: RpcCliente;
     try {
@@ -607,13 +653,14 @@ export class VozAoVivo {
     let entregarSdp!: (sdp: string) => void;
     let falharSdp!: (e: Error) => void;
     const sdp = new Promise<string>((ok, falha) => { entregarSdp = ok; falharSdp = falha; });
+    s.cancelarAbertura = () => falharSdp(new Error('a sessão de voz terminou'));
     sdp.catch(() => {});
 
     rpc.on('saiu', (motivo) => { falharSdp(new Error(motivo)); this.encerrar(s, `A voz caiu: ${motivo}`); });
     rpc.on('pedido', (m) => this.atenderPedido(s, m));
     rpc.on('canal', (e) => this.aoPainel(s, e));
     rpc.on('notificacao', (m) => {
-      if (!m.method?.startsWith('thread/realtime/') || m.params?.threadId !== s.threadId) return;
+      if (!s.viva || !m.method?.startsWith('thread/realtime/') || m.params?.threadId !== s.threadId) return;
       const p = m.params ?? {};
       if (m.method === 'thread/realtime/sdp' && typeof p.sdp === 'string') entregarSdp(p.sdp);
       else if (m.method === 'thread/realtime/error') { const e = explicarErro(String(p.message ?? '')); falharSdp(new Error(e)); this.encerrar(s, e); }
@@ -656,8 +703,18 @@ export class VozAoVivo {
             s.escutas.delete('');
           }
         }
-        if (!p.text.trim() && p.role === 'assistant') this.gravarInterjeicoes(s);
-        if (!p.text.trim()) return;
+        const origem = rpc.direta && typeof p.id === 'string' ? { turno: p.id, sessao: s.id } : {};
+        const trechoFalado = p.role === 'user' ? falaDoMicrofone(p.text) : p.text.trim();
+        if (!trechoFalado) {
+          if (p.role === 'assistant') this.gravarInterjeicoes(s);
+          else if (p.role === 'user') {
+            const id = typeof p.id === 'string' ? p.id : '';
+            s.escutas.delete(id);
+            if (id) s.atendidas.add(id);
+            if (s.opcoes.livre) s.semPapo = id;
+          }
+          return;
+        }
         if (p.role === 'assistant' && !s.rpc.direta) s.fimDaFala?.();
         // Voz que só fala (bot na reunião) não mostra o que ouviu: o painel já tem a fala do Joel pela voz principal.
         if (p.role === 'user' && s.opcoes.ouvir !== false) {
@@ -665,14 +722,14 @@ export class VozAoVivo {
           const responder = s.escutas.get(id);
           s.escutas.delete(id);
           // Só o corte imediato de som dispensa a interpretação do modelo.
-          const silencio = s.opcoes.livre && s.rpc.direta && soCortaSom(p.text);
-          const pausa = silencio || (s.opcoes.temPalavra && /^\s*(?:pera a[ií]|aguenta)[\s,.!]*$/i.test(p.text));
-          const parar = pausa || this.deps.ehParar?.(p.text);
-          const palavras = soPalavras(p.text);
+          const silencio = s.opcoes.livre && s.rpc.direta && soCortaSom(trechoFalado);
+          const pausa = silencio || (s.opcoes.temPalavra && /^\s*(?:pera a[ií]|aguenta)[\s,.!]*$/i.test(trechoFalado));
+          const parar = pausa || this.deps.ehParar?.(trechoFalado);
+          const palavras = soPalavras(trechoFalado);
           // Um estalo pode render uma sílaba na transcrição. Só filtre sobre a voz em curso.
           const ruido = id && id === s.ultimoTurno && s.inicioDoDono !== undefined && Date.now() - s.inicioDoDono < 200
             && !s.opcoes.transcrever && s.falando.size && palavras.length === 1 && !s.atendidas.has(id);
-          const eco = this.eco(s, p.text);
+          const eco = this.eco(s, trechoFalado);
           if (!parar && palavras.length && s.atendidas.has(id) && s.opcoes.ouvirCartao?.()) {
             const trecho = ' ' + palavras.join(' ') + ' ';
             const recente = s.disse.some(d => Date.now() - d.em < 1_200 && (' ' + soPalavras(d.texto).join(' ') + ' ').includes(trecho));
@@ -688,11 +745,12 @@ export class VozAoVivo {
             return;
           }
           const livre = !!s.opcoes.livre && !!s.rpc.direta && !parar && !responder;
-          if (s.opcoes.pelaTranscricao && !livre && !responder && this.repetida(s, p.text, !!parar, false)) return;
+          if (s.opcoes.pelaTranscricao && !livre && !responder && this.repetida(s, trechoFalado, !!parar, false)) return;
           s.fimDoDono = Date.now();
-          this.registrar({ tipo: 'transcricao', papel: 'voce', texto: p.text.trim() });
-          const texto = redactKeyLike(p.text.trim());
-          if (livre) s.transcrita = { id, texto };
+          this.registrar({ tipo: 'transcricao', papel: 'voce', texto: trechoFalado, ...origem });
+          const texto = redactKeyLike(trechoFalado);
+          // A delegação pode chegar depois do fim da próxima pergunta.
+          if (livre && !s.atendidas.has(id)) (s.transcritas ??= new Map()).set(id, texto);
           if (s.opcoes.transcrever) {
             // A frase do bot começou antes do comentário curto. Feche-a primeiro.
             if (livre && s.falando.size && palavras.length <= 2) (s.interjeicoes ??= []).push(texto);
@@ -709,13 +767,13 @@ export class VozAoVivo {
             return;
           }
           if (livre) {
-            if (!s.opcoes.transcrever && !s.atendidas.has(id)) (s.papo ??= []).push(p.text.trim());
+            if (!s.opcoes.transcrever && !s.atendidas.has(id)) (s.papo ??= []).push(trechoFalado);
           } else if (s.opcoes.pelaTranscricao && (parar || (!responder && !s.atendidas.has(id)))) {
             this.interromper(s);
-            this.receberFala(s, p.text.trim(), !!parar);
-          } else if (parar) this.pararJa(s, p.text.trim());
+            this.receberFala(s, trechoFalado, !!parar);
+          } else if (parar) this.pararJa(s, trechoFalado);
           else if (responder) {
-            void responder(p.text.trim()).then((r) => {
+            void responder(trechoFalado).then((r) => {
               if (!r.calado && r.texto) this.falar(s, r.texto);
               this.seguir(s, r.depois);
             }, (e: Error) => this.falar(s, e.message));
@@ -725,7 +783,7 @@ export class VozAoVivo {
           this.gravarInterjeicoes(s);
           if (p.papo !== false) this.guardarPapo(s, p.text.trim());
           this.lembrar(s, p.text);
-          this.registrar({ tipo: 'transcricao', papel: 'night', texto: p.text.trim(), ...(s.opcoes.quem ? { quem: s.opcoes.quem } : {}) });
+          this.registrar({ tipo: 'transcricao', papel: 'night', texto: p.text.trim(), ...origem, ...(s.opcoes.quem ? { quem: s.opcoes.quem } : {}) });
         }
       }
     });
@@ -769,6 +827,7 @@ export class VozAoVivo {
       s.threadId = threadId;
       const pedida = opcoes.voz ?? this.deps.voz ?? null;
       const abrir = async (voz: string | null): Promise<string> => {
+        if (!s.viva) throw new Error('a sessão de voz terminou');
         const parametros = {
           threadId,
           outputModality: 'audio',
@@ -799,10 +858,12 @@ export class VozAoVivo {
         if (rpc.voz && s.voz && rpc.voz !== s.voz) this.registrar({ tipo: 'aviso', texto: `A sua conta não tem a voz ${s.voz}: falei com a ${rpc.voz}.` });
         s.voz = rpc.voz ?? s.voz;
       }
+      delete s.cancelarAbertura;
+      if (!s.viva) throw new Error('a sessão de voz terminou');
       await rpc.pedir('thread/realtime/appendText', { threadId, text: comONome(opcoes.regra ?? REGRA_VOZ), role: 'user' });
       s.batida = Date.now();
       this.vigiar(s);
-      return { sessionId: s.id, sdp: resposta };
+      return { sessionId: s.id, sdp: resposta, ...(rpc.modelo ? { modelo: rpc.modelo } : {}) };
     } catch (err) {
       const msg = explicarErro((err as Error).message);
       this.encerrar(s, msg);
@@ -827,6 +888,15 @@ export class VozAoVivo {
     return !lista || lista.includes(pedida) ? pedida : null;
   }
 
+  async reabrir(sessionId: string, sdp: string): Promise<string> {
+    const s = this.sessao;
+    if (!s?.viva || s.id !== sessionId || !s.rpc.reabrir) throw new Error('não há ligação aberta');
+    const resposta = await s.rpc.reabrir(sdp);
+    if (!s.viva) throw new Error('não há ligação aberta');
+    s.voz = s.rpc.voz ?? s.voz;
+    return resposta;
+  }
+
   async parar(sessionId: string): Promise<void> {
     const s = this.sessao;
     if (!s || s.id !== sessionId) return;
@@ -835,8 +905,14 @@ export class VozAoVivo {
   }
 
   /** O servidor está fechando: desliga a sessão que houver. */
-  async pararTudo(): Promise<void> {
-    if (this.sessao) await this.parar(this.sessao.id);
+  async pararTudo(imediato = false): Promise<void> {
+    const s = this.sessao;
+    if (!s) return;
+    if (!imediato) return this.parar(s.id);
+    // Acesso revogado. Não aguarde o servidor de áudio nem entregue recados em fila.
+    this.canal = [];
+    s.cancelarAbertura?.();
+    this.encerrar(s, null);
   }
 
   private encerrar(s: Sessao, erro: string | null): void {
@@ -985,17 +1061,19 @@ export class VozAoVivo {
 
   /** O Codex só pode pedir uma coisa: pedir_ao_night. Qualquer outra (aprovação, comando) é recusada. */
   private atenderPedido(s: Sessao, m: RpcMensagem): void {
+    if (!s.viva) return;
     const id = m.id!;
     const p = m.params ?? {};
     if (m.method !== 'item/tool/call' || p.threadId !== s.threadId || p.namespace !== NAMESPACE || p.tool !== FERRAMENTA) {
       s.rpc.responderErro(id, -32601, 'A voz do DarkLune só atende pedir_ao_night.');
       return;
     }
+    const args = p.arguments as { pedido?: unknown; tarefa?: unknown } | undefined;
+    const texto = typeof args?.pedido === 'string' ? falaDoMicrofone(limparDelegacao(args.pedido)) : '';
+    if (!texto) { s.rpc.responder(id, { ...resultado(true, SILENCIO), calado: true }); return; }
     if (s.opcoes.livre && s.rpc.direta) {
-      const args = p.arguments as { pedido?: unknown; tarefa?: unknown } | undefined;
-      const texto = typeof args?.pedido === 'string' ? limparDelegacao(args.pedido) : '';
       const turno = typeof p.turnId === 'string' && p.turnId ? p.turnId : s.ultimoTurno;
-      const ignorar = !texto || (turno && s.atendidas.has(turno)) || s.opcoes.ouvirCartao?.() || this.deps.ehParar?.(texto) || this.eco(s, texto);
+      const ignorar = (turno && s.atendidas.has(turno)) || s.opcoes.ouvirCartao?.() || this.deps.ehParar?.(texto) || this.eco(s, texto);
       const recado = ignorar ? 'Fique em silêncio. Não execute nem confirme nada.' : 'Entregue. Aguarde o resultado em silêncio.';
       s.rpc.responder(id, { ...resultado(true, recado), calado: true });
       if (ignorar) return;
@@ -1003,9 +1081,10 @@ export class VozAoVivo {
       s.papo = [];
       if (s.escutando && turno === s.ultimoTurno) this.fimDaEscuta(s);
       this.gravarInterjeicoes(s);
-      const original = turno && turno === s.transcrita?.id ? s.transcrita.texto : undefined;
+      const original = turno ? s.transcritas?.get(turno) : undefined;
+      if (turno) s.transcritas?.delete(turno);
       const origem = typeof p.turnoOriginal === 'string' && p.turnoOriginal
-        ? { turno: p.turnoOriginal, soSilencio: p.soSilencio === true } : undefined;
+        ? { turno: p.turnoOriginal, soSilencio: p.soSilencio === true, jaDisse: typeof p.jaDisse === 'string' ? p.jaDisse : undefined } : undefined;
       if (original || s.ultimoTurno || !s.opcoes.perguntaPendente) this.receberFala(s, original ?? texto, false, undefined, args?.tarefa === true, origem);
       else {
         // A nova voz só ouviu o contexto. A ferramenta não é uma transcrição do Joel.
@@ -1019,9 +1098,6 @@ export class VozAoVivo {
       return;
     }
     if (s.opcoes.ouvir === false) { s.rpc.responder(id, resultado(false, 'Esta voz só fala na reunião; os pedidos vão pela voz do Dr. Lune.')); return; }
-    const args = (p.arguments ?? {}) as { pedido?: unknown };
-    const texto = typeof args.pedido === 'string' ? limparDelegacao(args.pedido) : '';
-    if (!texto) { s.rpc.responder(id, resultado(false, 'O pedido veio vazio.')); return; }
     if (this.eco(s, texto)) { s.rpc.responder(id, resultado(false, 'Isso foi a caixa de som, não a pessoa. Fique em silêncio.')); return; }
     // A ordem de parar já foi cumprida pela transcrição: aqui só volta o que foi feito.
     if (s.parou && Date.now() - s.parou.em < 12_000 && this.deps.ehParar?.(texto)) {

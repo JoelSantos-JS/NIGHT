@@ -16,7 +16,7 @@ import path from 'node:path';
 import { agentEnv } from '../agents/env.ts';
 
 /** O que vai na cópia. Dependências entram por atalho; dados, git e senhas ficam de fora. */
-const LEVA = ['src', 'tests', 'bots', 'skills', 'openbot', 'docs', 'scripts', 'assets', 'services', 'desktop/lib', 'desktop/tsconfig.json', 'package.json', 'tsconfig.json', 'README.md'];
+const LEVA = ['src', 'tests', 'bots', 'skills', 'openbot', 'docs', 'scripts', 'assets', 'services', 'extensao', 'desktop/lib', 'desktop/tsconfig.json', 'package.json', 'tsconfig.json', 'README.md'];
 /** Onde ele pode mudar. */
 const levar = (p: string) => !/(^|[\\/])(node_modules|\.env[^\\/]*|\.melhorias)$/.test(p);
 const PODE = /^(src|tests|docs)\//;
@@ -26,6 +26,10 @@ const TRAVADO = [
   'src/bots/runner.ts', 'src/bots/dr/aplicar.ts', 'src/agents/env.ts', 'src/app/server-main.ts', 'src/app/porta.ts',
   'src/casa/painel-do-lider.ts', 'src/agents/contas.ts', 'src/app/reabrir.ts', 'src/app/sempre-aberto.mjs',
 ];
+// As travas da via manual são mais abrangentes que o núcleo de uma obra revisada.
+const NUCLEO = new Set(['src/casa/aprovacoes.ts', 'src/casa/melhorias.ts', 'src/casa/obras.ts', 'src/casa/cofre.ts',
+  'src/agents/env.ts', 'src/app/melhoria-guarda.mjs', 'src/app/sempre-aberto.mjs', 'src/app/reabrir.ts']);
+export const noNucleo = (arquivo: string) => NUCLEO.has(arquivo.toLowerCase());
 /** O que merece um olhar a mais do dono: aparece dito no cartão. */
 const ATENCAO: [RegExp, string][] = [
   [/child_process|\bspawn\(|\bexec(File)?(Sync)?\(/, 'abre outros programas'], [/https?:\/\/(?!127\.0\.0\.1|localhost)|\bfetch\(/, 'fala com a internet'],
@@ -90,15 +94,20 @@ export function paralelismo(livre = freemem(), nucleos = availableParallelism())
 }
 
 function planoDeTestes(raiz: string, mudados: Map<string, string>) {
+  const completa = [...mudados.keys()].some(noNucleo) ? sha(JSON.stringify([...mudados])) : null;
   const usa = new Map<string, string[]>();
   const importa = (rel: string): string[] => {
     const ja = usa.get(rel); if (ja) return ja;
     const p = path.join(raiz, rel); const l: string[] = []; usa.set(rel, l);
     if (!rel.startsWith('../') && /\.(ts|mjs|js)$/.test(rel) && existsSync(p)) {
-      const t = readFileSync(p, 'utf8');
+      // Tipos já são conferidos pelo tsc. Não arraste toda a Casa para um teste só por uma interface.
+      const t = readFileSync(p, 'utf8').replace(/\b(?:import|export)\s+type\s+[^;'"\x60]*?\bfrom\s*['"][^'"]+['"]/g, '');
       for (const m of t.matchAll(/(?:from|import|require)\s*\(?\s*['"`](\.[^'"`]+)['"`]/g)) l.push(barra(path.join(path.dirname(rel), m[1]!)));
       // Teste que lê um arquivo pelo nome (a tela, um BOT.md) também conta.
-      if (rel.startsWith('tests/')) for (const x of mudados.keys()) if (t.includes(path.basename(x)) || (x.startsWith('src/app/tela/') && t.includes('tela'))) l.push(x);
+      if (rel.startsWith('tests/')) for (const x of mudados.keys()) {
+        const varreTela = x.startsWith('src/app/tela/') && t.includes('app/tela/') && t.includes('readdirSync');
+        if (t.includes(path.basename(x)) || varreTela) l.push(x);
+      }
     }
     return l;
   };
@@ -108,6 +117,10 @@ function planoDeTestes(raiz: string, mudados: Map<string, string>) {
   // Arquivo de dados chega ao teste por leitura, fora da cadeia de imports. Mudou um deles, nada se reaproveita.
   const lidos = [...mudados.keys()].filter(x => !/\.(ts|mjs|js)$/.test(x));
   for (const arquivo of candidatos) {
+    if (completa) {
+      plano.push({ arquivo, distancia: mudados.has(arquivo) ? 0 : 1, chave: completa });
+      continue;
+    }
     // Em largura, inclusive depois do primeiro acerto. A base da obra é fixa:
     // só os desvios dela na cadeia (inclusive o teste) precisam entrar na chave.
     const vistos = new Map([[arquivo, 0]]);
@@ -186,7 +199,9 @@ export class Melhorias {
       }
     };
     try {
-      for (const x of LEVA) if (existsSync(path.join(this.o.raiz, x))) await copiar(x);
+      // Uma fila por árvore. Aguarde todas antes de remover uma cópia interrompida.
+      const lotes = await Promise.allSettled(LEVA.filter(x => existsSync(path.join(this.o.raiz, x))).map(copiar));
+      for (const lote of lotes) if (lote.status === 'rejected') throw lote.reason;
       sinal.throwIfAborted();
       return this.registrar(id, bot, pedido, true);
     } catch (e) { this.tirarCopia(id); rmSync(path.join(this.pasta, id), { recursive: true, force: true }); throw e; }
@@ -242,19 +257,37 @@ export class Melhorias {
   }
 
   /** Tipos, testes e travas na cópia. */
-  async conferir(id: string, obra = false, sinal?: AbortSignal): Promise<Conferida> {
+  async conferir(id: string, obra = false, sinal?: AbortSignal, revisar?: (r: Conferida) => Promise<void>, medir?: (ms: number) => void): Promise<Conferida> {
+    const inicio = performance.now();
+    let espera = 0;
     sinal?.throwIfAborted();
     const m = this.achar(id); if (m.estado !== 'aberta' && m.estado !== 'pronta') throw new Error('essa já foi fechada: abra outra');
     if (!!m.obra !== obra) throw new Error('essa cópia pertence a outro trabalho');
     this.restaurarProva(id);
     const v = this.mudancas(id, obra); const chave = sha(JSON.stringify(v.arquivos)); const ja = this.prontas.get(id);
-    if (ja?.ok && ja.chave === chave && !v.problemas.length) return ja;
+    if (ja?.ok && ja.chave === chave && !v.problemas.length) { await revisar?.(ja); return ja; }
     const r: Conferida = { ok: false, ...v, testes: '', chave }; if (v.problemas.length) return r;
+    const leitura = revisar?.(r);
+    // Aguarde os dois mesmo em caso de falha, antes de limpar ou reescrever a cópia.
+    leitura?.catch(() => {});
+    try {
+      return await this.provar(m, r, sinal, async () => {
+        const antes = performance.now();
+        try { await leitura; } finally { espera += performance.now() - antes; }
+      });
+    } finally {
+      medir?.(Math.round(performance.now() - inicio - espera));
+      await leitura;
+    }
+  }
+
+  private async provar(m: Melhoria, r: Conferida, sinal: AbortSignal | undefined, aguardarLeitura: () => Promise<void>): Promise<Conferida> {
+    const { id, obra } = m;
     const copia = this.copia(id); const rodar = this.o.rodar ?? rodarNode;
     const tipos = await rodar(['node_modules/typescript/bin/tsc', '--noEmit'], { cwd: copia, sinal, env: agentEnv(), prazoMs: 300_000 });
     sinal?.throwIfAborted();
     if (tipos.code !== 0) { r.problemas.push(`o verificador de tipos reclamou:\n${tipos.saida.slice(0, 3000)}`); return r; }
-    const mudados = new Map(v.arquivos.map(a => [a.caminho, a.hash]));
+    const mudados = new Map(r.arquivos.map(a => [a.caminho, a.hash]));
     const quais = planoDeTestes(copia, mudados);
     const cache = obra ? this.aprovados.get(id) ?? new Map<string, { chave: string; passaram: number }>() : undefined;
     if (cache) this.aprovados.set(id, cache);
@@ -269,13 +302,15 @@ export class Melhorias {
     fila.sort((a, b) => a.distancia - b.distancia || (this.duracoes.get(b.arquivo) ?? 0) - (this.duracoes.get(a.arquivo) ?? 0));
     const temp = mkdtempSync(path.join(tmpdir(), 'night-melhoria-'));
     try {
-      const novos = v.arquivos.filter((a) => a.novo && /^tests\/.+\.test\.ts$/.test(a.caminho)).map((a) => a.caminho);
+      const novos = r.arquivos.filter((a) => a.novo && /^tests\/.+\.test\.ts$/.test(a.caminho)).map((a) => a.caminho);
       const correr = async (cwd: string, arquivo: string, n: string) => {
         sinal?.throwIfAborted();
-        const banco = path.join(temp, `${n}_test`);
-        try { return await rodar(['--import', 'tsx', '--test', '--test-reporter=tap', arquivo], { cwd, sinal, env: { ...agentEnv(), NIGHT_TEST_DATABASE_URL: `pglite:${banco}`, NIGHT_MELHORIAS: 'off' }, prazoMs: 300_000 }); }
+        const pasta = path.join(temp, n); const banco = path.join(pasta, `${n}_test`);
+        mkdirSync(pasta, { recursive: true });
+        try { return await rodar(['--import', 'tsx', '--test', '--test-reporter=tap', arquivo], { cwd, sinal, env: { ...agentEnv(), NIGHT_TEST_DATABASE_URL: `pglite:${banco}`, NIGHT_MELHORIAS: 'off', TEMP: pasta, TMP: pasta, TMPDIR: pasta }, prazoMs: 300_000 }); }
         // Um banco tem centenas de arquivos. Apagar todos de uma vez, sem await, congelava a voz e a tela por minutos.
-        finally { await rm(banco, { recursive: true, force: true }).catch(() => {}); }
+        // A pasta temporária do teste vai junto: sem isso cada obra deixava centenas de pastas no disco C.
+        finally { await rm(pasta, { recursive: true, force: true }).catch(() => {}); }
       };
       const falhas: string[] = []; const antigas: string[] = []; const suspeitos: string[] = [];
       const passou = (saida: string) => Number(/^# pass (\d+)/m.exec(saida)?.[1] ?? 0);
@@ -297,17 +332,28 @@ export class Melhorias {
         }
       };
       // Com o computador cheio um teste estoura o tempo. Só vale a falha que se repete sozinha e que não existia antes da mudança.
+      // Quando o módulo não carrega, o Node escreve a causa antes do "not ok" do arquivo inteiro.
+      const causa = (saida: string) => /^(?:# )?((?:\w*Error|Exception)(?: \[.*?\])?: .+)$/m.exec(saida)?.[1];
+      const detalhar = (saida: string) => {
+        const linhas = saida.split('\n').filter((l, n, todas) => /^\s*not ok/.test(l) || /^\s*(error|expected|actual):/.test(l) || /^\s*error:/.test(todas[n - 1] ?? ''));
+        const primeira = causa(saida);
+        return primeira ? [primeira, ...linhas] : linhas;
+      };
+      // O mesmo teste pode falhar agora por outro motivo. Pasta, hora e id mudam a cada rodada e não contam.
+      const motivo = (saida: string, raiz: string) => detalhar(saida).filter((l) => !/^\s*not ok/.test(l)).join('\n')
+        .replaceAll(raiz.replaceAll('\\', '\\\\'), '.').replaceAll(raiz, '.').replace(/[\da-f]{8}-[\da-f-]{27}|\d{4}-\d\d-\d\dT[\d:.]+Z|\d{5,}|\d+\.\d{3,}/gi, '#').replace(/-\w{6}(?=[\\/'"])/g, '-#');
       const confirmar = async (t: string, k: number) => {
         const s = await correr(copia, t, `r${k}`);
         if (s.code === 0) { passaram += passou(s.saida); return; }
-        if (!mudados.has(t) && s.code === 1) {
+        if (!novos.includes(t) && s.code === 1) {
           const antes = await correr(this.o.raiz, t, `o${k}`);
           const nomes = (saida: string) => [...saida.matchAll(/^\s*not ok \d+ - (.+)$/gm)].map((m) => m[1]!);
           const jaFalhava = new Set(nomes(antes.saida));
           const agora = nomes(s.saida);
-          if (antes.code === 1 && agora.length && agora.every((n) => jaFalhava.has(n))) { antigas.push(t); return; }
+          if (antes.code === 1 && agora.length && agora.every((n) => jaFalhava.has(n))
+            && motivo(s.saida, copia) === motivo(antes.saida, this.o.raiz)) { antigas.push(t); return; }
         }
-        falhas.push(`${t}:\n${s.saida.split('\n').filter((l, n, linhas) => /^\s*not ok/.test(l) || /^\s*(error|expected|actual):/.test(l) || /^\s*error:/.test(linhas[n - 1] ?? '')).slice(0, 12).join('\n') || s.saida.slice(-800)}`);
+        falhas.push(`${t}:\n${detalhar(s.saida).slice(0, 12).join('\n') || s.saida.slice(-800)}`);
       };
       // Esvazie os processos em curso antes das repetições solitárias ou da limpeza.
       let repeticao = 0;
@@ -325,8 +371,11 @@ export class Melhorias {
         return r;
       }
       // O teste novo prova alguma coisa? Sem a mudança, com o resto igual, ele tem que falhar.
-      if (obra) this.emProva.set(id, v.diferenca);
-      const prova = await this.falhamSemAMudanca(id, v.arquivos, novos, correr);
+      // A contraprova troca o conteúdo da cópia. Nunca mostre o código antigo ao revisor.
+      await aguardarLeitura();
+      sinal?.throwIfAborted();
+      if (obra) this.emProva.set(id, r.diferenca);
+      const prova = await this.falhamSemAMudanca(id, r.arquivos, novos, correr);
       sinal?.throwIfAborted();
       if (prova) { r.problemas.push(prova); return r; }
       r.ok = true; r.testes = `${passaram} testes em ${quais.length} arquivos passaram na cópia, e o teste novo falha sem a mudança.${antigas.length ? ` Já falhava antes da mudança: ${antigas.join(', ')}.` : ''}`;

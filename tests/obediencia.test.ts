@@ -40,6 +40,12 @@ test('a última pausa vale mesmo depois de sair da ligação e reabrir', async (
   assert.equal(ligacao({}, data).conversas.pausado('produto'), false);
 });
 
+test('o fim de uma ligação não leva o combinado de outra no mesmo canal', async () => {
+  const c = ligacao({ manter: [2, 3] });
+  Object.assign(c.mensagens[3]!.meta, { desdeCall: 3 });
+  assert.deepEqual(await c.fim(), ['produto: receitas 2']);
+});
+
 test('três versões do mesmo combinado viram só a versão escolhida', async () => {
   const c = ligacao({ manter: [3, 3] });
   c.mensagens[4]!.texto = 'Isso, faça a última versão';

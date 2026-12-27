@@ -67,6 +67,20 @@ describe('skills nas pastas das CLIs', () => {
     assert.ok(existsSync(join(bot, '.agents/skills/cro/SKILL.md')), 'a editada fica');
   });
 
+  test('nova edição da skill retirada e preservada muda a versão', () => {
+    const o = origem(), bot = mkdtempSync(join(tmpdir(), 'bot-'));
+    sincronizarSkills(o, ['cro'], bot);
+    const pasta = join(bot, '.agents/skills/cro');
+    writeFileSync(join(pasta, 'SKILL.md'), 'manual');
+    const versoes: string[] = [];
+    for (const texto of ['a', 'a', 'b']) {
+      writeFileSync(join(pasta, 'references/a.md'), texto);
+      sincronizarSkills(o, [], bot, v => versoes.push(v));
+    }
+    assert.equal(versoes[0], versoes[1]);
+    assert.notEqual(versoes[1], versoes[2]);
+  });
+
   test('skill sem SKILL.md é erro', () => {
     assert.throws(() => sincronizarSkills(origem(), ['nao-tem'], mkdtempSync(join(tmpdir(), 'bot-'))), /não tem SKILL\.md/);
   });

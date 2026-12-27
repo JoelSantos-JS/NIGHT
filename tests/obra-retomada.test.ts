@@ -18,7 +18,7 @@ for (const via of ['tela', 'conversa']) test(`retomar pela ${via} consome o id n
       contaDaVoz: {}, servidorSubiu() {},
       principal: { bot: () => ({ nome: origem.bot }) }, conversas: { pausado: () => false },
     } as unknown as Casa;
-    const servidor = await startNightServer({ casa } as ServerDeps, { port: 0, redes: () => [] });
+    const servidor = await startNightServer({ casa } as ServerDeps, { port: 0 });
     const endereco = new URL(servidor.painelUrl).origin;
     const pagina = await (await fetch(servidor.painelUrl)).text();
     const token = /name="night-token" content="([0-9a-f]+)"/.exec(pagina)?.[1];

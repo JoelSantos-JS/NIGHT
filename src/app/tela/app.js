@@ -3,7 +3,7 @@ import { $, h, por, ler, fazer, icone, avatar, quando, recado, janela, texto, ca
 import { conversa, abrirFio } from './conversa.js';
 import { inicio } from './inicio.js';
 import { comeco } from './comeco.js';
-import { idioma } from './idioma.js';
+import { idioma, usarIdioma } from './idioma.js';
 import { equipe, paginaDoBot, novoBot } from './equipe.js';
 import { tarefas } from './tarefas.js';
 import { rotinas } from './rotinas.js';
@@ -23,13 +23,13 @@ const MENU = [['inicio', 'Início'], ['tarefas', 'Tarefas'], ['rotinas', 'Rotina
 const MAIS = [['garimpo', 'Garimpo', 'O que parece vender bem nos anúncios'], ['equipe', 'Equipe', 'Quem está no time, e criar um bot'], ['habilidades', 'Habilidades', 'O que os bots sabem fazer passo a passo'], ['ferramentas', 'Ferramentas', 'Contas e programas que eles podem usar'], ['gasto', 'Gasto', 'Quanto cada um usou do seu plano'], ['ajustes', 'Ajustes', 'Seu nome, contas, avisos e celular']];
 
 /** O que o bot está fazendo agora: 'anda', 'pede' ou nada. */
-export const faseDe = (n) => (app.resumo.pedindo?.includes(n) ? 'pede' : app.resumo.vivos.some((v) => v.bot === n) ? 'anda' : '');
+export const faseDe = (n) => (app.resumo.pedindo?.includes(n) ? 'pede' : app.resumo.vivos.some((v) => v.bot === n && !v.frente) ? 'anda' : '');
 /** O rosto de uma conversa: a lua do bot, ou as luas de quem está no grupo. */
 export const rosto = (c) => (c.tipo === 'grupo' ? h('span.avs', { 'aria-hidden': 'true' }, c.bots.slice(0, 3).map((n) => avatar(app.bot(n)))) : avatar({ ...app.bot(c.nome), nome: c.nome }, '', faseDe(c.nome)));
 export const nomeDaConversa = (c) => (c.tipo === 'grupo' ? c.nome : nomeDe(c.nome));
 /** A última fala numa linha só, sem as marcas do texto. */
-const previa = (c) => { const u = c.ultima; if (!u) return app.bot(c.nome).titulo || c.topico || (c.tipo === 'grupo' ? c.bots.map(nomeDe).join(', ') : c.id === 'night' ? 'O que está rodando, avisos e pesquisa rápida' : 'Nenhuma mensagem ainda'); const t = u.texto.replace(/[*_`#>]+/g, '').replace(/\s+/g, ' ').trim(); return `${u.autor === 'voce' ? 'Você: ' : c.tipo === 'grupo' ? `${nomeDe(u.autor)}: ` : ''}${t || (u.estado === 'fila' ? 'na fila' : 'escrevendo')}`; };
-const linhaDoBot = (c) => { const v = c.tipo === 'direto' && app.resumo.vivos.find((x) => x.bot === c.nome); const f = c.tipo === 'direto' ? faseDe(c.nome) : ''; const tempo = v ? duracao(v.desde).replace(/ \d+ s$/, '') : ''; return f === 'pede' ? 'Precisa do seu sim' : v ? `Trabalhando há ${tempo}` : previa(c); };
+const previa = (c) => { const u = c.ultima; if (!u) return app.bot(c.nome).titulo || c.topico || (c.tipo === 'grupo' ? c.bots.map(nomeDe).join(', ') : c.id === 'night' ? 'O que está rodando, avisos e pesquisa rápida' : 'Nenhuma mensagem ainda'); const t = u.texto.replace(/[*_`#>]+/g, '').replace(/\s+/g, ' ').trim(); return `${u.autor === 'voce' ? 'Você: ' : c.tipo === 'grupo' ? `${nomeDe(u.autor)}: ` : ''}${t || (u.estado === 'fila' ? 'na fila' : u.estado === 'parada' ? 'parada' : 'escrevendo')}`; };
+const linhaDoBot = (c) => { const v = c.tipo === 'direto' && app.resumo.vivos.find((x) => x.bot === c.nome && !x.frente); const f = c.tipo === 'direto' ? faseDe(c.nome) : ''; const tempo = v ? duracao(v.desde).replace(/ \d+ s$/, '') : ''; return f === 'pede' ? 'Precisa do seu sim' : v ? `Trabalhando há ${tempo}` : previa(c); };
 
 /** Para onde um aviso leva: uma conversa, um arquivo ou o início. */
 const doAviso = (onde) => (!onde || onde === 'inicio' ? '#/inicio' : onde === 'garimpo' ? '#/garimpo' : onde.startsWith('arquivo:') ? `#/arquivo/${onde.slice(8)}` : `#/conversa/${encodeURIComponent(onde)}`);
@@ -131,15 +131,15 @@ function busca() {
   };
   const filtra = (t) => { const q = t.toLowerCase(); return [
     ['Ir para', [...MENU, ...MAIS, ['novo-bot', 'Criar um bot']].filter(([, n]) => n.toLowerCase().includes(q)).map(([id, n]) => ({ nome: n, para: `#/${id}` }))],
-    ['Conversas', app.resumo.canais.filter((c) => c.nome.toLowerCase().includes(q)).slice(0, 8).map((c) => ({ nome: nomeDaConversa(c), sub: app.bot(c.nome).titulo || c.topico, para: `#/conversa/${encodeURIComponent(c.id)}` }))]]; };
+    ['Conversas', app.resumo.canais.filter((c) => nomeDaConversa(c).toLowerCase().includes(q) || c.nome.toLowerCase().includes(q)).slice(0, 8).map((c) => ({ nome: nomeDaConversa(c), sub: app.bot(c.nome).titulo || c.topico, para: `#/conversa/${encodeURIComponent(c.id)}` }))]]; };
   const roda = async () => {
     const t = i.value.trim(); const n = ++vez; pinta(filtra(t));
     if (t.length < 2) return;
     await new Promise((ok) => setTimeout(ok, 180)); if (n !== vez) return;
     const r = await ler('procurar', { q: t }).catch(() => null); if (n !== vez || !r) return;
     pinta([...filtra(t), ['Mensagens', r.mensagens.map((m) => ({ nome: m.texto.slice(0, 110), sub: `${m.canalNome}, ${quando(m.criadoEm)}`, para: `#/conversa/${encodeURIComponent(m.canal)}${m.fio ? `/${m.fio}` : ''}` }))],
-      ['Documentos', r.docs.map((d) => ({ nome: d.titulo, para: `#/doc/${d.id}` }))], ['Arquivos', r.arquivos.map((a) => ({ nome: a.caminho, sub: a.bot, para: `#/arquivo/${a.bot}/${a.caminho}` }))],
-      ['Tarefas', r.tarefas.map((x) => ({ nome: x.titulo.slice(0, 110), sub: x.dono, para: '#/tarefas' }))], ['Memória', r.memorias.map((m) => ({ nome: m.texto.slice(0, 110), sub: m.bot || 'todos', para: m.bot ? `#/bot/${m.bot}/memoria` : '#/equipe' }))]]);
+      ['Documentos', r.docs.map((d) => ({ nome: d.titulo, para: `#/doc/${d.id}` }))], ['Arquivos', r.arquivos.map((a) => ({ nome: a.caminho, sub: nomeDe(a.bot), para: `#/arquivo/${a.bot}/${a.caminho}` }))],
+      ['Tarefas', r.tarefas.map((x) => ({ nome: x.titulo.slice(0, 110), sub: nomeDe(x.dono), para: '#/tarefas' }))], ['Memória', r.memorias.map((m) => ({ nome: m.texto.slice(0, 110), sub: nomeDe(m.bot) || 'todos', para: m.bot ? `#/bot/${m.bot}/memoria` : '#/equipe' }))]]);
   };
   i.oninput = roda;
   j.d.addEventListener('keydown', (e) => {
@@ -171,7 +171,12 @@ function faixaDaTela(estado) {
 
 let pedindo = null;
 export async function resumo() {
-  pedindo ??= (async () => { await new Promise((ok) => setTimeout(ok, 60)); pedindo = null; app.resumo = await ler('resumo'); faixaDaTela(app.resumo.telaAoVivo); pintarTime(app.resumo.bots); lado(); atual?.ouvir?.({ tipo: 'resumo' }); })();
+  pedindo ??= (async () => { await new Promise((ok) => setTimeout(ok, 60)); pedindo = null;
+    const anterior = app.resumo.idioma;
+    app.resumo = await ler('resumo');
+    // Uma mudança pelo painel já vale na próxima pintura, sem interromper a ligação.
+    if (anterior && anterior !== app.resumo.idioma && !app.resumo.pessoa) usarIdioma(app.resumo.idioma);
+    pintarTime(app.resumo.bots); faixaDaTela(app.resumo.telaAoVivo); lado(); atual?.ouvir?.({ tipo: 'resumo' }); })();
   return pedindo;
 }
 let avisou = 0;

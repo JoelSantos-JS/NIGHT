@@ -10,6 +10,7 @@ import { PgBotStore } from '../src/bots/store.ts';
 import { lerJsonCodex } from '../src/bots/transcricao.ts';
 import { Conversas, type OpcoesDasConversas } from '../src/casa/conversas.ts';
 import { Eventos } from '../src/casa/eventos.ts';
+import { PortaDeFerramentas } from '../src/casa/porta-de-ferramentas.ts';
 import { CasaStore, type MensagemCasa } from '../src/casa/store.ts';
 
 mkdirSync('.tmp', { recursive: true });
@@ -129,6 +130,37 @@ test('falha de leitura no fim volta uma vez na sessão, recusa de envio não vol
   assert.equal(chamadas.length, 3);
 });
 
+test('a voz recebe alternativa mesmo quando o pesquisador lança erro antes de responder', async t => {
+  const { c, runner } = await montar(() => fala('oi'));
+  t.after(() => c.parar());
+  const porta = new PortaDeFerramentas({
+    base: () => 'http://localhost', conectores: { listar: () => [] }, eventos: new Eventos(),
+    ferramentaNaVoz: c.ferramentaNaVoz.bind(c), parte: async () => { throw Error('Sem conta livre'); },
+  } as unknown as ConstructorParameters<typeof PortaDeFerramentas>[0]);
+  const s = (await porta.abrir({ ...runner.bot(nome)!, motor: 'codex' }, 'teste', { voz: true }))!;
+  t.after(s.fechar);
+  const r = await porta.atender(s.token, { id: 1, method: 'tools/call',
+    params: { name: 'parte_com', arguments: { tipo: 'pesquisa', pedido: 'Origem?' } } });
+  assert.match(JSON.stringify(r), /Sem conta livre.*outra fonte/);
+});
+
+test('consulta de pesquisa e leitura da extensão podem mudar de fonte, ação recusada não pode', async t => {
+  const tentar = (tool: string, args: object) => evento({ type: 'mcp_tool_call', server: 'night', tool,
+    arguments: args, result: { isError: true } }) + '\n' + fala('Não encontrei a página.');
+  const { c, runner, chamadas } = await montar((_, n) => {
+    if (n === 1) return tentar('parte_com', { pedido: 'a'.repeat(400), tipo: 'pesquisa' });
+    if (n === 3) return tentar('chrome', { acao: 'ler' });
+    if (n === 5) return tentar('chrome', { acao: 'clicar', efeito: 'enviar' });
+    return fala('Li a outra fonte.');
+  });
+  t.after(() => c.parar());
+  const rodar = () => runner.rodar(nome, 'Veja a fonte', { modo: 'conversa', sessao: { id: null } });
+  assert.equal((await rodar()).resultado, 'Li a outra fonte.');
+  assert.equal((await rodar()).resultado, 'Li a outra fonte.');
+  assert.equal((await rodar()).status, 'bloqueado');
+  assert.equal(chamadas.length, 5);
+});
+
 test('pergunta comum e bloqueio sem a linha de formato não chamam juiz nem repetem o pedido', async t => {
   const { c, runner, chamadas, juizes } = await montar((_, n) => n === 1
     ? fala('Qual das duas contas?\nStatus: perguntar') : fala('O acesso depende de você.\nStatus: bloqueado'));
@@ -190,7 +222,7 @@ test('pausa encerra o chat mesmo se o motor demorar para confirmar o cancelament
   assert.equal((await store.mensagens(canal)).at(-1)?.estado, 'parada');
 });
 
-test('desligar fecha a fala e libera a próxima ligação mesmo com o motor preso', async t => {
+test('desligar mantém os pedidos dele, em curso e na fila, e libera a próxima ligação mesmo com o motor preso', async t => {
   const motor = Promise.withResolvers<string>();
   const { c, chamadas } = await montar((_, n) => n === 1 ? motor.promise : fala('Outra ligação.'));
   t.after(() => { motor.resolve(fala('Tarde.')); c.parar(); });
@@ -205,16 +237,17 @@ test('desligar fecha a fala e libera a próxima ligação mesmo com o motor pres
   await esperar(40);
   vida.abort();
   const nova = pedir(new AbortController().signal);
-  await ate(() => chamadas.length === 2);
-  assert.equal((await primeira).estado, 'parada');
-  assert.equal((await segunda).estado, 'parada');
+  await ate(() => chamadas.length === 3);
+  assert.equal((await segunda).estado, 'feita');
   assert.equal((await nova).texto, 'Outra ligação.');
+  assert.equal((await store.emEstado('trabalhando')).length, 1);
   motor.resolve(fala('Tarde.'));
+  assert.equal((await primeira).texto, 'Tarde.');
   await ate(() => !c.ocupada());
   assert.equal((await store.emEstado('trabalhando')).length, 0);
 });
 
-test('desligar durante a espera do comprovante também encerra a vez', async t => {
+test('desligar durante a espera do comprovante preserva a entrega', async t => {
   const liberar = Promise.withResolvers<void>();
   const { c, chamadas, op } = await montar(() => {
     void c.ferramentaNaVoz('arquivo_escrever', {}, async () => {
@@ -231,8 +264,26 @@ test('desligar durante a espera do comprovante também encerra a vez', async t =
   await esperar(40);
   assert.equal((await store.emEstado('trabalhando')).length, 1);
   vida.abort();
+  liberar.resolve();
   await ate(() => !c.ocupada());
+  assert.equal((await resposta).estado, 'feita');
+});
+
+test('desligar corta a reação entre bots sem atribuir a parada ao dono', async t => {
+  const vida = new AbortController();
+  const { c, chamadas, op } = await montar(async (_, _n, sinal) => {
+    await new Promise(resolve => sinal.addEventListener('abort', resolve, { once: true }));
+    return '';
+  });
+  t.after(() => c.parar());
+  const m = await c.dizer(canal, 'produto', 'Outra proposta', { voz: true });
+  const resposta = c.vez(nome, m, '', true, { vida: vida.signal, sinal: vida.signal, aberta: () => !vida.signal.aborted, presentes: () => [nome], mexer: async () => '' });
+  await ate(() => chamadas.length === 1);
+  vida.abort();
   assert.equal((await resposta).estado, 'parada');
+  await ate(() => !op.time.rodando().length);
+  await esperar(40);
+  assert.equal((await bots.tarefas({ dono: nome, limite: 1 }))[0]?.motivo, 'ligação encerrada');
 });
 
 test('reinício não converte ajuda da ligação em novo pedido de chat', async t => {

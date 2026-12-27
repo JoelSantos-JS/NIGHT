@@ -5,10 +5,18 @@ import { FRASES, MODELOS } from './en.js';
 export const IDIOMAS = [['pt', 'Português'], ['en', 'English']];
 /** Só muda quando a pessoa escolhe: navegador em inglês é comum em computador de brasileiro. */
 export const idioma = () => (localStorage.getItem('night-idioma') === 'en' ? 'en' : 'pt');
-const ingles = idioma() === 'en';
+let ingles = idioma() === 'en';
 if (ingles) document.documentElement.lang = 'en';
 const fuga = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const modelos = ingles ? MODELOS.filter(([pt]) => /[a-zà-ú]{2}/i.test(pt)).map(([pt, en]) => [new RegExp(`^${pt.split('¤').map(fuga).join('([^]*?)')}$`), en]) : [];
+const montarModelos = () => MODELOS.filter(([pt]) => /[a-zà-ú]{2}/i.test(pt)).map(([pt, en]) => [new RegExp(`^${pt.split('¤').map(fuga).join('([^]*?)')}$`), en]);
+let modelos = ingles ? montarModelos() : [];
+export function usarIdioma(id) {
+  if (id !== 'pt' && id !== 'en') return;
+  localStorage.setItem('night-idioma', id);
+  ingles = id === 'en';
+  if (ingles && !modelos.length) modelos = montarModelos();
+  document.documentElement.lang = id;
+}
 const vistos = new Map();
 
 export function traduzir(t) {

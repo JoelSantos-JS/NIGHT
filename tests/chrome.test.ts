@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test, type TestContext } from 'node:test';
 import { PortaDeFerramentas } from '../src/casa/porta-de-ferramentas.ts';
 import { Chrome, origemChrome } from '../src/casa/chrome.ts';
+import { Navegadores } from '../src/casa/navegador.ts';
 import { ficha, fim, montarCasa } from './casa-ajuda.ts';
 // @ts-expect-error módulo nativo da extensão, sem compilação
 import { Abas } from '../extensao/abas.js';
@@ -15,10 +16,12 @@ import { enviar } from '../extensao/canal.js';
 const origem = 'chrome-extension://' + 'a'.repeat(32);
 const outra = 'chrome-extension://' + 'b'.repeat(32);
 const sinal = new AbortController().signal;
+const versao = JSON.parse(readFileSync(new URL('../extensao/manifest.json', import.meta.url), 'utf8')).version;
 
 function simularExtensao(t: TestContext, executar: (d: any) => any) {
   const chrome = new Chrome();
   t.mock.getter(chrome, 'ligada', () => true);
+  Object.assign(chrome, { atualizada: true });
   t.mock.method(chrome as any, 'enviar', async (d: any) => executar(d));
   return chrome;
 }
@@ -37,6 +40,409 @@ function instalarPagina(t: TestContext, controles: any[]) {
   t.after(() => { for (const k of Object.keys(globais)) delete (globalThis as any)[k]; });
   return globais;
 }
+
+function paginaDinamica(t: TestContext, controles: any[] = []) {
+  const { document } = instalarPagina(t, controles);
+  const eventos: string[] = [], comandos: string[] = [];
+  let observar: (() => void) | undefined;
+  const pronto = Promise.withResolvers<void>();
+  const corpo = botao('', { closest: () => null });
+  const doc = Object.assign(document, {
+    body: corpo, activeElement: corpo as any, hidden: true,
+    dispatchEvent: (e: KeyboardEvent) => { if (e.key) eventos.push(e.type + ':' + e.key + ':' + e.code); },
+  });
+  doc.createTreeWalker = () => {
+    let lido = false;
+    return { nextNode() { if (lido) return false; return lido = true; }, currentNode: { parentElement: corpo, textContent: corpo.innerText } };
+  };
+  const w = globalThis as any;
+  w.MutationObserver = class {
+    constructor(fn: () => void) { observar = fn; }
+    observe() { pronto.resolve(); }
+    disconnect() { observar = undefined; }
+  };
+  w.KeyboardEvent = class extends Event {
+    constructor(tipo: string, dados: KeyboardEventInit) { super(tipo, dados); Object.assign(this, { key: dados.key, code: dados.code }); }
+  };
+  t.after(() => { delete w.MutationObserver; delete w.KeyboardEvent; });
+  pagina({ acao: 'ler' });
+  const chrome = simularExtensao(t, async d => {
+    comandos.push(d.acao);
+    return { ...await pagina(d), aba: 7 };
+  });
+  const agir = (d: Record<string, unknown>) => chrome.agirComResultado(d, sinal, async () => assert.fail('sim inesperado'));
+  return { doc, eventos, comandos, chrome, agir, observando: () => !!observar,
+    get pronto() {
+      setImmediate(() => pronto.reject(Error('Não instalou o observador.')));
+      return pronto.promise;
+    },
+    mudar(texto: string) { corpo.innerText = texto; observar?.(); } };
+}
+
+test('mouseup troca Próxima por Publicar antes do clique', async t => {
+  const eventos: string[] = [];
+  const w = globalThis as any;
+  Object.assign(w, { window: w, PointerEvent: Event, MouseEvent: Event });
+  t.after(() => { delete w.window; delete w.PointerEvent; delete w.MouseEvent; });
+  let trocar = false;
+  const b = botao('Próxima', { type: 'button', getBoundingClientRect: () => ({ left: 1, top: 1, width: 2, height: 2 }),
+    click: () => eventos.push('click'), dispatchEvent(e: Event) {
+      eventos.push(e.type);
+      if (trocar && e.type === 'mouseup') Object.assign(b, { type: 'submit', innerText: 'Publicar',
+        form: { action: 'https://8.8.8.8/', getAttribute: () => 'post' } });
+    } });
+  const p = paginaDinamica(t, [b]);
+  const fazer = { acao: 'clicar', item: 1, efeito: 'nenhum' };
+  assert.equal((await p.agir(fazer)).isError, false);
+  assert.deepEqual(eventos, ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']);
+  trocar = true;
+  eventos.length = 0;
+  p.mudar('Vai');
+  const r = await p.agir({ acao: 'reagir', prazoMs: 100, regras: [{ quando: { texto: 'Vai' }, fazer }] });
+  assert.deepEqual(eventos, ['pointerdown', 'mousedown', 'pointerup', 'mouseup']);
+  assert.match(r.texto, /página mudou/);
+});
+
+test('reagir aceita placar novo e recusa outra pergunta no diálogo ou formulário', async t => {
+  let cliques = 0;
+  const bloco = { innerText: 'Escolher foto?', getAttribute: () => '' };
+  let dialogo = false;
+  const b = botao('OK', { type: 'button', parentElement: bloco, click: () => cliques++,
+    closest: (s: string) => dialogo && s.startsWith('dialog') ? bloco : null });
+  const p = paginaDinamica(t, [b]);
+  for (const tipo of ['placar', 'diálogo', 'formulário']) {
+    dialogo = tipo === 'diálogo';
+    Object.assign(b, { form: tipo === 'formulário' ? bloco : null });
+    bloco.innerText = tipo === 'placar' ? 'Pontos 0' : 'Escolher foto?';
+    p.mudar('');
+    const fazer = { acao: 'clicar', item: 1, efeito: 'nenhum' };
+    const alvo = pagina({ ...fazer, acao: 'conferir' }).alvo;
+    const r = pagina({ acao: 'reagir', fim: { texto: 'Fim' }, regras: [{ quando: { texto: 'Vai' }, fazer: { ...fazer, alvo } }] });
+    bloco.innerText = tipo === 'placar' ? 'Pontos 1' : 'Apagar foto?';
+    p.mudar('Vai');
+    p.mudar('Fim');
+    assert.equal(cliques, 1, tipo);
+    assert.match((await r).texto, tipo === 'placar' ? /Condição atendida/ : /página mudou/);
+  }
+});
+
+test('esperar e reagir ignoram editor privado e usam innerText na página comum', async t => {
+  const editor = botao('', { tagName: 'DIV', type: '', matches: () => true,
+    getAttribute: (k: string) => k === 'aria-label' ? 'Senha' : '',
+    closest: (s: string) => s.startsWith('script') ? editor : null });
+  const p = paginaDinamica(t, [editor]);
+  const corpo = p.doc.body;
+  let privado = false, percursos = 0;
+  Object.assign(p.doc, { querySelectorAll: (s: string) => s.includes(':not(:empty)') && !privado ? [] : [editor] });
+  p.doc.createTreeWalker = () => {
+    percursos++;
+    const nos = [{ parentElement: editor, textContent: 'reservado' },
+      { parentElement: corpo, textContent: 'texto ' }, { parentElement: corpo, textContent: 'público' }];
+    let i = -1;
+    return { nextNode: () => ++i < nos.length, get currentNode() { return nos[i]; } };
+  };
+  const espera = pagina({ acao: 'esperar', texto: 'reservado', id: 'espera' });
+  p.mudar('placar');
+  assert.equal(percursos, 0);
+  privado = true;
+  p.mudar('reservado\ntexto público');
+  pagina({ acao: 'interromper', id: 'espera' });
+  assert.match((await espera).texto, /Parado/);
+  const fazer = { acao: 'teclar', tecla: 'a', efeito: 'nenhum' };
+  const alvo = pagina({ ...fazer, acao: 'conferir' }).alvo;
+  const r = pagina({ acao: 'reagir', id: 'regra', regras: [{ quando: { texto: 'reservado' }, fazer: { ...fazer, alvo } }] });
+  pagina({ acao: 'interromper', id: 'regra' });
+  await r;
+  assert.deepEqual(p.eventos, []);
+  const publico = await pagina({ acao: 'esperar', texto: 'texto público', prazoMs: 100 });
+  assert.match(publico.texto, /Condição atendida/);
+  assert.doesNotMatch(publico.texto, /reservado/);
+});
+
+test('keyup vai ao documento se o campo virou senha ou saiu durante a tecla', async t => {
+  const recebidas: string[] = [];
+  const campo = botao('', { tagName: 'INPUT', type: 'text', matches: () => true,
+    dispatchEvent: (e: KeyboardEvent) => recebidas.push(e.type + e.key) });
+  const p = paginaDinamica(t, [campo]);
+  for (const mudanca of [{ type: 'password' }, { isConnected: false }]) {
+    campo.type = 'text';
+    const fazer = { acao: 'teclar', item: 1, tecla: 'a', teclas: ['a', 'b'], segurarMs: 5000, efeito: 'nenhum' };
+    const alvo = pagina({ ...fazer, acao: 'conferir' }).alvo;
+    const r = pagina({ ...fazer, alvo, id: 'tecla' });
+    Object.assign(campo, mudanca);
+    pagina({ acao: 'interromper', id: 'tecla' });
+    assert.match((await r).texto, /Parado/);
+  }
+  assert.deepEqual(recebidas, ['keydowna', 'keydowna']);
+  assert.deepEqual(p.eventos, ['keyup:a:KeyA', 'keyup:a:KeyA']);
+});
+
+test('esperar no lote lê a mudança na própria aba e desconecta inclusive no prazo', async t => {
+  const itens = [botao('Voltar')];
+  const p = paginaDinamica(t, itens);
+  const leitura = p.agir({ acoes: [{ acao: 'esperar', texto: 'pronto' }, { acao: 'esperar', controle: 'Voltar', evento: 'sumir' }] });
+  await p.pronto;
+  p.mudar('carregando');
+  assert.ok(p.observando());
+  itens.pop();
+  p.mudar('Agora pronto');
+  const r = await leitura;
+  assert.equal(r.isError, false);
+  assert.match(r.texto, /\d+ ms[\s\S]*Agora pronto/);
+  assert.deepEqual(p.comandos, ['esperar', 'esperar']);
+  assert.equal(p.observando(), false);
+  const prazo = await p.agir({ acao: 'esperar', controle: 'Voltar', prazoMs: 5 });
+  assert.equal(prazo.isError, true);
+  assert.match(prazo.texto, /Prazo encerrado/);
+  assert.equal(p.observando(), false);
+});
+
+test('teclar envia pares ao documento em canvas e ao item, sem trocar foco', async t => {
+  const campo = botao('Jogar');
+  const p = paginaDinamica(t, [campo]);
+  const recebidas: string[] = [];
+  Object.assign(campo, { dispatchEvent: (e: KeyboardEvent) => recebidas.push(e.type + e.key) });
+  p.doc.activeElement = { tagName: 'CANVAS' };
+  const r = await p.agir({ acao: 'teclar', teclas: ['ArrowUp', 'Space', 'Esc', 'Tab', 'z', '4'], intervaloMs: 1, segurarMs: 1, efeito: 'nenhum' });
+  assert.equal(r.isError, false, r.texto);
+  assert.deepEqual(p.eventos, ['ArrowUp:ArrowUp', ' :Space', 'Escape:Escape', 'Tab:Tab', 'z:KeyZ', '4:Digit4']
+    .flatMap(t => ['keydown:' + t, 'keyup:' + t]));
+  await p.agir({ acao: 'teclar', item: 1, tecla: 'ArrowLeft', efeito: 'nenhum' });
+  p.doc.activeElement = campo;
+  await p.agir({ acao: 'teclar', tecla: 'ArrowRight', efeito: 'nenhum' });
+  assert.deepEqual(recebidas, ['keydownArrowLeft', 'keyupArrowLeft', 'keydownArrowRight', 'keyupArrowRight']);
+});
+
+test('reagir detecta bordas e mudanças locais até o fim, sem consultas ao modelo', async t => {
+  let cliques = 0;
+  const placar = botao('Pontos 0');
+  const p = paginaDinamica(t, [botao('Pular', { click: () => cliques++ }), placar]);
+  const partida = p.agir({ acao: 'reagir', fim: { texto: 'Vitória' }, regras: [
+    { quando: { texto: 'Agora' }, fazer: { acao: 'clicar', item: 1, efeito: 'nenhum' } },
+    { quando: { item: 2, evento: 'mudar' }, fazer: { acao: 'teclar', tecla: 'Space', efeito: 'nenhum' } },
+  ] });
+  await p.pronto;
+  p.mudar('Agora');
+  assert.equal(cliques, 1);
+  placar.innerText = 'Pontos 1';
+  p.mudar('Agora mesmo');
+  p.mudar('Pausa');
+  p.mudar('Agora');
+  p.mudar('Vitória');
+  const r = await partida;
+  assert.equal(r.isError, false, r.texto);
+  assert.deepEqual(p.comandos, ['conferir', 'conferir', 'reagir']);
+  assert.match(r.texto, /Agora.*2x.*\d+ ms[\s\S]*teclar 1x[\s\S]*Vitória/);
+  assert.equal(cliques, 2);
+  assert.deepEqual(p.eventos, ['keydown: :Space', 'keyup: :Space']);
+  assert.equal(p.observando(), false);
+});
+
+test('o sim vem antes de armar, até para Enter no meio da sequência, e mudança de alvo interrompe', async t => {
+  let cliques = 0;
+  const form = { action: 'https://8.8.8.8/', getAttribute: () => 'get' };
+  const campo = botao('', { tagName: 'INPUT', type: 'text', form });
+  const jogar = botao('Jogar', { click: () => cliques++ });
+  const p = paginaDinamica(t, [campo, botao('Publicar', { form }), jogar]);
+  const regra = (fazer: object) => ({ acao: 'reagir', regras: [{ quando: { texto: 'Vai' }, fazer: { efeito: 'nenhum', ...fazer } }] });
+  const negado = await p.chrome.agir(regra({ acao: 'teclar', item: 1, teclas: ['a', 'Enter'] }), sinal, async resumo => {
+    assert.match(resumo, /Publicar/);
+    assert.equal(p.observando(), false);
+    return 'Recusado';
+  });
+  assert.equal(negado, 'Recusado');
+  assert.deepEqual(p.comandos, ['conferir']);
+  const partida = p.agir(regra({ acao: 'clicar', item: 3 }));
+  await p.pronto;
+  jogar.innerText = 'Comprar';
+  p.mudar('Vai');
+  const r = await partida;
+  assert.equal(r.isError, true);
+  assert.match(r.texto, /Comprar/);
+  assert.equal(cliques, 0);
+});
+
+test('foco privado impede tecla e a troca por cartão interrompe a regra sem consultar o valor', async t => {
+  const e = botao('', { tagName: 'INPUT', type: 'password', matches: () => true });
+  Object.defineProperty(e, 'value', { get() { throw Error('leu o campo privado'); } });
+  const p = paginaDinamica(t, [e]);
+  p.doc.activeElement = e;
+  const fazer = { acao: 'teclar', tecla: 'a', efeito: 'nenhum' };
+  assert.match((await p.agir(fazer)).texto, /campo só do dono/);
+  p.doc.activeElement = p.doc.body;
+  const jogo = p.agir({ acao: 'reagir', regras: [{ quando: { texto: 'Já' }, fazer }] });
+  await p.pronto;
+  Object.assign(e, { type: 'text', autocomplete: 'cc-number' });
+  p.doc.activeElement = e;
+  p.mudar('Já');
+  assert.match((await jogo).texto, /campo só do dono/);
+  assert.deepEqual(p.eventos, []);
+});
+
+test('soltar libera a tecla na hora, cancela o resto e desliga a observação', async t => {
+  const p = paginaDinamica(t);
+  const fazer = { acao: 'teclar', teclas: ['ArrowUp', 'b'], segurarMs: 5000, efeito: 'nenhum' };
+  const jogo = p.agir({ acao: 'reagir', regras: [{ quando: { texto: 'Já' }, fazer }] });
+  await p.pronto;
+  p.mudar('Já');
+  assert.deepEqual(p.eventos, ['keydown:ArrowUp:ArrowUp']);
+  pagina({ acao: 'soltar' });
+  assert.deepEqual(p.eventos, ['keydown:ArrowUp:ArrowUp', 'keyup:ArrowUp:ArrowUp']);
+  assert.equal(p.observando(), false);
+  assert.match((await jogo).texto, /Parado/);
+});
+
+test('valida regras e limites antes de qualquer passo do lote', async t => {
+  const p = paginaDinamica(t);
+  const regra = { quando: { texto: 'Vai' }, fazer: { acao: 'teclar', tecla: 'a', efeito: 'nenhum' } };
+  for (const passo of [{ acao: 'esperar', prazoMs: 30001, texto: 'a' }, { acao: 'reagir', regras: Array(11).fill(regra) },
+    { acao: 'reagir', prazoMs: 60001, regras: [regra] }, { acao: 'reagir', regras: [{ ...regra, fazer: { acao: 'clicar', item: 1 } }] },
+    { ...regra.fazer, tecla: 'F11' }, { ...regra.fazer, intervaloMs: -1 }]) {
+    const r = await p.agir({ acoes: [{ acao: 'ler' }, passo] });
+    assert.equal(r.isError, true);
+    assert.match(r.texto, /inválid|10 regras|efeito/);
+  }
+  assert.deepEqual(p.comandos, []);
+});
+
+test('carga lenta em abrir + esperar observa antes de complete sem ativar a aba', async t => {
+  let observou = false;
+  const abas = new Abas({
+    tabs: {
+      create: async ({ active }: any) => { assert.equal(active, false); return { id: 7 }; },
+      group: async () => 2, update: async (_: number, d: any) => assert.deepEqual(d, { url: 'https://8.8.8.8/' }),
+      get: async () => ({ groupId: 2, status: 'loading', url: 'https://8.8.8.8/' }),
+    },
+    tabGroups: { update() {} }, storage: { session: { set() {} } },
+    scripting: { executeScript: async ({ injectImmediately, args: [d] }: any) => {
+      assert.equal(injectImmediately, true);
+      assert.equal(d.acao, 'esperar');
+      assert.equal(d.prazoMs, 30000);
+      observou = true;
+      return [{ result: { ok: true, texto: 'Pronta' } }];
+    } },
+  });
+  const c = simularExtensao(t, d => abas.agir(d));
+  const r = await c.agir({ acoes: [{ acao: 'abrir', endereco: 'https://8.8.8.8/' },
+    { acao: 'esperar', texto: 'Pronta' }] }, sinal, async () => assert.fail());
+  assert.equal(observou, true, r);
+  assert.match(r, /Pronta/);
+});
+
+test('regra aprovada executa uma vez e mantém a conferência do total', async t => {
+  let cliques = 0, pedidos = 0;
+  const pagar = botao('Pagar', { click: () => cliques++ });
+  const p = paginaDinamica(t, [pagar]);
+  p.mudar('Total: R$ 50');
+  const comprar = (total: number) => p.chrome.agirComResultado({ acao: 'reagir', prazoMs: 500, regras: [{
+    quando: { texto: 'Total' }, fazer: { acao: 'clicar', item: 1, efeito: 'nenhum' },
+  }] }, sinal, async (_, detalhe) => {
+    assert.match(detalhe, /R\$ 50/);
+    assert.equal(p.observando(), false);
+    pedidos++;
+    p.mudar('Total: R$ ' + total);
+    return null;
+  });
+  assert.equal((await comprar(50)).isError, false);
+  assert.equal((await comprar(55)).isError, true);
+  assert.deepEqual([pedidos, cliques, p.observando()], [2, 1, false]);
+});
+
+test('escrita local dispara input e change e para se o campo virar cartão', async t => {
+  const eventos: string[] = [];
+  const campo = botao('', { type: 'text', tagName: 'INPUT', matches: () => true,
+    dispatchEvent: (e: Event) => eventos.push(e.type) });
+  let valor = '';
+  Object.setPrototypeOf(campo, { set value(v: string) { valor = v; } });
+  const p = paginaDinamica(t, [campo]);
+  const jogo = p.agir({ acao: 'reagir', regras: [
+    { quando: { texto: 'Nome' }, fazer: { acao: 'escrever', item: 1, texto: 'Lua' } },
+  ] });
+  await p.pronto;
+  p.mudar('Nome');
+  assert.equal(valor, 'Lua');
+  p.mudar('Outro');
+  Object.assign(campo, { autocomplete: 'cc-number' });
+  p.mudar('Nome');
+  assert.match((await jogo).texto, /campo só do dono/);
+  assert.deepEqual(eventos, ['input', 'change']);
+});
+
+test('atraso do temporizador oculto identifica a tecla segurada', async t => {
+  const p = paginaDinamica(t);
+  let agora = 0;
+  t.mock.method(performance, 'now', () => agora);
+  p.doc.dispatchEvent = (e: KeyboardEvent) => { if (e.type === 'keyup') agora = 800; };
+  const r = await p.agir({ acao: 'teclar', tecla: 'Space', segurarMs: 1, efeito: 'nenhum' });
+  assert.match(r.texto, /segurarMs atrasou 799 ms/);
+  const abas = new Abas({
+    tabs: { get: async () => ({ groupId: 2 }) }, storage: { session: { set() {} } },
+    scripting: { executeScript: async ({ args: [d] }: any) => [{ result: await pagina(d) }] },
+  }, [7], 2);
+  const chrome = simularExtensao(t, d => abas.agir(d));
+  p.doc.dispatchEvent = (e: KeyboardEvent) => {
+    if (e.type === 'keyup') {
+      agora += 800;
+      p.doc.activeElement = botao('', { tagName: 'INPUT', type: 'password' });
+    }
+  };
+  const bloqueio = await chrome.agir({ acao: 'teclar', teclas: ['a', 'b'], segurarMs: 1, efeito: 'nenhum' }, sinal, async () => assert.fail());
+  assert.match(bloqueio, /campo só do dono[\s\S]*segurarMs/);
+  assert.equal(abas.dono, 7);
+});
+
+test('reagir bloqueia repetição se a navegação destruir a resposta da página', async () => {
+  let injecoes = 0;
+  const abas = new Abas({
+    tabs: { get: async () => ({ groupId: 2 }) }, storage: { session: { set() {} } },
+    scripting: { executeScript: async () => { injecoes++; return [{ result: null }]; } },
+  }, [7], 2);
+  await assert.rejects(abas.agir({ acao: 'reagir' }), /Use ler/);
+  assert.match((await abas.agir({ acao: 'clicar' })).texto, /Use ler/);
+  assert.equal(injecoes, 1);
+});
+
+test('a extensão continua depois dos primeiros 10 mil caracteres sem perder o fim do artigo', async t => {
+  const { document } = instalarPagina(t, []);
+  const artigos = [{}, {}].map(grupo => botao('', { closest: (s: string) => s.startsWith('article') ? grupo : null }));
+  const trechos = ['a'.repeat(10001), 'b'.repeat(10500), 'Conclusão do artigo'];
+  document.createTreeWalker = () => {
+    let i = -1;
+    return { nextNode: () => ++i < trechos.length, get currentNode() { return { parentElement: artigos[i > 1 ? 1 : 0], textContent: trechos[i] }; } };
+  };
+  const c = simularExtensao(t, pagina);
+  const ler = (inicio?: number) => c.agir({ acao: 'ler', inicio }, sinal, async () => assert.fail('só leitura'));
+  assert.match(await ler(), /inicio=10000/);
+  assert.match(await ler(10000), /inicio=20000/);
+  const fim = await ler(20000);
+  assert.match(fim, /Conclusão do artigo/);
+  assert.doesNotMatch(fim, /inicio=/);
+  assert.match(await ler(), /Sem novidades/);
+});
+
+test('navegador próprio continua a leitura na mesma página e rodada, sem carregar de novo', async t => {
+  const nav = new Navegadores({ pasta: '.', binario: null, segredo: () => null, aprovar: async () => assert.fail() });
+  t.after(() => nav.fecharTudo());
+  let url = 'https://artigo.test/', leituras = 0;
+  const aba = { page: { url: () => url, waitForLoadState: async () => {},
+    evaluate: async () => ({ titulo: 'Artigo', elementos: [], texto: 'a'.repeat(12000) + 'Fim ' + (++leituras) }) } };
+  t.mock.method(nav as any, 'minhaVez', async () => aba);
+  assert.match(await nav.ver('teste', sinal), /inicio=12000/);
+  assert.match(await nav.ver('teste', sinal, 12000), /Fim 1/);
+  await assert.rejects(nav.ver('teste', new AbortController().signal, 12000));
+  url += 'outra';
+  await assert.rejects(nav.ver('teste', sinal, 12000));
+});
+
+test('pesquisa abre aba própria por padrão e mantém o sim em endereços com ação', async t => {
+  const chamadas: any[] = [];
+  const c = simularExtensao(t, d => { chamadas.push(d); return { ok: true, texto: 'abri' }; });
+  const abrir = (rota: string) => c.agir({ acao: 'abrir', endereco: 'https://8.8.8.8/' + rota }, sinal, async () => 'recusado');
+  assert.equal(await abrir('artigo'), 'abri');
+  assert.equal(chamadas[0].nova, true);
+  assert.equal(await abrir('checkout'), 'recusado');
+  assert.equal(chamadas.length, 1);
+});
 
 test('RF4 1 — sem efeito válido o próprio bot recebe erro antes de executar o lote', async t => {
   let chamadas = 0;
@@ -413,7 +819,9 @@ test('regressão 5 — ocupado e consulta não geram comprovante na voz', async 
   const esquema = lista.result.tools.find((f: any) => f.name === 'chrome').inputSchema;
   for (const passo of [esquema, esquema.properties.acoes.items]) {
     assert.deepEqual(passo.if.properties.acao.enum, ['clicar', 'teclar']);
-    assert.equal(passo.properties.tecla.const, 'Enter');
+    assert.match(passo.properties.tecla.description, /ArrowUp/);
+    assert.equal(passo.properties.regras.maxItems, 10);
+    assert.deepEqual(passo.properties.regras.items.properties.fazer.then.required, ['efeito']);
     assert.deepEqual(passo.then.required, ['efeito']);
     assert.deepEqual(passo.properties.efeito.enum, ['nenhum', 'enviar', 'publicar', 'apagar', 'comprar', 'conta']);
   }
@@ -513,18 +921,69 @@ test('regressão 8 — quadro oculto pode ser cancelado ao mostrar a aba', t => 
   assert.equal(cancelAnimationFrame, cancelar);
 });
 
-async function conectar(c: Chrome) {
+async function conectar(c: Chrome, anuncio: object = { versao }) {
   const pin = c.ajustes(4517).codigo.split('-')[1];
   const transporte = async (_: string, init: RequestInit) => {
     const r = await c.receber(origem, JSON.parse(String(init.body)), sinal);
     return Response.json(r, { status: r ? 200 : 403 });
   };
   const par = await enviar({ segredo: pin }, { tipo: 'parear' }, sinal, origem, transporte);
-  const buscar = (d = {}) => enviar(par, { tipo: 'buscar', ...d }, sinal, origem, transporte);
+  const buscar = (d = {}) => enviar(par, { tipo: 'buscar', ...anuncio, ...d }, sinal, origem, transporte);
   const espera = buscar();
   while (!c.ligada) await new Promise(resolve => setImmediate(resolve));
   return { buscar, espera, par, transporte };
 }
+
+test('versão ausente ou diferente recusa sequências antes do lote e mantém Enter', { timeout: 3000 }, async t => {
+  for (const anuncio of [{}, { versao: '0.3.1', abas: 1 }]) {
+    const c = new Chrome();
+    t.after(() => c.parar());
+    const { espera, buscar } = await conectar(c, anuncio);
+    const enter = { acao: 'teclar', item: 1, efeito: 'nenhum' };
+    for (const passo of [{ ...enter, teclas: ['ArrowDown', 'Enter'] }, { ...enter, tecla: 'ArrowDown' },
+      { acao: 'esperar', texto: 'Já' }, { acao: 'reagir', regras: [{ quando: { texto: 'Já' }, fazer: enter }] }]) {
+      const r = await c.agir({ acoes: [{ acao: 'ler' }, passo] }, sinal, async () => null);
+      assert.match(r, /Recarregue a extensão/);
+    }
+    const r = c.agir(enter, sinal, async () => null);
+    const conferir = await espera;
+    assert.equal(conferir.acao, 'conferir');
+    const d = await buscar({ id: conferir.id, aba: 7, texto: 'OK', nome: 'OK', alvo: 'ok', url: 'https://8.8.8.8/' });
+    assert.equal(d.tecla, 'Enter');
+    const proxima = buscar({ id: d.id, ok: true, texto: 'Feito.' });
+    assert.equal(await r, 'Feito.');
+    c.parar();
+    await proxima;
+  }
+});
+
+test('versão muda durante a conferência sem entregar a sequência nem recarregar em uso', { timeout: 3000 }, async t => {
+  const c = new Chrome();
+  t.after(() => c.parar());
+  const { espera, buscar } = await conectar(c);
+  const resultado = c.agir({ acao: 'teclar', item: 1, teclas: ['ArrowDown', 'Enter'], efeito: 'nenhum' }, sinal, async () => null);
+  const conferir = await espera;
+  assert.equal(conferir.acao, 'conferir');
+  const d = await buscar({ versao: '0.3.1', abas: 0, id: conferir.id, aba: 7, texto: 'OK', nome: 'OK', alvo: 'ok', url: 'https://8.8.8.8/' });
+  assert.deepEqual(d, {});
+  assert.match(await resultado, /Recarregue a extensão/);
+});
+
+test('vigia interrompe a espera pelo canal autenticado sem aguardar o prazo da página', async () => {
+  const c = new Chrome();
+  const { espera, par, transporte } = await conectar(c);
+  const tarefa = new AbortController();
+  const resultado = c.agir({ acao: 'esperar', texto: 'Pronto' }, tarefa.signal, async () => null);
+  const d = await Promise.race([espera, resultado.then(() => null)]);
+  if (!d) c.parar();
+  assert.ok(d);
+  assert.equal(d.acao, 'esperar');
+  const vigia = enviar(par, { tipo: 'vigiar', id: d.id }, sinal, origem, transporte);
+  await new Promise(resolve => setImmediate(resolve));
+  tarefa.abort();
+  assert.deepEqual(await vigia, { parar: true });
+  assert.match(await resultado, /interrompido/);
+});
 
 test('Ajustes, pareamento local e ferramenta pela porta do líder', async () => {
   let resposta = '';
@@ -610,17 +1069,43 @@ test('somente abas criadas aqui, inclusive dentro do grupo, e Parar solta sem fe
   assert.equal(abas.ids.size, 0);
 });
 
-test('campo privado pausa as demais ações até o dono continuar', async () => {
+test('campo privado prende só a aba dele até o dono continuar', async () => {
+  const fechadas: number[] = [];
+  let texto = 'campo só do dono';
   const abas = new Abas({
-    tabs: { get: async () => ({ groupId: 2 }) },
+    tabs: { get: async () => ({ groupId: 2 }), remove: async (id: number) => { fechadas.push(id); } },
     storage: { session: { set: async () => {} } },
-    scripting: { executeScript: async () => [{ result: { texto: 'campo só do dono' } }] },
-  }, [7], 2);
+    scripting: { executeScript: async () => [{ result: { ok: texto === 'Feito.', texto } }] },
+  }, [5, 7], 2);
   await abas.agir({ acao: 'conferir', item: 1 });
   assert.equal(abas.dono, 7);
-  assert.equal((await abas.agir({ acao: 'fechar' })).texto, 'campo só do dono');
-  abas.dono = null;
+  texto = 'Feito.';
+  assert.equal((await abas.agir({ acao: 'ler' })).texto, 'campo só do dono');
   assert.match((await abas.agir({ acao: 'ver' })).texto, /7/);
+  assert.equal((await abas.agir({ acao: 'ler', aba: 5 })).texto, 'Feito.');
+  assert.equal(abas.dono, 7);
+  assert.equal((await abas.agir({ acao: 'fechar', aba: 7 })).texto, 'Aba fechada.');
+  assert.deepEqual(fechadas, [7]);
+  assert.equal(abas.dono, null);
+});
+
+test('aba que o navegador pôs para dormir acorda e não prende a extensão', async t => {
+  let frozen = true;
+  const feito: string[] = [];
+  const abas = new Abas({
+    tabs: { get: async () => ({ groupId: 2, frozen }), reload: async () => { feito.push('recarregou'); frozen = false; } },
+    storage: { session: { set: async () => {} } },
+    scripting: { executeScript: ({ args: [d] }: any) => { feito.push(d.acao); return frozen || d.acao === 'clicar' ? new Promise(() => {}) : Promise.resolve([{ result: { ok: true, texto: 'Página' } }]); } },
+  }, [7], 2);
+  assert.equal((await abas.agir({ acao: 'ler' })).texto, 'Página');
+  assert.deepEqual(feito, ['recarregou', 'ler']);
+  // Acordada, mas travada por dentro: o comando desiste e a próxima leitura funciona.
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const preso = assert.rejects(abas.agir({ acao: 'clicar', item: 1 }), /não respondeu/);
+  for (let i = 0; i < 5; i++) await Promise.resolve();
+  t.mock.timers.tick(10_000);
+  await preso;
+  assert.equal((await abas.agir({ acao: 'ler' })).texto, 'Página');
 });
 
 test('recusar o envio encerra a ação sem entregar o clique', async () => {
@@ -954,6 +1439,28 @@ test('fechar solta a ativa, preserva o aviso no lote e fecha só a inativa', asy
   assert.deepEqual(ids, []);
 });
 
+test('parar durante a consulta de _blank impede criar ou navegar', async () => {
+  for (const cancelarNa of [2, 3]) {
+    const fim = new AbortController();
+    let consultas = 0, criadas = 0, navegacoes = 0;
+    const abas = new Abas({
+      tabs: {
+        get: async () => {
+          if (++consultas === cancelarNa) fim.abort();
+          return { groupId: 2 };
+        },
+        create: async () => { criadas++; return { id: 9 }; },
+        group: async () => 2, update: async () => { navegacoes++; },
+      },
+      storage: { session: { set() {} } },
+      scripting: { executeScript: async () => [{ result: { ok: true, nova: 'https://8.8.8.8/' } }] },
+    }, [7], 2);
+    await assert.rejects(abas.agir({ acao: 'reagir' }, fim.signal), { name: 'AbortError' });
+    assert.equal(criadas, cancelarNa === 2 ? 0 : 1);
+    assert.equal(navegacoes, 0);
+  }
+});
+
 test('lista reciclada traz novos itens e target=_blank é criado pelo worker sem clique nativo', async t => {
   const w = globalThis as any;
   let cliques = 0;
@@ -1037,36 +1544,129 @@ test('porta reúne notas da tarefa com a fonte da aba e sem a consulta privada',
   } finally { await c.fechar(); }
 });
 
-test('desligar pelo chat solta o grupo mesmo em campo privado, corta a reconexão e o popup religa', async t => {
+async function montarWorker(t: TestContext, sessao: any, instalada = versao) {
   const c = new Chrome();
   const { espera, par, transporte } = await conectar(c);
   const w = globalThis as any;
   let mensagem: any, alarme: any, atualizar: any;
   const injecoes: any[] = [];
   const estado = { ativa: true, ...par, porta: 1234 };
-  const sessao = { ids: [7], grupo: 2, dono: 7 };
-  const area = (s: any) => ({ get: async () => ({ ...s }), set: async (d: any) => { Object.assign(s, d); } });
+  const area = (s: any) => ({ get: async () => ({ ...s }), set: async (d: any) => { Object.assign(s, d); },
+    remove: async (k: string) => { delete s[k]; } });
   const evento = { addListener() {} };
   const soltas: number[] = [];
   const original = w.fetch;
   w.fetch = transporte;
-  w.location = { origin: origem };
+  w.location = { origin: origem, href: 'https://8.8.8.8/', protocol: 'https:', hostname: '8.8.8.8', pathname: '/' };
   w.chrome = {
-    runtime: { getURL: (s: string) => origem + '/' + s, onMessage: { addListener: (f: any) => { mensagem = f; } }, onStartup: evento },
+    runtime: { getManifest: () => ({ version: instalada }), getURL: (s: string) => origem + '/' + s, onMessage: { addListener: (f: any) => { mensagem = f; } }, onStartup: evento },
     alarms: { create() {}, onAlarm: { addListener: (f: any) => { alarme = f; } } },
     storage: { local: area(estado), session: area(sessao) },
-    tabs: { onRemoved: evento, onUpdated: { addListener: (f: any) => { atualizar = f; } }, ungroup: async (ids: number[]) => soltas.push(...ids) },
+    tabs: { get: async () => ({ groupId: 2 }), onRemoved: evento, onUpdated: { addListener: (f: any) => { atualizar = f; } }, ungroup: async (ids: number[]) => soltas.push(...ids) },
     scripting: { executeScript: async (dados: any) => { injecoes.push(dados); return []; } },
   };
-  t.after(() => { c.parar(); w.fetch = original; delete w.chrome; delete w.location; });
-  // @ts-expect-error módulo real do service worker
-  await import('../extensao/worker.js');
-  await espera;
+  const popup = (tipo: string) => new Promise(resolve => mensagem({ tipo }, { url: origem + '/popup.html' }, resolve));
+  t.after(async () => {
+    if (mensagem && estado.ativa) await popup('parar');
+    c.parar(); w.fetch = original; delete w.chrome; delete w.location;
+  });
+  async function iniciar() {
+    await import(`../extensao/worker.js?instancia=${crypto.randomUUID()}`);
+    await espera;
+  }
+  const agir = (d: object) => c.agir({ ...d }, sinal, async () => null);
+  return { c, iniciar, agir, popup, estado, soltas, injecoes, api: w.chrome, transporte,
+    alarme: () => alarme(), atualizar: (...args: any[]) => atualizar(...args) };
+}
+
+test('extensão ociosa recarrega uma vez e religa sem a sessão', { timeout: 3000 }, async t => {
+  assert.equal(versao, '0.3.2');
+  const sessao: any = {};
+  const w = await montarWorker(t, sessao, '0.3.1');
+  let recargas = 0;
+  const recarregou = Promise.withResolvers<void>();
+  w.api.runtime.reload = () => {
+    recargas++;
+    for (const chave of Object.keys(sessao)) delete sessao[chave];
+    recarregou.resolve();
+  };
+  await w.iniciar();
+  await recarregou.promise;
+  assert.equal(w.estado.ativa, true);
+  w.c.parar();
+  await w.iniciar(); // Pasta instalada ainda é a antiga.
+  for (let i = 0; i < 100 && !w.c.ligada; i++) await new Promise(ok => setTimeout(ok, 5));
+  assert.equal(w.c.ligada, true);
+  assert.match(await w.agir({ acao: 'ver' }), /nenhuma/);
+  assert.equal(recargas, 1);
+});
+
+test('worker não executa Enter ambíguo da casa antiga', { timeout: 3000 }, async t => {
+  const w = await montarWorker(t, { ids: [7], grupo: 2 });
+  await w.iniciar();
+  const r = await (w.c as any).enviar({ acao: 'teclar', item: 1, tecla: 'Enter', efeito: 'nenhum', alvo: 'x' }, sinal);
+  assert.match(r.texto, /Atualize/);
+  assert.equal(w.injecoes.length, 0);
+});
+
+test('reinício do worker interrompe a regra salva antes de outra leitura', { timeout: 3000 }, async t => {
+  // O worker abandonado ainda conta o prazo dele. Aqui isso não pode segurar o processo.
+  const relogio = globalThis.setTimeout;
+  t.mock.method(globalThis, 'setTimeout', (f: any, ms?: number) => { const x = relogio(f, ms); if (ms! >= 10_000) x.unref(); return x; });
+  let cliques = 0;
+  const p = paginaDinamica(t, [botao('Pular', { click: () => cliques++ })]);
+  const sessao: any = { ids: [7, 8], grupo: 2 };
+  const w = await montarWorker(t, sessao);
+  const ordem: string[] = [];
+  const armada = Promise.withResolvers<void>();
+  (globalThis as any).fetch = (url: string, init: RequestInit) =>
+    JSON.parse(String(init.body)).dados.tipo === 'vigiar' ? new Promise(() => {}) : w.transporte(url, init);
+  w.api.scripting.executeScript = async ({ target, args: [d] }: any) => {
+    ordem.push(d.acao + target.tabId);
+    const result = pagina(d);
+    // O worker original desapareceu. Apenas o documento continua executando.
+    if (d.acao === 'reagir') { armada.resolve(); return new Promise(() => {}); }
+    return [{ result: await result }];
+  };
+  await w.iniciar();
+  const r = w.agir({ acao: 'reagir', aba: 7, regras: [{ quando: { texto: 'Vai' },
+    fazer: { acao: 'clicar', item: 1, efeito: 'nenhum' } }] });
+  await armada.promise;
+  assert.deepEqual(sessao.longo, { id: (globalThis as any).darkLune.pedido, aba: 7 });
+  await w.iniciar();
+  assert.match(await r, /interrompido/);
+  await w.agir({ acao: 'ler', aba: 8 });
+  assert.deepEqual(ordem, ['conferir7', 'reagir7', 'interromper7', 'ler8']);
+  assert.equal(sessao.longo, undefined);
+  p.mudar('Vai');
+  assert.equal(cliques, 0);
+});
+
+test('falha só no vigiar encerra o pedido e libera a casa', { timeout: 3000 }, async t => {
+  const p = paginaDinamica(t);
+  const sessao: any = { ids: [7], grupo: 2 };
+  const w = await montarWorker(t, sessao);
+  w.api.scripting.executeScript = async ({ args: [d] }: any) => [{ result: await pagina(d) }];
+  (globalThis as any).fetch = async (url: string, init: RequestInit) => {
+    if (JSON.parse(String(init.body)).dados.tipo === 'vigiar') throw Error('sem transporte');
+    return w.transporte(url, init);
+  };
+  await w.iniciar();
+  const r = await w.agir({ acao: 'esperar', texto: 'Pronto' });
+  assert.match(r, /interrompido/);
+  assert.equal(p.observando(), false);
+  assert.equal(sessao.longo, undefined);
+  assert.match(await w.agir({ acao: 'ver' }), /Abas DarkLune: 7/);
+});
+
+test('desligar pelo chat solta o grupo mesmo em campo privado, corta a reconexão e o popup religa', async t => {
+  const sessao = { ids: [7], grupo: 2, dono: 7 };
+  const { iniciar, c, estado, atualizar, alarme, injecoes, popup, soltas } = await montarWorker(t, sessao);
+  await iniciar();
   await atualizar(8, { status: 'loading' }, { groupId: 2 });
   await atualizar(7, { status: 'loading' }, { groupId: 3 });
   await atualizar(7, { status: 'loading' }, { groupId: 2 });
   assert.deepEqual(injecoes, [{ target: { tabId: 7 }, world: 'MAIN', injectImmediately: true, func: prepararRolagem }]);
-  const popup = (tipo: string) => new Promise(resolve => mensagem({ tipo }, { url: origem + '/popup.html' }, resolve));
   const r = await c.agir({ acao: 'desligar' }, sinal, async () => null);
   assert.match(r, /desligada. Abas soltas/);
   assert.deepEqual(soltas, [7]);

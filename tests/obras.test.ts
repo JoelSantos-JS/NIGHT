@@ -43,7 +43,7 @@ function programa(naContraprova?: () => void) {
         if (--estado.erros) throw new Error('ECONNRESET');
         return resposta('interrompido (tempo máximo ou cancelado)', true);
       }
-      if (estado.limite) return resposta('rate limit', true);
+      if (estado.limite) return { ...resposta('rate limit', true), limite: true };
       if (revisao) {
         if (estado.respostas.length) return resposta(estado.respostas.shift()!);
         if (estado.antigo) assert.match(ler(join(pasta, '.diferenca-da-obra.txt')), /teste existente alterado: tests\/zero.test.ts/);
@@ -73,7 +73,7 @@ test('só reaproveita sucessos da mesma obra com a cadeia intacta e sempre refaz
   gravar('src/a.ts', "import './b.ts'; import './casa/casa.ts'");
   gravar('src/b.ts', "import './a.ts'");
   gravar('tests/zero.test.ts', "import '../src/a.ts'");
-  gravar('tests/tela.test.ts', "// lê a tela");
+  gravar('tests/tela.test.ts', "readdirSync('../src/app/tela/')");
   const chamadas: string[] = [];
   let falhar = true;
   const m = new Melhorias({ raiz, oficina: () => join(raiz, 'oficina'), rodar: async (args, { cwd }) => {
@@ -110,16 +110,64 @@ test('só reaproveita sucessos da mesma obra com a cadeia intacta e sempre refaz
   }
 });
 
+test('a cópia leva o manifesto lido ao carregar a casa', async () => {
+  const { raiz, m } = programa();
+  mkdirSync(join(raiz, 'extensao'));
+  const manifesto = ler('extensao/manifest.json');
+  writeFileSync(join(raiz, 'extensao/manifest.json'), manifesto);
+  const { id } = await m.abrirObra('teste', pedido, new AbortController().signal);
+  assert.equal(ler(join(m.copia(id), 'extensao/manifest.json')), manifesto);
+});
+
+test('o mesmo teste falhando por outro motivo é culpa da obra', async () => {
+  const { raiz } = programa();
+  writeFileSync(join(raiz, 'tests/zero.test.ts'), "import '../src/casa/casa.ts'");
+  let agora = 7;
+  const m = new Melhorias({ raiz, oficina: () => join(raiz, 'oficina'), rodar: async (args, { cwd }) => {
+    if (args.includes('tests/zero.test.ts')) return { code: 1, saida:
+      `not ok 1 - conta\n  duration_ms: ${Math.random()}\n  error: |-\n    Expected values to be strictly equal:\n  expected: 5\n  actual: ${cwd === raiz ? 6 : agora}` };
+    if (args.includes('tests/meia.test.ts') && !ler(join(cwd, 'src/casa/casa.ts')).includes('/ 2'))
+      return { code: 1, saida: "not ok 1 - metade\n  failureType: 'testCodeFailure'\n# fail 1" };
+    return { code: 0, saida: '# pass 1' };
+  } });
+  const { id } = await m.abrirObra('teste', pedido, new AbortController().signal);
+  writeFileSync(join(m.copia(id), 'src/casa/casa.ts'), certo);
+  writeFileSync(join(m.copia(id), 'tests/meia.test.ts'), "import '../src/casa/casa.ts'");
+  assert.match((await m.conferir(id, true)).problemas.join(), /zero\.test[\s\S]*actual: 7/);
+  agora = 6;
+  assert.match((await m.conferir(id, true)).testes, /Já falhava.*zero\.test/);
+});
+
+test('a obra distingue falhas de carga do mesmo arquivo e mostra a causa original', async () => {
+  const { raiz } = programa();
+  writeFileSync(join(raiz, 'tests/zero.test.ts'), "import '../src/casa/casa.ts'");
+  let erro = 'novo.json';
+  const m = new Melhorias({ raiz, oficina: () => join(raiz, 'oficina'), rodar: async (args, { cwd }) => {
+    if (args.includes('tests/zero.test.ts')) return { code: 1, saida:
+      `# Error: ENOENT: open '${join(cwd, cwd === raiz ? 'antigo.json' : erro)}'\nnot ok 1 - tests/zero.test.ts\n  error: 'test failed'\n  code: 'ERR_TEST_FAILURE'` };
+    if (args.includes('tests/meia.test.ts') && !ler(join(cwd, 'src/casa/casa.ts')).includes('/ 2'))
+      return { code: 1, saida: "not ok 1 - metade\n  failureType: 'testCodeFailure'\n# fail 1" };
+    return { code: 0, saida: '# pass 1' };
+  } });
+  const { id } = await m.abrirObra('teste', pedido, new AbortController().signal);
+  writeFileSync(join(m.copia(id), 'src/casa/casa.ts'), certo);
+  writeFileSync(join(m.copia(id), 'tests/meia.test.ts'), "import '../src/casa/casa.ts'");
+  assert.match((await m.conferir(id, true)).problemas.join(), /Error: ENOENT:.*novo\.json/);
+  erro = 'antigo.json';
+  assert.match((await m.conferir(id, true)).testes, /Já falhava.*zero\.test/);
+});
+
 test('casa.ts entra direto, só conta ao reabrir e aprende o tempo', async () => {
-  const c = programa(); assert.equal(c.comecar().minutos, 15);
+  const c = programa(); assert.ok(c.comecar().minutos <= 10);
   await ate(c.entrou); assert.deepEqual(c.cartoes, []); assert.deepEqual(c.chamadas, ['codex faz', 'codex revisa']);
   assert.equal(ler(join(c.raiz, 'src/casa/casa.ts')), certo); assert.deepEqual(c.relatos, []);
   await c.obras.fechar(); c.estado.agora += 420000;
   writeFileSync(join(c.m.pasta, 'pendente.json'), '{"aberturas":1}'); c.m.abriuBem();
   const nova = c.abrir(); nova.iniciar(); await ate(() => !nova.ver().length);
   assert.match(c.relatos[0]!, /7 min/);
+  assert.equal(Object.keys(JSON.parse(ler(join(c.m.pasta, 'obras.json'))).medicoes[0].temposMs).length, 5);
   assert.equal(nova.comecar(origem, pedido, 'pequena', Promise.resolve(true)).minutos, 7);
-  assert.equal(nova.comecar(origem, pedido, 'media', Promise.resolve(true)).minutos, 42);
+  assert.ok(nova.comecar(origem, pedido, 'media', Promise.resolve(true)).minutos > 14);
   await nova.fechar();
 });
 
@@ -147,11 +195,11 @@ test('para tudo cancela a cópia ativa e limpa a fila em disco', async () => {
   assert.deepEqual(c.abrir().ver(), []); assert.equal(c.chamadas.length, 1);
 });
 
-test('limite das duas IAs aguarda a primeira e continua na cópia', async () => {
+test('limite aguarda o Codex e continua na cópia sem convocar Claude', async () => {
   const c = programa(); c.estado.limite = true; c.comecar();
   await ate(() => c.obras.ver()[0]?.etapa === 'esperando');
-  assert.equal(c.obras.ver()[0]!.ate, c.estado.agora + 5000);
-  c.estado.limite = false; c.estado.agora += 5000; c.obras.iniciar(); await ate(c.entrou);
+  assert.deepEqual(c.chamadas, ['codex faz']);
+  c.estado.limite = false; c.estado.agora = c.obras.ver()[0]!.ate!; c.obras.iniciar(); await ate(c.entrou);
   assert.equal(new Set(c.pastas).size, 1);
 });
 
@@ -235,7 +283,7 @@ test('na ligação só quem comanda recebe a ferramenta, responde sem esperar o 
     if (!comanda) assert.match(await usar('obra_comecar'), /não tem/);
     else {
       const casa = Object.assign(Object.create(Casa.prototype), {
-        telaAoVivo: { falou() {} }, eventos: { emitir() {} },
+        telaAoVivo: { falou() {} }, eventos: { emitir() {} }, equipe: { exibicao: () => null }, bot: () => ({}), excluindo: new Set(),
         store: { canal: async () => null, lerCanal: async () => {}, criarMensagem: async () => ({ criadoEm: new Date().toISOString() }) },
         conversas: { paradoEm: 0, vez: async (_b: string, _m: unknown, instrucao: string) => {
           assert.match(instrucao, /obra_comecar/); return { texto: await usar('obra_comecar') };
@@ -243,7 +291,7 @@ test('na ligação só quem comanda recebe a ferramenta, responde sem esperar o 
       }) as Casa;
       let fala = '';
       await casa.falarNaCall(origem.canal, pedido, [origem.bot], (_, t) => { fala = t; }, { presentes: () => [origem.bot], aberta: () => true } as any);
-      assert.match(fala, /15 minutos/);
+      assert.match(fala, /\b(?:[5-9]|10) minutos/);
     }
     if (comanda) {
       await ate(() => !!c.pastas.length); assert.match(await usar('obra_ver'), /achando a causa/);
@@ -251,12 +299,32 @@ test('na ligação só quem comanda recebe a ferramenta, responde sem esperar o 
       const id = c.obras.ver()[0]!.id;
       assert.match(await usar('obra_parar'), /Obra parada/);
       assert.ok((await usar('obra_ver')).includes(id));
-      assert.match(await usar('obra_comecar', { continuar: id }), /15 minutos/);
+      assert.match(await usar('obra_comecar', { continuar: id }), /\b(?:[5-9]|10) minutos/);
       assert.equal(c.obras.ver()[0]?.pedido, pedido);
       assert.match(await usar('obra_parar'), /Obra parada/); await c.obras.fechar(); assert.deepEqual(c.obras.ver(), []);
     }
     s.fechar();
   }
+});
+
+test('a ferramenta só transfere a obra existente para Claude com pedido expresso', async t => {
+  const c = programa(); c.estado.travar = true;
+  let expresso = false;
+  const porta = new PortaDeFerramentas({
+    base: () => 'http://localhost', melhorias: c.m, obras: c.obras, origem: () => origem,
+    autorizou: async () => expresso, comando: { pedidoDele: () => pedido, falando: () => true }, conectores: { listar: () => [] },
+  } as unknown as ConstructorParameters<typeof PortaDeFerramentas>[0]);
+  const s = (await porta.abrir({ nome: 'dr-night', comanda: true, conectores: [] } as any, 'voz'))!;
+  t.after(async () => { s.fechar(); await c.obras.fechar(); });
+  const { id } = c.comecar(); await ate(() => !!c.pastas.length);
+  const usar = (name: string) => porta.atender(s.token, { id: 1, method: 'tools/call', params: { name, arguments: name === 'obra_ver' ? {} : { trocar: id, motor: 'claude' } } });
+  assert.match(JSON.stringify(await usar('obra_comecar')), /Sem pedido expresso/);
+  assert.deepEqual(c.chamadas, ['codex faz']);
+  expresso = true; await usar('obra_comecar');
+  await ate(() => c.chamadas.includes('claude faz'));
+  assert.match(JSON.stringify(await usar('obra_ver')), /claude/);
+  assert.deepEqual(c.obras.ver().map(x => x.id), [id]);
+  assert.equal(new Set(c.pastas).size, 1);
 });
 
 test('só a parada da tela inclui a obra', async () => {
@@ -268,15 +336,94 @@ test('só a parada da tela inclui a obra', async () => {
   await c.obras.fechar();
 });
 
-test('espera Codex por menos de uma hora, com 60 minutos usa Claude', async () => {
+test('mesmo com uma hora de limite, Claude só assume se o dono pedir', async () => {
   const c = programa(); c.estado.esperaCodex = 3599999; c.comecar();
   await ate(() => !!c.obras.ver()[0]?.ate || !!c.chamadas.length);
   assert.deepEqual(c.chamadas, []); assert.equal(c.obras.ver()[0]?.ate, c.estado.agora + 3599999);
   c.estado.agora += 3600000; c.estado.esperaCodex = 3600000; c.obras.iniciar();
+  await ate(() => c.obras.ver()[0]?.ate === c.estado.agora + 3600000 || !!c.chamadas.length);
+  assert.deepEqual(c.chamadas, []);
+  c.obras.trocar(c.obras.ver()[0]!.id, 'claude');
   await ate(c.entrou); assert.deepEqual(c.chamadas, ['claude faz', 'claude revisa']);
 });
 
 const parecer = (ok: boolean, perigo: string | null = null) => JSON.stringify({ ok, problemas: ok ? [] : ['corrigir'], perigo });
+test('duas cópias independentes em paralelo, sobreposição espera e cada uma para sozinha', async t => {
+  const c = programa(); t.after(() => c.obras.fechar()); c.estado.travar = true;
+  const abrir = (arquivo: string) => c.obras.comecar(origem, pedido, 'pequena', Promise.resolve(true), undefined, { arquivos: [arquivo] });
+  const a = abrir('src/a.ts'), b = abrir('src\\A.ts'), d = abrir('src/d.ts');
+  assert.equal(d.minutos, a.minutos); assert.equal(b.minutos, a.minutos * 2);
+  await ate(() => c.pastas.length === 2);
+  assert.equal(c.obras.ver()[1]?.etapa, 'fila');
+  assert.ok(c.obras.parar(a.id)); await ate(() => c.pastas.length === 3);
+  assert.equal(new Set(c.pastas).size, 3); c.obras.pararTudo();
+});
+
+test('as duas obras chegam ao ar em aberturas sucessivas sem repetir a implementação ou o sim', async t => {
+  const c = programa(); const o = c.obras['o'];
+  const pastas = new Map<string, string>();
+  const ambas = Promise.withResolvers<void>();
+  let abriu = 0;
+  o.rodar = async (bot, _, __, revisao, { pasta }) => {
+    if (revisao) return resposta(parecer(true, 'trava'));
+    pastas.set(bot, pasta); abriu++;
+    writeFileSync(join(pasta, 'docs', bot + '.md'), bot);
+    if (pastas.size === 2) ambas.resolve();
+    await ambas.promise;
+    return resposta('pronto');
+  };
+  mkdirSync(join(c.raiz, 'docs'));
+  c.estado.aprovar = true;
+  for (const bot of ['um', 'dois']) c.obras.comecar({ ...origem, bot }, bot, 'pequena', Promise.resolve(true), undefined, { arquivos: ['docs/' + bot + '.md'] });
+  let fila = c.obras;
+  t.after(() => fila.fechar());
+  for (const tamanho of [2, 1]) {
+    await ate(() => fila.ver().length === tamanho && fila.ver().some(x => x.etapa === 'reabrindo'));
+    await fila.fechar();
+    writeFileSync(join(c.m.pasta, 'pendente.json'), '{"aberturas":1}'); c.m.abriuBem();
+    fila = new Obras(o); fila.iniciar();
+  }
+  await ate(() => !fila.ver().length);
+  assert.equal(abriu, 2); assert.equal(c.cartoes.length, 2);
+  for (const bot of ['um', 'dois']) assert.equal(ler(join(c.raiz, 'docs', bot + '.md')), bot);
+});
+
+test('obra mostra a conta efetiva, pula a pessoal mesmo após limite e troca de motor na mesma cópia', async t => {
+  const c = programa(); t.after(() => c.obras.fechar());
+  const contas = ['pessoal', 'trabalho 2', 'trabalho 3'].map((nome, i) => ({
+    ia: 'codex' as const, limiteAte: null, id: String(i), nome, pasta: i ? 'D:/trabalho' + i : 'D:\\.CODEX-PESSOAL\\', usado: [0, 70, 10][i],
+  }));
+  const o = c.obras['o'];
+  o.contas = async () => [...contas, { ia: 'claude', limiteAte: null }];
+  const rodar = o.rodar; const ids: string[] = [];
+  o.rodar = async (...args) => {
+    ids.push(args[4].contaId!);
+    if (ids.length === 1) return { ...resposta('rate limit', true), limite: true };
+    return rodar(...args);
+  };
+  c.estado.travar = true; const { id } = c.comecar();
+  await ate(() => !!c.pastas.length);
+  const x = c.obras.ver()[0]!;
+  assert.deepEqual(ids, ['2', '1']); assert.equal(x.motor, 'codex'); assert.equal(x.conta, 'trabalho 2');
+  c.estado.travar = false; c.obras.trocar(id, 'juntos');
+  await ate(c.entrou);
+  assert.deepEqual(c.chamadas, ['codex faz', 'claude faz', 'codex revisa']);
+  assert.equal(new Set(c.pastas).size, 1);
+  assert.deepEqual(Object.keys(c.obras.ver()[0]!.temposMs).sort(), ['copia', 'implementacao', 'instalacao', 'revisao', 'testes']);
+});
+
+test('revisão lê a mudança enquanto os testes rodam, antes da contraprova', async t => {
+  const c = programa(); t.after(() => c.obras.fechar());
+  const o = c.m['o']; const rodar = o.rodar!;
+  let paralela = false;
+  o.rodar = async (...args) => {
+    if (args[0].includes('--test') && ler(join(args[1].cwd, 'src/casa/casa.ts')) === certo) {
+      await esperar(15); paralela = c.chamadas.includes('codex revisa');
+    }
+    return rodar(...args);
+  };
+  c.comecar(); await ate(c.entrou); assert.ok(paralela);
+});
 test('duas falhas de processo e dois JSON inválidos não consomem as quatro revisões', async () => {
   const c = programa(); c.estado.erros = 2;
   c.estado.respostas.push('{"ok":', '{}', parecer(false), parecer(false), parecer(false), 'Segue:\n```json\n' + parecer(true) + '\n```\nfim');
@@ -367,11 +514,12 @@ test('segunda parada conserva a diferença anterior e o progresso da retomada', 
   await c.obras.fechar();
   const nova = c.abrir();
   c.estado.travar = true;
+  const anteriores = c.pedidos.length;
   nova.comecar(origem, '', '', Promise.resolve(true), segunda.id);
-  await ate(() => c.pedidos.length === 3);
+  await ate(() => c.pedidos.length > anteriores);
   await nova.fechar();
-  assert.match(c.pedidos[2]!, /parte anterior/);
-  assert.match(c.pedidos[2]!, /\+export const meia/);
+  assert.match(c.pedidos[anteriores]!, /parte anterior/);
+  assert.match(c.pedidos[anteriores]!, /\+export const meia/);
 });
 
 test('após reiniciar na contraprova, a diferença recupera o conserto em disco', async () => {

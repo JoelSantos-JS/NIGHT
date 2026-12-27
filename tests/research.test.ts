@@ -22,10 +22,10 @@ describe('o que é pesquisa', () => {
   for (const t of yes) test(`pesquisa: "${t}"`, () => assert.equal(kind(t), 'research'));
   for (const t of no) test(`não é pesquisa: "${t}"`, () => assert.notEqual(kind(t), 'research'));
 
-  test('o prompt pede resposta falada, curta, com fonte e sem executar nada', () => {
+  test('o pesquisador lê, cruza e entrega os links sem executar nada', () => {
     const p = researchPrompt('cotação do dólar', 'pt-BR');
-    assert.match(p, /no máximo 4 frases/);
-    assert.match(p, /nome do site/);
+    assert.doesNotMatch(p, /no máximo 4 frases|sem links/);
+    assert.match(p, /fontes primárias.*outro endereço.*links diretos/);
     assert.match(p, /Não execute comandos/);
     assert.match(researchPrompt('x', 'en'), /answer in English/);
   });

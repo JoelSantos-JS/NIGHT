@@ -421,6 +421,23 @@ test('cadastrar exige pasta existente, login ativo e pasta exclusiva', async (t)
   await assert.rejects(f.contas.cadastrar('codex', 'Outra IA', p), /já está em uso/);
 });
 
+test('a conta pessoal continua disponível à conversa, nunca à obra nem como reserva', async t => {
+  const f = preparar(t);
+  const a = await f.contas.cadastrar('codex', 'Uso normal', f.pasta('.codex-pessoal'));
+  const b = await f.contas.cadastrar('codex', 'Trabalho', f.pasta('trabalho'));
+  const inicio = f.chamadas.length;
+  const trabalho = await f.contas.paraObra('codex');
+  assert.ok(trabalho.some(c => c.id === b.id));
+  assert.ok(!trabalho.some(c => c.id === a.id));
+  assert.ok(!f.chamadas.slice(inicio).some(c => c.env.CODEX_HOME === a.pasta));
+  await f.contas.listar();
+  assert.equal(f.contas.escolher('codex', a.id)?.id, a.id);
+  assert.equal(f.contas.escolher('codex', a.id, undefined, true), null);
+  assert.equal(f.contas.escolher('codex', b.id, undefined, true)?.id, b.id);
+  f.contas.limite(b.id);
+  assert.equal(f.contas.escolher('codex', b.id, undefined, true), null);
+});
+
 test('ordem, preferência, limite e desligamento escolhem a próxima conta', async (t) => {
   const f = preparar(t);
   const a = await f.contas.cadastrar('claude', 'A', f.pasta('a'));

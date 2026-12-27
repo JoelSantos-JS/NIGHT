@@ -37,7 +37,7 @@ export async function comeco(v, a) {
 export async function barraDoProjeto(em, canal, depois) {
   const p = await ler('projeto', { canal: canal.id });
   if (!p) { trocar(em); return; }
-  const trabalhando = app.resumo.vivos.some((x) => canal.bots.includes(x.bot));
+  const trabalhando = app.resumo.vivos.some((x) => !x.frente && canal.bots.includes(x.bot));
   trocar(em, h('div.projeto', h('div.projeto-t', h('span.olho', p.proximo ? `Passo ${p.feitos + 1} de ${p.total}` : `${p.total} de ${p.total} passos`), h('strong', p.proximo ? p.proximo.titulo : 'Você passou por todos os passos.'),
     h('span.sub', p.proximo ? (trabalhando ? 'Espere o bot terminar e leia a resposta. Se algo não ficou bom, peça a mudança antes de seguir.' : p.proximo.explica) : 'Continue conversando com os bots, ou comece outro projeto no Início.')),
   h('div.acoes', p.proximo ? [acao('b.lk', 'Pular', async () => { await fazer('projeto-proximo', { canal: canal.id, pular: true }); depois(); }), acao('b.forte', 'Fazer este passo', async () => { await fazer('projeto-proximo', { canal: canal.id }); depois(); }, { disabled: trabalhando })] : acao('b', 'Tirar esta barra', async () => { await fazer('projeto-fechar', { canal: canal.id }); depois(); }))));

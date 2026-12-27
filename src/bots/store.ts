@@ -13,6 +13,7 @@ export type EstadoRodada = 'rodando' | 'terminou' | 'falhou';
 export type Veredito = 'pronto' | 'continuar' | 'perguntar' | 'bloqueado';
 
 export interface Rodada {
+  origem?: 'mini' | 'pesquisa' | 'sintese';
   id: string;
   bot: string;
   botHash: string;
@@ -34,6 +35,7 @@ export interface Rodada {
 }
 
 export interface NovaRodada {
+  origem?: Rodada['origem'];
   bot: Bot;
   pedido: string;
   tarefaId?: string | null;
@@ -127,7 +129,7 @@ export class MemoriaBotStore implements BotStore {
     if (!this.bots.has(nova.bot.nome)) throw new Error(`bot "${nova.bot.nome}" não registrado`);
     const r: Rodada = {
       id: randomUUID(), bot: nova.bot.nome, botHash: nova.bot.hash, tarefaId: nova.tarefaId ?? null, motor: nova.bot.motor,
-      pedido: nova.pedido, estado: 'rodando', transcricao: {}, skillsLidas: [], resultado: null, veredito: null,
+      pedido: nova.pedido, origem: nova.origem, estado: 'rodando', transcricao: {}, skillsLidas: [], resultado: null, veredito: null,
       correcaoDoDono: null, volta: nova.volta ?? 0, conferencia: null, tokens: null, inicio: new Date().toISOString(), fim: null,
     };
     this.lista.push(r);
@@ -225,7 +227,7 @@ type Row = Record<string, any>;
 const iso = (d: Date | null): string | null => (d ? d.toISOString() : null);
 
 const paraRodada = (r: Row): Rodada => ({
-  id: r.id, bot: r.bot, botHash: r.bot_hash, tarefaId: r.tarefa_id, motor: r.motor, pedido: r.pedido, estado: r.estado,
+  id: r.id, bot: r.bot, botHash: r.bot_hash, tarefaId: r.tarefa_id, motor: r.motor, pedido: r.pedido, origem: r.origem ?? undefined, estado: r.estado,
   transcricao: r.transcricao ?? {}, skillsLidas: r.skills_lidas ?? [], resultado: r.resultado, veredito: r.veredito,
   correcaoDoDono: r.correcao_do_dono, volta: r.volta ?? 0, conferencia: r.conferencia ?? null,
   tokens: r.tokens_entrada === null ? null : { entrada: r.tokens_entrada, saida: r.tokens_saida ?? 0, cache: r.tokens_cache ?? 0 },
@@ -258,8 +260,8 @@ export class PgBotStore implements BotStore {
 
   async iniciarRodada(nova: NovaRodada): Promise<Rodada> {
     const { rows } = await this.pool.query(
-      `INSERT INTO bots_rodadas (id, bot, bot_hash, tarefa_id, motor, pedido, volta) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
-      [randomUUID(), nova.bot.nome, nova.bot.hash, nova.tarefaId ?? null, nova.bot.motor, nova.pedido, nova.volta ?? 0],
+      `INSERT INTO bots_rodadas (id, bot, bot_hash, tarefa_id, motor, pedido, volta, origem) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
+      [randomUUID(), nova.bot.nome, nova.bot.hash, nova.tarefaId ?? null, nova.bot.motor, nova.pedido, nova.volta ?? 0, nova.origem ?? null],
     );
     return paraRodada(rows[0]!);
   }

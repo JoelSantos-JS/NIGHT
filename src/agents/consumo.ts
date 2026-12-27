@@ -406,6 +406,20 @@ export class Consumo {
     if (janelas?.length) return Math.max(...janelas.map((j) => j.volta && Date.parse(j.volta) <= this.agora() ? 0 : j.usado));
   }
 
+  /** Mesmas janelas de Gasto, sem abrir as outras contas e serviços ao iniciar uma obra. */
+  async usoDaObra(contas: Conta[]) {
+    const agora = this.agora();
+    const pares = await emParalelo(contas.map(c => async () => {
+      const recente = this.cache && agora - this.cache.em < CACHE ? this.cache.lista.find(x => x.id === c.id) : null;
+      const dados = recente?.janelas.length ? recente : await this.cli(c);
+      const ativas = dados.janelas.filter(j => !j.volta || Date.parse(j.volta) > agora);
+      const usado = ativas.length ? Math.max(...ativas.map(j => j.usado)) : this.usado(c.id);
+      const fim = Math.max(0, ...ativas.filter(j => j.usado >= 100 && j.volta).map(j => Date.parse(j.volta!)));
+      return [c.id, { usado, limiteAte: fim ? new Date(fim).toISOString() : c.limiteAte }] as const;
+    }));
+    return new Map(pares);
+  }
+
   ver(forcar = false): Promise<ConsumoDaConta[]> {
     if (this.lendo) return this.lendo;
     const agora = this.agora();

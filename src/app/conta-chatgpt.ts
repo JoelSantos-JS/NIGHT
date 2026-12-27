@@ -16,9 +16,16 @@ const PRAZO_LOGIN_MS = 5 * 60_000;
 /** Renova um pouco antes de vencer: ligação nenhuma começa com chave morrendo. */
 const MARGEM_MS = 2 * 60_000;
 export const URL_DA_VOZ = 'https://chatgpt.com/backend-api/codex/realtime/calls?intent=quicksilver&architecture=avas';
-export const MODELO_DA_VOZ = 'gpt-live-1-codex';
+/** Da mais nova para a que sempre funcionou: a conta que recusar uma segue na próxima. */
+export const MODELOS_DA_VOZ = ['gpt-live-1.2', 'gpt-live-1-codex'];
 /** Voz que toda conta tem: a reserva quando a conta recusa a do bot. */
 export const VOZ_RESERVA = 'cove';
+/** Erros da oferta, da voz ou da conexão não dizem nada sobre o modelo. */
+export function recusouModelo(detalhe: string): boolean {
+  return /\b(?:invalid_model|unsupported_model|model_(?:not_found|unsupported|not_supported|not_allowed|not_available|access_denied|permission_denied|unavailable))\b/i.test(detalhe)
+    || /(?:invalid|unsupported|unknown) model\b|\bmodel\b[^\n]{0,80}(?:not (?:available|supported|allowed|found)|does not exist|access denied)|(?:no|not have) access to (?:the )?model\b/i.test(detalhe);
+}
+
 const SDP_MAX = 262_144;
 
 export type MotivoDaConta = 'login' | 'limite' | 'sem-voz' | 'conexao' | 'prazo' | 'ocupado';
@@ -79,6 +86,7 @@ export class ContaChatGpt {
       return v?.access && v.refresh && v.conta ? v : null;
     } catch { return null; }
   }
+  get versaoDaConta(): number { return this.geracao; }
   get entrou(): boolean { return this.ler() !== null; }
   get noMeio(): boolean { return this.entrando !== null; }
 
@@ -107,7 +115,7 @@ export class ContaChatGpt {
   aoSair: (() => void) | null = null;
   sair(): void { this.acabarLogin(false); this.virar(); this.o.guarda.tirar(); this.aoSair?.(); }
   parar(): void { this.acabarLogin(false); }
-  private virar(): void { this.geracao++; this.renovando = null; }
+  private virar(): void { this.geracao++; this.renovando = null; this.modeloDaVoz = 0; this.contaDaVoz = null; }
 
   /** Chave boa para usar agora, renovada se precisar. */
   async chaves(): Promise<ChavesDaConta> {
@@ -166,8 +174,23 @@ export class ContaChatGpt {
   }
 
   /** Troca a oferta do navegador pela resposta da OpenAI. O áudio vai direto entre os dois; a chave fica aqui. */
-  async abrirVoz(sdp: string, regra: string, voz: string): Promise<{ sdp: string; voz: string }> {
+  private modeloDaVoz = 0;
+  private contaDaVoz: string | null = null;
+  /** A conta às vezes aceita a ligação e só recusa depois, pelo canal. A próxima tentativa usa o modelo seguinte. */
+  recusouNaAbertura(modelo: string | null): void {
+    const n = MODELOS_DA_VOZ.indexOf(modelo ?? '');
+    if (n < 0 || n + 1 >= MODELOS_DA_VOZ.length) return;
+    console.error(`[voz] ${modelo} recusado depois de abrir`);
+    this.modeloDaVoz = Math.max(this.modeloDaVoz, n + 1);
+  }
+
+  async abrirVoz(sdp: string, regra: string, voz: string): Promise<{ sdp: string; voz: string; modelo?: string }> {
+    const geracao = this.geracao;
     const c = await this.chaves();
+    if (geracao !== this.geracao) throw new FalhaDaConta('login');
+    if (this.contaDaVoz && this.contaDaVoz !== c.conta) this.modeloDaVoz = 0;
+    this.contaDaVoz = c.conta;
+    const qual = this.modeloDaVoz, modelo = MODELOS_DA_VOZ[qual]!;
     const r = await this.pedir(URL_DA_VOZ, {
       method: 'POST',
       headers: {
@@ -176,18 +199,24 @@ export class ContaChatGpt {
         originator: ORIGEM, version: VERSAO, 'User-Agent': `DarkLune/${VERSAO}`, 'Content-Type': 'application/json',
       },
       // Só estes campos: a voz da conta recusa a sessão inteira se vier um que ela não conhece.
-      body: JSON.stringify({ sdp, session: { model: MODELO_DA_VOZ, instructions: regra, audio: { output: { voice: voz } }, delegation: { type: 'client', ack_filler: false } } }),
+      body: JSON.stringify({ sdp, session: { model: modelo, instructions: regra, audio: { output: { voice: voz } }, delegation: { type: 'client', ack_filler: false } } }),
       signal: AbortSignal.timeout(22_000),
     }).catch((e: Error) => { throw new FalhaDaConta(e.name === 'TimeoutError' ? 'prazo' : 'conexao'); });
     const texto = await r.text().catch(() => '');
+    if (geracao !== this.geracao || this.contaDaVoz !== c.conta) throw new FalhaDaConta('login');
     if (!r.ok) {
       const d = texto.slice(0, 2000);
       if (r.status === 401) throw new FalhaDaConta('login');
       if (r.status === 429 || /usage limit|rate.?limit|quota/i.test(d)) throw new FalhaDaConta('limite');
       if (voz !== VOZ_RESERVA && [400, 403, 422].includes(r.status) && (/voice/i.test(d) || d.toLowerCase().includes(voz))) return this.abrirVoz(sdp, regra, VOZ_RESERVA);
+      if (qual + 1 < MODELOS_DA_VOZ.length && [400, 403, 404, 422].includes(r.status) && recusouModelo(d)) {
+        console.error(`[voz] ${modelo} recusado (${r.status}): ${d.replace(/\s+/g, ' ').slice(0, 200)}`);
+        this.modeloDaVoz = qual + 1;
+        return this.abrirVoz(sdp, regra, voz);
+      }
       throw new FalhaDaConta([400, 403, 404].includes(r.status) ? 'sem-voz' : 'conexao');
     }
     if (!texto.startsWith('v=0') || texto.length > SDP_MAX) throw new FalhaDaConta('sem-voz');
-    return { sdp: texto, voz };
+    return { sdp: texto, voz, modelo };
   }
 }

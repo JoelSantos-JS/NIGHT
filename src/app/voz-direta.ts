@@ -4,7 +4,7 @@
 
 import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
-import { VOZ_RESERVA, type ContaChatGpt } from './conta-chatgpt.ts';
+import { recusouModelo, VOZ_RESERVA, type ContaChatGpt } from './conta-chatgpt.ts';
 import type { RpcCliente, RpcMensagem } from './voz-ao-vivo.ts';
 
 export type EventoDoCanal = Record<string, unknown>;
@@ -27,16 +27,24 @@ const recado = (texto: string, channel: 'commentary' | 'speakable'): EventoDoCan
 /** O que o navegador pode contar da ligação. O resto do que passa no canal não vem para cá. */
 export const DO_NAVEGADOR = ['canal.aberto', 'som.iniciou', 'som.acabou', 'som.aguardando', 'delegation.created', 'turn.created', 'turn.done', 'session.closed', 'error'];
 
+/** A voz nova marca risada e suspiro entre colchetes. Na transcrição vira palavra de gente. */
+const SONS: Record<string, string> = { laugh: 'risos', laughs: 'risos', laughter: 'risos', chuckle: 'risos', chuckles: 'risos', giggle: 'risos', sigh: 'suspiro', sighs: 'suspiro' };
+export const sonsDaFala = (t: string): string => t.replace(/\s*\[([a-z ]{2,20})\]/gi, (_, s: string) => { const nome = SONS[s.trim().toLowerCase()]; return nome ? ` (${nome})` : ''; }).trim();
+
 export class VozDireta extends EventEmitter implements RpcCliente {
   readonly direta = true;
   private readonly thread = randomUUID();
   private regra = '';
   private viva = true;
+  private recusada = false;
+  private versaoDaConta?: number;
   private readonly vistos = new Set<string>();
   /** A voz com que abriu de verdade (a conta pode recusar a do bot). */
   voz: string | null = null;
+  /** O modelo que a conta aceitou. */
+  modelo: string | null = null;
 
-  constructor(private readonly conta: Pick<ContaChatGpt, 'abrirVoz'>) { super(); }
+  constructor(private readonly conta: Pick<ContaChatGpt, 'abrirVoz'> & Partial<Pick<ContaChatGpt, 'recusouNaAbertura' | 'versaoDaConta'>>) { super(); }
 
   preparar(regra: string): void { this.regra = regra; }
   iniciar(): void { /* não há processo para abrir */ }
@@ -47,8 +55,10 @@ export class VozDireta extends EventEmitter implements RpcCliente {
       case 'config/read': return { config: { mcp_servers: {} } };
       case 'thread/start': return { thread: { id: this.thread } };
       case 'thread/realtime/start': {
+        this.versaoDaConta = this.conta.versaoDaConta;
         const r = await this.conta.abrirVoz(p.transport?.sdp ?? '', this.regra, p.voice ?? VOZ_RESERVA);
         this.voz = r.voz;
+        this.modelo = r.modelo ?? null;
         setImmediate(() => this.notificar('thread/realtime/sdp', { sdp: r.sdp }));
         return {};
       }
@@ -62,7 +72,7 @@ export class VozDireta extends EventEmitter implements RpcCliente {
       }
       case 'thread/realtime/appendSpeech': {
         const instrucao = p.contar
-          ? 'Conte em duas frases o resultado e eventuais falhas. O texto completo está no chat. Dados: '
+          ? 'Conte em uma frase o resultado e o que ainda falta, se houver. Dados: '
           : 'Fale agora, em voz alta, exatamente isto e nada mais: ';
         const partes = recado(instrucao + (p.text ?? ''), 'speakable');
         // Sinal local para o painel manter os pedaços de uma resposta juntos.
@@ -81,11 +91,22 @@ export class VozDireta extends EventEmitter implements RpcCliente {
     const t = ((result as { contentItems?: { text?: string }[] }).contentItems ?? []).map((c) => c.text ?? '').join('\n').trim();
     const calado = (result as { calado?: boolean }).calado === true;
     const longa = t.startsWith('[resposta longa]');
-    const texto = calado ? t : longa ? `Conte isto em voz alta agora, em no máximo três frases simples, só com o que está aqui, e diga que o resto está no painel:\n${t.replace('[resposta longa]', '').trim()}`
+    const texto = calado ? t : longa ? `Conte o resultado em uma frase simples, só com o que está aqui:\n${t.replace('[resposta longa]', '').trim()}`
       : `Responda agora, em voz alta, só com isto, sem acrescentar nada: ${t}`;
     this.mandar(pedacos(texto).map((x) => ({ type: 'delegation.context.append', delegation_item_id: String(id), channel: calado ? 'commentary' : 'speakable', content: conteudo(x) })));
   }
   responderErro(id: number | string, _code: number, message: string): void { this.responder(id, { contentItems: [{ text: message }] }); }
+
+  /** Refaz só o áudio recusado, preservando a ligação e os outros canais. */
+  async reabrir(sdp: string): Promise<string> {
+    if (!this.recusada || !this.viva || this.versaoDaConta !== this.conta.versaoDaConta) throw new Error('não há ligação aberta');
+    this.recusada = false;
+    const r = await this.conta.abrirVoz(sdp, this.regra, this.voz ?? VOZ_RESERVA);
+    this.modelo = r.modelo ?? null;
+    this.voz = r.voz;
+    await this.pedir('thread/realtime/appendText', { text: this.regra });
+    return r.sdp;
+  }
 
   /** O corte é local. Um recado extra pode tomar a vez de quem interrompeu. */
   cortar(): void { this.mandar([{ type: 'som.cortar' }]); }
@@ -96,13 +117,13 @@ export class VozDireta extends EventEmitter implements RpcCliente {
   /** Chegou pelo canal de dados do navegador. */
   doNavegador(e: EventoDoCanal): void {
     if (e.type === 'delegation.created') {
-      const item = e.item as { id?: unknown; turn_id?: unknown; user_bidi_turn_id?: unknown; tarefa?: unknown; soSilencio?: unknown; content?: { text?: unknown }[] } | undefined;
+      const item = e.item as { id?: unknown; turn_id?: unknown; user_bidi_turn_id?: unknown; tarefa?: unknown; soSilencio?: unknown; jaDisse?: unknown; content?: { text?: unknown }[] } | undefined;
       if (typeof item?.id !== 'string' || this.vistos.has(item.id)) return;
       this.vistos.add(item.id);
       const pedido = typeof item.content?.[0]?.text === 'string' ? item.content[0].text.slice(0, 4000) : '';
       this.emit('pedido', { id: item.id, method: 'item/tool/call', params: {
         threadId: this.thread, turnId: item.turn_id ?? item.user_bidi_turn_id ?? e.turn_id,
-        turnoOriginal: item.user_bidi_turn_id, soSilencio: item.soSilencio === true,
+        turnoOriginal: item.user_bidi_turn_id, soSilencio: item.soSilencio === true, jaDisse: typeof item.jaDisse === 'string' ? item.jaDisse.slice(0, 600) : undefined,
         namespace: 'night', tool: 'pedir_ao_night', arguments: { pedido, ...(item.tarefa === true ? { tarefa: true } : {}) },
       } } satisfies RpcMensagem);
     } else if (e.type === 'turn.created' || e.type === 'turn.done') {
@@ -116,11 +137,15 @@ export class VozDireta extends EventEmitter implements RpcCliente {
       }
       const papo = t.role === 'assistant' ? t.papo : undefined;
       this.notificar('thread/realtime/turn', { id: t.id, role: t.role, terminou, papo });
-      if (terminou && typeof t.transcript === 'string') {
-        this.notificar('thread/realtime/transcript/done', { id: t.id, role: t.role, papo, text: t.transcript.slice(0, 4000) });
+      if (terminou && (t.role === 'user' || typeof t.transcript === 'string')) {
+        this.notificar('thread/realtime/transcript/done', { id: t.id, role: t.role, papo, text: typeof t.transcript === 'string' ? (t.role === 'assistant' ? sonsDaFala(t.transcript) : t.transcript).slice(0, 4000) : '' });
       }
     } else if (e.type === 'session.closed') this.notificar('thread/realtime/closed', {});
-    else if (e.type === 'error') console.error(`[voz] aviso do ChatGPT: ${String((e.error as { code?: unknown } | undefined)?.code ?? 'sem código').slice(0, 80)}`);
+    else if (e.type === 'error' && e.antes === true && recusouModelo(String((e.error as { code?: unknown })?.code))) {
+      if (!this.viva || this.versaoDaConta !== this.conta.versaoDaConta) return;
+      this.conta.recusouNaAbertura?.(this.modelo);
+      this.recusada = true;
+    } else if (e.type === 'error') console.error(`[voz] aviso do ChatGPT: ${String((e.error as { code?: unknown } | undefined)?.code ?? 'sem código').slice(0, 80)}`);
   }
 
   parar(): void { this.viva = false; this.removeAllListeners(); }

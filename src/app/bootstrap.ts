@@ -12,7 +12,8 @@ import {
 } from '../agents/coding.ts';
 import { CodexChat } from '../agents/chat.ts';
 import { DeepSeekApi, DeepSeekResearch, DeepSeekReviewer } from '../agents/deepseek.ts';
-import { ClaudeResearch, CodexLocalResearch, CodexResearch } from '../agents/research.ts';
+import { CodexLocalResearch, CodexResearch } from '../agents/research.ts';
+import { pesquisar } from '../agents/pesquisa.ts';
 import { TaskScheduler } from '../agents/scheduler.ts';
 import { ArtifactStore } from '../artifacts/store.ts';
 import type { CodingAgent, Memory } from '../core/interfaces.ts';
@@ -20,7 +21,7 @@ import type { AgentName, Job } from '../core/types.ts';
 import { CredentialStore } from '../jobs/credentials.ts';
 import { JobRunner } from '../jobs/runner.ts';
 import { Consumo } from '../agents/consumo.ts';
-import { Contas } from '../agents/contas.ts';
+import { Contas, type Ia } from '../agents/contas.ts';
 import { Modelos } from '../agents/modelos.ts';
 import { avisoDasConexoes, conexoesComCache } from '../agents/conexoes.ts';
 import { classificadorDaAssinatura } from '../router/classificador.ts';
@@ -268,6 +269,8 @@ export async function createNight(opts: CreateNightOptions = {}) {
   // Sem isto, o primeiro pedido depois de abrir não sabe quais contas estão prontas.
   void contasDeIA.listar().catch(() => undefined);
   const consumo = new Consumo({ contas: contasDeIA, dados: nightPaths().data, outras: () => casa?.contasComChave() ?? [] });
+  // Leitura, conferência e segunda opinião usam as mesmas contas dos bots, e não só o login padrão do computador.
+  const contaDo = (ia: Ia) => () => { const c = contasDeIA.escolher(ia, null, (id) => consumo.usado(id)); return c ? contasDeIA.ambiente(c.id) : {}; };
   const bots = new BotRunner({
     registro: carregarBots(join(equipe, 'bots'), pastasSkills),
     pastaBots: join(equipe, 'bots'),
@@ -324,7 +327,7 @@ export async function createNight(opts: CreateNightOptions = {}) {
     store: transcricaoStore,
     pasta: join(nightPaths().data, 'transcricoes'),
     executar: executarDeVerdade(10 * 60_000),
-    resumidor: process.env.NIGHT_TRANSCRICAO_RESUMO === 'off' ? null : new JuizCodex(undefined, undefined, 240_000, 'transcricao'),
+    resumidor: process.env.NIGHT_TRANSCRICAO_RESUMO === 'off' ? null : new JuizCodex(undefined, undefined, 240_000, 'transcricao', contaDo('codex')),
     // Ouvir o áudio sem legenda: Whisper local do serviço de voz (de graça). NIGHT_TRANSCRICAO_STT=groq usa o Groq (pago).
     ouvinte: new WhisperDoNight(executarDeVerdade(90 * 60_000)),
     // Ver o vídeo: quadros no Codex da assinatura. NIGHT_TRANSCRICAO_VER = auto (padrão), on ou off.
@@ -490,7 +493,7 @@ export async function createNight(opts: CreateNightOptions = {}) {
     transcricoes,
     uso: usoStore,
     // Resumo da conversa pelo Codex da assinatura (fase 8). NIGHT_RESUMO_CONVERSA=off desliga.
-    resumidorConversa: process.env.NIGHT_RESUMO_CONVERSA === 'off' ? undefined : new JuizCodex(undefined, undefined, 120_000, 'resumo-conversa'),
+    resumidorConversa: process.env.NIGHT_RESUMO_CONVERSA === 'off' ? undefined : new JuizCodex(undefined, undefined, 120_000, 'resumo-conversa', contaDo('codex')),
     researchers,
     tasks: unlock ? tasks : undefined,
     chatters,
@@ -529,7 +532,7 @@ export async function createNight(opts: CreateNightOptions = {}) {
   // A casa: conversas com cada bot e em grupo, equipe, arquivos, documentos, ferramentas, navegador e avisos.
   const coordenadorDaCasa = new NightCoordinator(memory, router, coordinatorOptions);
   const textoInteiro = (r: { text: string; detail?: string }) => (r.detail ? `${r.text}\n\n${r.detail}` : r.text);
-  const quemEscolhe = new JuizCodex(undefined, undefined, 40_000, 'escolha');
+  const quemEscolhe = new JuizCodex(undefined, undefined, 40_000, 'escolha', contaDo('codex'));
   casa = new Casa({
     store: await CasaStore.open(), botStore, orquestra, agenda: agendaDosBots, uso: usoStore, limites, regras: regrasDosBots,
     data: nightPaths().data, pastaBots: join(equipe, 'bots'), habilidadesProntas, raizDoPrograma: raizNight, videos: transcricoes,
@@ -540,20 +543,20 @@ export async function createNight(opts: CreateNightOptions = {}) {
     },
     criarBot: (d) => drNight.criarBot(d),
     // A consulta recebe só a pergunta. O runner normal inclui a ficha, as memórias e a pasta do bot.
-    parte: async (b, tipo, pedido) => {
+    parte: async (b, tipo, pedido, conta) => {
       if (tipo !== 'pesquisa' && tipo !== 'oferta') return bots.parte(b, tipo, pedido);
-      const texto = tipo === 'pesquisa'
-        ? (await new ClaudeResearch().ask(pedido, 'pt-BR')).answer
-        : await new JuizClaude(undefined, undefined, 120_000, 'oferta').perguntar(pedido);
-      casaDosBots.aoParte?.(b, { motor: 'claude', tipo, ok: true });
+      const { texto, ia } = tipo === 'pesquisa'
+        ? await pesquisar(pedido, { contas: contasDeIA, usado: id => consumo.usado(id) }, conta)
+        : { ia: 'claude' as const, texto: await new JuizClaude(undefined, undefined, 120_000, 'oferta', contaDo('claude')).perguntar(pedido) };
+      casaDosBots.aoParte?.(b, { motor: ia, tipo, ok: true });
       return { ok: true, texto };
     },
     juntas: async (_b, pergunta) => ({
-      ok: true, texto: await new JuizClaude(undefined, undefined, 120_000, 'segunda-opiniao').perguntar(pergunta),
+      ok: true, texto: await new JuizClaude(undefined, undefined, 120_000, 'segunda-opiniao', contaDo('claude')).perguntar(pergunta),
     }),
-    conferirAcao: (p) => new JuizCodex(undefined, undefined, 40_000, 'comprovantes').perguntar(p),
+    conferirAcao: (p) => new JuizCodex(undefined, undefined, 40_000, 'comprovantes', contaDo('codex')).perguntar(p),
     modelos, contasDeIA, consumo,
-    leitor: (p: string) => new JuizCodex(undefined, undefined, 120_000, 'leitor').perguntar(p),
+    leitor: (p: string) => new JuizCodex(undefined, undefined, 120_000, 'leitor', contaDo('codex')).perguntar(p),
     ...(process.env.NIGHT_ESCOLHA === 'off' ? {} : { perguntar: (p: string) => quemEscolhe.perguntar(p) }),
     teto: () => motivoDoTeto(usoStore, limites.tetoDia),
     ...(process.env.NIGHT_ENDERECO?.startsWith('https:') ? { contato: process.env.NIGHT_ENDERECO } : {}),
@@ -571,6 +574,7 @@ export async function createNight(opts: CreateNightOptions = {}) {
     openbot.parar();
     agenda.parar();
     agendaDosBots.parar();
+    bots.chat.fechar();
     await casa?.fechar();
     await Promise.allSettled([
       rotinaStore.close(),

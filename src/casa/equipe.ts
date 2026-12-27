@@ -1,11 +1,13 @@
 // A equipe pelo painel: ver, criar, mudar, duplicar e guardar bots, e trazer bots de outros programas. O que a tela
 // salva vira o mesmo BOT.md de sempre, conferido pelo mesmo leitor antes de gravar; a versão anterior fica guardada.
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { Guarda } from './guarda.ts';
 import { lerBot, SECOES, SECOES_OPCIONAIS, type Bot } from '../bots/registry.ts';
 
 export interface FichaDoBot {
+  nomeExibicao?: string;
   nome: string; titulo: string; motor: string; modelo: string; provedor: string; reserva: string; autonomia: string; voz: string;
   skills: string[]; podeFalarCom: string[]; conectores: string[]; web: boolean; navegador: boolean; criaBots: boolean; comanda?: boolean; limiteMes: number | null; cor: string; icone: string;
   secoes: Record<string, string>;
@@ -77,12 +79,116 @@ export interface OpcoesDaEquipe {
 }
 
 export class Equipe {
-  constructor(private readonly o: OpcoesDaEquipe) {}
+  private readonly arquivoNomes: Guarda<Record<string, string>>;
+  private nomes: Record<string, string>;
+  constructor(private readonly o: OpcoesDaEquipe) {
+    this.arquivoNomes = new Guarda(path.join(o.pastaDados, 'nomes-dos-bots.json'), () => ({}));
+    this.nomes = this.arquivoNomes.ler();
+  }
+
+  exibicao(id: string): string | undefined {
+    return Object.hasOwn(this.nomes, id) ? this.nomes[id] : undefined;
+  }
+
+  private conferirNome(id: string, valor: string): string {
+    const nome = valor.normalize('NFC').trim().replace(/\s+/gu, ' ');
+    const chave = (x: string) => x.normalize('NFD').toLowerCase().replace(/\p{M}/gu, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+    if (nome.length > 60 || !/^[\p{L}\p{N}][\p{L}\p{M}\p{N} .’'\-]*$/u.test(nome)) throw new Error('Use um nome de até 60 letras ou números.');
+    const outros = this.o.bots().filter(b => b.nome !== id).flatMap(b => [b.nome, this.exibicao(b.nome) ?? '']);
+    if (id !== 'dr-night') outros.push('Dr. Lune');
+    if ([...outros, 'todos', 'voce', 'joel', 'night', 'DarkLune'].some(x => chave(x) === chave(nome))) throw new Error('Esse nome já está em uso.');
+    return nome;
+  }
+
+  renomear(id: string, valor: string): string {
+    if (!this.o.bots().some(b => b.nome === id)) throw new Error('Esse bot não está na equipe.');
+    const nome = this.conferirNome(id, valor);
+    this.nomes = this.arquivoNomes.mudar(x => { x[id] = nome; });
+    return nome;
+  }
+
+  /** A menção é um endereço. Só resolve nomes inteiros cadastrados, começando pelo mais longo. */
+  mencoes(texto: string): string {
+    if (!texto.includes('@')) return texto;
+    const pares = this.o.bots().flatMap(b => {
+      const nome = this.exibicao(b.nome);
+      return nome ? [{ nome, id: b.nome }] : [];
+    }).sort((a, b) => b.nome.length - a.nome.length);
+    if (!pares.length) return texto;
+    return texto.normalize('NFC').replace(/(?<![\p{L}\p{N}_@])@([^@\n]*)/gu, (original, trecho: string) => {
+      const bot = pares.find(b => !/^[\p{L}\p{N}_-]/u.test(trecho.slice(b.nome.length))
+        && trecho.slice(0, b.nome.length).localeCompare(b.nome, 'pt', { sensitivity: 'base' }) === 0);
+      return bot ? '@' + bot.id + trecho.slice(bot.nome.length) : original;
+    });
+  }
+
+  /** O sufixo é só a data do arquivo. Um bot chamado ana-2 não pertence a ana. */
+  private copias(): { nome: string; pasta: string }[] {
+    const raiz = path.join(this.o.pastaDados, 'bots-guardados');
+    if (!existsSync(raiz)) return [];
+    return readdirSync(raiz, { withFileTypes: true }).flatMap(d => {
+      const m = /^([a-z][a-z0-9-]{1,30})-\d+$/.exec(d.name);
+      return d.isDirectory() && m ? [{ nome: m[1]!, pasta: path.join(raiz, d.name) }] : [];
+    });
+  }
+
+  guardados(): string[] {
+    return [...new Set(this.copias().map(c => c.nome))].filter(n => !this.o.bots().some(b => b.nome === n));
+  }
+
+  /** Conferir o id e as pastas antes de parar o bot. Nunca usar um caminho vindo do painel. */
+  prepararExclusao(nome: string, soHistorico = false): () => void {
+    this.arquivo(nome);
+    for (const dir of ['bots-guardados', 'bots-historico', 'versoes', 'lixeira', 'bots', 'grupos-apagados']) {
+      const raiz = path.join(this.o.pastaDados, dir);
+      if (existsSync(raiz) && lstatSync(raiz).isSymbolicLink()) throw new Error('A pasta de dados aponta para outro lugar.');
+    }
+    const ativo = this.o.bots().find(b => b.nome === nome);
+    const copias = this.copias();
+    const dele = copias.filter(c => c.nome === nome);
+    if (!ativo && !dele.length) throw new Error('Esse bot não existe.');
+    if (soHistorico) return () => {};
+    const saidas = new Set<string>();
+    const compartilhadas = new Set(this.o.bots().filter(b => b.nome !== nome).map(b => b.pastaSaida));
+    if (ativo) saidas.add(ativo.pastaSaida);
+    for (const c of copias) {
+      const arquivo = path.join(c.pasta, 'BOT.md');
+      const conteudo = existsSync(arquivo) ? readFileSync(arquivo, 'utf8') : '';
+      const saida = /^pasta_saida:\s*([a-z0-9][a-z0-9-]*)\s*$/m.exec(conteudo)?.[1] ?? c.nome;
+      (c.nome === nome ? saidas : compartilhadas).add(saida);
+    }
+    for (const pasta of saidas) if (compartilhadas.has(pasta)) throw new Error('Outro bot usa a mesma pasta de trabalho.');
+    return () => {
+      const ronda = path.join(this.o.pastaDados, 'ronda.json');
+      const estudo = path.join(this.o.pastaDados, 'estudo.json');
+      type Alvo = { bot: string };
+      type Ronda = { sugestoes: Alvo[]; guardadas: { memoria: Alvo }[] };
+      type Estudo = { fila: string[]; linhas: Alvo[]; abertos: Record<string, string>; semNovidade: Record<string, string>; pratica?: Record<string, unknown> };
+      if (existsSync(ronda)) new Guarda<Ronda>(ronda, () => ({ sugestoes: [], guardadas: [] })).mudar(r => {
+        r.sugestoes = r.sugestoes.filter(x => x.bot !== nome);
+        r.guardadas = r.guardadas.filter(x => x.memoria.bot !== nome);
+      });
+      if (existsSync(estudo)) new Guarda<Estudo>(estudo, () => ({ fila: [], linhas: [], abertos: {}, semNovidade: {} })).mudar(e => {
+        e.fila = e.fila.filter(x => x !== nome);
+        e.linhas = e.linhas.filter(x => x.bot !== nome);
+        delete e.abertos[nome];
+        delete e.semNovidade[nome];
+        delete e.pratica?.[nome];
+      });
+      for (const dir of ['bots-historico', 'versoes', 'lixeira']) {
+        rmSync(path.join(this.o.pastaDados, dir, nome), { recursive: true, force: true });
+      }
+      for (const pasta of saidas) rmSync(path.join(this.o.pastaDados, 'bots', pasta), { recursive: true, force: true });
+      this.nomes = this.arquivoNomes.mudar(x => { delete x[nome]; });
+      for (const c of this.copias().filter(c => c.nome === nome)) rmSync(c.pasta, { recursive: true, force: true });
+    };
+  }
+
   private arquivo(nome: string): string {
     if (!/^[a-z][a-z0-9-]{1,30}$/.test(nome)) throw new Error('nome inválido: minúsculas, números e hífen, de 2 a 31 letras');
     return path.join(this.o.pastaBots, nome, 'BOT.md');
   }
-  ficha(nome: string): FichaDoBot | null { const b = this.o.bots().find((x) => x.nome === nome); return b ? fichaDe(b) : null; }
+  ficha(nome: string): FichaDoBot | null { const b = this.o.bots().find((x) => x.nome === nome); return b ? { ...fichaDe(b), nomeExibicao: this.exibicao(nome) } : null; }
 
   /** Cria (sem hash) ou muda (com o hash que a tela leu). Só grava se o conjunto inteiro continuar carregando. */
   salvar(f: FichaDoBot): Bot {
@@ -92,6 +198,9 @@ export class Equipe {
     if (!f.hash && existsSync(arquivo)) throw new Error(`já existe um bot chamado ${f.nome}`);
     if (f.hash && !atual) throw new Error('esse bot não existe mais');
     if (f.hash && atual && atual.hash !== f.hash) throw new Error('esse bot mudou depois que você abriu a página; abra de novo');
+    if (f.nomeExibicao !== undefined) this.conferirNome(f.nome, f.nomeExibicao);
+    if (!atual) this.conferirNome(f.nome, f.nome);
+    if (!atual && this.guardados().includes(f.nome)) throw new Error('Esse identificador ainda tem um bot arquivado.');
     const md = escreverBot({ ...f, comanda: atual?.comanda ?? false }, atual?.pastaSaida);
     lerBot(arquivo, md);
     const antes = existsSync(arquivo) ? readFileSync(arquivo, 'utf8') : null;
@@ -106,6 +215,7 @@ export class Equipe {
       throw new Error(erro);
     }
     if (antes !== null && antes !== md) this.guardarVersao(f.nome, antes);
+    if (f.nomeExibicao !== undefined && f.nomeExibicao !== this.exibicao(f.nome)) this.renomear(f.nome, f.nomeExibicao);
     return novo;
   }
   /** BOT.md daqui entra como é (sem o que depende desta máquina); outro formato é traduzido. */

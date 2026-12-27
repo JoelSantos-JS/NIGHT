@@ -1,10 +1,23 @@
 {
   "manifest_version": 3,
   "name": "DarkLune",
-  "version": "0.2.0",
+  "version": "0.3.2",
   "description": "Acompanhe o Dr. Lune nas abas que ele abre.",
-  "permissions": ["scripting", "storage", "tabGroups", "alarms"],
-  "host_permissions": ["http://*/*", "https://*/*"],
-  "background": { "service_worker": "worker.js", "type": "module" },
-  "action": { "default_popup": "popup.html" }
+  "permissions": [
+    "scripting",
+    "storage",
+    "tabGroups",
+    "alarms"
+  ],
+  "host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ],
+  "background": {
+    "service_worker": "worker.js",
+    "type": "module"
+  },
+  "action": {
+    "default_popup": "popup.html"
+  }
 }

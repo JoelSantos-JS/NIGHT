@@ -3,7 +3,7 @@
 // tokens. É isso que vai para bots_rodadas e que o Dr. Lune lê depois.
 
 import { textoDoResultado } from './circulo.ts';
-import { ACOES_CHROME, EFEITOS_CHROME, EXIGEM_EFEITO } from '../casa/chrome.ts';
+import { ACOES_CHROME, consultaChrome, EFEITOS_CHROME, EXIGEM_EFEITO } from '../casa/chrome.ts';
 
 export interface UsoDeFerramenta {
   nome: string;
@@ -11,6 +11,8 @@ export interface UsoDeFerramenta {
   alvo: string;
   /** Só quando a ferramenta devolveu erro. */
   erro?: true;
+  /** Ferramenta de uso misto chamada apenas para consulta. */
+  leitura?: true;
   /** Uma chamada do Claude ainda sem tool_result não confirma alteração. */
   pendente?: true;
   /** Ação do botão numerado na lista do navegador, sem guardar o conteúdo da página. */
@@ -66,8 +68,10 @@ function skillsEm(texto: string, t: Transcricao) {
   for (const m of texto.matchAll(SKILL_NO_CAMINHO)) addUnico(t.skillsLidas, m[1]!.toLowerCase());
 }
 
-function ferramenta(t: Transcricao, nome: string, alvo: string): UsoDeFerramenta {
+function ferramenta(t: Transcricao, nome: string, alvo: string, args?: Record<string, unknown>): UsoDeFerramenta {
   const uso: UsoDeFerramenta = { nome, alvo: corta(alvo, 300) };
+  if (args && (((nome === 'mcp:night/parte_com' || nome === 'mcp__night__parte_com') && args.tipo === 'pesquisa')
+    || ((nome === 'mcp:night/chrome' || nome === 'mcp__night__chrome') && consultaChrome(args)))) uso.leitura = true;
   if (alvo.length > 300) {
     const operacoes = operacoesDaPorta(nome, alvo);
     if (operacoes.length) uso.operacoes = operacoes;
@@ -202,15 +206,19 @@ export function lerStreamClaude(saida: string): Transcricao {
           if (nome === 'Skill') {
             const skill = String(input.skill ?? input.command ?? input.name ?? '').replace(/^\//, '').toLowerCase();
             addUnico(t.skillsLidas, skill);
-            porId.set(String(parte.id), ferramenta(t, nome, skill));
+            const uso = ferramenta(t, nome, skill);
+            if (parte.id) uso.pendente = true;
+            porId.set(String(parte.id), uso);
             continue;
           }
           if (nome === 'Read' || nome === 'NotebookRead') addUnico(t.arquivosLidos, caminho);
           if (nome === 'Write' || nome === 'Edit' || nome === 'MultiEdit' || nome === 'NotebookEdit') addUnico(t.arquivosEscritos, caminho);
-          const alvo = caminho || (typeof input.command === 'string' ? input.command : typeof input.pattern === 'string' ? input.pattern : JSON.stringify(input));
+          const alvo = nome === 'WebFetch' ? URL.parse(String(input.url))?.hostname ?? ''
+            : nome === 'WebSearch' ? String(input.query ?? '')
+            : caminho || (typeof input.command === 'string' ? input.command : typeof input.pattern === 'string' ? input.pattern : JSON.stringify(input));
           skillsEm(alvo, t);
-          const uso = ferramenta(t, nome, alvo);
-          if (nome.startsWith('mcp__')) uso.pendente = true;
+          const uso = ferramenta(t, nome, alvo, input);
+          if (parte.id || nome.startsWith('mcp__')) uso.pendente = true;
           if (nome === 'mcp__night__chrome') chamadasChrome.set(String(parte.id), input);
           porId.set(String(parte.id), uso);
         }
@@ -262,7 +270,8 @@ export function lerJsonCodex(saida: string, limiteMensagem = LIMITE_MENSAGEM): T
       if (tipo === 'agent_message' || tipo === 'assistant_message') {
         if (typeof item.text === 'string' && item.text.trim()) t.mensagens.push(corta(item.text.trim(), limiteMensagem));
       } else if (tipo === 'web_search') {
-        const uso = ferramenta(t, 'web_search', String(item.query ?? ''));
+        const site = URL.parse(String(item.action?.url ?? item.url))?.hostname;
+        const uso = ferramenta(t, 'web_search', site || String(item.query ?? item.action?.query ?? item.action?.queries?.[0] ?? ''));
         if (erro) falhou(uso, null);
       } else if (tipo === 'command_execution') {
         const cmd = String(item.command ?? '');
@@ -277,7 +286,7 @@ export function lerJsonCodex(saida: string, limiteMensagem = LIMITE_MENSAGEM): T
         if (erro) falhou(uso, null);
         else for (const caminho of caminhos) addUnico(t.arquivosEscritos, caminho);
       } else if (tipo === 'mcp_tool_call') {
-        const uso = ferramenta(t, `mcp:${item.server ?? '?'}/${item.tool ?? '?'}`, JSON.stringify(item.arguments ?? {}));
+        const uso = ferramenta(t, `mcp:${item.server ?? '?'}/${item.tool ?? '?'}`, JSON.stringify(item.arguments ?? {}), item.arguments);
         if (uso.nome === 'mcp:night/chrome') registrarChrome(uso, item.arguments ?? {}, item.result);
         if (erro) falhou(uso, null, textoDoResultado(item.result?.content) || String(item.error?.message ?? item.error ?? ''));
         else if (uso.nome.startsWith('mcp:night/navegador_')) registrarNavegacao(botoes, uso, textoDoResultado(item.result?.content));

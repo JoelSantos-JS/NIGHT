@@ -90,15 +90,45 @@ import { marca, alvoDoServidor } from './marcas.js';
 
 function noCelular(c, pinta) {
   const mudar = (sim) => async () => { await fazer('celular-ligar', { sim }); await pinta(); };
-  if (!c.ligado) return [h('p.sub', c.rede ? 'O Tailscale está ligado neste computador. Ligue aqui e abra o DarkLune no celular, de qualquer lugar, com a sua senha.' : 'Com o Tailscale (grátis), o celular abre o DarkLune deste computador de qualquer lugar, com a sua senha. Instale o Tailscale aqui e no celular, entre com a mesma conta nos dois e ligue.'), h('div.acoes', acao('b.forte', 'Ligar no celular', mudar(true)))];
-  return [c.erro ? h('p.selo.perguntar', `Acesso pelo celular indisponível. ${c.erro}.`) : [h('p.sub', c.temSenha ? 'Com o Tailscale ligado no celular, aponte a câmera e entre com a sua senha.' : 'Com o Tailscale ligado no celular, aponte a câmera e crie a sua senha. Este código vale uma vez, por 24 horas.'), desenho(c.desenho), h('p.sub', c.endereco)],
-    h('div.acoes', c.erro ? acao('b.forte', 'Tentar de novo', mudar(true)) : null, acao('b', 'Desligar', mudar(false)), c.temSenha ? acao('b', 'Trocar a senha', async () => { if (!(await confirmar('Trocar a senha do celular?', 'Todos os aparelhos saem. Aparece um código novo para criar outra senha.', 'Trocar'))) return; await fazer('celular-senha'); await pinta(); }) : null)];
+  const link = (href, titulo) => h('a.b', { href, target: '_blank', rel: 'noopener noreferrer' }, titulo);
+  const ajuda = {
+    instalar: 'Instale o Tailscale no computador e no celular.',
+    entrar: 'Abra o Tailscale e entre na mesma conta nos dois aparelhos.',
+    https: 'Na página de DNS do Tailscale, ative o MagicDNS e os certificados HTTPS.',
+    ocupado: 'Para ligar o painel, libere a porta 443 que outro serviço usa no Tailscale.',
+    serve: 'Verifique se o Tailscale permite usar o Serve neste computador.',
+    desligar: 'Abra o Tailscale para remover o encaminhamento do painel que já foi fechado.',
+  };
+  const senha = async () => {
+    if (c.temSenha && !(await confirmar('Trocar a senha do celular?', 'Todos os aparelhos saem e você cria outra senha.', 'Trocar'))) return;
+    const r = await fazer('celular-senha', { confirmou: c.temSenha });
+    janela('Criar senha', [link(r.link, 'Criar senha'), h('button.b', { type: 'button', onclick: (x) => copiar(r.link, x.currentTarget) }, 'Copiar')]);
+    await pinta();
+  };
+  return [
+    c.erro ? h('p.selo.perguntar', ajuda[c.erro]) : c.endereco
+      ? [h('p.sub', 'Com o Tailscale conectado, leia o QR no celular para entrar sem senha (um uso em 5 minutos).'), desenho(c.desenho), h('p.sub', c.endereco)]
+      : h('p.sub', 'Ligue o acesso por HTTPS na sua rede privada do Tailscale.'),
+    h('div.acoes',
+      c.erro === 'instalar' ? link('https://tailscale.com/download', 'Baixar o Tailscale') : null,
+      c.erro === 'https' ? link('https://console.tailscale.com/admin/dns', 'Abrir DNS do Tailscale') : null,
+      c.ligado || c.erro ? acao('b', 'Tentar de novo', mudar(c.ligado)) : acao('b.forte', 'Ligar no celular', mudar(true)),
+      c.ligado ? acao('b', 'Desligar', mudar(false)) : null,
+      c.endereco ? acao('b', c.temSenha ? 'Trocar a senha' : 'Criar senha', senha) : null),
+    c.aparelhos.length ? h('h3', 'Aparelhos conectados') : null,
+    c.aparelhos.map(a => h('div.lin', h('span.lin-t', h('strong', a.nome), h('span.sub', new Date(a.desde).toLocaleString())),
+      acao('b', 'Tirar', async () => {
+        if (!(await confirmar('Tirar este aparelho?', 'Ele perde o acesso ao painel e aos avisos.', 'Tirar', true))) return;
+        await fazer('celular-tirar', { id: a.id });
+        await pinta();
+      }))),
+  ];
 }
 
 /** Quem mais entra neste DarkLune, e em quais grupos. */
 function pessoas(g, pinta) {
-  const mostrarLink = (nome, link) => janela(`Convite de ${nome}`, [h('p', `Mande este link para ${nome}. Vale 24 horas e uma vez só.`), h('div.em-linha', h('pre', link), h('button.b', { type: 'button', onclick: (x) => copiar(link, x.currentTarget) }, 'Copiar')), /\/\/100\./.test(link) ? h('p.sub', 'O endereço é do seu Tailscale: a pessoa também precisa estar na sua rede do Tailscale para abrir.') : null]);
-  const escolher = (p) => { const nome = texto(p?.nome || '', { maxLength: 40, disabled: !!p }); const q = varias(p?.canais || [], g.grupos.map((x) => [x.id, x.nome, x.bots.join(', ')]));
+  const mostrarLink = (nome, link) => janela(`Convite de ${nome}`, [h('p', `Mande este link para ${nome}. Vale 24 horas e uma vez só.`), h('div.em-linha', h('pre', link), h('button.b', { type: 'button', onclick: (x) => copiar(link, x.currentTarget) }, 'Copiar')), new URL(link).hostname.endsWith('.ts.net') ? h('p.sub', 'O endereço é do seu Tailscale: a pessoa também precisa estar na sua rede do Tailscale para abrir.') : null]);
+  const escolher = (p) => { const nome = texto(p?.nome || '', { maxLength: 40, disabled: !!p }); const q = varias(p?.canais || [], g.grupos.map((x) => [x.id, x.nome, x.bots.map(nomeDe).join(', ')]));
     const j = janela(p ? p.nome : 'Convidar alguém', [campo('Nome', nome), h('div.campo', h('span', 'Entra em quais grupos'), q.e), h('p.sub', 'A pessoa lê esses grupos desde o começo, conversa com os bots deles e abre os arquivos desses bots. Cada pedido dela gasta do seu plano. Ela não vê o resto, não aprova nada e não usa as suas ferramentas nem a memória.'),
       h('div.acoes.fim', p ? acao('b.perigo', 'Tirar', async () => { if (!(await confirmar(`Tirar ${p.nome}?`, 'A pessoa para de entrar na hora. As mensagens dela ficam.', 'Tirar', true))) return null; const r = await fazer('pessoa-tirar', { id: p.id }); j.fechar(); pinta(); return r; }) : null,
         p ? acao('b', 'Link novo', async () => { if (p.entrou && !(await confirmar('Mandar um link novo?', 'A senha de agora deixa de valer e a pessoa cria outra.', 'Criar link'))) return; const r = await fazer('pessoa-link', { id: p.id }); j.fechar(); pinta(); mostrarLink(p.nome, r.link); }) : null,
@@ -156,6 +186,7 @@ function vozesDoTime(x, pinta) {
   const ordem = [...x.vozes].sort((a, b) => a.voz.localeCompare(b.voz));
   return h('section.quadro', h('div.quadro-t', h('h2.titulo-servico', marca({ id: 'chatgpt' }), 'Voz')),
     x.direta ? h('div.lin', h('span.lin-t', h('strong', 'Voz direta ligada'), h('span.sub', 'A ligação vai deste navegador para o ChatGPT, sem abrir o Codex. Cada bot fala com a voz dele.')), acao('b.p', 'Sair', async () => { if (!(await confirmar('Desligar a voz direta?', 'As ligações voltam a passar pelo Codex, mais lentas.', 'Desligar'))) return null; await fazer('voz-sair', {}); await pinta(); return null; }))
+      : !x.local ? h('div.aviso-voz', h('strong', x.entrando ? 'Login em andamento' : 'Voz direta desligada'), h('p', 'Entre com o ChatGPT pelo painel do computador.'))
       : h('div.aviso-voz', h('p', 'Entre com o ChatGPT uma vez para a ligação abrir mais rápido e cada bot falar com a própria voz. Hoje ela passa pelo Codex, que usa a voz da sua conta para todos.'), h('div.acoes', acao('b.forte', x.entrando ? 'Abrir o login de novo' : 'Entrar com o ChatGPT', () => entrarNaVoz(pinta))), h('p.sub', 'É o mesmo login do Codex, feito neste computador. A chave fica no cofre do DarkLune.')),
     h('h3', 'A voz de cada bot'), h('p.sub', 'Escolher a voz de outro bot troca as duas.'),
     h('div.vozes', x.bots.map((b) => h('label.voz-bot', avatar(app.bot(b.nome), 'p'), h('strong', nomeDe(b.nome)),
@@ -195,6 +226,7 @@ function vozesDoTime(x, pinta) {
 const emDisco = (b) => { const [n, u] = b >= 1024 ** 4 ? [b / 1024 ** 4, 'TB'] : b >= 1024 ** 3 ? [b / 1024 ** 3, 'GB'] : [b / 1024 ** 2, 'MB']; return `${new Intl.NumberFormat(idioma() === 'en' ? 'en-US' : 'pt-BR', { maximumFractionDigits: n < 10 ? 1 : 0 }).format(n)} ${u}`; };
 const espacoLivre = (d) => (d ? `${emDisco(d.livre)} livres de ${emDisco(d.total)} no disco onde ficam os seus dados.` : 'Não consegui ver o espaço livre do disco agora.');
 export async function ajustes(v) {
+  const acesso = h('div');
   const pinta = async () => {
     const [d, e, mem, cel] = await Promise.all([ler('ajustes'), estado(), ler('memorias', { bot: '' }), ler('celular')]); const [gente, vozes, codigo, quem] = await Promise.all([ler('pessoas'), ler('vozes'), ler('melhorias'), ler('contas')]);
     const tema = document.documentElement.dataset.tema || 'escuro'; const temIa = new Set(d.ias.map((i) => i.id));
@@ -245,13 +277,13 @@ export async function ajustes(v) {
       } }), h('span', n)))), h('p.sub', 'A tela e as respostas dos bots.')),
       h('section.quadro', h('h2', 'Aparência'), h('div.varias', [['escuro', 'Preto'], ['claro', 'Claro']].map(([id, n]) => h('label.ficha-op', h('input', { type: 'radio', name: 'tema', checked: tema === id, onchange: () => { document.documentElement.dataset.tema = id; localStorage.setItem('night-tema', id); } }), h('span', n))))),
       h('section.quadro', h('h2', 'Avisos neste aparelho'), h('p.sub', 'Quando um bot termina, pergunta algo ou precisa do seu sim.'), h('div.acoes', acao('b.forte', 'Ligar avisos aqui', async () => { try { return await ligarAvisos(d.push); } finally { await pinta().catch((e) => recado(e.message, true)); } }), d.aparelhos ? h('span.sub', `${d.aparelhos} aparelho${d.aparelhos > 1 ? 's cadastrados' : ' cadastrado'}`) : null)),
-      h('section.quadro', h('h2.titulo-servico', location.protocol !== 'https:' && cel ? marca({ id: 'tailscale' }) : null, 'No celular'), location.protocol === 'https:' ? [h('p', 'Abra este endereço no navegador do celular, entre com a sua senha e escolha "Adicionar à tela de início".'), h('div.em-linha', h('pre', location.origin), h('button.b', { type: 'button', onclick: (x) => copiar(location.origin, x.currentTarget) }, 'Copiar'))] : cel ? noCelular(cel, pinta) : null),
+      h('section.quadro', h('h2.titulo-servico', cel ? marca({ id: 'tailscale' }) : null, 'No celular'), cel ? trocar(acesso, noCelular(cel, pinta)) : [h('p', 'Abra este endereço no navegador do celular, entre com a sua senha e escolha "Adicionar à tela de início".'), h('div.em-linha', h('pre', location.origin), h('button.b', { type: 'button', onclick: (x) => copiar(location.origin, x.currentTarget) }, 'Copiar'))]),
       vozesDoTime(vozes, pinta),
       codigo.impede && !codigo.lista.length ? null : melhoriasNoCodigo(codigo, pinta),
       pessoas(gente, pinta),
       h('section.quadro', h('h2', 'Outras IAs'), h('p.sub', 'Opcionais, cobradas por uso no serviço de cada uma. Os bots não precisam delas para trabalhar.'), d.ias.map((i) => h('button.lin.com-marca', { type: 'button', onclick: () => ia({ ...i, dica: d.iasProntas.find((x) => x.id === i.id)?.dica }) }, h('span.marca-estado', marca(d.iasProntas.find((x) => x.id === i.id && x.url === i.url) || alvoDoServidor(i)), h('span.estado', { class: i.temChave ? 'ok' : 'falta' })), h('span.lin-t', h('strong', i.nome), h('span.sub', i.temChave ? `${i.modelo} · chave guardada` : 'falta a chave')))),
         h('div.chips', d.iasProntas.filter((i) => !temIa.has(i.id)).map((i) => h('button.chip', { type: 'button', onclick: () => ia(i) }, marca(i), i.nome.split(' (')[0])), h('button.chip', { type: 'button', onclick: () => ia({}) }, 'Outro endereço'))),
-      h('section.quadro', h('div.quadro-t', h('h2', 'Cofre'), acao('b', 'Guardar senha', cofre)), h('p.sub', 'O navegador do bot preenche sem ele ver o valor, e só no site que você disser.'), d.cofre.map((c) => h('div.lin', h('span.lin-t', h('strong', c.nome), h('span.sub', `${c.site}, ${c.bots.join(', ') || 'ninguém usa'}`)), acao('b.p', 'Apagar', async () => { if (!(await confirmar(`Apagar ${c.nome} do cofre?`, 'Não dá para desfazer.', 'Apagar', true))) return; const r = await fazer('cofre-tirar', { nome: c.nome }); await pinta(); return r; })))),
+      h('section.quadro', h('div.quadro-t', h('h2', 'Cofre'), acao('b', 'Guardar senha', cofre)), h('p.sub', 'O navegador do bot preenche sem ele ver o valor, e só no site que você disser.'), d.cofre.map((c) => h('div.lin', h('span.lin-t', h('strong', c.nome), h('span.sub', `${c.site}, ${c.bots.map(nomeDe).join(', ') || 'ninguém usa'}`)), acao('b.p', 'Apagar', async () => { if (!(await confirmar(`Apagar ${c.nome} do cofre?`, 'Não dá para desfazer.', 'Apagar', true))) return; const r = await fazer('cofre-tirar', { nome: c.nome }); await pinta(); return r; })))),
       h('section.quadro', h('h2', 'O que todos os bots sabem'), listaDeMemorias(mem.filter((m) => !m.bot), '', pinta)),
       h('section.quadro', h('h2', 'Seus dados'), h('p', espacoLivre(d.disco)), h('p.sub', 'Um zip com bots, conversas, documentos, tarefas, memória e arquivos. Senhas e logins ficam de fora.'), h('div.acoes', h('a.b', { href: '/api/casa/copia', download: true }, 'Baixar cópia'))),
       h('details.quadro', h('summary', 'Conexões'), e.conexoes.map((c) => h('div.lin.com-marca', h('span.marca-estado', marca({ id: c.agente || c.id, nome: c.nome }), h('span.estado', { class: c.ok ? 'ok' : 'falta' })), h('span.lin-t', h('strong', c.nome), h('span.sub', c.detalhe))))),
@@ -259,5 +291,10 @@ export async function ajustes(v) {
       document.querySelector('meta[name=night-sair]').content ? h('section.quadro', h('form', { method: 'post', action: '/sair' }, h('button.b', 'Sair deste aparelho'))) : null));
   };
   await pinta();
+  return { ouvir(e) {
+    if (e.tipo === 'mudou' && e.o === 'celular' && acesso.isConnected) {
+      ler('celular').then(c => trocar(acesso, noCelular(c, pinta))).catch(err => recado(err.message, true));
+    }
+  } };
 }
 export { app, resumo, avatar, recado };

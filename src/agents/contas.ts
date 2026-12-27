@@ -25,9 +25,11 @@ export interface Conta {
   padrao: boolean;
   ligada: boolean;
   limiteAte: string | null;
+  /** O dono escolheu usar esta antes das outras da mesma IA. */
+  primeira?: boolean;
 }
 
-type Cadastro = Pick<Conta, 'id' | 'ia' | 'nome' | 'pasta' | 'ligada' | 'limiteAte'>;
+type Cadastro = Pick<Conta, 'id' | 'ia' | 'nome' | 'pasta' | 'ligada' | 'limiteAte' | 'primeira'>;
 type Situacao = Pick<Conta, 'estado' | 'plano' | 'email' | 'versao'>;
 
 export type AbrirConta = (
@@ -109,6 +111,13 @@ function caminho(pasta: string): string {
   let p = resolve(pasta);
   try { p = realpathSync.native(p); } catch { /* A pasta pode ainda não existir. */ }
   return process.platform === 'win32' ? p.toLowerCase() : p;
+}
+
+/** Confira tanto o nome configurado quanto o destino de atalhos e a conta padrão herdada. */
+export function pessoalDoCodex(pasta?: string | null): boolean {
+  const p = pasta || pastaPadrao('codex');
+  const pessoal = (s: string) => s.toLowerCase().split(/[\\/]/).includes('.codex-pessoal');
+  return pessoal(p) || pessoal(caminho(p));
 }
 
 function ambienteDa(c: Cadastro): Record<string, string> {
@@ -302,6 +311,7 @@ export class Contas {
           id: r.id, ia: r.ia, pasta, nome: nomeValido(r.nome), ligada: r.ligada,
           limiteAte: typeof r.limiteAte === 'string' && Number.isFinite(Date.parse(r.limiteAte))
             ? new Date(r.limiteAte).toISOString() : null,
+          ...(r.primeira === true ? { primeira: true } : {}),
         });
       }
 
@@ -327,8 +337,8 @@ export class Contas {
     const temporario = `${this.arquivo}.${randomUUID()}.tmp`;
     try {
       mkdirSync(dirname(this.arquivo), { recursive: true, mode: 0o700 });
-      const dados = lista.map(({ id, ia, nome, pasta, ligada, limiteAte }) => ({
-        id, ia, nome, pasta, ligada, limiteAte,
+      const dados = lista.map(({ id, ia, nome, pasta, ligada, limiteAte, primeira }) => ({
+        id, ia, nome, pasta, ligada, limiteAte, ...(primeira ? { primeira } : {}),
       }));
       writeFileSync(temporario, JSON.stringify(dados, null, 2), {
         encoding: 'utf8', flag: 'wx', mode: 0o600, flush: true,
@@ -442,6 +452,22 @@ export class Contas {
     return info;
   }
 
+  async paraObra(ia: Ia): Promise<Conta[]> {
+    const candidatas = this.registros.filter(c => c.ia === ia && c.ligada && !this.logins.has(c.id)
+      && (ia !== 'codex' || !pessoalDoCodex(c.pasta)));
+    if (!candidatas.length) return [];
+    const geracao = this.geracao;
+    if (this.cache && this.agora() - this.cache.em < CACHE) await this.cache.promessa;
+    else {
+      // Nem a consulta de login da obra deve abrir a conta pessoal.
+      const versao = this.perguntar(candidatas[0]!, ['--version']);
+      const situacoes = await Promise.all(candidatas.map(c => this.consultar(c, versao)));
+      if (geracao === this.geracao) candidatas.forEach((c, i) => this.situacoes.set(c.id, situacoes[i]!));
+    }
+    if (geracao !== this.geracao) return this.paraObra(ia);
+    return candidatas.map(c => this.conta(this.registro(c.id))).filter(c => c.estado === 'pronto');
+  }
+
   async listar(modo?: 'consumo'): Promise<Conta[]> {
     // O consumo consulta a própria CLI. Evita abrir outra rodada de processos de login e versão.
     if (modo === 'consumo') {
@@ -480,18 +506,22 @@ export class Contas {
     return contas.length && ate > this.agora() ? ate : null;
   }
 
-  escolher(ia: Ia, preferida?: string | null, uso?: (id: string) => number | undefined): Conta | null {
+  escolher(ia: Ia, preferida?: string | null, uso?: (id: string) => number | undefined, obra = false, frente = 0): Conta | null {
     conferirIa(ia);
     const serve = (c: Cadastro) => c.ia === ia && c.ligada
+      && (!obra || ((!preferida || preferida === c.id) && (ia !== 'codex' || !pessoalDoCodex(c.pasta))))
       && this.situacoes.get(c.id)?.estado === 'pronto'
       && !this.logins.has(c.id)
       && (!c.limiteAte || Date.parse(c.limiteAte) <= this.agora());
 
     const peso = (x: Cadastro) => {
       const usado = uso?.(x.id) ?? 50;
-      return x.id === preferida && usado < 97 ? -1 : usado;
+      if (usado >= 97) return usado;
+      return x.primeira ? -2 : x.id === preferida ? -1 : usado;
     };
-    const c = this.registros.filter(serve).sort((a, b) => peso(a) - peso(b))[0];
+    const prontas = this.registros.filter(serve).sort((a, b) => peso(a) - peso(b));
+    const livres = ia === 'codex' && frente ? prontas.filter(c => peso(c) < 97) : [];
+    const c = livres.length ? livres[frente % livres.length] : prontas[0];
     return c ? this.conta(c) : null;
   }
 
@@ -523,7 +553,7 @@ export class Contas {
     return lerLimite(texto, new Date(this.agora()));
   }
 
-  mudar(id: string, opcoes: { nome?: string; ligada?: boolean; antes?: string }): void {
+  mudar(id: string, opcoes: { nome?: string; ligada?: boolean; antes?: string; primeira?: boolean }): void {
     const c = this.registro(id);
     if (opcoes.ligada !== undefined && typeof opcoes.ligada !== 'boolean') {
       throw new Error('Escolha se a conta pode ser usada.');
@@ -534,7 +564,13 @@ export class Contas {
       nome: opcoes.nome === undefined ? c.nome : nomeValido(opcoes.nome),
       ligada: opcoes.ligada ?? c.ligada,
     };
-    const lista = this.registros.map((x) => x.id === id ? nova : x);
+    if (opcoes.primeira !== undefined) { delete nova.primeira; if (opcoes.primeira) Object.assign(nova, { primeira: true, ligada: true }); }
+    const lista = this.registros.map((x) => {
+      if (x.id === id) return nova;
+      if (!opcoes.primeira || x.ia !== c.ia || !x.primeira) return x;
+      const { primeira: _, ...resto } = x;
+      return resto;
+    });
 
     if (opcoes.antes !== undefined && opcoes.antes !== id) {
       const outra = this.registro(opcoes.antes);

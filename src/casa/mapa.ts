@@ -5,6 +5,7 @@ import type { Bot } from '../bots/registry.ts';
 
 export interface EstadoAgora {
   bots: Pick<Bot, 'nome' | 'titulo'>[];
+  contatos?: Pick<Bot, 'nome' | 'titulo'>[];
   /** Quem trabalha agora, com o que faz. */
   trabalhando: { bot: string; pedido: string }[];
   /** Quem está na ligação de voz aberta; null = sem ligação. */
@@ -35,10 +36,12 @@ const O_QUE_EXISTE = `- Conversas: uma com cada bot, grupos com vários, fio em 
 
 export function mapaDoPrograma(e: EstadoAgora): string {
   const curto = (t: string, n: number) => { const x = t.replace(/\s+/g, ' ').trim(); return x.length > n ? `${x.slice(0, n - 1)}…` : x; };
+  // A lista de contatos já leva os cargos inteiros. Preserve títulos diferentes (apelidos).
+  const outros = e.bots.filter(b => !e.contatos?.some(c => c.nome === b.nome && c.titulo === b.titulo));
   return [
     O_QUE_EXISTE,
     `Agora, ${new Date().toLocaleString('pt-BR', { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}:`,
-    `- Time (${e.bots.length}): ${e.bots.map((b) => `${b.nome} (${curto(b.titulo, 60)})`).join('; ')}.`,
+    `- Time (${e.bots.length}): ${outros.length < e.bots.length ? 'ver contatos. Também: ' : ''}${outros.map((b) => `${b.nome} (${curto(b.titulo, 60)})`).join('; ')}.`,
     `- Trabalhando: ${e.trabalhando.length ? e.trabalhando.map((x) => `${x.bot} em "${curto(x.pedido, 80)}"`).join('; ') : 'ninguém'}.`,
     `- Ligação de voz: ${e.ligacao ? `aberta, com ${e.ligacao.join(', ')}${tempoDeLigacao(e.inicioLigacao)}` : 'nenhuma aberta'}.`,
     `- Esperando o sim do Joel: ${e.esperandoSim || 'nada'}. Rotinas ligadas: ${e.rotinasLigadas || 'nenhuma'}. Contas ligadas: ${e.contas.join(', ') || 'só a deste computador'}.`,
