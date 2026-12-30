@@ -1,0 +1,617 @@
+{
+"visto": "2026-12-30",
+"canais": {
+"Novelas - MNJ": 1060,
+"Novelas Brasil": 1220,
+"TRAMAFLIX": 4400,
+"Canal da Boquenilce": 5430,
+"Cuerpo Prestado": 540,
+"EverGrace Films": 7660,
+"OSSY TV": 267000,
+"La vida es así": 162000,
+"우체통드라마": 19700,
+"Dony Kidul Gili": 8540,
+"JELATA TV": 5840,
+"Kelindan": 12000,
+"Admin Film AI": 9490,
+"Story by Valley": 27500,
+"Kwentoon": 12600,
+"Manong Dado AI Films": 20600,
+"NieL DramIA": 51000,
+"LIRANA STUDIO": 56000,
+"Tramas de Ouro TV": 68900,
+"Destinos em Cena": 8880
+},
+"videos": [
+[
+"UCTbuSeP4vg",
+"pt",
+"Novelas - MNJ",
+"A Gigante da Serra",
+258000,
+21,
+"campo",
+""
+],
+[
+"bFidgXJrkc8",
+"pt",
+"Novelas - MNJ",
+"O cunhado e o gado da viúva",
+121000,
+21,
+"campo",
+""
+],
+[
+"t1rqMujpM8c",
+"pt",
+"Novelas - MNJ",
+"Cafezais",
+68000,
+14,
+"campo",
+""
+],
+[
+"jqV97DDzoBk",
+"pt",
+"Novelas - MNJ",
+"O peão no casamento da ex",
+38000,
+1,
+"campo",
+""
+],
+[
+"",
+"pt",
+"Novelas Brasil",
+"A ex na frente do noivo médico",
+88000,
+8,
+"virada",
+""
+],
+[
+"G9gxj2TW21g",
+"pt",
+"Novelas Brasil",
+"As 6 colheitadeiras",
+44000,
+6,
+"campo",
+""
+],
+[
+"",
+"pt",
+"TRAMAFLIX",
+"Entre Dois Mundos, temporada 2",
+360000,
+21,
+"frutas",
+"série"
+],
+[
+"qZVzPU-6oJA",
+"pt",
+"TRAMAFLIX",
+"Além da Casca",
+49000,
+5,
+"frutas",
+"série"
+],
+[
+"",
+"pt",
+"Canal da Boquenilce",
+"Sátira com frutas, 14+",
+205000,
+14,
+"frutas",
+""
+],
+[
+"sdo9K3TLcXo",
+"pt",
+"Canal da Boquenilce",
+"Sátira com frutas, 14+",
+129000,
+5,
+"frutas",
+""
+],
+[
+"2iTKLugQXHc",
+"pt",
+"Frutas Enlouquecidas",
+"Sátira com frutas",
+44000,
+5,
+"frutas",
+""
+],
+[
+"qAmIcwJD4jY",
+"pt",
+"Mini Dose de Charme",
+"Novela completa em português",
+66000,
+7,
+"romance",
+"55 min"
+],
+[
+"cGEB2_KGT_U",
+"es",
+"OSSY TV",
+"Tú no eres de mi mundo, ep. 57",
+2000000,
+5,
+"romance",
+"49 min, série"
+],
+[
+"JQ4sGeC3QzI",
+"es",
+"La vida es así",
+"El pacto, ep. 3: feia de dia, linda de noite",
+764000,
+2,
+"romance",
+"série"
+],
+[
+"t-QAa6somIk",
+"es",
+"Ay Corazón",
+"O mecânico que era o dono",
+89000,
+5,
+"segredo",
+"49 min"
+],
+[
+"oQAip-pFbXc",
+"es",
+"Novelas Mexicanas de Amor",
+"O rancho que veio com noiva incluída",
+63000,
+6,
+"campo",
+"53 min"
+],
+[
+"Aev9VIPlcgI",
+"es",
+"Cuerpo Prestado",
+"Acordou no corpo de um marido violento (completo)",
+69000,
+4,
+"virada",
+"44 min"
+],
+[
+"D3zEr_JqLYE",
+"es",
+"Fruti Novelas",
+"Novela de frutas",
+90000,
+5,
+"frutas",
+""
+],
+[
+"rHIj9PBdFu0",
+"es",
+"Fruti Novelas Oficial",
+"Novela de frutas",
+87000,
+5,
+"frutas",
+""
+],
+[
+"",
+"en",
+"Spectacular Drama",
+"Her Dad Locked Her Out in the Snow",
+3200000,
+6,
+"família",
+"1h02"
+],
+[
+"wh6nTOvVcWw",
+"en",
+"EverGrace Films",
+"A Poor Boy Saved His Bully",
+1200000,
+4,
+"virada",
+"1h31"
+],
+[
+"qzoCaZ3MHHA",
+"en",
+"Dusklight Cinema",
+"4-Year-Old Asked the Billionaire for Work",
+1100000,
+6,
+"família",
+"2h09"
+],
+[
+"ALXj7jy77Ag",
+"en",
+"Delstories",
+"A empregada beijando o retrato",
+761000,
+6,
+"romance",
+"40 min"
+],
+[
+"iDrOFzkJaKc",
+"en",
+"Dunia Dia",
+"Título marcado com #aidrama",
+517000,
+6,
+"romance",
+""
+],
+[
+"R0UfDqAiEPQ",
+"en",
+"AI Mafia Cinema",
+"Drama de máfia",
+431000,
+5,
+"romance",
+""
+],
+[
+"ff6cydw_HxY",
+"en",
+"Star Journey",
+"20-Year Christmas Debt",
+304000,
+6,
+"virada",
+""
+],
+[
+"T-H_oqwPWLI",
+"en",
+"Edith AI Movies",
+"Filme de drama",
+226000,
+4,
+"família",
+""
+],
+[
+"qMJxVPjt_FM",
+"zh",
+"漫剧星球_AiGC",
+"Ano de fome: viúva acolhe homem que tem um “sistema”",
+505000,
+2,
+"campo",
+"7h42"
+],
+[
+"d5E4wZca_Yc",
+"zh",
+"风云爽剧",
+"卿本红尘却相宜, temporada 3",
+310000,
+3,
+"romance",
+"série"
+],
+[
+"AXx3-LpKVLQ",
+"zh",
+"漫劇故事館",
+"Desenho com história",
+259000,
+6,
+"virada",
+""
+],
+[
+"V7rMzIAM1oA",
+"zh",
+"盛世短剧",
+"墨战, temporada 2",
+228000,
+4,
+"virada",
+"série"
+],
+[
+"7hxyBJeoKBc",
+"zh",
+"盛世短剧",
+"Filha proibida de sentar à mesa; a mãe CEO corta a ajuda",
+152000,
+2,
+"família",
+""
+],
+[
+"I2CMshELKAs",
+"ko",
+"우체통드라마",
+"Motorista ouve a voz da própria esposa no telefone do passageiro bêbado",
+3000000,
+5,
+"família",
+"49 min"
+],
+[
+"qUDXUos9vYI",
+"ko",
+"Ai.LoveSeries",
+"Say My Name, filme completo: ela estraga o terno dele",
+819000,
+3,
+"romance",
+"1h55"
+],
+[
+"i7UufwJ3wxM",
+"ko",
+"씬나루 AI Studio",
+"O general vai trabalhar, ep. 17, final",
+598000,
+4,
+"fantasia",
+"34 min, série"
+],
+[
+"VGUho4XKunM",
+"ko",
+"드라마집",
+"Presidente da empresa se disfarça de faxineiro pra testar a nora",
+505000,
+6,
+"segredo",
+"35 min"
+],
+[
+"DozyFwEWZbs",
+"ko",
+"씨네트릭스",
+"Armadura de titânio na Idade Média, ep. 18",
+490000,
+4,
+"fantasia",
+"35 min, série"
+],
+[
+"A9U963IJYgA",
+"ko",
+"AI단편극장",
+"Jacheongbi, lenda coreana",
+487000,
+6,
+"fantasia",
+"1h24"
+],
+[
+"MTeX7y5VMtM",
+"ko",
+"다음화면",
+"Funcionário perde tudo e volta 30 anos no tempo",
+433000,
+3,
+"virada",
+"1h08"
+],
+[
+"aa4kAd-FRRI",
+"id",
+"Dony Kidul Gili",
+"Um ano disfarçada de nora pobre, 34 episódios juntos",
+1300000,
+6,
+"segredo",
+"49 min"
+],
+[
+"ZDqKItYbk38",
+"id",
+"LIRANA STUDIO",
+"CEO se apaixona pela viúva que vende arroz",
+1100000,
+6,
+"romance",
+"1h07"
+],
+[
+"N0jmJAOPD_w",
+"id",
+"Kelindan",
+"Mãe dada como morta volta como babá do próprio filho",
+1100000,
+5,
+"segredo",
+"29 min"
+],
+[
+"Wfxds7PuC-w",
+"id",
+"Admin Film AI",
+"Nirmala: enfermeira da roça cuida da avó rica",
+859000,
+5,
+"família",
+"47 min"
+],
+[
+"9aLkTeIyXn0",
+"id",
+"JELATA TV",
+"A empregada era minha sogra",
+645000,
+4,
+"segredo",
+"1h12"
+],
+[
+"0qHRsnL2mf0",
+"id",
+"NieL DramIA",
+"Largado no casamento por ser pobre, volta CEO",
+558000,
+3,
+"virada",
+"52 min"
+],
+[
+"3ctT6wvQUfc",
+"id",
+"Drama Lovers Story",
+"Vendida pelo tio, comprada pelo CEO frio, ep. 75",
+422000,
+5,
+"romance",
+"8 min, série"
+],
+[
+"T34hvHOxPro",
+"hi",
+"Story by Valley",
+"O pobre humilhado era o dono do aeroporto",
+1900000,
+3,
+"segredo",
+"1h33"
+],
+[
+"IvWknYNFJFc",
+"hi",
+"Story by Valley",
+"O dono do aeroporto, parte 2",
+964000,
+1,
+"segredo",
+"35 min"
+],
+[
+"YoTBGRF5CIc",
+"hi",
+"Era of love",
+"Mafioso leva a noiva do altar",
+1100000,
+2,
+"romance",
+"2h04"
+],
+[
+"pObyam19a6s",
+"hi",
+"Sunehri Qissay",
+"Moça pobre salva a família rica (urdu)",
+330000,
+4,
+"família",
+"34 min"
+],
+[
+"IT035O14cdk",
+"tl",
+"MBC Inspiring Stories PH",
+"Pai que trabalha fora do país volta de surpresa",
+634000,
+5,
+"família",
+"39 min"
+],
+[
+"CNn1AEgtLhQ",
+"tl",
+"Kwentoon",
+"Vida emprestada: acorda na vida de outro, ep. 1 a 8",
+577000,
+3,
+"segredo",
+"32 min, desenho"
+],
+[
+"DKmjb6O8mMM",
+"tl",
+"Manong Dado AI Films",
+"Festa em casa, e só os dois irmãos não podem comer",
+540000,
+6,
+"família",
+"15 min, desenho"
+],
+[
+"MP7Zaqu90zs",
+"tl",
+"Miss Sunset",
+"Demitida pelo marido, compra a empresa no dia seguinte",
+178000,
+5,
+"virada",
+"53 min"
+],
+[
+"UaN7wVNKHvg",
+"pt",
+"Tramas de Ouro TV",
+"Milionário vê pela câmera a esposa humilhando a mãe dele",
+1500000,
+21,
+"família",
+"1h48"
+],
+[
+"ClY8-ZuH3pU",
+"pt",
+"Bia - Uma Linda História de Amor",
+"A empregada e o delegado largado no altar",
+1100000,
+28,
+"romance",
+"1h02, narrado"
+],
+[
+"5d3OfunGHMI",
+"pt",
+"Vozes do Destino",
+"Milionário finge falência pra testar a família",
+226000,
+21,
+"segredo",
+"27 min"
+],
+[
+"mzXc0gPa-wM",
+"pt",
+"Destinos em Cena",
+"Todos largaram o fazendeiro, só a empregada ficou",
+148000,
+8,
+"campo",
+"1h22"
+],
+[
+"B0YbvSQraeo",
+"pt",
+"BLOG MARCOS FÉLIX",
+"Mandou o patrão limpar a casa sem saber quem era",
+42000,
+21,
+"segredo",
+"10 min"
+]
+]
+}
