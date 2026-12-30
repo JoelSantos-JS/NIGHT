@@ -4,6 +4,7 @@ import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
+import pg from 'pg';
 import { startNightServer, type CoordinatorLike, type ServerDeps } from '../src/app/server.ts';
 import { BotInvalido, lerBot, type Bot } from '../src/bots/registry.ts';
 import { TEST_URL } from './helpers.ts';
@@ -235,6 +236,18 @@ describe('rotinas por bot no PostgreSQL', () => {
 });
 
 describe('teto de tokens e pausa geral das rotinas (lista do DougBot, item 9)', () => {
+  test('no PostgreSQL o resumo do teto entra na mesma fila dos registros de uso', async t => {
+    const { PgUsoStore } = await import('../src/agents/uso-store.ts');
+    // Intercepta a abertura antes de conectar. Com duas conexões a leitura pode passar na frente do INSERT.
+    let max;
+    t.mock.method(pg.Pool.prototype, 'connect', async function (this: pg.Pool) {
+      max = this.options.max;
+      throw new Error('sem rede');
+    });
+    await assert.rejects(PgUsoStore.open('postgres://localhost/teste'), /sem rede/);
+    assert.equal(max, 1);
+  });
+
   test('pausa geral para todas; voltar libera', async () => {
     let agora = new Date(2026, 11, 16, 6, 0);
     const quem = new Quem([botCom('- manha: seg-sex 07:30 | Leia ontem.')]);

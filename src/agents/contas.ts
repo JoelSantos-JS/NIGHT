@@ -11,6 +11,7 @@ import { agentEnv } from './env.ts';
 import { findClaudeBin, findCodexBin } from './research.ts';
 
 export type Ia = 'claude' | 'codex';
+export class SemConta extends Error {}
 export type EstadoConta = 'pronto' | 'sem-login' | 'erro' | 'nao-instalado';
 
 export interface Conta {
@@ -142,23 +143,19 @@ function planoValido(v: unknown): string | null {
   return typeof v === 'string' && /^[\p{L}\d _+-]{1,48}$/u.test(v) ? v : null;
 }
 
-// Só para exibição. Quem confirma o login é a CLI.
-function dadosCodex(pasta: string | null): Pick<Conta, 'email' | 'plano'> {
+// Quem confirma o login é a CLI. O id serve só para comparar com a voz.
+function loginCodex(pasta: string | null) {
   try {
     const arquivo = join(pasta ?? pastaPadrao('codex'), 'auth.json');
     const json = JSON.parse(readFileSync(arquivo, 'utf8'));
     const token = json?.tokens?.id_token ?? json?.id_token;
-    if (typeof token !== 'string') throw new Error();
-    const partes = token.split('.');
-    if (partes.length !== 3) throw new Error();
-    const claims = JSON.parse(Buffer.from(partes[1]!, 'base64url').toString('utf8'));
-    return {
-      email: emailValido(claims?.email),
-      plano: planoValido(claims?.['https://api.openai.com/auth']?.chatgpt_plan_type),
-    };
-  } catch {
-    return { email: null, plano: null };
-  }
+    const partes = typeof token === 'string' ? token.split('.') : [];
+    let claims;
+    try { if (partes.length === 3) claims = JSON.parse(Buffer.from(partes[1]!, 'base64url').toString('utf8')); } catch { /* token incompleto */ }
+    const auth = claims?.['https://api.openai.com/auth'];
+    return { id: json?.tokens?.account_id ?? json?.account_id ?? auth?.chatgpt_account_id,
+      email: emailValido(claims?.email), plano: planoValido(auth?.chatgpt_plan_type) };
+  } catch { return { id: null, email: null, plano: null }; }
 }
 
 function urlLogin(ia: Ia, saida: string): string | null {
@@ -447,12 +444,23 @@ export class Contas {
     const saida = `${r.stdout}\n${r.stderr}`;
     if (/\bnot logged in\b/i.test(saida)) return { ...info, estado: 'sem-login' };
     if (r.code === 0 && /\blogged in using chatgpt\b/i.test(saida)) {
-      return { ...info, estado: 'pronto', ...dadosCodex(c.pasta) };
+      const { email, plano } = loginCodex(c.pasta);
+      return { ...info, estado: 'pronto', email, plano };
     }
     return info;
   }
 
-  async paraObra(ia: Ia): Promise<Conta[]> {
+  voz?: { readonly entrou: boolean; mesmaConta(id: string): boolean };
+
+  private daVoz(c: Cadastro): boolean {
+    if (c.ia !== 'codex' || !this.voz?.entrou) return false;
+    const { id } = loginCodex(c.pasta);
+    return typeof id === 'string' && this.voz.mesmaConta(id);
+  }
+
+  compartilhaVoz(): boolean { return this.registros.some(c => c.ligada && this.daVoz(c)); }
+
+  async paraObra(ia: Ia): Promise<(Conta & { daVoz?: boolean })[]> {
     const candidatas = this.registros.filter(c => c.ia === ia && c.ligada && !this.logins.has(c.id)
       && (ia !== 'codex' || !pessoalDoCodex(c.pasta)));
     if (!candidatas.length) return [];
@@ -465,7 +473,7 @@ export class Contas {
       if (geracao === this.geracao) candidatas.forEach((c, i) => this.situacoes.set(c.id, situacoes[i]!));
     }
     if (geracao !== this.geracao) return this.paraObra(ia);
-    return candidatas.map(c => this.conta(this.registro(c.id))).filter(c => c.estado === 'pronto');
+    return candidatas.map(c => ({ ...this.conta(this.registro(c.id)), daVoz: this.daVoz(c) })).filter(c => c.estado === 'pronto');
   }
 
   async listar(modo?: 'consumo'): Promise<Conta[]> {
@@ -499,18 +507,25 @@ export class Contas {
     return this.registros.map((c) => this.conta(c));
   }
 
-  volta(ia?: Ia): number | null {
+  unica(ia: Ia): boolean {
+    return this.registros.filter(c => c.ia === ia && c.ligada && !this.logins.has(c.id)
+      && this.situacoes.get(c.id)?.estado === 'pronto').length === 1;
+  }
+
+  volta(ia?: Ia, janela?: (id: string) => number | null): number | null {
     const contas = this.registros.filter((c) => (!ia || c.ia === ia) && c.ligada && !this.logins.has(c.id)
-      && !['sem-login', 'nao-instalado'].includes(this.situacoes.get(c.id)?.estado ?? ''));
-    const ate = Math.min(...contas.map((c) => c.limiteAte ? Date.parse(c.limiteAte) : 0));
+      && (janela ? this.situacoes.get(c.id)?.estado === 'pronto' : !['sem-login', 'nao-instalado'].includes(this.situacoes.get(c.id)?.estado ?? '')));
+    const ate = Math.min(...contas.map(c => Math.max(c.limiteAte ? Date.parse(c.limiteAte) : 0, janela?.(c.id) ?? 0)));
     return contas.length && ate > this.agora() ? ate : null;
   }
 
   escolher(ia: Ia, preferida?: string | null, uso?: (id: string) => number | undefined, obra = false, frente = 0): Conta | null {
     conferirIa(ia);
+    // Ao abrir, a consulta ainda não respondeu. Ligada e sem resposta serve; quem respondeu vem antes.
+    const estado = (c: Cadastro) => this.situacoes.get(c.id)?.estado;
     const serve = (c: Cadastro) => c.ia === ia && c.ligada
       && (!obra || ((!preferida || preferida === c.id) && (ia !== 'codex' || !pessoalDoCodex(c.pasta))))
-      && this.situacoes.get(c.id)?.estado === 'pronto'
+      && (obra ? estado(c) === 'pronto' : !['sem-login', 'nao-instalado'].includes(estado(c) ?? ''))
       && !this.logins.has(c.id)
       && (!c.limiteAte || Date.parse(c.limiteAte) <= this.agora());
 
@@ -519,9 +534,14 @@ export class Contas {
       if (usado >= 97) return usado;
       return x.primeira ? -2 : x.id === preferida ? -1 : usado;
     };
-    const prontas = this.registros.filter(serve).sort((a, b) => peso(a) - peso(b));
-    const livres = ia === 'codex' && frente ? prontas.filter(c => peso(c) < 97) : [];
-    const c = livres.length ? livres[frente % livres.length] : prontas[0];
+    const prontas = this.registros.filter(serve).sort((a, b) => Number(estado(b) === 'pronto') - Number(estado(a) === 'pronto') || peso(a) - peso(b));
+    // A preferência da conversa é automática. Só "primeira" foi marcada pelo dono.
+    const outras = ia === 'codex' && prontas.length > 1 && this.voz?.entrou
+      ? prontas.filter(c => (estado(c) === 'pronto' || estado(prontas[0]!) !== 'pronto') &&
+          peso(c) < 100 && (c.primeira || !this.daVoz(c))) : [];
+    const fila = outras.length ? outras : prontas;
+    const livres = ia === 'codex' && frente ? fila.filter(c => peso(c) < 97) : [];
+    const c = livres.length ? livres[frente % livres.length] : fila[0];
     return c ? this.conta(c) : null;
   }
 

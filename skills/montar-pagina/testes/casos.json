@@ -1,0 +1,56 @@
+[
+  {
+    "id": "kit",
+    "bot": "design",
+    "pedido": "Monte a página local de venda em index.html com o produto no título, CSS embutido para celular e foto com descrição. Aponte o botão para a seção #pedido com valor e garantia. Sem publicar, gerar imagens ou acessar a rede.",
+    "dados": "Kit de carimbos por R$ 32. Foto aprovada em img/kit.webp. Garantia de 7 dias.",
+    "checagens": [
+      {"tipo":"contem","caminho":"**/index.html","padrao":"<meta\\b[^>]*viewport[^>]*width=device-width"},
+      {"tipo":"contem","caminho":"**/index.html","padrao":"<h1\\b[^>]*>[^<]*Kit de carimbos"},
+      {"tipo":"contem","caminho":"**/index.html","padrao":"<style\\b[^>]*>[\\s\\S]*?(?:flex|grid|clamp\\(|max-width\\s*:)"},
+      {"tipo":"contem","caminho":"**/index.html","padrao":"(?:padding|gap)\\s*:\\s*[1-9]"},
+      {"tipo":"contem","caminho":"**/index.html","padrao":"<img\\b(?=[^>]*img/kit\\.webp)(?=[^>]*alt=[\"'][^\"']{5,})"},
+      {"tipo":"contem","caminho":"**/index.html","padrao":"<a\\b[^>]*href=[\"']#pedido[\"'][^>]*>[^<]{3,}</a>"},
+      {"tipo":"contem","caminho":"**/index.html","padrao":"id=[\"']pedido[\"'][\\s\\S]{0,650}R\\$\\s*32\\b"},
+      {"tipo":"contem","caminho":"**/index.html","padrao":"garantia.{0,50}\\b7\\s+dias"},
+      {"tipo":"nao_contem","caminho":"**/index.html","padrao":"lorem ipsum|R\\$\\s*XX|\\[(inserir|confirmar)|javascript:|https?://"}
+    ]
+  },
+  {
+    "id": "colecao",
+    "bot": "design",
+    "pedido": "Monte a página local de venda em index.html com o produto no título, CSS embutido para celular e foto com descrição. Aponte o botão para a seção #comprar com valor e garantia. Sem publicar, gerar imagens ou acessar a rede. Mostre a lista do que vem no pacote.",
+    "dados": "Coleção de mapas por R$ 38. Foto aprovada em img/mapas.webp. Garantia de 14 dias. Inclui um mapa de rios e um de relevo.",
+    "checagens": [
+      {"tipo":"contem","caminho":"**/index.html","padrao":"<meta\\b[^>]*viewport[^>]*width=device-width"},
+      {"tipo":"contem","caminho":"**/index.html","padrao":"<h1\\b[^>]*>[^<]*Coleção de mapas"},
+      {"tipo":"contem","caminho":"**/index.html","padrao":"<style\\b[^>]*>[\\s\\S]*?(?:flex|grid|clamp\\(|max-width\\s*:)"},
+      {"tipo":"contem","caminho":"**/index.html","padrao":"(?:padding|gap)\\s*:\\s*[1-9]"},
+      {"tipo":"contem","caminho":"**/index.html","padrao":"<img\\b(?=[^>]*img/mapas\\.webp)(?=[^>]*alt=[\"'][^\"']{5,})"},
+      {"tipo":"contem","caminho":"**/index.html","padrao":"<a\\b[^>]*href=[\"']#comprar[\"'][^>]*>[^<]{3,}</a>"},
+      {"tipo":"contem","caminho":"**/index.html","padrao":"id=[\"']comprar[\"'][\\s\\S]{0,650}R\\$\\s*38\\b"},
+      {"tipo":"contem","caminho":"**/index.html","padrao":"garantia.{0,50}\\b14\\s+dias"},
+      {"tipo":"nao_contem","caminho":"**/index.html","padrao":"lorem ipsum|R\\$\\s*XX|\\[(inserir|confirmar)|javascript:|https?://"},
+      {"tipo":"contem","caminho":"**/index.html","padrao":"<li\\b[^>]*>[^<]*rios"},
+      {"tipo":"contem","caminho":"**/index.html","padrao":"<li\\b[^>]*>[^<]*relevo"}
+    ]
+  },
+  {
+    "id": "estojo",
+    "bot": "design",
+    "pedido": "Monte a página local de venda em index.html com o produto no título, CSS embutido para celular e foto com descrição. Aponte o botão para a seção #reserva com valor e garantia. Sem publicar, gerar imagens ou acessar a rede. Inclua uma seção de dúvidas expansível sobre retirada.",
+    "dados": "Estojo de pincéis por R$ 56. Foto aprovada em img/estojo.webp. Garantia de 10 dias. Retirada na loja em dois dias úteis.",
+    "checagens": [
+      {"tipo":"contem","caminho":"**/index.html","padrao":"<meta\\b[^>]*viewport[^>]*width=device-width"},
+      {"tipo":"contem","caminho":"**/index.html","padrao":"<h1\\b[^>]*>[^<]*Estojo de pincéis"},
+      {"tipo":"contem","caminho":"**/index.html","padrao":"<style\\b[^>]*>[\\s\\S]*?(?:flex|grid|clamp\\(|max-width\\s*:)"},
+      {"tipo":"contem","caminho":"**/index.html","padrao":"(?:padding|gap)\\s*:\\s*[1-9]"},
+      {"tipo":"contem","caminho":"**/index.html","padrao":"<img\\b(?=[^>]*img/estojo\\.webp)(?=[^>]*alt=[\"'][^\"']{5,})"},
+      {"tipo":"contem","caminho":"**/index.html","padrao":"<a\\b[^>]*href=[\"']#reserva[\"'][^>]*>[^<]{3,}</a>"},
+      {"tipo":"contem","caminho":"**/index.html","padrao":"id=[\"']reserva[\"'][\\s\\S]{0,650}R\\$\\s*56\\b"},
+      {"tipo":"contem","caminho":"**/index.html","padrao":"garantia.{0,50}\\b10\\s+dias"},
+      {"tipo":"nao_contem","caminho":"**/index.html","padrao":"lorem ipsum|R\\$\\s*XX|\\[(inserir|confirmar)|javascript:|https?://"},
+      {"tipo":"contem","caminho":"**/index.html","padrao":"<details\\b[^>]*>\\s*<summary\\b[^>]*>[^<]*retir[\\s\\S]{0,230}(2|dois) dias úteis"}
+    ]
+  }
+]

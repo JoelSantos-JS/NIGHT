@@ -36,14 +36,17 @@ function montar() {
   return { orquestra: new Orquestra(runner, store), pedidos, soltar: () => { livre = true; soltar?.(); }, pastaTrabalho };
 }
 
-const espera = (ms = 20) => new Promise((r) => setTimeout(r, ms));
+/** Até a CLI falsa receber o pedido de número n: a pasta é preparada fora do processo principal. */
+const chegar = async (m: { pedidos: unknown[] }, n = 1) => { for (const fim = Date.now() + 10_000; m.pedidos.length < n && Date.now() < fim;) await new Promise((r) => setTimeout(r, 5)); };
 
 describe('estado e controle dos bots (lista do DougBot, item 4)', () => {
   test('status ao vivo: trabalhando, há quanto tempo e a ferramenta de agora', async () => {
     const m = montar();
     assert.match(await m.orquestra.status('marketing'), /^marketing: parado\.$/);
     const r = await m.orquestra.pedir('marketing', 'olhe os anúncios');
-    await espera();
+    while (!m.orquestra.rodando().includes('marketing')) await new Promise((x) => setTimeout(x, 1));
+    assert.match(await m.orquestra.status('marketing'), /começando a trabalhar|trabalhando há/);
+    await chegar(m);
     const st = await m.orquestra.status('marketing');
     assert.match(st, /marketing: trabalhando há 0 min \(volta 1, 1 chamada\(s\)\); agora: comando: cat pedido\.md/);
     m.soltar();
@@ -55,9 +58,9 @@ describe('estado e controle dos bots (lista do DougBot, item 4)', () => {
     const m = montar();
     assert.match(m.orquestra.mudarRota('marketing', 'foque no Brasil'), /não está trabalhando/);
     const r = await m.orquestra.pedir('marketing', 'olhe os anúncios');
-    await espera();
+    await chegar(m);
     assert.match(m.orquestra.mudarRota('marketing', 'foque no Brasil'), /recomeça com a mudança/);
-    await espera();
+    await chegar(m, 2);
     assert.equal(m.pedidos.length, 2);
     assert.match(m.pedidos[1]!.pedido, /olhe os anúncios[\s\S]*Mudança pedida pelo Joel no meio do trabalho ---\nfoque no Brasil/);
     m.soltar();
@@ -69,11 +72,11 @@ describe('estado e controle dos bots (lista do DougBot, item 4)', () => {
     assert.match(m.orquestra.cancelar('marketing'), /não está trabalhando/);
     assert.match(m.orquestra.cancelar('nenhum'), /Não tenho o bot/);
     const r = await m.orquestra.pedir('marketing', 'olhe');
-    await espera();
+    await chegar(m);
     assert.match(m.orquestra.cancelar('marketing'), /Parei o bot marketing/);
     await r.depois;
     assert.equal(m.pedidos.length, 1, 'não recomeça');
-    assert.match(await m.orquestra.tarefasTexto('blocked'), /marketing · bloqueada · olhe/);
+    assert.match(await m.orquestra.tarefasTexto('blocked'), /marketing · interrompida · olhe/);
   });
 
   test('arquivos e ler arquivo: só dentro da pasta do bot, só texto, sem escondido', () => {

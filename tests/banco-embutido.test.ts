@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
+import type { Worker } from 'node:worker_threads';
 import type pg from 'pg';
 import { abrirPool } from '../src/memory/banco.ts';
 import { PgMemory } from '../src/memory/pg-memory.ts';
@@ -12,6 +13,8 @@ describe('banco embutido (PGlite)', () => {
   const pasta = join(mkdtempSync(join(tmpdir(), 'night-pglite-')), 'banco');
   const url = `pglite:${pasta}`;
   let a: pg.Pool; let b: pg.Pool;
+  let worker: Worker | undefined;
+  process.on('worker', w => { worker = w; });
   before(async () => { a = abrirPool(url, 5); b = abrirPool(url, 2); await a.query('CREATE TABLE t (id int PRIMARY KEY, n bigint, j jsonb, quando timestamptz DEFAULT now())'); });
   after(async () => { await a.end(); await b.end(); });
 
@@ -42,6 +45,39 @@ describe('banco embutido (PGlite)', () => {
     await d.query('INSERT INTO t (id) VALUES (3)');
     d.release();
     assert.equal((await b.query('SELECT 1 FROM t WHERE id = 3')).rowCount, 0);
+  });
+
+  test('escrita aceita antes de fechar é gravada, e o banco reabre depois de o worker morrer', async () => {
+    const nova = 'pglite:' + join(mkdtempSync(join(tmpdir(), 'night-pglite-')), 'banco');
+    let p = abrirPool(nova, 2);
+    await p.query('CREATE TABLE e (id int)');
+    const escritas = [1, 2, 3].map(id => p.query('INSERT INTO e VALUES ($1)', [id]));
+    await p.end();
+    await Promise.all(escritas);
+    p = abrirPool(nova, 2);
+    assert.equal((await p.query('SELECT * FROM e')).rowCount, 3);
+    assert.ok(worker);
+    {
+      await worker.terminate();
+      await p.query('SELECT 1').catch(() => {});
+      assert.equal((await p.query('SELECT * FROM e')).rowCount, 3, 'reabriu sozinho');
+      await a.query('SELECT 1').catch(() => {});
+      assert.equal((await a.query('SELECT 1 AS n')).rows[0].n, 1, 'o outro banco também');
+    }
+    await p.end();
+  });
+
+  test('outro pool abre a pasta enquanto o último fecha: a fila continua andando', async () => {
+    const nova = 'pglite:' + join(mkdtempSync(join(tmpdir(), 'night-pglite-')), 'banco');
+    const p = abrirPool(nova, 2), c = await p.connect();
+    await c.query('BEGIN');
+    const fechando = p.end();
+    const q = abrirPool(nova, 2);
+    await new Promise(ok => setTimeout(ok, 5200));
+    await c.query('COMMIT'); c.release();
+    await fechando;
+    assert.equal((await q.query('SELECT 1 AS n')).rows[0].n, 1);
+    await q.end();
   });
 
   test('trava de execução: só um tem', async () => {

@@ -2,7 +2,8 @@
 // Junta os anúncios em ofertas, mede a prova, dá a nota pelo que a pessoa procura (com o motivo escrito) e mostra o que
 // todo mundo repete e o que quase ninguém usa. Tempo no ar é sinal de venda, não prova.
 import { abreBusca, juntaBusca, linguaDe, moedaDe, nomeDaLingua, PAISES, pareceBrasil, parecidos, pistasDeBrasil, precoFora, tipoFora } from './fora.ts';
-import { ANGULOS, AREAS, FUNIS, angulos, areaDe, funil, gancho, palavrasDe, precos, tipo, type Anuncio, type Tipo } from './ler.ts';
+import { ANGULOS, FUNIS, angulos, areaDe, funil, gancho, precos, tipo, type Anuncio, type Tipo } from './ler.ts';
+import { digital, rubrica, type Dados } from './rubrica.ts';
 
 const uma = (id: string, titulo: string, opcoes: [string, string, string?][]) => ({ id, varias: false, titulo, opcoes });
 const varias = (id: string, titulo: string, opcoes: [string, string, string?][]) => ({ id, varias: true, titulo, opcoes });
@@ -59,7 +60,7 @@ const EVITAR: Record<string, [string, RegExp]> = {
   atendimento: ['Precisa atender um por um', /consultoria|mentoria individual|agende (uma|sua)|atendimento personalizado|sess[ãa]o individual/i],
 };
 // Endereços que muita gente divide: aqui a oferta é da página, não do site.
-const DIVIDIDO = /^(pay|checkout|chk|compra)\.|(^|\.)(instagram\.com|facebook\.com|fb\.me|fb\.com|m\.me|wa\.me|whatsapp\.com|linktr\.ee|linktree\.com|bio\.link|beacons\.ai|hotmart\.com|kiwify\.com\.br|kiwify\.com|eduzz\.com|cakto\.com\.br|monetizze\.com\.br|braip\.com|ticto\.app|perfectpay\.com\.br|greenn\.com\.br|hubla\.com|lastlink\.com|play\.google\.com|apps\.apple\.com|google\.com|forms\.gle|youtube\.com|youtu\.be|t\.me|shopee\.com\.br|mercadolivre\.com\.br|amazon\.com\.br|bit\.ly|abre\.ai|tinyurl\.com|canva\.site|sympla\.com\.br|udemy\.com|onelink\.me|wiapy\.com|comprasprotegidas\.com\.br|hsforms\.com|typeform\.com|kirvano\.com|pepper\.com\.br|yampi\.com\.br|carrinho\.app|criteo\.com|goo\.gl|app\.link|adjust\.com)$/;
+const DIVIDIDO = /^(pay|checkout|chk|compra)\.|(^|\.)(instagram\.com|facebook\.com|fb\.me|fb\.com|m\.me|wa\.me|whatsapp\.com|linktr\.ee|linktree\.com|bio\.link|beacons\.ai|hotmart\.com|kiwify\.com\.br|kiwify\.com|eduzz\.com|cakto\.com\.br|monetizze\.com\.br|braip\.com|ticto\.app|perfectpay\.com\.br|greenn\.com\.br|hubla\.com|lastlink\.com|play\.google\.com|apps\.apple\.com|google\.com|forms\.gle|youtube\.com|youtu\.be|t\.me|shopee\.com\.br|mercadolivre\.com\.br|amazon\.com\.br|bit\.ly|abre\.ai|tinyurl\.com|canva\.site|sympla\.com\.br|udemy\.com|onelink\.me|wiapy\.com|comprasprotegidas\.com\.br|hsforms\.com|typeform\.com|kirvano\.com|pepper\.com\.br|yampi\.com\.br|carrinho\.app|criteo\.com|inlead\.digital|muse\.ai|kiwify\.app|maps\.app\.goo\.gl|goo\.gl|app\.link|adjust\.com)$/;
 
 // Força de 0 a 10: tempo no ar pesa 45%, variações 40%, textos diferentes 15%.
 const forca = (dias: number, vari: number, textos: number) => Math.round(10 * (0.45 * Math.min(dias, 180) / 180 + 0.4 * Math.min(Math.log2(1 + vari) / Math.log2(61), 1) + 0.15 * Math.min(textos, 10) / 10) * 10) / 10;
@@ -67,11 +68,13 @@ const mais = (l: string[]): string => { const m = new Map<string, number>(); for
 const SEM_TITULO = /^(https?:\/\/)?[\w-]+(\.[\w-]+)+(\/\S*)?$|instagram photos and videos|^(saiba mais|clique aqui|quero (acessar|saber mais)|acesse( agora)?)\W*$/i;
 
 /** O que a página de venda disse, quando foi aberta. */
-export interface PaginaLida { texto: string; final: string; preco: number | null; recorrente: boolean; hosts?: string[]; lang?: string }
-export interface Oferta {
+export interface PaginaLida { texto: string; final: string; preco: number | null; recorrente: boolean; hosts?: string[]; lang?: string; planos?: number[]; /** O texto em volta de cada preço, da página inteira. */ trechos?: string[]; em?: string; /** Vazia: tentou e não deu. */ foto?: string }
+export interface Oferta extends ReturnType<typeof rubrica> {
+  paginaId: string; ativos: number; ativosTotal: boolean; nicho: string; noNicho: number;
+  serve: boolean | null; pagina: string; angulo: string; expert: boolean; planos: number[]; foto: string; semFoto: boolean; nova: boolean;
   chave: string; nome: string; titulo: string; texto: string; link: string; dominio: string; anuncioId: string; img: string;
   dias: number | null; anuncios: number; variacoes: number; novos30: number; tipo: Tipo; area: string; preco: number | null; recorrente: boolean; precoDe: 'página' | 'anúncio' | '';
-  angulos: string[]; funil: string; gancho: string; termos: string[]; notas: Notas; nota: number; motivos: ['+' | '-', string][]; passou: boolean; paginaAberta: boolean;
+  angulos: string[]; funil: string; gancho: string; termos: string[]; notas: Notas; gosto: number; motivos: ['+' | '-', string][]; paginaAberta: boolean;
   paises: string[]; tambemEm: string[]; rodada: boolean; moeda: string; lingua: string; pistas: string[]; brasileiro: boolean; iguais: { chave: string; nome: string; paises: string[] }[];
 }
 
@@ -86,7 +89,8 @@ function estimar(o: Oferta, vizinhos: number, prova: number): Notas {
 }
 function avaliar(o: Oferta, r: Perfil): void {
   const n = o.notas; let nota = media(n, pesos(r)); const m = (s: '+' | '-', texto: string, v = 0) => { o.motivos.push([s, texto]); nota += v; };
-  if (n.prova! >= 7) m('+', 'Prova forte: muito tempo e muitas variações no ar'); else if (!o.passou) m('-', o.dias === null ? 'Não deu para ver desde quando está no ar' : 'Ainda tem pouca prova', -1);
+  const g = regua(r);
+  if (n.prova! >= 7) m('+', 'Prova forte: muito tempo e muitas variações no ar'); else if ((o.dias ?? 0) < g.dias || o.variacoes < g.variacoes) m('-', o.dias === null ? 'Não deu para ver desde quando está no ar' : 'Ainda tem pouca prova', -1);
   if (n.espaco! >= 7) m('+', 'Poucos vendendo a mesma coisa');
   if (n.caixa! >= 9) m('+', 'O preço dá para pagar o anúncio'); if (n.caixa! <= 4) m('-', 'Preço baixo para pagar anúncio');
   if (o.novos30 >= 5) m('+', `Subiu ${o.novos30} anúncios nos últimos 30 dias`);
@@ -98,7 +102,7 @@ function avaliar(o: Oferta, r: Perfil): void {
   if (o.brasileiro) m('+', 'Parece de brasileiro: a ideia já atravessou para outro país'); if (o.iguais.length) m('-', o.iguais.length === 1 ? 'Mais 1 anunciante roda quase o mesmo texto' : `Mais ${o.iguais.length} anunciantes rodam quase o mesmo texto`, -0.4 * Math.min(o.iguais.length, 5));
   if (o.preco === null) o.motivos.push(['-', 'Não achei o preço']);
   const t = `${o.nome} ${o.titulo} ${o.texto}`; for (const e of r.evitar) if (EVITAR[e]?.[1].test(t)) m('-', EVITAR[e]![0], -2.5);
-  o.nota = lim(nota);
+  o.gosto = lim(nota);
 }
 
 export const chavePagina = (pais: string, link: string) => `${pais}|${link}`;
@@ -111,9 +115,9 @@ export function porPais(a: Anuncio): Anuncio[] {
   }));
 }
 
-/** Os anúncios viram ofertas (página e site do mesmo vendedor), já com a nota da pessoa, da melhor para a pior. */
-export function ofertas(anuncios: Anuncio[], perfil: Perfil, paginas: Record<string, PaginaLida> = {}, agora = Date.now()): Oferta[] {
-  const quem = (a: Anuncio) => a.paginaId || a.pagina.toLowerCase(); const porPagina = new Map<string, Anuncio[]>();
+const quem = (a: Anuncio) => a.paginaId || a.pagina.toLowerCase();
+export function agrupar(anuncios: Anuncio[]) {
+  const porPagina = new Map<string, Anuncio[]>();
   for (const original of anuncios) for (const a of porPais(original)) {
     const pg = juntaBusca(a.paises![0]!, quem(a));
     if (!porPagina.has(pg)) porPagina.set(pg, []);
@@ -133,13 +137,36 @@ export function ofertas(anuncios: Anuncio[], perfil: Perfil, paginas: Record<str
       onde.get(k)!.add(pais);
     }
   }
-  const g = regua(perfil); const r: Oferta[] = [];
+  return { grupos: G, onde };
+}
+
+function prova(l: Anuncio[], agora: number) {
+  const idades = l.flatMap((a) => (a.inicio === null ? [] : [Math.max(0, Math.floor((agora - a.inicio) / 864e5))])); const dias = idades.length ? Math.max(...idades) : null;
+  const variacoes = l.reduce((s, a) => s + a.variacoes, 0);
+  return { idades, dias, variacoes };
+}
+
+/** Os anúncios viram ofertas (página e site do mesmo vendedor), já com a nota da pessoa, da melhor para a pior. */
+export function ofertas(anuncios: Anuncio[], perfil: Perfil, paginas: Record<string, PaginaLida> = {}, agora = Date.now(), dados: Dados = {}): Oferta[] {
+  const { grupos: G, onde } = agrupar(anuncios); const r: Oferta[] = [];
+  // O total da Biblioteca é da página inteira: com dois sites na mesma página, não dá para saber de quem é.
+  const sites = new Map<string, number>();
+  for (const l of G.values()) for (const id of new Set(l.map(a => juntaBusca(a.paises![0]!, a.paginaId)))) sites.set(id, (sites.get(id) ?? 0) + 1);
+  const novas = new Set(dados.novas);
+  const nichos = new Map<string, Set<string>>();
+  for (const [chave, l] of G) {
+    const nicho = dados.marcas?.[chave]?.nicho?.toLowerCase();
+    if (!nicho) continue;
+    const ids = nichos.get(nicho) ?? new Set<string>();
+    for (const a of l) ids.add(quem(a) || chave);
+    nichos.set(nicho, ids);
+  }
   for (const [chave, l] of G) {
     const pais = l[0]!.paises![0]!;
     const base = pais === 'BR' ? chave : chave.slice(3);
     const tambemEm = [...onde.get(base)!].filter((c) => c !== pais).sort();
-    const idades = l.flatMap((a) => (a.inicio === null ? [] : [Math.max(0, Math.floor((agora - a.inicio) / 864e5))])); const dias = idades.length ? Math.max(...idades) : null;
-    const variacoes = l.reduce((s, a) => s + a.variacoes, 0); const forte = [...l].sort((a, b) => b.variacoes - a.variacoes || (a.inicio ?? agora) - (b.inicio ?? agora))[0]!;
+    const { idades, dias, variacoes } = prova(l, agora);
+    const forte = [...l].sort((a, b) => b.variacoes - a.variacoes || (a.inicio ?? agora) - (b.inicio ?? agora))[0]!;
     const tudo = [...new Set(l.map((a) => `${a.titulo} ${a.texto}`))].slice(0, 12).join('\n').slice(0, 15000);
     const paises = [pais]; const fora = pais !== 'BR'; const moeda = moedaDe(pais);
     const link = mais(l.map((a) => a.link));
@@ -150,11 +177,25 @@ export function ofertas(anuncios: Anuncio[], perfil: Perfil, paginas: Record<str
     const doAd = fora ? precoFora(tudo, moeda) : precos(tudo);
     const rastro = pistasDeBrasil({ texto: `${tudo}\n${p?.texto ?? ''}`, dominio: forte.dominio, hosts: p?.hosts ?? [], lang: p?.lang ?? '' }, pais);
     const termos = [...new Set(l.flatMap((a) => a.termos))];
-    const preco = p?.preco ?? doAd.principal;
+    const marca = dados.marcas?.[chave];
+    // Sem preço no anúncio ainda pode haver na página: o não só vale de vez depois que a IA leu a página.
+    const preco = marca?.preco !== undefined ? marca.preco ?? (marca.pagina ? null : p?.preco ?? null) : p?.preco ?? doAd.principal;
+    const dona = forte.paginaId || l.find(a => a.paginaId)?.paginaId || '';
+    const paginaId = sites.get(juntaBusca(pais, dona)) === 1 ? dona : '';
+    const total = paginaId ? dados.totais?.[chavePagina(pais, paginaId)]?.total : null;
+    const ativos = total ?? l.length;
+    const serve = marca?.serve ?? dados.serve?.[chave] ?? null;
+    const nicho = marca?.nicho ?? ''; const noNicho = nichos.get(nicho.toLowerCase())?.size ?? 0;
+    const produto = fora ? tipoFora(tudo) : tipo(tudo, forte.dominio);
+    const pdf = marca?.pdf ?? (produto === 'arquivo' ? true : null);
     r.push({
+      ...rubrica(ativos, total != null, dias, noNicho, preco, moeda, pdf, digital(produto, serve, moeda)),
+      paginaId, ativos, ativosTotal: total != null, nicho, noNicho, serve, nova: novas.has(chave),
+      pagina: marca?.pagina ?? '', angulo: marca?.angulo ?? '', expert: marca?.expert ?? false,
+      planos: p?.planos ?? [], foto: p?.foto ? '/api/casa/garimpo-foto?id=' + p.foto : '', semFoto: p?.foto === '' && agora - Date.parse(p.em ?? '') < 864e5,
       chave, nome: mais(l.map((a) => a.pagina)) || chave, titulo: SEM_TITULO.test(forte.titulo.trim()) ? '' : forte.titulo, texto: forte.texto, link, dominio: forte.dominio, anuncioId: forte.id, img: forte.img || l.find((a) => a.img)?.img || '',
-      dias, anuncios: l.length, variacoes, novos30: idades.filter((d) => d <= 30).length, tipo: fora ? tipoFora(tudo) : tipo(tudo, forte.dominio), area: areaDe(termos, `${forte.pagina} ${tudo}`), preco, recorrente: p?.preco != null ? p.recorrente : doAd.recorrente, precoDe: preco === null ? '' : p?.preco != null ? 'página' : 'anúncio',
-      angulos: angulos(tudo), funil: funil(link, forte.dominio, p ?? null), gancho: gancho(forte.texto || forte.titulo), termos, notas: { prova: forca(dias ?? 0, variacoes, new Set(l.map((a) => a.texto.slice(0, 120))).size) }, nota: 0, motivos: [], passou: (dias ?? 0) >= g.dias && variacoes >= g.variacoes, paginaAberta: Boolean(p),
+      dias, anuncios: l.length, variacoes, novos30: idades.filter((d) => d <= 30).length, tipo: produto, area: areaDe(termos, `${forte.pagina} ${tudo}`), preco, recorrente: p?.preco != null ? p.recorrente : doAd.recorrente, precoDe: preco === null ? '' : p?.preco != null ? 'página' : 'anúncio',
+      angulos: angulos(tudo), funil: funil(link, forte.dominio, p ?? null), gancho: gancho(forte.texto || forte.titulo), termos, notas: { prova: forca(dias ?? 0, variacoes, new Set(l.map((a) => a.texto.slice(0, 120))).size) }, gosto: 0, motivos: [], paginaAberta: Boolean(p),
       paises, tambemEm, rodada: l.some((a) => a.rodada), moeda, lingua: linguaDe(tudo), pistas: rastro.map((x) => x.texto), brasileiro: pareceBrasil(rastro), iguais: [],
     });
   }
@@ -168,7 +209,8 @@ export function ofertas(anuncios: Anuncio[], perfil: Perfil, paginas: Record<str
   // Vizinhos: quantas ofertas com prova aparecem na mesma busca. Uma busca só, sem comparação, fica no meio.
   const cheio = new Map<string, number>(); for (const o of r) if ((o.dias ?? 0) >= 30 && o.variacoes >= 3) for (const t of o.termos) cheio.set(t, (cheio.get(t) ?? 0) + 1);
   for (const o of r) { o.notas = estimar(o, o.termos.length ? Math.min(...o.termos.map((t) => cheio.get(t) ?? 1)) : 4, o.notas.prova!); avaliar(o, perfil); }
-  return r.sort((a, b) => Number(b.passou) - Number(a.passou) || b.nota - a.nota || a.chave.localeCompare(b.chave));
+  const ordem = { principal: 0, nicho: 1, resto: 2 };
+  return r.sort((a, b) => ordem[a.lista] - ordem[b.lista] || b.nota - a.nota || b.gosto - a.gosto || (b.dias ?? -1) - (a.dias ?? -1) || a.chave.localeCompare(b.chave));
 }
 
 export interface Mercado { n: number; repetido: { nome: string; usam: number }[]; livre: { nome: string; usam: number }[]; precoDoMeio: number | null; precosLidos: number; mensais: number; funil: string }
@@ -182,10 +224,12 @@ export function mercado(l: Oferta[]): Mercado | null {
 }
 
 const JUNTO: Record<string, string[]> = { arquivo: ['pdf', 'planilha', 'kit', 'modelos prontos'], app: ['aplicativo', 'sistema'], curso: ['curso online'], servico: ['consultoria'], fisico: ['frete grátis'] };
-const intercalar = <T>(ls: T[][]): T[] => { const r: T[] = []; for (let i = 0; i < Math.max(0, ...ls.map((l) => l.length)); i++) for (const l of ls) if (l[i] !== undefined) r.push(l[i]!); return r; };
-/** As buscas: o assunto da pessoa e as variações dele; sem assunto, uma de cada área, pulando o que já foi lido. */
+export const intercalar = <T>(ls: T[][]): T[] => { const r: T[] = []; for (let i = 0; i < Math.max(0, ...ls.map((l) => l.length)); i++) for (const l of ls) if (l[i] !== undefined) r.push(l[i]!); return r; };
+export const FRASES = ['apenas R$ 47', 'apenas R$ 67', 'apenas R$ 97', 'de R$ 197 por R$ 67', 'acesso vitalício', 'curso completo passo a passo', 'método comprovado', 'garantia de 7 dias'];
+/** O formato que o nicho pequeno escreve no anúncio: foi o que trouxe mais oferta do tipo do guia. */
+const SEMENTES = [...FRASES, 'moldes para imprimir', 'projetos prontos'];
 export function termos(assunto: string, r: Perfil, max: number, lidos: ReadonlySet<string> = new Set()): string[] {
   const a = assunto.split(/[,;\n]+/).map((x) => x.trim().toLowerCase().slice(0, 80)).filter((x) => x.length > 1).slice(0, 10);
-  const fila = a.length ? [...a, ...intercalar(a.map((x) => intercalar(r.tipos.map((t) => JUNTO[t] ?? [])).map((f) => `${x} ${f}`)))] : intercalar(Object.keys(AREAS).map((k) => palavrasDe(k))).filter((t) => !lidos.has(t));
+  const fila = a.length ? [...a, ...intercalar(a.map((x) => intercalar(r.tipos.map((t) => JUNTO[t] ?? [])).map((f) => `${x} ${f}`)))] : SEMENTES.filter((t) => !lidos.has(t));
   return [...new Set(fila)].slice(0, max);
 }

@@ -82,7 +82,7 @@ export async function rotaDoConvidado(casa: Casa, quem: Pessoa, req: IncomingMes
     switch (oque) {
       case 'enviar': {
         const c = await pode(texto(d.canal, 200));
-        const r = await conversas.enviar(c.id, { texto: String(d.texto ?? ''), fio: texto(d.fio, 80) || null, anexos: lerAnexos(casa, d.anexos), pessoa: quem });
+        const r = await conversas.enviar(c.id, { idPedido: texto(d.idPedido, 80), texto: String(d.texto ?? ''), fio: texto(d.fio, 80) || null, anexos: lerAnexos(casa, d.anexos), pessoa: quem });
         return json(res, 200, { id: r.mensagem.id, quem: r.quem });
       }
       case 'parar-mensagem': {

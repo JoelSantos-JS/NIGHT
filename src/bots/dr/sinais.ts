@@ -36,6 +36,9 @@ export function chave(texto: string, palavras = 8): string {
 
 /** Os sinais de uma rodada. Só usa o que o DarkLune gravou (conferência, correção do Joel), nunca texto de página. */
 export function sinaisDaRodada(r: Rodada): Sinal[] {
+  if (r.conferencia?.por === 'interrompida') return [];
+  // Obra tem conferência própria (testes e outro modelo). As antigas ficaram "bloqueadas" só pelo formato da resposta.
+  if (r.conferencia?.por === 'obra' || r.pedido.includes('.pedido-da-obra.txt')) return [];
   const pedido = r.tarefaId ?? r.id;
   const base = { bot: r.bot, rodada: r.id, pedido };
   const out: Sinal[] = [];

@@ -10,6 +10,7 @@ export const ESPERA_MS = 12 * 3_600_000;
 /** `{ nao }` = o Joel disse não e escreveu o que quer. */
 export type Decisao = 'sim' | 'nao' | 'venceu' | { nao: string };
 /** O texto que o Joel pode corrigir antes de aprovar (nunca o destinatário). */
+export interface Origem { pedido: string; alvo: string }
 export interface Rascunho { texto: string; assunto?: string }
 
 /** O que o bot lê quando a resposta não foi sim. */
@@ -19,6 +20,7 @@ export function respostaDoNao(r: Exclude<Decisao, 'sim'>, semNota = 'Não tente 
 }
 
 export class Aprovacoes {
+  aoDecidir?: (a: Aprovacao, nota: string) => void;
   private readonly esperando = new Map<string, (sim: boolean, nota: string) => void>();
   private readonly pedidos = new Map<string, Aprovacao>();
   private readonly rascunhos = new Map<string, Rascunho>();
@@ -31,8 +33,11 @@ export class Aprovacoes {
   async abrir(): Promise<void> { for (const a of await this.store.aprovacoes('esperando', 500)) await this.store.decidirAprovacao(a.id, 'venceu'); }
 
   /** `rascunho`: o que dá para corrigir no cartão. Se ele mudar, o próprio objeto fica com o texto novo. */
-  async pedir(p: { bot: string; ferramenta: string; resumo: string; detalhe: string }, sinal?: AbortSignal, rascunho?: Rascunho): Promise<Decisao> {
-    const a = await this.store.pedirAprovacao(p);
+  async pedir(p: { bot: string; ferramenta: string; resumo: string; detalhe: string; origem?: Origem }, sinal?: AbortSignal, rascunho?: Rascunho): Promise<Decisao> {
+    // Nome, número e recado ficam só no cartão aberto.
+    const privado = p.ferramenta === 'enviar WhatsApp';
+    const a = await this.store.pedirAprovacao(privado ? { ...p, resumo: 'Mandar mensagem pelo WhatsApp', detalhe: '' } : p);
+    if (privado) Object.assign(a, p);
     // Liberada para este pedido: roda já, e fica no histórico como as outras.
     if (sinal && !sinal.aborted && this.liberadas.get(sinal)?.has(p.ferramenta)) { await this.store.decidirAprovacao(a.id, 'sim'); return 'sim'; }
     this.eventos.emitir({ tipo: 'mudou', o: 'aprovacoes' });
@@ -57,6 +62,14 @@ export class Aprovacoes {
     });
   }
 
+  /** Uma versão nova do mesmo recado tira da tela o cartão que ficou de um pedido anterior. */
+  async aposentar(bot: string, { alvo, pedido }: Origem): Promise<void> {
+    for (const a of this.doBot(bot)) {
+      const de = (a as { origem?: Origem }).origem;
+      if (de?.alvo === alvo && de.pedido !== pedido) await this.decidir(a.id, false, 'O dono fez um pedido mais novo para esta pessoa e este cartão saiu da tela. Não mande este. Se era outro recado e ainda falta, diga a ele.', undefined, false, false);
+    }
+  }
+
   pedido(id: string): Aprovacao | null { return this.pedidos.get(id) ?? null; }
   /** O que este bot pediu e ainda espera. */
   doBot(bot: string): Aprovacao[] { return [...this.pedidos.values()].filter((a) => a.bot === bot); }
@@ -66,7 +79,7 @@ export class Aprovacoes {
   esperandoDe(bot: string): boolean { return this.doBot(bot).length > 0; }
 
   /** `ateFim`: a mesma ferramenta não pergunta de novo até ele terminar esta resposta. `nota`: por que não, nas palavras do Joel; volta para o bot. */
-  async decidir(id: string, sim: boolean, nota = '', corrigido?: Partial<Rascunho>, ateFim = false): Promise<Aprovacao | null> {
+  async decidir(id: string, sim: boolean, nota = '', corrigido?: Partial<Rascunho>, ateFim = false, peloDono = true): Promise<Aprovacao | null> {
     const espera = this.esperando.get(id);
     if (!espera) return null;
     const r = this.rascunhos.get(id);
@@ -78,6 +91,7 @@ export class Aprovacoes {
     const sinal = this.sinais.get(id);
     if (sim && ateFim && sinal && a.ferramenta.includes('/')) this.liberadas.set(sinal, (this.liberadas.get(sinal) ?? new Set()).add(a.ferramenta));
     espera(sim, nota.trim().slice(0, 2000));
+    if (peloDono && a.ferramenta !== 'enviar WhatsApp') this.aoDecidir?.(a, nota.trim().slice(0, 2000));
     this.eventos.emitir({ tipo: 'mudou', o: 'aprovacoes' });
     return a;
   }

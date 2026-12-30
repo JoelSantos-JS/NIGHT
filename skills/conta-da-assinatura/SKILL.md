@@ -5,6 +5,7 @@ description: Use quando a oferta for assinatura ou tiver plano anual, para achar
 
 # Conta da assinatura
 
+Antes de criar a oferta ou campanha, consulte `especialistas_buscar` e cite o canal, o minuto e o link da ideia que usar.
 ## 1. O que sobra da primeira cobrança
 sobra = preço recebido - taxas - impostos - comissões - perdas esperadas com reembolsos e contestações - custos variáveis de entrega, uso e atendimento
 Teto de aquisição no empate = sobra. Teto desejado = sobra - margem desejada em reais.

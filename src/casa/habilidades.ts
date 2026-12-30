@@ -4,8 +4,10 @@
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { lerAte } from './baixar.ts';
 import { lerZip, type ArquivoZip } from './zip.ts';
 import { descricaoDaSkill } from '../bots/skills.ts';
+import type { Procedencia } from '../aprendizado/habilidade.ts';
 
 export interface Habilidade { nome: string; descricao: string; minha: boolean; arquivos: number }
 export interface HabilidadeNoPacote { nome: string; descricao: string; arquivos: string[]; texto: string; jaExiste: boolean; programas: string[] }
@@ -83,25 +85,71 @@ export class Habilidades {
     const local = this.assinatura(nome);
     return existsSync(local) && readFileSync(local, 'utf8') === createHash('sha256').update(h.texto).digest('hex') ? h.texto : null;
   }
+  // A procedência acompanha a versão ativa, inclusive em instalações anteriores ao recibo.
+  versaoAprendida(nome: string): string | undefined {
+    const pasta = this.onde(nome);
+    if (!pasta || path.dirname(pasta) !== this.minhas) return;
+    const arquivos = ['SKILL.md', 'ficha.md', 'leituras.json'].map(a => path.join(pasta, a));
+    if (!arquivos.slice(1).some(a => existsSync(a))) return;
+    return createHash('sha256').update(JSON.stringify(arquivos.map(a => existsSync(a) ? readFileSync(a, 'utf8') : null))).digest('hex');
+  }
+
   /** Escreve uma habilidade. Mudar uma que vem com o DarkLune cria a versão do Joel com outro nome. */
-  escrever(nome: string, texto: string): void {
+  escrever(nome: string, texto: string, procedencia?: Procedencia): void {
     if (!NOME.test(nome)) throw new Error('nome inválido: minúsculas, números e hífen');
     if (!descricaoDaSkill(texto)) throw new Error('falta a linha "description:" no começo: é por ela que o bot sabe quando usar');
     if (texto.length > 100_000) throw new Error('texto grande demais');
     const p = this.onde(nome);
     if (p && path.dirname(p) !== this.minhas) throw new Error('essa veio com o DarkLune; salve com outro nome');
-    mkdirSync(path.join(this.minhas, nome), { recursive: true });
+    const pasta = path.join(this.minhas, nome);
+    const anterior = this.versaoAprendida(nome);
+    if (anterior !== procedencia?.anterior) throw new Error('A versão aprendida exige novo ensaio e aprovação.');
+    if (procedencia) {
+      const copia = anterior && this.copiar(nome);
+      if (!copia) { mkdirSync(this.minhas, { recursive: true }); mkdirSync(pasta); }
+      const novo = path.join(pasta, 'SKILL.md.novo-' + Date.now());
+      try {
+        writeFileSync(path.join(pasta, 'ficha.md'), procedencia.ficha);
+        writeFileSync(path.join(pasta, 'leituras.json'), procedencia.leituras);
+        writeFileSync(novo, texto, { flag: 'wx' });
+        renameSync(novo, path.join(pasta, 'SKILL.md'));
+        this.marcarLocal(nome, texto);
+      } catch (e) {
+        if (copia) { cpSync(copia, pasta, { recursive: true }); rmSync(novo, { force: true }); }
+        else rmSync(pasta, { recursive: true, force: true });
+        throw e;
+      }
+      return;
+    }
+    mkdirSync(pasta, { recursive: true });
     if (p) this.copiar(nome);
     writeFileSync(path.join(this.minhas, nome, 'SKILL.md'), texto);
     this.marcarLocal(nome, texto);
   }
-  private copiar(nome: string): void {
+  private copiar(nome: string): string {
     const alvo = path.join(this.minhas, '.antes', `${nome}-${Date.now()}`);
     mkdirSync(path.dirname(alvo), { recursive: true });
     cpSync(this.onde(nome)!, alvo, { recursive: true });
+    return alvo;
   }
-  /** O bot principal melhorou o texto: troca onde a habilidade está, inclusive a que veio com o DarkLune (a de antes fica guardada). */
+  restaurarAprendida(nome: string, texto: string): void {
+    const pasta = this.onde(nome);
+    if (!pasta || !this.versaoAprendida(nome)) throw new Error('A habilidade mudou de origem.');
+    const antes = path.join(this.minhas, '.antes');
+    for (const dir of readdirSync(antes).sort().reverse()) {
+      if (!dir.startsWith(nome + '-') || !/^\d+$/.test(dir.slice(nome.length + 1))) continue;
+      const copia = path.join(antes, dir);
+      if (!existsSync(path.join(copia, 'ficha.md')) || !existsSync(path.join(copia, 'leituras.json'))) continue;
+      if (readFileSync(path.join(copia, 'SKILL.md'), 'utf8') !== texto) continue;
+      this.escrever(nome, texto, { anterior: this.versaoAprendida(nome),
+        ficha: readFileSync(path.join(copia, 'ficha.md'), 'utf8'), leituras: readFileSync(path.join(copia, 'leituras.json'), 'utf8') });
+      return;
+    }
+    throw new Error('Não achei a versão com as provas originais.');
+  }
+
   trocarTexto(nome: string, texto: string): void {
+    if (this.versaoAprendida(nome)) throw new Error('Habilidade aprendida. Faça novo ensaio antes de mudar.');
     const p = this.onde(nome);
     if (!p) throw new Error('essa habilidade não existe');
     if (!descricaoDaSkill(texto)) throw new Error('a linha "description:" do começo não pode sair');
@@ -124,6 +172,7 @@ export class Habilidades {
     const feitas: string[] = [];
     for (const h of habilidadesDoZip(lerZip(b), pasta)) {
       if (!nomes.includes(h.nome)) continue;
+      if (this.versaoAprendida(h.nome)) throw new Error('Habilidade aprendida. Faça novo ensaio antes de mudar.');
       const p = this.onde(h.nome);
       if (p && path.dirname(p) !== this.minhas) throw new Error(`já existe uma habilidade ${h.nome} que vem com o DarkLune`);
       if (!h.descricao) throw new Error(`${h.nome} não tem a linha "description:"`);
@@ -137,25 +186,24 @@ export class Habilidades {
     }
     return feitas;
   }
-  guardar(nome: string): void {
+  guardar(nome: string) {
     const p = this.onde(nome);
     if (!p) throw new Error('essa habilidade não existe');
     if (path.dirname(p) !== this.minhas) throw new Error('essa veio com o DarkLune; tire só do bot');
     const alvo = path.join(this.minhas, '.guardadas', `${nome}-${Date.now()}`);
     mkdirSync(path.dirname(alvo), { recursive: true });
     renameSync(p, alvo);
+    return path.basename(alvo);
+  }
+  restaurar(nome: string, versao: string) {
+    if (!NOME.test(nome) || !versao.startsWith(nome + '-') || !/^\d+$/.test(versao.slice(nome.length + 1))) throw Error('Versão inválida.');
+    if (this.onde(nome)) throw Error('A habilidade já existe.');
+    renameSync(path.join(this.minhas, '.guardadas', versao), path.join(this.minhas, nome));
   }
 }
 
 async function baixarZip(url: string): Promise<Buffer> {
   const r = await fetch(url, { signal: AbortSignal.timeout(60_000) });
   if (!r.ok) throw new Error(r.status === 404 ? 'não achei esse repositório (ele é público?)' : `o GitHub respondeu ${r.status}`);
-  const partes: Uint8Array[] = [];
-  let total = 0;
-  for await (const p of r.body as unknown as AsyncIterable<Uint8Array>) {
-    total += p.length;
-    if (total > 40 * 1024 * 1024) throw new Error('o repositório é grande demais; mande um zip só com a pasta da habilidade');
-    partes.push(p);
-  }
-  return Buffer.concat(partes);
+  return lerAte(r, 40 * 1024 * 1024, 'o repositório é grande demais; mande um zip só com a pasta da habilidade');
 }

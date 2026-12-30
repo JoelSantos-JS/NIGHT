@@ -80,12 +80,15 @@ const PRIMEIRA_TELA = () => {
   };
 };
 
-async function checarNavegador(arquivo, saida, executablePath, pw, vende) {
+export async function checarNavegador(arquivo, saida, executablePath, pw, vende) {
   const r = [];
   const browser = await pw.chromium.launch({ executablePath, headless: true });
   try {
     for (const tela of TELAS) {
-      const page = await browser.newPage({ viewport: { width: tela.largura, height: tela.altura } });
+      const page = await browser.newPage({ viewport: { width: tela.largura, height: tela.altura }, offline: true, serviceWorkers: 'block' });
+      // Até a abertura para o print poderia disparar um pixel de venda.
+      await page.context().route(/^https?:/i, rota => rota.fulfill({ status: 204, headers: { 'Access-Control-Allow-Origin': '*' } }));
+      await page.context().routeWebSocket('**/*', ws => ws.close());
       const erros = [];
       const falhas = [];
       page.on('pageerror', (e) => erros.push(String(e.message ?? e)));

@@ -24,7 +24,10 @@ import type { Casa } from '../casa/casa.ts';
 import { Celular, type Tailscale } from '../casa/celular.ts';
 import { rotaDoConvidado } from '../casa/convidado.ts';
 import { rotaDaCasa, rotaDeFora, rotaDoSite } from '../casa/http.ts';
-import { REGRA_VOZ, sino, VozAoVivo, vozesDaConta, type OpcoesDaSessao, type RespostaNight, type RpcCliente } from './voz-ao-vivo.ts';
+import { sino, VozAoVivo, vozesDaConta, type OpcoesDaSessao, type RespostaNight, type RpcCliente } from './voz-ao-vivo.ts';
+import { FalhaDaConta } from './conta-chatgpt.ts';
+import { registroVoz } from './registro-voz.ts';
+import { redactKeyLike } from '../agents/research.ts';
 import type { TranscricoesLike } from '../transcricao/servico.ts';
 import { CallComBots, conversaDaEquipe, gravarPapo } from './call.ts';
 import { generoPeloTom } from '../bots/genero.ts';
@@ -709,10 +712,15 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
   const vozDireta = (): boolean => !opts.criarClienteVoz && (deps.casa?.contaDaVoz.entrou ?? false);
   const criarClienteVoz = (): RpcCliente | null => opts.criarClienteVoz?.() ?? (vozDireta() ? new VozDireta(deps.casa!.contaDaVoz) : null);
   /** A velocidade da fala, igual para todas as vozes. */
-  let ritmo: Ritmo = 'normal';
+  const registro = registroVoz(deps.casa?.o.data);
+  let ritmo: Ritmo = registro.ritmo ?? 'normal';
+  const velocidade = () => regraDoRitmo(ritmo);
+  let abrindo = false, fechando = false, retomada = '', refazendo = '';
+  let ultima: { sessionId: string; livre: boolean; pelaTranscricao: boolean; limite?: boolean; volta?: string | null } | undefined;
   const nomesDosBots = (): string[] => deps.bots?.comVoz?.().map((b) => b.nome) ?? [];
   const ehParar = (t: string): boolean => soCortaSom(t) || ordemDeParar(t, nomesDosBots()) !== null;
-  const voz = new VozAoVivo({ pedir: pedirPorVoz, criarCliente: criarClienteVoz, ...(deps.casa ? { ehParar } : {}), voz: process.env.NIGHT_VOZ_LIVE_VOICE, ...(deps.casa ? { vozes: deps.casa.vozes } : {}) });
+  const voz = new VozAoVivo({ ritmo: velocidade, pedir: pedirPorVoz, criarCliente: criarClienteVoz, ...(deps.casa ? { ehParar } : {}), voz: process.env.NIGHT_VOZ_LIVE_VOICE, ...(deps.casa ? { vozes: deps.casa.vozes } : {}) });
+  if (deps.casa) deps.casa.vozAtiva = () => abrindo || voz.ativa;
   if (deps.casa) deps.casa.pararDeFora = async (quais?: readonly string[]) => {
     const vivos = [...await deps.memory.listJobs({ kind: 'radar' }), ...await deps.memory.listJobs({ kind: 'video' })].filter((j) => !FINAL_JOB_STATUSES.includes(j.status) && (!quais || quais.includes(j.kind)));
     const out: string[] = [];
@@ -729,6 +737,21 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
   };
   /** A ligação aberta agora (uma por vez). */
   const ligacao: { atual: CallComBots | null } = { atual: null };
+  if (deps.casa) deps.casa.vozDoRecorte = id => {
+    if (!voz.ativa || id !== voz.sessaoId) return null;
+    if (ligacao.atual) return ligacao.atual.emAndamento
+      ? { ...ligacao.atual.paraRecorte, canal: deps.casa?.ligacao?.canal } : null;
+    return { bot: 'dr-night', dizer: texto => {
+      if (id === voz.sessaoId) void voz.dizer(texto).catch(() => {});
+    } };
+  };
+  const podeRetomar = (id: unknown) => voz.ativa ? id === voz.sessaoId || (!!retomada && id === retomada) : registro.permite(id);
+  function encerrarLigacao() {
+    const atual = ligacao.atual;
+    ligacao.atual = null;
+    if (deps.casa) deps.casa.ligacao = null;
+    return atual?.encerrar();
+  }
 
   async function mudarRitmo(r: unknown): Promise<boolean> {
     if (!ehRitmo(r)) return false;
@@ -737,25 +760,24 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
     const recebeu = await (ligacao.atual ? ligacao.atual.avisarVozes(aviso) : voz.mudarRitmo(aviso));
     if (!recebeu || !sessao || sessao !== voz.sessaoId) return false;
     ritmo = r;
+    registro.salvar(r);
     voz.anunciar({ tipo: 'ritmo', ritmo: r });
     return true;
   }
 
-  /** Com quem é o chat de voz: o DarkLune (padrão), um bot ou a reunião. Erro em texto para o painel. */
-  function opcoesDaVoz(dados: Record<string, unknown>): OpcoesDaSessao | string {
+  /** Com quem é o chat de voz: o DarkLune (padrão), um bot ou a reunião. */
+  function opcoesDaVoz(dados: Record<string, unknown>, b: BotComVoz | null, historico?: string): OpcoesDaSessao {
     const casa = deps.casa;
-    if (dados.modo === 'reuniao' || (typeof dados.bot === 'string' && dados.bot)) {
-      const lead = typeof dados.bot === 'string' && dados.bot ? dados.bot : casa?.principal.bot()?.nome ?? 'dr-night';
-      const b = botComVoz(lead);
-      if (!b) return `Não tenho o bot ${lead}.`;
+    if (b) {
+      const lead = b.nome;
       // Sem a casa (só nos testes do servidor), a fala vai pelo mesmo caminho de "bot <nome>, ..." digitado.
       if (!casa) return { voz: b.voz, regra: regraDoBot(b, '', vozDireta()), quem: b.nome, pedir: (t) => pedirPorVoz(`bot ${b.nome}, ${t}`) };
       const convidados = Array.isArray(dados.com) ? dados.com.filter((x): x is string => typeof x === 'string') : [];
       let canalDaCall = typeof dados.canal === 'string' ? dados.canal : '';
       const minha = new CallComBots({
         bot: botComVoz, bots: () => deps.bots?.comVoz?.() ?? [], principal: voz, lead, comecaCom: convidados,
-        livre: vozDireta(), extraDaRegra: () => regraDoRitmo(ritmo), mudarRitmo,
-        novaVoz: () => new VozAoVivo({ pedir: async () => ({ texto: '' }), criarCliente: criarClienteVoz, ehParar, vozes: casa.vozes }),
+        livre: vozDireta(), historico, mudarRitmo,
+        novaVoz: () => new VozAoVivo({ ritmo: velocidade, pedir: async () => ({ texto: '' }), criarCliente: criarClienteVoz, ehParar, vozes: casa.vozes }),
         abrir: async (presentes) => {
           const conversa = await casa.abrirCall(presentes, canalDaCall);
           if (ligacao.atual === minha && casa.ligacao) casa.ligacao.desde = conversa.desde;
@@ -768,47 +790,109 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
         gravar: gravarPapo(casa),
         aindaAtual: () => ligacao.atual === minha,
         parar: (texto, canal) => soCortaSom(texto) ? Promise.resolve(null) : casa.pararPorVoz(texto, canal), ehParar,
-        acabou: (canal, presentes, desde) => { if (ligacao.atual === minha) casa.ligacao = null; return casa.acabouCall(canal, presentes, desde).catch((err: Error) => console.error(`[call] ${err.message}`)); },
+        acabou: (canal, presentes, desde) => casa.acabouCall(canal, presentes, desde).catch((err: Error) => console.error(`[call] ${err.message}`)),
       });
       ligacao.atual = minha;
       casa.ligacao = { get canal() { return canalDaCall; }, inicio: Date.now(), aberta: () => (minha.emAndamento ? [lead, ...minha.convidados] : null), mexer: (p) => minha.mexer(p) };
-      if (vozDireta()) return { ...minha.opcoesLivres(lead), aoFechar: () => { void minha.encerrar(); } };
+      if (vozDireta()) return minha.opcoesLivres(lead);
       return { voz: b.voz, regra: regraDoBot(b, REGRA_DA_CALL, true), quem: b.nome, pedir: (t, continua) => minha.pedir(t, continua),
         pelaTranscricao: true, pausaMs: 300, interromper: () => minha.interromper(),
-        ouvirCartao: () => minha.ouvir(), semAviso: () => true, aoFechar: () => { void minha.encerrar(); } };
+        ouvirCartao: () => minha.ouvir(), semAviso: () => true };
     }
     return deps.casa ? { regra: REGRA_DIRETA, pelaTranscricao: true, pausaMs: 300 } : {};
   }
 
-  if (deps.casa) deps.casa.contaDaVoz.aoSair = () => { void ligacao.atual?.encerrar().catch(() => {}); void voz.pararTudo().catch(() => {}); };
+  if (deps.casa) deps.casa.contaDaVoz.aoSair = () => { registro.autorizar(''); void encerrarLigacao()?.catch(() => {}); void voz.pararTudo().catch(() => {}); };
+
+  async function limiteDaVoz(erro?: unknown) {
+    if (!vozDireta()) return;
+    const id = voz.sessaoId;
+    const conta = deps.casa!.contaDaVoz;
+    conta.pausarMedida();
+    const uso = await conta.consumo(true);
+    if (id !== voz.sessaoId || !uso) return;
+    if (!uso.limite && !(erro instanceof FalhaDaConta && erro.motivo === 'limite')) return;
+    const corpo = { limite: true, volta: uso.volta };
+    // O painel pode receber o fim pelos eventos antes da resposta da reabertura.
+    if (id && ultima?.sessionId === id) Object.assign(ultima, corpo);
+    registro.fechar('limite');
+    registro.autorizar('');
+    if (id) await voz.parar(id);
+    return { status: 429, corpo };
+  }
+
+  async function falhaDaVoz(err: unknown) {
+    return await limiteDaVoz(err) ?? { status: 502, corpo: { texto: (err as Error).message } };
+  }
 
   async function rotaVoz(rota: string, dados: Record<string, unknown>): Promise<{ status: number; corpo: object }> {
     const sdp = typeof dados.sdp === 'string' ? dados.sdp : '';
     const sdpOk = sdp.startsWith('v=0') && sdp.length <= 20_000;
     if (rota === '/api/voz/iniciar') {
       if (!sdpOk) return { status: 400, corpo: { texto: 'oferta de áudio inválida' } };
-      if (typeof dados.reabrir === 'string') {
+      const voltar = dados.retomar === true && typeof dados.sessionId === 'string' ? dados.sessionId : '';
+      const historico = voltar ? redactKeyLike(typeof dados.historico === 'string' ? dados.historico.slice(-3000) : '') : undefined;
+      if (abrindo || (refazendo && refazendo === voz.sessaoId)) return { status: 409, corpo: { ocupada: true } };
+      // Uma resposta perdida pode trazer a mesma tentativa de novo. Nunca substitua outra ligação.
+      if (dados.retomar === true && (!voltar || !podeRetomar(voltar)))
+        return { status: 409, corpo: { encerrada: true } };
+      if (voltar || typeof dados.reabrir === 'string') {
+        if (!voltar && voz.outraSessao(dados.sessionId)) return { status: 409, corpo: { encerrada: true } };
+        const limite = await limiteDaVoz();
+        if (limite) return limite;
+        if (abrindo || refazendo) return { status: 409, corpo: { ocupada: true } };
+        if (voltar && !podeRetomar(voltar)) return { status: 409, corpo: { encerrada: true } };
+      }
+      if (voltar && voz.sessaoId && voz.direta) {
+        const id = refazendo = voz.sessaoId;
+        try {
+          registro.informar(dados.queda);
+          const resposta = await voz.reabrir(id, sdp, historico);
+          return { status: 200, corpo: { ...ultima, sdp: resposta, ritmo, direta: true } };
+        } catch (err) { return await falhaDaVoz(err); }
+        finally { if (refazendo === id) refazendo = ''; }
+      }
+      if (!voltar && typeof dados.reabrir === 'string') {
         const id = dados.reabrir;
         if (voz.outraSessao(dados.sessionId)) return { status: 409, corpo: { texto: 'não há ligação aberta' } };
         try {
           const resposta = await (id === voz.sessaoId ? voz.reabrir(id, sdp) : ligacao.atual?.reabrirVoz(id, sdp));
           return resposta ? { status: 200, corpo: { sdp: resposta } } : { status: 409, corpo: { texto: 'não há ligação aberta' } };
-        } catch (err) { return { status: 502, corpo: { texto: (err as Error).message } }; }
+        } catch (err) { return await falhaDaVoz(err); }
       }
-      await ligacao.atual?.encerrar();
-      ligacao.atual = null;
-      if (ehRitmo(dados.ritmo)) ritmo = dados.ritmo;
-      const o = opcoesDaVoz(dados);
-      if (typeof o === 'string') return { status: 400, corpo: { texto: o } };
-      if (!o.livre && ritmo !== 'normal') o.regra = [o.regra ?? REGRA_VOZ, regraDoRitmo(ritmo)].join('\n');
       // Uma conversa de voz por vez: abrir outra desliga a que houver.
+      const lead = typeof dados.bot === 'string' && dados.bot ? dados.bot : dados.modo === 'reuniao' ? deps.casa?.principal.bot()?.nome ?? 'dr-night' : '';
+      const bot = lead ? botComVoz(lead) : null;
+      if (lead && !bot) return { status: 400, corpo: { texto: `Não tenho o bot ${lead}.` } };
+      abrindo = true;
       try {
-        const corpo = { ...await voz.iniciar(sdp, o), porVez: true, direta: voz.direta, pelaTranscricao: !!o.pelaTranscricao, livre: !!o.livre && voz.direta, ...(o.livre ? { lead: o.quem } : {}) };
-        (ligacao.atual as CallComBots | null)?.comecar();
+        retomada = voltar;
+        if (!voltar) registro.autorizar('');
+        await encerrarLigacao();
+        await voz.pararTudo();
+        if (retomada !== voltar) return { status: 409, corpo: { encerrada: true } };
+        if (!registro.ritmo && ehRitmo(dados.ritmo)) ritmo = dados.ritmo;
+        const o = opcoesDaVoz(dados, bot, historico);
+        o.historico = historico;
+        o.aoFechar = erro => {
+          deps.casa?.contaDaVoz.pausarMedida();
+          registro.fechar(!!erro);
+          if (!abrindo && !fechando) registro.autorizar('');
+          void encerrarLigacao();
+        };
+        const corpo = { ...await voz.iniciar(sdp, o), ritmo, porVez: true, direta: voz.direta, pelaTranscricao: !!o.pelaTranscricao, livre: !!o.livre && voz.direta, ...(o.livre ? { lead: o.quem } : {}) };
+        ultima = { sessionId: corpo.sessionId, livre: corpo.livre, pelaTranscricao: corpo.pelaTranscricao };
+        registro.autorizar(corpo.sessionId, voltar);
+        registro.salvar(ritmo);
+        registro.abrir(!!voltar);
+        if (voltar) registro.informar('servidor');
+        ligacao.atual?.comecar(voltar && typeof dados.palavra === 'string' ? dados.palavra : undefined);
         return { status: 200, corpo };
       } catch (err) {
-        return { status: 502, corpo: { texto: (err as Error).message } };
-      }
+        await encerrarLigacao();
+        await voz.pararTudo(true);
+        return await falhaDaVoz(err);
+      } finally { abrindo = false; }
     }
     if (rota === '/api/voz/falante') {
       if (voz.outraSessao(dados.sessionId)) return { status: 409, corpo: { texto: 'não há ligação aberta' } };
@@ -817,7 +901,7 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
       try {
         return { status: 200, corpo: await ligacao.atual.abrirFalante(typeof dados.bot === 'string' ? dados.bot : '', sdp) };
       } catch (err) {
-        return { status: 502, corpo: { texto: (err as Error).message } };
+        return await falhaDaVoz(err);
       }
     }
     if (rota === '/api/voz/ritmo') {
@@ -826,7 +910,8 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
       return await mudarRitmo(dados.ritmo) ? { status: 200, corpo: { ok: true, ritmo } } : { status: 502, corpo: { texto: 'Não consegui mudar a velocidade da fala.' } };
     }
     if (rota === '/api/voz/parar') {
-      const id = typeof dados.sessionId === 'string' ? dados.sessionId : '';
+      const id = retomada && dados.sessionId === retomada ? voz.sessaoId ?? '' : typeof dados.sessionId === 'string' ? dados.sessionId : '';
+      if (podeRetomar(dados.sessionId)) { retomada = ''; registro.autorizar(''); }
       const atual = id === voz.sessaoId ? ligacao.atual : null;
       await voz.parar(id);
       await atual?.desligarPeloPainel();
@@ -849,13 +934,23 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
     const desde = typeof dados.desde === 'number' ? dados.desde : 0;
     const desdeCanal = typeof dados.desdeCanal === 'number' ? dados.desdeCanal : 0;
     const ver = () => {
-      if (voz.outraSessao(dados.sessionId, true)) return { ativa: false, eventos: [], canal: [] };
+      if (ultima?.limite && ultima.sessionId === dados.sessionId)
+        return { ativa: false, limite: true, volta: ultima.volta, eventos: [], canal: [] };
+      if (abrindo && retomada && dados.sessionId === retomada) return { ativa: false, sumiu: true, eventos: [], canal: [] };
+      if (voz.outraSessao(dados.sessionId, true)) return { ativa: false, sumiu: podeRetomar(dados.sessionId), eventos: [], canal: [] };
+      if (voz.sessaoId && dados.sessionId === voz.sessaoId) {
+        retomada = '';
+        registro.autorizar(voz.sessaoId);
+        registro.informar(dados.queda);
+      }
       ligacao.atual?.manterVivas();
       const aprovacoes = (dados.sessionId && dados.sessionId === voz.sessaoId ? ligacao.atual?.pendentes ?? [] : []).flatMap((id) => {
         const a = deps.casa?.aprovacoes.pedido(id);
         return a ? [{ ...a, rascunho: deps.casa!.aprovacoes.rascunho(id) }] : [];
       });
-      return { ativa: voz.ativa, aprovacoes, eventos: voz.eventosDesde(desde), canal: [...voz.canalDesde(desdeCanal), ...(ligacao.atual?.canalDesde(desdeCanal) ?? [])].sort((a, b) => a.n - b.n) };
+      const consumo = voz.direta && !dados.queda && deps.casa
+        ? deps.casa.contaDaVoz.acompanhar(() => deps.casa?.o.contasDeIA?.compartilhaVoz() ?? false) : undefined;
+      return { ativa: voz.ativa, consumo, ritmo, conversa: deps.casa?.ligacao?.canal, aprovacoes, eventos: voz.eventosDesde(desde), canal: [...voz.canalDesde(desdeCanal), ...(ligacao.atual?.canalDesde(desdeCanal) ?? [])].sort((a, b) => a.n - b.n) };
     };
     let r = ver();
     // Espera longa: a novidade chega na hora, em vez de no próximo segundo.
@@ -945,7 +1040,7 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
         return enviarJson(res, 400, { texto: (err as Error).message });
       }
       if (!tokenConfere(typeof dados.token === 'string' ? dados.token : null, token)) {
-        return enviarJson(res, 403, { texto: 'token inválido; recarregue o painel' });
+        return enviarJson(res, 403, { tokenInvalido: true, texto: 'token inválido; recarregue o painel' });
       }
       if (url.pathname === '/api/openbot/responder') {
         // Aprovação de agente do OpenBot: só daqui (painel, token), nunca por tela ou voz.
@@ -1003,6 +1098,7 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
     mcpUrl: `http://127.0.0.1:${port}/mcp`,
     painelUrl: painelUrl(),
     close: async () => {
+      fechando = true;
       // Espera a voz fechar: no Windows o codex.exe não morre junto com o DarkLune.
       await ligacao.atual?.encerrar();
       await voz.pararTudo();

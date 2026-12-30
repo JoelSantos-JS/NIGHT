@@ -8,10 +8,10 @@ export type PortaVoz = (token: string, pedido: { id: number; method: string; par
 interface Fala {
   bot: string; web?: boolean; modelo: string; prompt: string; texto: string; imagens?: string[];
   sinal: AbortSignal; token?: string; porta?: PortaVoz; sair(linha: string): void; aoPesquisar?(): void;
-  tempo: number; esperando(): boolean;
+  tempo: number; esperando(): boolean; externa?(): boolean;
 }
 interface Ferramenta { name: string; description?: string; inputSchema: object }
-interface Resultado { isError?: boolean; content?: { type: string; text?: string; data?: string; mimeType?: string }[] }
+interface Resultado { structuredContent?: unknown; isError?: boolean; content?: { type: string; text?: string; data?: string; mimeType?: string }[] }
 interface Fio { id: string; chave: string; entrada: number; cache: number; saida: number }
 interface Turno { id: string; status: string; error?: { message?: string; codexErrorInfo?: unknown } }
 const args = ['app-server', '--disable', 'apps', '--disable', 'plugins', '--disable', 'hooks',
@@ -188,7 +188,7 @@ export class VozRapida {
       terminou = true;
       buscas.abort();
       this.ativos.delete(threadId);
-      if (erro || morto || !resposta) this.soltar(f.bot, fio);
+      if (erro || morto || !resposta || f.externa?.()) this.soltar(f.bot, fio);
       if (!morto && !usou && !limite && (erro || !resposta)) return fim.resolve(null);
       fim.resolve({ code: erro || morto ? 1 : 0, stdout, stderr: erro, morto });
     };
@@ -197,6 +197,7 @@ export class VozRapida {
       concluir('', true);
     };
     const chamadas = new Set<string>();
+    const pendentes = new Set<Promise<void>>();
     const chamar = async (id: number | string, p: Record<string, unknown>) => {
       const tool = String(p.tool), call = String(p.callId);
       if (!f.token || !f.porta || !nomes.has(tool) || p.namespace || !p.callId || chamadas.has(call)) {
@@ -215,10 +216,11 @@ export class VozRapida {
         return;
       }
       usou = true;
-      escrever({ type: 'item.completed', item: { type: 'mcp_tool_call', server: 'night', tool, arguments: p.arguments } });
       if (terminou) return;
       const r = await f.porta(f.token, { id: chamadas.size + 1, method: 'tools/call', params: { name: tool, arguments: p.arguments } }) as { result?: Resultado } | null;
       if (terminou) return;
+      const result = { isError: !r?.result || r.result.isError, structuredContent: r?.result?.structuredContent };
+      escrever({ type: 'item.completed', item: { type: 'mcp_tool_call', server: 'night', tool, arguments: p.arguments, result } });
       const contentItems = r?.result?.content?.map(c => c.type === 'image'
         ? { type: 'inputImage', imageUrl: 'data:' + c.mimeType + ';base64,' + c.data }
         : { type: 'inputText', text: c.text ?? '' }) ?? [];
@@ -235,7 +237,9 @@ export class VozRapida {
       }
       if (m.id !== undefined) {
         if (m.method !== 'item/tool/call') return rpc.responderErro(m.id, -32601, 'Sem autorização.');
-        void chamar(m.id, p).catch(() => concluir('A ferramenta não respondeu.'));
+        const tarefa = chamar(m.id, p).catch(() => concluir('A ferramenta não respondeu.'));
+        pendentes.add(tarefa);
+        void tarefa.finally(() => pendentes.delete(tarefa));
       } else if (m.method === 'item/completed') {
         const item = p.item as { type: string; text?: string; phase?: string };
         if (item?.type === 'agentMessage' && item.text && item.phase !== 'commentary') {
@@ -250,7 +254,8 @@ export class VozRapida {
         }
       } else if (m.method === 'turn/completed' && turno) {
         const limite = ['usageLimitExceeded', 'rateLimitExceeded', 'serverOverloaded'].includes(String(turno.error?.codexErrorInfo)) || /usage limit|rate limit|429|quota/i.test(turno.error?.message ?? '');
-        concluir(limite ? 'IA no limite de uso' : turno.status === 'failed' ? 'Falha do Codex.' : '', turno.status === 'interrupted', limite);
+        if (turno.status === 'completed' && pendentes.size) void Promise.allSettled(pendentes).then(() => concluir());
+        else concluir(limite ? 'IA no limite de uso' : turno.status === 'failed' ? 'Falha do Codex.' : '', turno.status === 'interrupted', limite);
       }
     }));
     f.sinal.addEventListener('abort', cortar, { once: true });

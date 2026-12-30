@@ -83,7 +83,8 @@ export class MemoriaUsoStore implements UsoStore {
 export class PgUsoStore implements UsoStore {
   private constructor(private readonly pool: pg.Pool) {}
   static async open(connectionString = process.env.NIGHT_DATABASE_URL ?? DEFAULT_DATABASE_URL): Promise<PgUsoStore> {
-    const pool = abrirPool(connectionString, 2);
+    // O resumo do teto não pode ultrapassar um INSERT já enviado pelo contador de uso.
+    const pool = abrirPool(connectionString, 1);
     await migrate(pool);
     return new PgUsoStore(pool);
   }

@@ -1,6 +1,7 @@
 // O Serve termina o HTTPS e encaminha para uma entrada de loopback que sempre exige login.
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
+import { Guarda } from './guarda.ts';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { Porta } from '../app/porta.ts';
@@ -63,21 +64,20 @@ function pronta(s: Serve, r: Regra): boolean {
 
 export class Celular {
   readonly porta: Porta;
-  private readonly arquivo: string;
+  private readonly arquivo: Guarda<Estado>;
   private salvo: Estado;
   private aberto: Entrada | null = null;
   private fila = Promise.resolve();
   private erro: Falha | null = null;
 
   constructor(pasta: string, private readonly subir: (endereco: URL, porta: Porta) => Promise<Entrada>, private readonly executavel?: Tailscale) {
-    this.arquivo = path.join(pasta, 'celular.json');
+    this.arquivo = new Guarda(path.join(pasta, 'celular.json'), () => ({ ligado: false }));
     this.porta = new Porta(path.join(pasta, 'dono.json'));
-    this.salvo = existsSync(this.arquivo) ? JSON.parse(readFileSync(this.arquivo, 'utf8')) : { ligado: false };
+    this.salvo = this.arquivo.ler();
   }
 
   private salvar(estado: Estado): void {
-    mkdirSync(path.dirname(this.arquivo), { recursive: true });
-    writeFileSync(this.arquivo, JSON.stringify(estado));
+    this.arquivo.gravar(estado);
     this.salvo = estado;
   }
 

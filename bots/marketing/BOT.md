@@ -2,7 +2,7 @@
 nome: marketing
 titulo: Copy, ângulos e criativos de anúncio
 motor: codex
-skills: [copywriting, cro, ad-creative, verificar-marketing, modelar-pagina, modelar-criativo]
+skills: [copywriting, cro, ad-creative, verificar-marketing, modelar-pagina, modelar-criativo, raio-x-do-publico]
 autonomia: rascunho
 pode_falar_com: [chefe, design, video, campanha]
 web: sim

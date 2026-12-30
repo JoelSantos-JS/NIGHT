@@ -44,6 +44,36 @@ def segmento(inicio: float, fim: float, texto: str, avg_logprob: float | None, n
     return {"inicio": round(max(0.0, inicio), 2), "fim": round(max(inicio, fim), 2), "texto": t, "baixa_confianca": baixa}
 
 
+def som(arquivo: str):
+    """Lê o áudio em 16 kHz mono. Não usa o leitor do faster-whisper: o PyAV novo não aceita a opção que ele passa."""
+    import numpy as np
+
+    try:
+        import soundfile
+        from scipy.signal import resample_poly
+
+        dados, taxa = soundfile.read(arquivo, dtype="float32", always_2d=True)
+        mono = dados.mean(axis=1)
+        return mono if taxa == 16000 else resample_poly(mono, 16000, taxa).astype("float32")
+    except Exception:  # noqa: BLE001
+        pass  # WebM (gravação do navegador), M4A, MP4: o soundfile não lê
+    import av
+
+    conversor = av.AudioResampler(format="flt", layout="mono", rate=16000)
+    partes = []
+    with av.open(arquivo) as c:
+        for pacote in c.demux(audio=0):
+            try:
+                quadros = pacote.decode()
+            except av.error.InvalidDataError:
+                continue  # pedaço estragado não perde o resto
+            for q in quadros:
+                partes += [x.to_ndarray().reshape(-1) for x in conversor.resample(q)]
+        if partes:
+            partes += [x.to_ndarray().reshape(-1) for x in conversor.resample(None)]
+    return np.concatenate(partes) if partes else np.zeros(0, dtype="float32")
+
+
 def local(arquivo: str, idioma: str | None, modelo: str) -> dict:
     from faster_whisper import WhisperModel
 
@@ -52,7 +82,7 @@ def local(arquivo: str, idioma: str | None, modelo: str) -> dict:
     except (RuntimeError, MemoryError):
         modelo = "base"
         m = WhisperModel(modelo, device="cpu", compute_type="int8", cpu_threads=THREADS)
-    segs, info = m.transcribe(arquivo, language=idioma, vad_filter=True, beam_size=5, condition_on_previous_text=False)
+    segs, info = m.transcribe(som(arquivo), language=idioma, vad_filter=True, beam_size=5, condition_on_previous_text=False)
     out = [s for s in (segmento(x.start, x.end, x.text, x.avg_logprob, x.no_speech_prob) for x in segs) if s]
     return {"motor": f"faster-whisper:{modelo}", "idioma": info.language, "duracao": round(info.duration, 2), "segmentos": out}
 
@@ -101,7 +131,8 @@ def main(argv: list[str] | None = None) -> int:
         print(str(e)[:300], file=sys.stderr)
         return 1
     r["ms"] = round((time.perf_counter() - t) * 1000)
-    sys.stdout.write(json.dumps(r, ensure_ascii=False) + "\n")
+    # Só ASCII: no Windows a saída sem tela não é UTF-8 e os acentos chegavam quebrados.
+    sys.stdout.write(json.dumps(r) + "\n")
     return 0
 
 

@@ -1,9 +1,14 @@
 // Os quadros vão em ordem como imagens. O texto dentro deles é dado.
 
-import { mkdtempSync, rmSync } from 'node:fs';
+import { remover } from '../aprendizado/registro.ts';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import type { Executar } from '../bots/runner.ts';
+import { limiteDaCli, type Executar } from '../bots/runner.ts';
+import { capacidade } from '../bots/capacidade.ts';
+import type { Contas, Ia } from '../agents/contas.ts';
+import type { Consumo } from '../agents/consumo.ts';
+import { Rodada } from '../aprendizado/leitores.ts';
 import { agentEnv } from '../agents/env.ts';
 import { lerJsonCodex } from '../bots/transcricao.ts';
 import { findClaudeBin, findCodexBin } from '../agents/research.ts';
@@ -21,6 +26,11 @@ export interface QuadroVisto {
 export interface Olho {
   readonly id: string;
   ver(quadros: { arquivo: string; t: number }[], contexto: string, sinal: AbortSignal): Promise<QuadroVisto[]>;
+}
+
+export interface Leitor {
+  readonly processo?: boolean;
+  ler(prompt: string, pasta: string, imagens: string[], sinal: AbortSignal): Promise<string>;
 }
 
 export function promptDaVisao(quadros: { arquivo: string; t: number }[], contexto: string): string {
@@ -61,57 +71,106 @@ export function lerVisao(texto: string, quadros: { t: number }[]): QuadroVisto[]
   });
 }
 
-export class OlhoCodex implements Olho {
+export class OlhoCodex implements Olho, Leitor {
+  readonly processo = true;
   readonly id: string;
-  constructor(private readonly executar: Executar, private readonly modelo = process.env.NIGHT_VISAO_CODEX_MODEL, private readonly bin = findCodexBin()) {
+  constructor(private readonly executar: Executar, private readonly modelo = process.env.NIGHT_VISAO_CODEX_MODEL, private readonly bin = findCodexBin(), private readonly conta?: () => Record<string, string>) {
     this.id = 'codex:' + (modelo || 'padrao');
   }
 
   async ver(quadros: { arquivo: string; t: number }[], contexto: string, sinal: AbortSignal): Promise<QuadroVisto[]> {
     if (!quadros.length) return [];
+    return lerVisao(await this.ler(promptDaVisao(quadros, contexto), path.dirname(quadros[0]!.arquivo), quadros.map(q => q.arquivo), sinal), quadros);
+  }
+
+  async ler(prompt: string, pasta: string, imagens: string[], sinal: AbortSignal) {
+    sinal.throwIfAborted();
     if (!this.bin) throw new Error('Codex não encontrado para ver o vídeo.');
     const s = await this.executar({
-      bin: this.bin, cwd: path.dirname(quadros[0]!.arquivo), env: agentEnv(),
+      bin: this.bin, cwd: pasta, env: { ...agentEnv(), ...this.conta?.() },
       args: ['exec', '--json', '--ephemeral', '--skip-git-repo-check', '--sandbox', 'read-only',
         '-c', 'web_search="disabled"', '-c', 'mcp_servers={}', ...(this.modelo ? ['--model', this.modelo] : []),
-        ...quadros.map(q => '--image=' + path.resolve(q.arquivo)), promptDaVisao(quadros, contexto)],
+        ...['shell_tool', 'unified_exec', 'apps', 'plugins', 'hooks', 'multi_agent', 'js_repl', 'memories', 'view_image'].flatMap(f => ['-c', 'features.' + f + '=false']),
+        ...imagens.map(q => '--image=' + path.resolve(q)), prompt],
     }, sinal);
     const uso = usoDoCodex(s.stdout);
     if (uso) contarUso({ origem: 'visao', modelo: this.id, ...uso });
     // A transcrição curta do bot cortaria o JSON no meio de um quadro.
     const resultado = lerJsonCodex(s.stdout, 100_000).resultado;
     if (s.code !== 0 || !resultado) throw new Error('O Codex não conseguiu ver os quadros do vídeo.');
-    return lerVisao(resultado, quadros);
+    return resultado;
   }
 }
 
 /** Claude pela assinatura (haiku tem visão; NIGHT_VISAO_MODEL troca), só com a ferramenta Read, na pasta dos quadros. */
-export class OlhoClaude implements Olho {
+export class OlhoClaude implements Olho, Leitor {
+  readonly processo = true;
   readonly id: string;
-  constructor(private readonly executar: Executar, private readonly modelo = process.env.NIGHT_VISAO_MODEL ?? 'haiku', private readonly bin = findClaudeBin()) {
+  constructor(private readonly executar: Executar, readonly modelo = process.env.NIGHT_VISAO_MODEL ?? 'haiku', private readonly bin = findClaudeBin(), private readonly conta?: () => Record<string, string>) {
     this.id = `claude:${modelo}`;
   }
 
   async ver(quadros: { arquivo: string; t: number }[], contexto: string, sinal: AbortSignal): Promise<QuadroVisto[]> {
     if (!quadros.length) return [];
-    const pasta = path.dirname(quadros[0]!.arquivo);
+    return lerVisao(await this.ler(promptDaVisao(quadros, contexto), path.dirname(quadros[0]!.arquivo), quadros.map(q => q.arquivo), sinal), quadros);
+  }
+
+  async ler(prompt: string, pasta: string, imagens: string[], sinal: AbortSignal) {
+    sinal.throwIfAborted();
     const temp = mkdtempSync(path.join(tmpdir(), 'night-visao-'));
     try {
       const s = await this.executar({
         bin: this.bin,
-        args: ['-p', promptDaVisao(quadros, contexto), '--model', this.modelo, '--tools', 'Read', '--allowedTools', 'Read',
+        args: ['-p', prompt, '--model', this.modelo, '--tools', imagens.length ? 'Read' : '', '--permission-mode', 'dontAsk',
+          ...(imagens.length ? ['--allowedTools', ...imagens.map(f => 'Read(./' + path.basename(f) + ')')] : []),
           '--disallowedTools', 'Bash', 'Edit', 'Write', 'WebFetch', 'WebSearch',
           '--strict-mcp-config', '--setting-sources', 'project', '--output-format', 'json', '--no-session-persistence'],
-        cwd: pasta, env: { ...agentEnv(), TMPDIR: temp },
+        cwd: pasta, env: { ...agentEnv(), ...this.conta?.(), TMPDIR: temp, CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' },
       }, sinal);
       let j: { result?: string; is_error?: boolean } = {};
       try { j = JSON.parse(s.stdout); } catch { /* erro abaixo */ }
       const uso = usoDoClaude(j);
       if (uso) contarUso({ origem: 'visao', modelo: this.id, ...uso });
       if (s.code !== 0 || j.is_error || !j.result) throw new Error(`o modelo de visão falhou: ${(j.result ?? s.stderr ?? '').trim().slice(-200) || `código ${s.code}`}`);
-      return lerVisao(j.result, quadros);
+      return j.result;
     } finally {
-      rmSync(temp, { recursive: true, force: true });
+      remover(temp);
     }
   }
+}
+
+export function leitoresDaCasa(executar: Executar, contas: Pick<Contas, 'escolher' | 'volta' | 'ambiente' | 'limite' | 'lerLimite' | 'unica'>,
+  consumo: Pick<Consumo, 'usado' | 'volta' | 'reserva'>, modo: boolean | ((executar: Executar) => OlhoClaude) = false) {
+  const escolher = (ia: Ia) => contas.escolher(ia, null, id => consumo.usado(id, modelo));
+  const pelaConta = (ia: Ia): Executar => async (cmd, sinal) => {
+    const c = escolher(ia);
+    if (!c || consumo.volta(c.id, modelo)) throw new Error('Sem conta livre.');
+    const unica = contas.unica(ia);
+    const r = await capacidade.usar({ conta: c.id, sinal, tipo: 'fundo', unica,
+      reserva: unica ? () => consumo.reserva(c, ia === 'claude' ? modelo : undefined) : undefined }, () =>
+      executar({ ...cmd, env: { ...cmd.env, ...contas.ambiente(c.id) } }, sinal));
+    if (!sinal.aborted && (r.code !== 0 || /"is_error"\s*:\s*true/.test(r.stdout)) && limiteDaCli(r.stdout, r.stderr)) {
+      contas.limite(c.id, contas.lerLimite(r.stdout + '\n' + r.stderr) ?? undefined);
+    }
+    return r;
+  };
+  const claude = typeof modo === 'function' ? modo(pelaConta('claude'))
+    : new OlhoClaude(pelaConta('claude'), modo ? process.env.NIGHT_APRENDER_CLAUDE_MODEL || 'sonnet' : undefined);
+  const modelo = claude.modelo;
+  return {
+    codex: new OlhoCodex(pelaConta('codex')),
+    claude,
+    volta: (ia: Ia) => contas.volta(ia, id => consumo.volta(id, modelo)) ?? (escolher(ia) ? null : Infinity),
+  };
+}
+
+export function olhoDaCasa(leitores: ReturnType<typeof leitoresDaCasa>): Olho {
+  return {
+    id: 'codex/claude',
+    ver: (quadros, contexto, sinal) => new Rodada(leitores, sinal).tentar('codex', async (_, ia) => {
+      const vistos = await leitores[ia].ver(quadros, contexto, sinal);
+      if (!vistos.length) throw new Error('Sem leitura dos quadros.');
+      return vistos;
+    }),
+  };
 }

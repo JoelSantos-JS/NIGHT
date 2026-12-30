@@ -13,7 +13,7 @@ export interface ResultadoStt {
 
 /** Quem transcreve o áudio (o de verdade chama o Python; os testes passam um falso). */
 export interface Ouvinte {
-  transcrever(wav: string, sinal: AbortSignal): Promise<ResultadoStt>;
+  transcrever(wav: string, sinal: AbortSignal, soLocal?: boolean): Promise<ResultadoStt>;
 }
 
 const PASTA_SPEECH = path.join(import.meta.dirname, '..', '..', 'services', 'speech');
@@ -37,9 +37,9 @@ export function lerSaidaStt(stdout: string): ResultadoStt {
 export class WhisperDoNight implements Ouvinte {
   constructor(private readonly executar: Executar, private readonly python = pythonPadrao(), private readonly motor = process.env.NIGHT_TRANSCRICAO_STT === 'groq' ? 'groq' : 'local') {}
 
-  async transcrever(wav: string, sinal: AbortSignal): Promise<ResultadoStt> {
+  async transcrever(wav: string, sinal: AbortSignal, soLocal = false): Promise<ResultadoStt> {
     const s = await this.executar({
-      bin: this.python, args: ['-m', 'night_speech.transcrever', wav, '--motor', this.motor], cwd: PASTA_SPEECH, env: process.env,
+      bin: this.python, args: ['-m', 'night_speech.transcrever', wav, '--motor', soLocal ? 'local' : this.motor], cwd: PASTA_SPEECH, env: process.env,
     }, sinal);
     if (s.code === null && /ENOENT/.test(s.stderr)) throw new Error('o serviço de voz não está instalado (services/speech/README.md); sem ele o DarkLune não ouve o áudio');
     if (s.code === 3) throw new Error(`falta biblioteca no serviço de voz: ${s.stderr.trim().slice(-200)}`);

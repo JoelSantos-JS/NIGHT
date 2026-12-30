@@ -6,10 +6,13 @@ lista uma skill, o DarkLune procura primeiro aqui e depois em `openbot/skills`, 
 
 | Skill | Bot | O que faz |
 |---|---|---|
-| `verificar-design` | design | Abre a página num navegador sem tela, tira print em 390 px e 1440 px e confere links, erros e estouro de largura |
+| `aprender-com-link` | dr-night, olheiro | Compara leituras de links públicos e testa o procedimento antes de instalar |
+| `desenhar-tela` | design, produto, dr-night | Compara duas aberturas e testa se dá para entender e agir só de olhar |
+| `verificar-design` | design, produto, dr-night | Abre a página num navegador sem tela, tira print em 390 px e 1440 px e confere links, erros e estouro de largura |
 | `verificar-marketing` | marketing | Confere o `anuncios.json`: tamanho de título e texto, fonte de cada promessa e frases proibidas |
 | `verificar-night` | chefe | Mapa de onde fica cada coisa no DarkLune, para reproduzir um pedido vago |
 | `pesquisa-de-oferta` | radar | Compara o que já está à venda, com rótulo de certeza em cada linha, e tenta derrubar a lacuna antes de recomendar |
+| `raio-x-do-publico` | produto, marketing, dr-night | Conta dores nas falas de quem compra e aponta o que não combina entre anúncio, página, preço e público |
 | `oferta-do-zero` | dr-night | Leva quem não tem produto da primeira pergunta até o plano do anúncio |
 | `oferta-la-fora` | radar, dr-night | Acha oferta que já atravessou de país, quem está clonando quem e onde ainda há espaço |
 | `transformar-em-webapp` | produto, dr-night | Decide se um PDF que vende vira programa, corta a primeira versão e escreve quando parar |

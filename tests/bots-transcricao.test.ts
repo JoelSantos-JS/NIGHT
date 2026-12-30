@@ -4,7 +4,27 @@ import { lerBlocoFinal, lerJsonCodex, lerStreamClaude } from '../src/bots/transc
 
 const linha = (o: object) => JSON.stringify(o);
 
+test('trechos curtos soltam o texto de megabytes da CLI', { skip: !global.gc && 'rode com --expose-gc' }, () => {
+  global.gc!();
+  const antes = process.memoryUsage().heapUsed;
+  const trechos = Array.from({ length: 12 }, (_, i) => {
+    const text = 'ação ' + i + '🌙'.repeat(500_000);
+    return lerJsonCodex(linha({ type: 'item.completed', item: { type: 'agent_message', text } })).resultado;
+  });
+  global.gc!();
+  const aumento = process.memoryUsage().heapUsed - antes;
+  assert.ok(aumento < 5_000_000, `Os 12 trechos retiveram ${aumento} bytes`);
+  assert.deepEqual(trechos, trechos.map((_, i) => ('ação ' + i + '🌙'.repeat(1000)).slice(0, 1997) + '...'));
+});
+
 describe('gravação da rodada', () => {
+  test('as chamadas de WhatsApp ficam sem os dados do contato', () => {
+    const input = { procurar: 'João Rocha', para: '5511980000000', texto: 'Mensagem privada' };
+    const claude = lerStreamClaude(linha({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'mcp__night__whatsapp_contatos', input }] } }));
+    const codex = lerJsonCodex(linha({ type: 'item.completed', item: { type: 'mcp_tool_call', server: 'night', tool: 'whatsapp_enviar', arguments: input } }));
+    for (const t of [claude, codex]) assert.equal(t.ferramentas[0]!.alvo, '');
+  });
+
   test('stream-json do Claude: mensagens, ferramentas, arquivos, skill e tokens', () => {
     const saida = [
       linha({ type: 'system', subtype: 'init', tools: ['Read', 'Skill'] }),

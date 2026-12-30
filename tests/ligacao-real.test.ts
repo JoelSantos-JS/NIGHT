@@ -2,10 +2,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test, type TestContext } from 'node:test';
 import { runInNewContext } from 'node:vm';
-import { CallComBots, conversaDaEquipe, type DepsDaCall } from '../src/app/call.ts';
+import { CallComBots, conversaDaEquipe, type ControleDaLigacao, type DepsDaCall } from '../src/app/call.ts';
 import { soCortaSom } from '../src/bots/intencao.ts';
 import { VozAoVivo } from '../src/app/voz-ao-vivo.ts';
 import { VozDireta } from '../src/app/voz-direta.ts';
+import { PortaDeFerramentas } from '../src/casa/porta-de-ferramentas.ts';
 
 const lead = 'dr-night';
 const frases = [
@@ -228,6 +229,105 @@ test('RF5 1 - a segunda delegação chega depois do fim do mesmo turno', async t
   assert.deepEqual(gravadas, [primeiro, segundo]);
   assert.deepEqual(pedidos, [primeiro, segundo]);
 });
+
+test('o nome de quem fala não anula o chamado a outro presente', async t => {
+  const { call, V, abrir, atualizar, gravadas } = await ligar(t, async () => assert.fail('O nome já indica o destino'));
+  await call.mexer({ acao: 'trazer', bots: ['marketing'] });
+  const m = await abrir('marketing');
+  const fala = 'Uma boa.Doutor Lune .Doutor Lune . Marketing, tá aí?';
+  m.iniciar();
+  m.entregar(fala);
+  await atualizar();
+  assert.equal(V.palavra, lead);
+  assert.deepEqual(gravadas, [fala]);
+});
+
+function equipe(vez: (bot: string, texto: string, instrucao: string, controle: ControleDaLigacao) =>
+  Promise<{ texto: string; passos?: { nome: string }[] }>, gravadas: string[] = []) {
+  return conversaDaEquipe({
+    eventos: { emitir() {} },
+    store: { lerCanal() {}, canal: async () => null, mudarMensagem(id: string, m: { texto: string }) {
+      gravadas[Number(id)] = m.texto;
+    } },
+    conversas: { paradoEm: 0, vez: async (bot: string, m: { texto: string }, instrucao: string, _: boolean, controle: ControleDaLigacao) => {
+      const { texto, passos } = await vez(bot, m.texto, instrucao, controle);
+      return { id: String(gravadas.push(texto) - 1), estado: 'feita', texto, meta: { passos } };
+    } },
+  } as unknown as Parameters<typeof conversaDaEquipe>[0]);
+}
+
+test('a voz entrega a cobrança de outro presente e o agente passa a palavra pela ferramenta', async t => {
+  const cobranca = 'O Doutor Lune não responde, será que bateu o limite dele?';
+  let regra = '';
+  const { call, V, abrir, atualizar, enviadas } = await ligar(t, equipe(async (bot, texto, instrucao, controle) => {
+    assert.equal(bot, 'marketing');
+    assert.equal(texto, cobranca);
+    regra = instrucao;
+    await controle.mexer({ acao: 'passar', bots: [lead], fala: texto });
+    return { texto: '—', passos: [{ nome: 'mcp:night/ligacao' }] };
+  }));
+  await call.mexer({ acao: 'trazer', bots: ['marketing'] });
+  const m = await abrir('marketing');
+  m.iniciar();
+  m.entregar(cobranca);
+  await atualizar();
+  assert.equal(V.palavra, lead);
+  assert.match(enviadas.join(''), /outro presente.*não responde.*delegue/i);
+  assert.match(regra, /outro presente.*ligacao com acao passar/i);
+});
+
+for (const final of ['—', 'Passei a palavra.']) test('o roteiro fica na conversa mesmo se o agente termina com ' + final, async t => {
+  const roteiro = 'Dia 1 em Seul. Dia 2 em Busan.';
+  const gravadas: string[] = [];
+  const { call, V, lune, atualizar } = await ligar(t, equipe(async (bot, texto, instrucao, controle) => {
+    assert.match(instrucao, /campo resultado de ligacao/);
+    const porta = new PortaDeFerramentas({ base: () => 'local', conectores: { listar: () => [] },
+      comando: { pedidoDele: () => texto, falando: () => true, passo: controle.passo,
+        ligacao: () => ({ aberta: controle.presentes, mexer: controle.mexer }) } } as any);
+    const s = (await porta.abrir({ nome: bot, comanda: true, conectores: [] } as any, 'teste', { voz: true }))!;
+    t.after(() => s.fechar());
+    const lista = await porta.atender(s.token, { id: 1, method: 'tools/list' }) as any;
+    assert.ok(lista.result.tools.find((f: { name: string }) => f.name === 'ligacao').inputSchema.properties.resultado);
+    controle.passo?.(bot, 'web_search');
+    await porta.atender(s.token, { id: 2, method: 'tools/call', params: { name: 'ligacao',
+      arguments: { acao: 'passar', bots: ['marketing'], fala: 'E o seu roteiro?', resultado: roteiro } } });
+    return { texto: final };
+  }, gravadas));
+  await call.mexer({ acao: 'trazer', bots: ['marketing'] });
+  await call.mexer({ acao: 'passar', bots: [lead] });
+  lune.iniciar();
+  lune.entregar('Dois roteiros, um por vez.');
+  await atualizar();
+  assert.equal(V.palavra, 'marketing');
+  assert.deepEqual(gravadas, [final === '—' ? roteiro : roteiro + '\n\n' + final]);
+});
+
+for (const ferramenta of ['web_search', 'mcp__night__procurar', 'ligacao']) {
+  test('depois de passar a palavra, só recupera o resultado que faltou: ' + ferramenta, async t => {
+    const instrucoes: string[] = [];
+    const roteiro = 'Dois dias em Seul e um em Busan.';
+    const gravadas: string[] = [];
+    const { call, V, lune, atualizar, enviadas } = await ligar(t, equipe(async (bot, _, instrucao, controle) => {
+      instrucoes.push(instrucao);
+      if (instrucoes.length > 1) return { texto: roteiro };
+      if (ferramenta !== 'mcp__night__procurar') controle.passo?.(bot, ferramenta);
+      const retorno = await controle.mexer({ acao: 'passar', bots: ['marketing'], fala: 'E o outro roteiro?' });
+      if (ferramenta === 'web_search') assert.match(retorno, /resultado completo/);
+      const passos = ferramenta === 'web_search' ? [] : [{ nome: ferramenta }, { nome: 'mcp:night/ligacao' }];
+      return { texto: '—', passos };
+    }, gravadas));
+    await call.mexer({ acao: 'trazer', bots: ['marketing'] });
+    await call.mexer({ acao: 'passar', bots: [lead] });
+    lune.iniciar();
+    lune.entregar('Monte o roteiro da Coreia e passe a vez para Marketing.');
+    await atualizar();
+    assert.equal(V.palavra, 'marketing');
+    assert.equal(instrucoes.length, ferramenta === 'ligacao' ? 1 : 2);
+    assert.equal(gravadas.at(-1), ferramenta === 'ligacao' ? '—' : roteiro);
+    if (instrucoes[1]) assert.match(instrucoes[1], /resultado.*sem repetir/i);
+    assert.ok(!enviadas.some(x => x.includes(roteiro)), 'ninguém fala por cima da outra voz');
+  });
+}
 
 test('a palavra muda no pedido e o encerramento não espera a voz responder', async t => {
   const rodadas: string[] = [];

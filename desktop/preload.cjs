@@ -11,4 +11,12 @@ if (location.protocol === 'file:') {
     recomecar: () => ipcRenderer.invoke('recomecar'),
     aoPasso: (fn) => ipcRenderer.on('passo', (_e, p) => fn(p)),
   });
+} else if (location.protocol === 'https:' || location.protocol === 'http:') {
+  // O painel só recebe pedidos iniciados no app. Não ganha uma maneira de capturar.
+  contextBridge.exposeInMainWorld('aoRecorte', fn => {
+    ipcRenderer.on('recorte', async (_, retorno, dados) => {
+      try { ipcRenderer.send(retorno, await fn(dados, retorno)); }
+      catch (e) { ipcRenderer.send(retorno, { erro: e.message }); }
+    });
+  });
 }

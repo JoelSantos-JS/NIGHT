@@ -1,3 +1,4 @@
+import { separarLinhas } from '../core/linhas.ts';
 // Cliente MCP pequeno: fala com um servidor de ferramentas por HTTP (Streamable HTTP) ou por um programa local
 // (stdio). Só o que o DarkLune usa: iniciar, listar ferramentas e chamar uma.
 
@@ -79,14 +80,17 @@ export class ClienteHttp extends Base {
     if (!r.ok) { const x = (await r.text()).trim().slice(0, 200); throw new Error(r.status === 403 ? 'o serviço não deu permissão a esta conta ou chave' : r.status === 404 || r.status === 410 ? 'não há nenhum app nesse endereço' : r.status >= 500 ? 'o serviço está com problema agora; tente mais tarde' : `o serviço recusou o pedido (${r.status})${x ? `: ${x}` : ''}`); }
     if (!(r.headers.get('content-type') ?? '').includes('text/event-stream')) return await r.json() as Resp;
     // SSE: a resposta é o evento com o nosso id; o resto (avisos do servidor) não interessa.
-    let resto = '';
+    const linhas = separarLinhas();
+    const evento: string[] = [];
     const dec = new TextDecoder();
     for await (const pedaco of r.body as unknown as AsyncIterable<Uint8Array>) {
-      resto += dec.decode(pedaco, { stream: true });
-      const blocos = resto.split(/\r?\n\r?\n/);
-      resto = blocos.pop() ?? '';
-      for (const b of blocos) {
-        const dados = b.split(/\r?\n/).filter((l) => l.startsWith('data:')).map((l) => l.slice(5).trim()).join('\n');
+      for (const linha of linhas(dec.decode(pedaco, { stream: true }))) {
+        if (linha && linha !== '\r') {
+          if (linha.startsWith('data:')) evento.push(linha.slice(5).trim());
+          continue;
+        }
+        const dados = evento.join('\n');
+        evento.length = 0;
         if (!dados) continue;
         const m = JSON.parse(dados) as Resp;
         if (m.id === msg.id) return m;
@@ -111,7 +115,6 @@ export const motivoDaQueda = (erros: string): string => { const l = erros.trim()
 export class ClienteComando extends Base {
   protected override readonly inicioMs = 240_000;
   private filho: ChildProcessWithoutNullStreams | null = null;
-  private resto = '';
   private erros = '';
   private readonly esperando = new Map<number, (r: Resp | Error) => void>();
   constructor(private readonly comando: string, private readonly args: string[], private readonly env: Record<string, string>, private readonly pasta?: string) { super(); }
@@ -129,10 +132,9 @@ export class ClienteComando extends Base {
       for (const ok of this.esperando.values()) ok(new Error(motivo));
       this.esperando.clear();
     };
+    const linhas = separarLinhas();
     f.stdout.setEncoding('utf8').on('data', (d: string) => {
-      const linhas = (this.resto + d).split('\n');
-      this.resto = linhas.pop() ?? '';
-      for (const l of linhas) {
+      for (const l of linhas(d)) {
         try {
           const m = JSON.parse(l) as Resp;
           const ok = typeof m.id === 'number' ? this.esperando.get(m.id) : undefined;

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as esperar } from 'node:timers/promises';
 import { BotRunner } from '../src/bots/runner.ts';
+import { Capacidade, capacidade } from '../src/bots/capacidade.ts';
 import { carregarBots } from '../src/bots/registry.ts';
 import { MemoriaBotStore } from '../src/bots/store.ts';
 import { Orquestra, type TrabalhoSolto } from '../src/bots/orquestra.ts';
@@ -18,6 +19,11 @@ import { VozAoVivo } from '../src/app/voz-ao-vivo.ts';
 
 const pasta = mkdtempSync(join(tmpdir(), 'mini-voz-'));
 let store: CasaStore;
+// As frentes simuladas só terminam depois de todas entrarem. A memória da máquina varia.
+function comMemoria(t: TestContext) {
+  const vagas = new Capacidade(() => 8 * 1024 ** 3, 4, 8, () => 12);
+  t.mock.method(capacidade, 'usar', vagas.usar.bind(vagas));
+}
 before(async () => { store = await CasaStore.open('pglite:' + join(pasta, 'casa_test')); });
 after(async () => { await store?.close(); rmSync(pasta, { recursive: true, force: true }); });
 
@@ -26,7 +32,8 @@ async function ate(pronto: () => boolean) {
   assert.fail('Não terminou no tempo de teste.');
 }
 
-async function montar(canal: string) {
+async function montar(t: TestContext, canal: string) {
+  comMemoria(t);
   const bots = new MemoriaBotStore();
   const registro = carregarBots('bots');
   const nomes = ['radar', 'produto', 'marketing', 'design'];
@@ -78,6 +85,7 @@ async function montar(canal: string) {
 
 for (const voz of [true, false]) test(`pesquisa por ${voz ? 'voz' : 'chat'} abre quatro frentes simultâneas, mostra a fonte e devolve uma síntese mesmo com uma falha`, async t => {
   const canal = voz ? 'pesquisa-voz' : 'pesquisa-chat';
+  comMemoria(t);
   const registro = carregarBots('bots');
   for (const bot of registro.bots.values()) bot.skills = [];
   const nomes = ['radar', 'produto', 'marketing', 'olheiro', 'chefe'];
@@ -156,6 +164,7 @@ test('frente própria exige web, dispensa contatos e divide o teto com os outros
 });
 
 function pesquisaPropria(t: TestContext, misturar = false) {
+  comMemoria(t);
   const bots = new MemoriaBotStore(), registro = carregarBots('bots');
   for (const bot of registro.bots.values()) bot.skills = [];
   const liberar = Promise.withResolvers<void>(), conversa = Promise.withResolvers<void>();
@@ -164,7 +173,7 @@ function pesquisaPropria(t: TestContext, misturar = false) {
   const runner = new BotRunner({
     registro, pastaTrabalho: pasta, pastaSkills: [], store: bots, juiz: () => null, maxVoltas: 0,
     codexBin: 'codex', claudeBin: 'fora', casa: {
-      conta: (_, __, ___, indice) => { if (indice !== undefined) indices.push(indice); return null; },
+      conta: (_, __, ___, indice) => { if (indice !== undefined) indices.push(indice); return { id: 'teste', env: {} }; },
     },
     executar: async (cmd, sinal) => {
       const pedido = cmd.args.at(-1)!;
@@ -212,7 +221,7 @@ for (const voz of [true, false]) test(`três frentes próprias por ${voz ? 'voz'
   await ate(() => sinais.size === 3);
   const ids = time.aoVivo().map(v => v.tarefaId).sort();
   assert.equal(new Set(ids).size, 3);
-  assert.deepEqual(indices.sort(), [0, 1, 2]);
+  assert.deepEqual(indices.sort(), [0, 0, 1, 1, 2, 2]); // Escolha e conferência antes de chamar a CLI.
   assert.deepEqual(time.rodando(), []);
   assert.equal((await pedir('nova mensagem')).texto, 'Resposta imediata.');
   assert.deepEqual(time.aoVivo().map(v => v.tarefaId).sort(), ids);
@@ -313,6 +322,7 @@ test('reiniciar uma frente no quadro mantém a pesquisa e o cancelamento pelo ca
 });
 
 test('parar o pedido interrompe a síntese do ajudante', async t => {
+  comMemoria(t);
   const bots = new MemoriaBotStore(), registro = carregarBots('bots');
   for (const bot of registro.bots.values()) bot.skills = [];
   const liberar = Promise.withResolvers<void>();
@@ -349,6 +359,24 @@ test('parar o pedido interrompe a síntese do ajudante', async t => {
   assert.deepEqual(time.rodando(), []);
 });
 
+test('última ajuda concluída continua recuperável até enfileirar uma única síntese', async () => {
+  const canal = 'sintese-atomica';
+  await store.garantirCanal({ id: canal, tipo: 'direto', nome: canal, bots: ['dr-night'] });
+  const m = await store.criarMensagem({ canal, autor: 'dr-night', texto: 'Pesquisando',
+    meta: { ajudaPendente: true, ajuda: [{ estado: 'feito' }] } });
+  const aberta = async () => (await store.comAjudaAberta()).some(x => x.id === m.id);
+  assert.ok(await aberta());
+  const fechar = (fecho: string) => store.fecharAjuda(m.id, { filhos: ['resultado'] }, { fecho });
+  await assert.rejects(fechar('inválido\u0000'));
+  assert.ok(await aberta());
+  const filas = (await Promise.all([fechar('resultado'), fechar('resultado')])).filter(Boolean);
+  assert.equal(filas.length, 1);
+  assert.equal(filas[0]!.meta.origemAjuda, m.id);
+  assert.equal(filas[0]!.estado, 'fila');
+  assert.ok(!await aberta());
+  await store.mudarMensagem(filas[0]!.id, { estado: 'feita' });
+});
+
 test('falha ao salvar a resposta inicial libera a casa ao terminar a pesquisa', async t => {
   const { time, sinais, liberar } = pesquisaPropria(t);
   const canal = 'falha-ao-salvar-pesquisa';
@@ -382,6 +410,7 @@ test('frentes próprias e de outro bot cabem juntas no mesmo pedido', async t =>
 });
 
 async function pesquisar(t: TestContext, canal: string, maxRodadas: number, falha?: 'ativa' | 'desligou') {
+  comMemoria(t);
   const bots = new MemoriaBotStore(), registro = carregarBots('bots');
   for (const bot of registro.bots.values()) bot.skills = [];
   const pedidos = ['radar', 'produto', 'marketing', 'olheiro'].map(para => ({ tipo: 'pesquisa', para, objetivo: 'Fonte de ' + para }));
@@ -438,8 +467,8 @@ test('o teto reserva a síntese mesmo sem espaço para frentes', async t => {
   }
 });
 
-test('três trabalham, o quarto espera, uma nova fala vê o retrato e desligar preserva a entrega', async () => {
-  const c = await montar('voz1');
+test('três trabalham, o quarto espera, uma nova fala vê o retrato e desligar preserva a entrega', async t => {
+  const c = await montar(t, 'voz1');
   try {
     await store.pedirAprovacao({ bot: 'radar', ferramenta: 'publicar', resumo: 'teste', detalhe: 'não levar' });
     await c.conversas.pararOutros('dr-night', ['video']);
@@ -451,7 +480,7 @@ test('três trabalham, o quarto espera, uma nova fala vê o retrato e desligar p
     assert.ok(estado.length < 1200);
     assert.match(estado, /Trabalhando: .*Entrega de/);
     assert.match(estado, /Fila: .*Entrega de/);
-    assert.match(estado, /Pausados: video/);
+    assert.match(estado, /Pausados: olheiro \| video/);
     assert.match(estado, /Na ligação: dr-night \| produto/);
     assert.match(estado, /radar \(publicar\)/);
     assert.ok(!estado.includes('não levar'));
@@ -476,8 +505,8 @@ test('três trabalham, o quarto espera, uma nova fala vê o retrato e desligar p
   }
 });
 
-test('parar por id cancela só esse pedido e a próxima fala não derruba o outro', async () => {
-  const c = await montar('voz2');
+test('parar por id cancela só esse pedido e a próxima fala não derruba o outro', async t => {
+  const c = await montar(t, 'voz2');
   try {
     const primeira = await c.pedir(['radar']);
     await c.pedir(['marketing']);
@@ -492,8 +521,8 @@ test('parar por id cancela só esse pedido e a próxima fala não derruba o outr
   } finally { await c.conversas.pararTudo(); c.conversas.parar(); }
 });
 
-test('parar na voz escolhe um mini entre dois do mesmo pedido', async () => {
-  const c = await montar('voz4');
+test('parar na voz escolhe um mini entre dois do mesmo pedido', async t => {
+  const c = await montar(t, 'voz4');
   try {
     await c.pedir(['radar', 'marketing']);
     await ate(() => c.rodando.size === 2);
@@ -511,8 +540,8 @@ test('parar na voz escolhe um mini entre dois do mesmo pedido', async () => {
   } finally { await c.conversas.pararTudo(); c.conversas.parar(); }
 });
 
-test('parar o que está na fila não corta os três ativos e completar a fala supera só o pedido anterior', async () => {
-  const c = await montar('voz5');
+test('parar o que está na fila não corta os três ativos e completar a fala supera só o pedido anterior', async t => {
+  const c = await montar(t, 'voz5');
   try {
     const primeiro = await c.pedir(c.nomes.slice(0, 3));
     await ate(() => c.rodando.size === 3);

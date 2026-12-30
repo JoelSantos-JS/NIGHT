@@ -5,6 +5,7 @@ description: Use quando pedirem para achar oferta que vende em outros países, o
 
 # Oferta lá fora
 
+Antes de criar uma oferta para outro mercado, consulte `especialistas_buscar` e cite o canal, o minuto e o link da ideia que usar.
 Anúncios semelhantes em mais de um país mostram que alguém tentou adaptar a oferta. Para afirmar que vende ou que a adaptação deu certo, faltam dados de vendas.
 
 ## 1. Garimpe

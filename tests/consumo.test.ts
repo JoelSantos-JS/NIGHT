@@ -580,6 +580,34 @@ test('Claude prefere o instante mais recente e o maior total em empate', async (
   assert.equal(tokens.ver('a')?.hoje, 100);
 });
 
+test('fundo e obra consultam só a conta escolhida e dividem a leitura por 60 segundos', async t => {
+  let agora = AGORA, chamadas = 0;
+  const dados = pasta(t);
+  const c = conta('escolhida');
+  const consumo = new Consumo({ dados, agora: () => agora, contas: {
+    listar: async () => [c, conta('outra')],
+    pasta: () => dados,
+    processo: id => {
+      chamadas++;
+      assert.equal(id, c.id);
+      return new Processo((q, f) => {
+        if (q.id === 1 || q.id === 3) f.dizer({ id: q.id, result: {} });
+        if (q.id === 2) f.dizer({ id: 2, result: { rateLimits: {
+          primary: { usedPercent: chamadas === 1 ? 95 : 100, resetsAt: UNIX, windowDurationMins: 300 },
+        } } });
+      }).filho();
+    },
+  } });
+  const r = { ate: UNIX * 1000, limite: 0 };
+  assert.deepEqual(await Promise.all([consumo.reserva(c), consumo.reserva(c)]), [r, r]);
+  agora += 59_999;
+  assert.deepEqual(await consumo.reserva(c), r);
+  assert.equal(chamadas, 1);
+  agora++;
+  assert.equal((await consumo.reserva(c)).limite, r.ate);
+  assert.equal(chamadas, 2);
+});
+
 test('renovação de limite invalida o cache antes dos 60 segundos', async (t) => {
   const dados = pasta(t);
   let agora = AGORA;
@@ -594,19 +622,22 @@ test('renovação de limite invalida o cache antes dos 60 segundos', async (t) =
         return new Processo((q, f) => {
           if (q.id === 1) f.dizer({ id: 1, result: {} });
           if (q.id === 2) f.dizer({ id: 2, result: { rateLimits: {
-            primary: { usedPercent: chamadas === 1 ? 98 : 7, resetsAt: (agora + 10000) / 1000 },
+            primary: { usedPercent: chamadas === 1 ? 100 : 7, resetsAt: (agora + 10000) / 1000 },
+            secondary: { usedPercent: chamadas === 1 ? 100 : 2, resetsAt: (agora + 20000) / 1000 },
           } } });
           if (q.id === 3) f.dizer({ id: 3, result: {} });
         }).filho();
       },
     },
   });
-  assert.equal((await consumo.ver())[0]?.janelas[0]?.usado, 98);
+  assert.equal((await consumo.ver())[0]?.janelas[0]?.usado, 100);
+  assert.equal(consumo.volta('codex'), agora + 20000);
   agora += 9999;
   await consumo.ver();
   assert.equal(chamadas, 1);
   agora++;
   assert.equal((await consumo.ver())[0]?.janelas[0]?.usado, 7);
+  assert.equal(consumo.volta('codex'), null);
   assert.equal(chamadas, 2);
 });
 

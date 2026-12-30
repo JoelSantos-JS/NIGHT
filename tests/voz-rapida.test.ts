@@ -46,6 +46,11 @@ class Rpc extends EventEmitter {
       this.iniciou.resolve();
       if (texto.includes('demora')) return;
       if (texto.includes('falha antes')) return this.emit('saiu');
+      if (texto.includes('instale')) {
+        const respondeu = new Promise(ok => this.once('respondeu', ok));
+        evento('item/tool/call', { tool: 'habilidade_criar', callId: turnId, arguments: { nome: 'cores', estudo: 'abc', prova: 'doc-1' } }, 17);
+        await respondeu;
+      }
       if (texto.includes('chame')) {
         evento('item/tool/call', { turnId: 'antigo', tool: 'ligacao', callId: 'x' }, 11);
         evento('item/tool/call', { tool: 'fora', callId: 'y' }, 12);
@@ -92,12 +97,16 @@ function montar(t: TestContext, comConfig = false) {
       ligacao: () => vida.signal,
       conta: () => ({ id: conta, env: { CODEX_HOME: conta } }),
       aoLimite: () => { conta = 'b'; return true; },
-      porta: async () => {
+      porta: async (_bot, _id, op) => {
         const token = 'teste-' + ++seq;
-        return { url: 'local', token, ferramentas: [], fechar: () => fechados.push(token) };
+        return { url: 'local', token, ferramentas: [], fechar: () => fechados.push(token),
+          leuDeFora: () => op?.aprendizado?.fontes.add('pesquisa') };
       },
       mcpVoz: async (token, m) => {
-        if (m.method === 'tools/list') return { result: { tools: [{ name: 'ligacao', inputSchema: { type: 'object' } }] } };
+        if (m.method === 'tools/list') return { result: { tools: ['ligacao', 'habilidade_criar'].map(name => ({ name, inputSchema: { type: 'object' } })) } };
+        if (m.params?.name === 'habilidade_criar') return { result: { structuredContent: {
+          nome: 'cores', estudo: 'abc', versao: 'a'.repeat(64), prova: 'doc-1', decisao: 'aprovada',
+        }, content: [{ type: 'text', text: 'Pronto.' }] } };
         tokens.push(token);
         return { result: { content: [{ type: 'text', text: 'ok' }] } };
       },
@@ -129,7 +138,9 @@ test('quem pesquisa tem a busca própria na ligação, e quem não pesquisa segu
   assert.deepEqual([rpc.fios[1]!.dynamicTools, busca(1), rpc.fios[1]!.sandbox], [[], 'live', 'read-only']);
   assert.ok(!String(rpc.fios[1]!.baseInstructions).includes('Joel'));
   assert.deepEqual(c.tokens, []);
-  if (sem) { await c.falar('oi', sem.nome); assert.equal(tem(2), false); }
+  await c.falar('oi', com.nome);
+  assert.equal(rpc.rodadas.at(-1), 'fio3', 'a sessão que pesquisou não pode voltar sem a marca externa');
+  if (sem) { await c.falar('oi', sem.nome); assert.equal(tem(3), false); }
   assert.deepEqual(c.exec, []);
 });
 
@@ -254,4 +265,12 @@ test('corta só a vez atual e fecha depois de dois minutos ocioso', async t => {
   assert.ok(!r.fim);
   t.mock.timers.tick(1);
   assert.ok(r.fim);
+});
+
+test('3.3 voz rápida guarda o recibo devolvido e termina sem outra volta', async t => {
+  const c = montar(t);
+  const r = await c.falar('instale cores');
+  assert.equal(r.transcricao.ferramentas[0]?.aprendizado?.instalada, 'a'.repeat(64));
+  assert.equal(r.rodada.veredito, 'pronto');
+  assert.equal(c.servidores[0]!.rodadas.length, 1);
 });

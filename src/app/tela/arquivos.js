@@ -45,14 +45,45 @@ export async function arquivo(v, bot, caminho) {
     else if (d.texto !== null) trocar(palco, h('pre.texto', d.texto));
     else trocar(palco, vazio('Este tipo não abre aqui.', 'Baixe para ver no seu computador.'));
   };
+  const clientes = (r) => {
+    if (!r) return null;
+    const achado = (x) => h('details', h('summary', x.obsoleto && h('span.selo', 'Obsoleto'), x.perfil + ' · ' + x.motivo), h('small', `Semente ${x.semente}`),
+      x.passos.map(p => h('p.sub', p)), h('div.acoes',
+        acao('b.p', 'Ver print', async () => {
+          const { foto } = await ler('arquivo', { bot, caminho, print: x.print });
+          if (!foto) throw Error('Print indisponível.');
+          janela(x.perfil, [h('img', { src: 'data:image/jpeg;base64,' + foto, alt: x.motivo, style: { width: '100%' } })]);
+        }),
+        h('button.b.p', { type: 'button', onclick: () => {
+          t.value = [t.value, x.perfil + ' · ' + x.motivo, ...x.passos, 'Semente ' + x.semente].filter(Boolean).join('\n');
+          t.focus();
+        } }, 'Incluir na nota')));
+    return h('section.quadro', h('h2', 'Clientes de teste'), h('p.sub', quando(r.em)),
+      h('strong', d.mudouEm > r.em ? 'Arquivo alterado depois do teste.' : r.passou ? 'Sem falhas no teste.' : 'Confira os achados.'),
+      h('p.sub', `${r.acoes} passos · ${r.repetidos} casos repetidos`),
+      h('p.sub', `${r.paradas} paradas antes de pagar · ${r.bloqueados} pedidos bloqueados`), r.aviso && h('p.sub', r.aviso),
+      r.achados.map(achado),
+      r.leituras.length ? h('details', h('summary', 'Leitura dos perfis'), r.leituras.map(l => h('p', l.perfil, ' · “', l.frase, '” ', l.duvida))) : null,
+      r.historico.length ? h('details', h('summary', 'Histórico de achados'), r.historico.map(achado)) : null);
+  };
+  const relatorio = h('div');
   const pintaLado = () => {
+    trocar(relatorio, clientes(d.clientes));
     const abertas = d.notas.filter((n) => !n.resolvida); let i = 0;
     trocar(lado, h('section.quadro', h('h2', 'Notas'), d.notas.length ? h('ul.memorias', d.notas.map((n) => h('li', { class: n.resolvida ? 'feita' : '' }, h('div', h('p', n.x !== null && !n.resolvida ? h('b.num', String(++i)) : null, n.texto), h('small', [n.autor === 'cliente' ? 'cliente' : 'você', n.segundo !== null ? h('button.lk', { type: 'button', onclick: () => { if (video) { video.currentTime = n.segundo; video.pause(); } } }, ` em ${mmss(n.segundo)}`) : null, `, ${quando(n.criadoEm)}`])), iconeBtn('certo', n.resolvida ? 'Reabrir' : 'Resolvida', async () => { await fazer('nota-resolver', { id: n.id, sim: !n.resolvida }); await relê(); })))) : h('p.sub', 'Nenhuma nota.'),
       t, onde, h('div.acoes', acao('b', 'Pôr nota', async () => { await fazer('nota-por', { bot, arquivo: caminho, texto: t.value, ...(ponto || {}), ...(video ? { segundo: video.currentTime } : {}) }); t.value = ''; ponto = null; onde.textContent = ''; await relê(); }), abertas.length ? acao('b.forte', `Pedir ajuste ao ${bot}`, async () => { const r = await fazer('pedir-ajustes', { bot, arquivo: caminho }); app.ir(`#/conversa/${encodeURIComponent(r.canal)}`); return r; }) : null)),
+    relatorio,
     d.versoes.length > 1 ? h('section.quadro', h('h2', 'Versões'), d.versoes.map((x, n) => h('div.lin', h('span.lin-t', h('a', { href: `${d.url}?versao=${x.id}`, target: '_blank', rel: 'noopener' }, n ? quando(x.em) : 'agora'), h('span.sub', tamanho(x.bytes))), n ? acao('b.p', 'Voltar para esta', async () => { if (!(await confirmar('Voltar para essa versão?', 'A de agora fica guardada nas versões.', 'Voltar'))) return; const r = await fazer('arquivo-voltar', { bot, arquivo: caminho, id: x.id }); await relê(true); return r; }) : null))) : null);
   };
   const relê = async (tudo) => { d = await ler('arquivo', { bot, caminho }); pintaLado(); if (tudo) mostra(); else marcas(); };
   juntar(v, h('header.topo.fina', h('a.ib', { href: '#/arquivos', 'aria-label': 'Arquivos' }, '‹'), h('div.topo-t', h('h1.uma', caminho.split('/').at(-1)), h('p.sub.uma', `${bot}/${caminho}, ${tamanho(d.bytes)}, ${quando(d.mudouEm)}`)), h('div.acoes', h('a.b', { href: d.url, target: '_blank', rel: 'noopener' }, 'Abrir'), h('a.b', { href: `${d.url}?baixar` }, 'Baixar'), acao('b', 'Para o cliente', () => { linkDoCliente([{ bot, caminho }]); }))), h('div.duas.larga', palco, lado));
   mostra(); pintaLado();
-  return { ouvir: (e) => { if (e.tipo === 'mudou' && e.o === 'arquivos' && document.activeElement !== t) relê(true).catch((er) => recado(er.message, true)); } };
+  return { ouvir: (e) => {
+    if (e.tipo !== 'mudou') return;
+    if (e.o === 'clientes' && e.bot === bot) ler('arquivo', { bot, caminho }).then(r => {
+      d.clientes = r.clientes;
+      trocar(relatorio, clientes(d.clientes));
+    }).catch(er => recado(er.message, true));
+    if (e.o === 'arquivos' && document.activeElement !== t) relê(true).catch((er) => recado(er.message, true));
+  } };
 }

@@ -5,6 +5,7 @@ description: Use quando a pessoa quer começar a vender na internet e ainda não
 
 # Oferta do zero
 
+Antes de criar a oferta e o plano da campanha, consulte `especialistas_buscar` e cite o canal, o minuto e o link da ideia que usar.
 Quem pede isto quase sempre está começando. Você conduz; ela só responde o que só ela sabe. Uma etapa por vez, cada uma com um resultado que dá para ver.
 
 ## 1. Pergunte uma vez só (`perguntar`)
@@ -24,6 +25,7 @@ País e língua: os dela, até ela dizer outra coisa. O que ela já contou, não
 Procure o domínio dela na Biblioteca e anote: quantos anúncios ativos, há quantos dias roda o mais antigo e se entrou anúncio novo nas últimas duas semanas. Os três bons: segue. Só um bom: volte e pegue a próxima. Tempo no ar é sinal de que vende, não é número de vendas.
 
 ## 4. Faça a nossa (habilidade modelar-oferta)
+- Se houver `raio-x-do-publico`, use antes de escolher o ângulo e aproveite o `publico.md` nas próximas etapas.
 - **Ângulo novo:** escreva de 5 a 10 (outro público, outro momento, outra dor) e escolha o que tem pessoa clara e problema que dói hoje.
 - **Preço:** menor que o da original quando der, porque quem chega depois paga mais caro pelo mesmo clique.
 - **Entregável melhor que PDF:** algo que a pessoa usa. Uma ferramenta que abre no navegador, planilha pronta, gerador, checklist que marca. Faça de verdade e dê endereço com `app_no_ar`: ela experimenta antes de decidir. Quer renda todo mês, ou o entregável vai fazer o trabalho por quem compra? Siga transformar-em-webapp.

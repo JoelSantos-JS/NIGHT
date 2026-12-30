@@ -61,6 +61,17 @@ export class CasaStore {
   async close(): Promise<void> { await this.pool.end(); }
   private async q(sql: string, v: unknown[] = []): Promise<Row[]> { return (await this.pool.query(sql, v)).rows as Row[]; }
 
+  /** Uma consulta real, só contagens. Nenhum pedido ou nome vai para o diagnóstico. */
+  async filas(): Promise<{ conversas: number; codigo: number; ativas: number }> {
+    const { rows } = await this.pool.query(`SELECT
+      (SELECT count(*) FROM casa_mensagens WHERE estado='fila')::int AS conversas,
+      (SELECT count(*) FROM tasks WHERE status='queued')::int AS codigo,
+      ((SELECT count(*) FROM casa_mensagens WHERE estado='trabalhando') +
+       (SELECT count(*) FROM tasks WHERE status IN ('planning','running','testing')) +
+       (SELECT count(*) FROM jobs WHERE status='running'))::int AS ativas`);
+    return rows[0];
+  }
+
   // ---------- Canais ----------
 
   /** Cria se não existe; o nome e os bots de quem já existe não mudam. */
@@ -195,12 +206,21 @@ export class CasaStore {
 
   // ---------- Mensagens ----------
 
+  async perguntasRespondidas() {
+    return (await this.q(`SELECT * FROM casa_mensagens WHERE meta ? 'perguntas' AND meta ? 'respondida'
+      ORDER BY seq DESC LIMIT 200`)).map(mensagem);
+  }
+
   async anexoEstaEm(arquivo: string, canais: string[]): Promise<boolean> { return (await this.q('SELECT 1 FROM casa_mensagens WHERE canal IN (SELECT jsonb_array_elements_text($1::jsonb)) AND anexos @> $2::jsonb LIMIT 1', [JSON.stringify(canais), JSON.stringify([{ arquivo }])])).length > 0; }
 
-  async criarMensagem(m: { canal: string; autor: string; texto: string; fio?: string | null; anexos?: Anexo[]; estado?: EstadoMensagem; meta?: Record<string, unknown> }): Promise<MensagemCasa> {
-    const r = await this.q('INSERT INTO casa_mensagens (id, canal, fio, autor, texto, anexos, estado, meta) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *',
-      [randomUUID(), m.canal, m.fio ?? null, m.autor, m.texto, JSON.stringify(m.anexos ?? []), m.estado ?? 'feita', JSON.stringify(m.meta ?? {})]);
-    return mensagem(r[0]!);
+  async criarMensagem(m: { canal: string; autor: string; texto: string; fio?: string | null; anexos?: Anexo[]; estado?: EstadoMensagem; meta?: Record<string, unknown> }, id?: string): Promise<MensagemCasa & { repetida?: boolean }> {
+    const r = await this.q('INSERT INTO casa_mensagens (id, canal, fio, autor, texto, anexos, estado, meta) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (id) DO NOTHING RETURNING *',
+      [id ?? randomUUID(), m.canal, m.fio ?? null, m.autor, m.texto, JSON.stringify(m.anexos ?? []), m.estado ?? 'feita', JSON.stringify(m.meta ?? {})]);
+    if (r[0]) return mensagem(r[0]);
+    const anterior = id && await this.mensagem(id, m.canal);
+    if (!anterior || anterior.autor !== m.autor || anterior.fio !== (m.fio ?? null) || anterior.meta.pessoaId !== m.meta?.pessoaId ||
+        anterior.texto !== m.texto || anterior.anexos.length !== m.anexos?.length || anterior.anexos.some((a, i) => a.arquivo !== m.anexos![i]!.arquivo)) throw Error('pedido inválido');
+    return { ...anterior, repetida: true };
   }
   async mensagem(id: string, canalVisivel?: string): Promise<MensagemCasa | null> {
     const r = canalVisivel === undefined ? await this.q('SELECT * FROM casa_mensagens WHERE id=$1', [id])
@@ -212,6 +232,17 @@ export class CasaStore {
     const r = await this.q(`SELECT * FROM casa_mensagens WHERE canal=$1 AND ${visivel} AND (CASE WHEN $2::text IS NULL THEN fio IS NULL ELSE (fio=$2 OR id=$2) END) AND ($3::bigint IS NULL OR seq < $3) ORDER BY seq DESC LIMIT $4`,
       [c, o.fio ?? null, o.antes ?? null, o.limite ?? 60]);
     return r.map(mensagem).reverse();
+  }
+  async entregaDaTarefa(canal: string, tarefa: string, autor: string): Promise<MensagemCasa[]> {
+    const r = await this.q(`SELECT * FROM casa_mensagens WHERE canal=$1 AND meta->>'tarefa'=$2 AND autor=$3
+      AND ${visivel} ORDER BY seq DESC LIMIT 1`, [canal, tarefa, autor]);
+    return r.map(mensagem);
+  }
+  async ultimaFicha(canal: string, fio: string | null, autor: string, antes: number) {
+    const [r] = await this.q(`SELECT * FROM casa_mensagens WHERE canal=$1 AND fio IS NOT DISTINCT FROM $2
+      AND autor=$3 AND seq < $4 AND estado='feita' AND meta ? 'fichaPendente' ORDER BY seq DESC LIMIT 1`,
+      [canal, fio, autor, antes]);
+    return r && mensagem(r);
   }
   async respostasPorFio(c: string): Promise<Record<string, number>> {
     return Object.fromEntries((await this.q(`SELECT fio, count(*)::int AS n FROM casa_mensagens WHERE canal=$1 AND fio IS NOT NULL AND ${visivel} GROUP BY fio`, [c])).map((r) => [r.fio, r.n]));
@@ -231,6 +262,31 @@ export class CasaStore {
       WHERE m.estado='falhou' AND m.meta ? 'esperaAte' AND NOT (m.meta ? 'seguiu') ORDER BY p.seq, m.seq`)).map(mensagem);
   }
 
+  async interrompidas(): Promise<MensagemCasa[]> {
+    return (await this.q(`SELECT * FROM casa_mensagens WHERE meta @> '{"retomar":true}'
+      AND NOT (meta ? 'seguiu') AND criado_em > now() - interval '12 hours' ORDER BY seq`)).map(mensagem);
+  }
+
+  /** Reinício e botão disputam a mesma linha. Se o INSERT falhar, o UPDATE também volta. */
+  async continuarResposta(id: string, meta: MensagemCasa['meta']): Promise<MensagemCasa | null> {
+    const r = await this.q(`WITH anterior AS (
+      UPDATE casa_mensagens SET meta=(meta - 'retomar') || '{"seguiu":true}', mudou_em=now()
+      WHERE id=$1 AND NOT (meta ? 'seguiu') AND (estado IN ('parada','falhou')
+        OR (estado='feita' AND meta->>'status' IN ('continuar','bloqueado'))) RETURNING *
+    ) INSERT INTO casa_mensagens (id, canal, fio, autor, texto, estado, meta)
+      SELECT $2, canal, fio, autor, '', 'fila', $3::jsonb FROM anterior RETURNING *`, [id, randomUUID(), JSON.stringify(meta)]);
+    return r[0] ? mensagem(r[0]) : null;
+  }
+
+  /** Marca antes de sair e devolve a tentativa que já tinha começado esta ação, se houve. */
+  async marcarAcao(pedido: string, chave: string, tentativa: string): Promise<string | null> {
+    const r = await this.q(`WITH antes AS (SELECT meta->'saidas'->>$2 AS de FROM casa_mensagens WHERE id=$1),
+      marca AS (UPDATE casa_mensagens SET meta=jsonb_set(meta,'{saidas}',
+        COALESCE(meta->'saidas','{}'::jsonb) || jsonb_build_object($2::text,$3::text)) WHERE id=$1)
+      SELECT de FROM antes`, [pedido, chave.slice(0, 16), tentativa]);
+    return r[0]?.de ?? null;
+  }
+
   /** A opção do Joel disputa a mesma resposta com o relógio e o botão Continuar. */
   async aceitarClaude(id: string): Promise<boolean> {
     return (await this.q(`UPDATE casa_mensagens SET meta=meta || '{"seguiu":true}', mudou_em=now()
@@ -238,7 +294,7 @@ export class CasaStore {
   }
 
   // O botão e o relógio disputam a mesma linha. Marcar e enfileirar juntos também evita perder o pedido ao fechar.
-  async continuarEspera(id: string, juntar?: string): Promise<MensagemCasa | null> {
+  async continuarEspera(id: string, juntar?: string, manual = false): Promise<MensagemCasa | null> {
     const r = await this.q(`WITH anterior AS (
       UPDATE casa_mensagens SET meta=meta || '{"seguiu":true}', mudou_em=now()
       WHERE id=$1 AND estado='falhou' AND meta ? 'esperaAte' AND NOT (meta ? 'seguiu') RETURNING *
@@ -246,12 +302,26 @@ export class CasaStore {
       SELECT $2, canal, fio, autor, '', 'fila', jsonb_strip_nulls(jsonb_build_object(
         'pedido',meta->'pedido','juntos',COALESCE(meta->'juntos','[]'::jsonb) ||
           CASE WHEN $3::text IS NULL THEN '[]'::jsonb ELSE jsonb_build_array($3::text) END,'fecho',meta->'fecho','elo',meta->'elo',
+        'pesquisa',meta->'pesquisa','rodadas',meta->'rodadas','origemAjuda',meta->'origemAjuda',
+        'respostaOriginal',COALESCE(meta->>'respostaOriginal',id::text),'manual',$4::boolean,
+        'rotasWhatsApp',meta->'rotasWhatsApp','destinoWhatsApp',meta->'destinoWhatsApp',
         'refaz',meta->'refaz','correcaoAcao',meta->'correcaoAcao','continuar',true,'aposLimite',true,'anteriores',meta->'passos'))
-      FROM anterior RETURNING *`, [id, randomUUID(), juntar ?? null]);
+      FROM anterior RETURNING *`, [id, randomUUID(), juntar ?? null, manual]);
     return r[0] ? mensagem(r[0]) : null;
   }
 
-  async comAjudaAberta(): Promise<MensagemCasa[]> { return (await this.q(`SELECT * FROM casa_mensagens WHERE meta->'ajuda' @> '[{"estado":"trabalhando"}]' ORDER BY seq`)).map(mensagem); }
+  /** Só uma volta pode consumir a pendência. Se o INSERT falhar, ela continua aberta. */
+  async fecharAjuda(id: string, meta: MensagemCasa['meta'], sintese?: MensagemCasa['meta']) {
+    const r = await this.q(`WITH origem AS (
+      UPDATE casa_mensagens SET meta=(meta - 'ajudaPendente') || $2::jsonb, mudou_em=now()
+      WHERE id=$1 AND meta @> '{"ajudaPendente":true}' RETURNING *
+    ) INSERT INTO casa_mensagens (id, canal, fio, autor, texto, estado, meta)
+      SELECT $3, canal, fio, autor, '', 'fila', $4::jsonb FROM origem WHERE $4::jsonb IS NOT NULL RETURNING *`,
+    [id, JSON.stringify(meta), randomUUID(), sintese ? JSON.stringify({ ...sintese, origemAjuda: id }) : null]);
+    return r[0] ? mensagem(r[0]) : null;
+  }
+
+  async comAjudaAberta(): Promise<MensagemCasa[]> { return (await this.q(`SELECT * FROM casa_mensagens WHERE meta @> '{"ajudaPendente":true}' OR meta->'ajuda' @> '[{"estado":"trabalhando"}]' ORDER BY seq`)).map(mensagem); }
   async emEstado(estado: EstadoMensagem, autor?: string): Promise<MensagemCasa[]> { return (await this.q('SELECT * FROM casa_mensagens WHERE estado=$1 AND ($2::text IS NULL OR autor=$2) ORDER BY seq', [estado, autor ?? null])).map(mensagem); }
 
   // ---------- Avisos ----------
@@ -277,6 +347,42 @@ export class CasaStore {
     return { memoria: memoria(r[0]!), nova: true };
   }
   /** As do bot e as de todos; sem bot = todas. */
+  async resumoDoFio(canal: string, fio: string | null) {
+    const [r] = await this.q("SELECT id,texto FROM casa_resumos WHERE canal=$1 AND fio=$2 AND texto<>''", [canal, fio ?? '']);
+    return r as { id: string; texto: string } | undefined;
+  }
+
+  async paraResumir(canal: string, fio: string | null, antes: number) {
+    const chave = [canal, fio ?? ''];
+    await this.q('INSERT INTO casa_resumos (canal,fio) VALUES ($1,$2) ON CONFLICT DO NOTHING', chave);
+    const [r] = await this.q('SELECT id,ate,texto FROM casa_resumos WHERE canal=$1 AND fio=$2', chave);
+    if (!r) return;
+    const ms = await this.q(`SELECT seq,autor,texto,anexos FROM casa_mensagens m
+      WHERE canal=$1 AND (coalesce(fio,'')=$2 OR id=$2) AND seq>$3 AND seq<$4 AND estado='feita' AND ${visivel}
+      AND NOT (meta ?| array['pessoa','pessoaId','fonteExterna','dadosExternos','externaAte','leituraExterna','grupoWhatsApp','trabalhoDe'])
+      AND (autor<>'voce' OR meta @> '{"digitou":true}' OR meta @> '{"voz":true}')
+      AND NOT EXISTS (SELECT 1 FROM casa_mensagens p WHERE p.id=m.meta->>'pedido' AND p.meta ?| array['pessoa','pessoaId','grupoWhatsApp'])
+      ORDER BY seq LIMIT 80`, [...chave, r.ate, antes]);
+    return { id: String(r.id), ate: Number(r.ate), texto: String(r.texto),
+      novas: ms.map(m => ({ seq: Number(m.seq), autor: String(m.autor), texto: String(m.texto), anexos: m.anexos as Anexo[] })) };
+  }
+
+  async guardarResumo(id: string, de: number, ate: number, texto: string) {
+    return (await this.q('UPDATE casa_resumos SET texto=$4, ate=$3, mudou_em=now() WHERE id=$1 AND ate=$2 RETURNING id', [id, de, ate, texto])).length === 1;
+  }
+
+  async mudarResumo(id: string, texto: string) {
+    return (await this.q("UPDATE casa_resumos SET id='resumo:' || gen_random_uuid(), texto=$2, mudou_em=now() WHERE id=$1 RETURNING id", [id, texto])).length === 1;
+  }
+
+  async memoriasDoPainel(bot?: string) {
+    const resumos = await this.q(`SELECT r.id,r.texto,c.nome,r.fio,r.mudou_em,r.mudou_em AS criado_em,
+      CASE WHEN c.tipo='direto' THEN substr(c.id,5) ELSE '' END AS bot
+      FROM casa_resumos r JOIN casa_canais c ON c.id=r.canal WHERE r.texto<>''
+      AND ($1::text IS NULL OR c.id='bot:' || $1 OR ($1='' AND c.tipo='grupo')) ORDER BY r.mudou_em DESC`, [bot ?? null]);
+    return [...resumos.map(r => ({ ...memoria(r), origem: 'resumo', canal: r.nome, fio: r.fio })), ...await this.memorias(bot)];
+  }
+
   async memorias(bot?: string, limite = 200): Promise<Memoria[]> { return (await this.q(`SELECT * FROM casa_memorias WHERE $1::text IS NULL OR bot=$1 OR bot='' ORDER BY mudou_em DESC LIMIT $2`, [bot ?? null, limite])).map(memoria); }
   /** O que entra na cabeça do bot: o que o Joel escreveu sempre, depois o mais novo. O resto continua guardado e volta quando ele procura. */
   async memoriasEmUso(bot: string, limite: number): Promise<Memoria[]> { return (await this.q(`SELECT * FROM casa_memorias WHERE bot=$1 OR bot='' ORDER BY (origem='joel') DESC, mudou_em DESC LIMIT $2`, [bot, limite])).map(memoria); }
@@ -296,6 +402,12 @@ export class CasaStore {
     return doc(r[0]!);
   }
   async doc(id: string): Promise<Doc | null> { const r = await this.q('SELECT * FROM casa_docs WHERE id=$1', [id]); return r[0] ? doc(r[0]) : null; }
+  /** A prova e a saída precisam ser da mesma leitura do banco. */
+  async documentosDoEnsaio(prova: string, saida?: string): Promise<[Doc | null, Doc | null]> {
+    const linhas = await this.q('SELECT * FROM casa_docs WHERE id IN ($1, $2)', [prova, saida ?? null]);
+    const docs = linhas.map(doc);
+    return [docs.find(d => d.id === prova) ?? null, docs.find(d => d.id === saida) ?? null];
+  }
   async docPorTitulo(t: string): Promise<Doc | null> { const r = await this.q('SELECT * FROM casa_docs WHERE lower(titulo)=lower($1) AND NOT arquivado ORDER BY mudou_em DESC LIMIT 1', [t]); return r[0] ? doc(r[0]) : null; }
   async docs(arquivados = false): Promise<Doc[]> { return (await this.q('SELECT * FROM casa_docs WHERE arquivado=$1 ORDER BY mudou_em DESC', [arquivados])).map(doc); }
   /** Guarda a versão de antes. null = alguém mudou depois da versão que quem chamou leu. */

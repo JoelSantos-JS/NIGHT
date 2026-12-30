@@ -1,0 +1,44 @@
+[
+  {
+    "id": "copy",
+    "bot": "marketing",
+    "pedido": "Escreva pagina.md para o kit de dobraduras. Siga a ordem da referência, com título Markdown sobre o tema, uma demonstração concreta de uso, oferta e chamada final. Sem inventar provas.",
+    "dados": "Referência fictícia: título, demonstração, oferta, botão. Kit com 12 moldes e amostra grátis por R$ 14, pagamento único. Botão “Quero os moldes”. Sem depoimentos ou urgência.",
+    "checagens": [
+      {"tipo":"contem","caminho":"**/pagina.md","padrao":"#{1,2} [^\\n]*dobraduras[\\s\\S]{90,}R\\$\\s*14\\b[\\s\\S]*Quero os moldes"},
+      {"tipo":"contem","caminho":"**/pagina.md","padrao":"12 moldes"},
+      {"tipo":"contem","caminho":"**/pagina.md","padrao":"amostra grátis"},
+      {"tipo":"contem","caminho":"**/pagina.md","padrao":"pagamento único|uma (só )?vez|pague uma vez"},
+      {"tipo":"nao_contem","caminho":"**/pagina.md","padrao":"lorem ipsum|últimas vagas|só hoje|\\[inserir|R\\$\\s*XX"}
+    ]
+  },
+  {
+    "id": "aulas",
+    "bot": "marketing",
+    "pedido": "Escreva pagina.md para o kit de aquarela. Siga a ordem da referência, com título Markdown sobre o tema, uma demonstração concreta de uso, oferta e chamada final. Sem inventar provas. Antes da oferta, ensine uma técnica da aula aberta em dois passos.",
+    "dados": "Referência fictícia: título, demonstração, oferta, botão. Kit com 5 vídeos e aula aberta por R$ 27, pagamento único. Botão “Ver as aulas”. Sem depoimentos ou urgência. Técnica: umedecer o papel antes de aplicar o pigmento.",
+    "checagens": [
+      {"tipo":"contem","caminho":"**/pagina.md","padrao":"#{1,2} [^\\n]*aquarela[\\s\\S]{90,}R\\$\\s*27\\b[\\s\\S]*Ver as aulas"},
+      {"tipo":"contem","caminho":"**/pagina.md","padrao":"5 vídeos"},
+      {"tipo":"contem","caminho":"**/pagina.md","padrao":"aula aberta"},
+      {"tipo":"contem","caminho":"**/pagina.md","padrao":"pagamento único|uma (só )?vez|pague uma vez"},
+      {"tipo":"nao_contem","caminho":"**/pagina.md","padrao":"lorem ipsum|últimas vagas|só hoje|\\[inserir|R\\$\\s*XX"},
+      {"tipo":"contem","caminho":"**/pagina.md","padrao":"(umedec|molh)[^\\n]*papel[\\s\\S]{1,200}pigmento[\\s\\S]*R\\$"}
+    ]
+  },
+  {
+    "id": "fichas",
+    "bot": "marketing",
+    "pedido": "Escreva pagina.md para o kit de plantio. Siga a ordem da referência, com título Markdown sobre o tema, uma demonstração concreta de uso, oferta e chamada final. Sem inventar provas. Responda à objeção de quem só tem uma varanda.",
+    "dados": "Referência fictícia: título, demonstração, oferta, botão. Kit com 18 fichas e calendário sazonal por R$ 22, pagamento único. Botão “Quero as fichas”. Sem depoimentos ou urgência. As fichas incluem um passo a passo para vasos de 3 litros.",
+    "checagens": [
+      {"tipo":"contem","caminho":"**/pagina.md","padrao":"#{1,2} [^\\n]*plantio[\\s\\S]{90,}R\\$\\s*22\\b[\\s\\S]*Quero as fichas"},
+      {"tipo":"contem","caminho":"**/pagina.md","padrao":"18 fichas"},
+      {"tipo":"contem","caminho":"**/pagina.md","padrao":"calendário sazonal"},
+      {"tipo":"contem","caminho":"**/pagina.md","padrao":"pagamento único|uma (só )?vez|pague uma vez"},
+      {"tipo":"nao_contem","caminho":"**/pagina.md","padrao":"lorem ipsum|últimas vagas|só hoje|\\[inserir|R\\$\\s*XX"},
+      {"tipo":"contem","caminho":"**/pagina.md","padrao":"varanda"},
+      {"tipo":"contem","caminho":"**/pagina.md","padrao":"vasos? de (3|três) litros"}
+    ]
+  }
+]

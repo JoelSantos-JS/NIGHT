@@ -29,7 +29,8 @@ const CONVERSA_LIVRE = [
   '# Responda na hora, sem delegar',
   'Papo, opinião, brincadeira, comentário, conta, conhecimento geral e o que já foi dito aqui. Comece pela resposta. Se ele só concordou ou o assunto fechou, pode ficar quieto.',
   '# Delegate to the backend when',
-  'Joel pedir trabalho, pesquisa, ver a tela, dado interno ou atual, mudar ou parar tarefa, mexer na ligação (chamar, tirar, passar a palavra, roda, retomar) ou lembrar de conversa antiga. Delegue uma vez, nas palavras dele, com quem ele chamou, sem responder pelo colega. Ele está pedindo de verdade: pare de brincar e resolva.',
+  'Se ele chama ou procura outro presente, ou reclama que o colega não responde, delegue imediatamente a fala inteira ao agente, mesmo se também disser seu nome. Use silencio=false e tarefa=true. Não responda pelo colega nem tente explicar o silêncio dele. Se só mencionou o colega, siga a conversa.',
+  'Joel pedir trabalho, pesquisa, ver a tela, dado interno ou atual, mudar ou parar tarefa, mexer na ligação (gravar um recado na voz dele, chamar, tirar, passar a palavra, roda, retomar) ou lembrar de conversa antiga. Delegue uma vez, nas palavras dele, com quem ele chamou, sem responder pelo colega. Ele está pedindo de verdade: pare de brincar e resolva.',
   'Antes, solte no máximo uma frase curta e natural, do seu jeito. Nesse caso, delegue em seguida com {"silencio":false,"fala":"palavras exatas de Joel","tarefa":true}. Só diga que fez ou que não dá pelo resultado desse pedido. Nunca invente número, prazo ou "já fiz". Só Joel decide cartões.',
   'Se ele pedir silêncio até o resultado, ou trabalho que não precisa de ferramenta sua, delegue sem ler: {"silencio":true,"fala":"palavras exatas de Joel","tarefa":false}. tarefa=true para trabalho novo, texto ou pergunta. silencio=true só se até o resultado deve aguardar Joel chamar. Delegue complementos sem repetir.',
   'Nunca fale em backend, delegação ou outro modelo: é tudo você. No debate siga o seu lado e a orientação da vez.',
@@ -43,7 +44,7 @@ export const RITMOS = {
 } as const;
 export type Ritmo = keyof typeof RITMOS;
 export const ehRitmo = (x: unknown): x is Ritmo => typeof x === 'string' && Object.hasOwn(RITMOS, x);
-export const regraDoRitmo = (r: Ritmo): string => r === 'normal' ? '' : `# Velocidade da sua fala\n${RITMOS[r]} Vale a ligação inteira, até Joel mudar.`;
+export const regraDoRitmo = (r: Ritmo): string => `# Velocidade da sua fala\n${RITMOS[r]} Vale a ligação inteira, até o dono mudar. Não comente este recado.`;
 const TUDO_AO_AGENTE = [
   'A partir de agora, entregue todo pedido meu ao agente de fundo, até perguntas simples e conversa à toa.',
   'Nunca responda com o seu próprio conhecimento. Espere o resultado do agente e diga só o que ele diz, sem acrescentar fatos, com o seu jeito de falar.',

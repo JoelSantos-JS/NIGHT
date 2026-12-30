@@ -5,9 +5,10 @@
 // Limites (blueprint §7 e §9): sem push, sem internet, sem tocar fora da worktree. Worktree não é sandbox
 // de segurança: o Codex roda com o sandbox dele (workspace-write) e o Claude só com ferramentas listadas.
 
-import { spawnSync, type ChildProcess } from 'node:child_process';
+import { execFile, type ChildProcess } from 'node:child_process';
 import { matarArvore } from './matar.ts';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync } from 'node:fs';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import type { AgentRun, CodingAgent, Worktree } from '../core/interfaces.ts';
@@ -16,6 +17,15 @@ import { CredentialStore } from '../jobs/credentials.ts';
 import { agentEnv } from './env.ts';
 import { abrirCli } from './processo.ts';
 import { findClaudeBin, findCodexBin } from './research.ts';
+
+function versao(bin: string) {
+  return new Promise<{ ok: boolean; detail: string }>(ok => {
+    try {
+      execFile(bin, ['--version'], { windowsHide: true }, (erro, stdout, stderr) =>
+        ok({ ok: !erro, detail: (stdout || stderr || String(erro ?? '')).trim() }));
+    } catch (erro) { ok({ ok: false, detail: String(erro) }); }
+  });
+}
 
 const DEFAULT_TIMEOUT_MS = 30 * 60_000;
 const LIMIT_RE = /usage limit|rate limit|limite de uso|quota|try again at|429|too many requests/i;
@@ -57,7 +67,7 @@ ${context}
 abstract class CliCodingAgent implements CodingAgent {
   abstract readonly name: AgentName;
   protected abstract command(prompt: string, worktree: Worktree, outFile: string): { bin: string | null; args: string[] };
-  protected abstract readResult(stdout: string, outFile: string): string;
+  protected abstract readResult(stdout: string, outFile: string): string | Promise<string>;
   private children = new Map<string, ChildProcess>();
   private killedTasks = new Set<string>();
 
@@ -74,6 +84,7 @@ abstract class CliCodingAgent implements CodingAgent {
   abstract available(): Promise<{ ok: boolean; detail: string }>;
 
   async start(task: Task, worktree: Worktree, prompt: string): Promise<AgentRun> {
+    // Síncrono de propósito: uma espera aqui deixaria o cancelamento passar antes de o processo existir.
     const scratch = mkdtempSync(path.join(tmpdir(), `night-${this.name}-`));
     const outFile = path.join(scratch, 'last-message.txt');
     const { bin, args } = this.command(prompt, worktree, outFile);
@@ -87,13 +98,16 @@ abstract class CliCodingAgent implements CodingAgent {
     const timer = setTimeout(() => { this.killedTasks.add(task.id); if (child.pid) void matarArvore(child.pid); }, this.timeoutMs);
 
     const done = new Promise<RunOutcome>((resolve) => {
-      const finish = (exitCode: number | null) => {
+      let terminou = false;
+      const finish = async (exitCode: number | null) => {
+        if (terminou) return;
+        terminou = true;
         clearTimeout(timer);
         this.children.delete(task.id);
         const killed = this.killedTasks.delete(task.id);
         let summary = '';
-        try { summary = this.readResult(stdout, outFile); } catch { /* sem resumo */ }
-        rmSync(scratch, { recursive: true, force: true });
+        try { summary = await this.readResult(stdout, outFile); } catch { /* sem resumo */ }
+        await rm(scratch, { recursive: true, force: true }).catch(() => {});
         const tail = `${summary} ${stderr}`.slice(-600);
         resolve({
           exitCode, killed,
@@ -183,18 +197,18 @@ export class CodexReviewer implements Reviewer {
   constructor(private readonly bin = findCodexBin(), private readonly model = process.env.NIGHT_CODE_CODEX_MODEL ?? 'gpt-6-astra', private readonly timeoutMs = 15 * 60_000) {}
   async review(worktree: Worktree, prompt: string, signal?: AbortSignal): Promise<string> {
     if (!this.bin) throw new Error('Codex não encontrado');
-    const scratch = mkdtempSync(path.join(tmpdir(), 'night-review-'));
+    const scratch = await mkdtemp(path.join(tmpdir(), 'night-review-'));
     const out = path.join(scratch, 'review.txt');
     try {
       const r = await runCollect(this.bin, [
         'exec', '--model', this.model, '-c', 'model_reasoning_effort="medium"',
         '--sandbox', 'read-only', '--ephemeral', '-C', worktree.path, '-o', out, prompt,
       ], worktree.path, this.timeoutMs, signal);
-      const text = existsSync(out) ? readFileSync(out, 'utf8').trim() : '';
+      const text = existsSync(out) ? (await readFile(out, 'utf8')).trim() : '';
       if (text) return text;
       throw new Error(`revisão do Codex falhou (código ${r.code}): ${(r.stderr || r.stdout).slice(-300)}`);
     } finally {
-      rmSync(scratch, { recursive: true, force: true });
+      await rm(scratch, { recursive: true, force: true });
     }
   }
 }
@@ -206,8 +220,7 @@ export class ClaudeCodingAgent extends CliCodingAgent {
   }
 
   async available() {
-    const r = spawnSync(this.bin, ['--version'], { encoding: 'utf8', windowsHide: true });
-    return { ok: r.status === 0, detail: (r.stdout || r.stderr || String(r.error)).trim() };
+    return versao(this.bin);
   }
 
   protected command(prompt: string) {
@@ -242,8 +255,7 @@ export class CodexCodingAgent extends CliCodingAgent {
 
   async available() {
     if (!this.bin) return { ok: false, detail: 'Codex não encontrado (extensão do VS Code ou CODEX_BIN)' };
-    const r = spawnSync(this.bin, ['--version'], { encoding: 'utf8', windowsHide: true });
-    return { ok: r.status === 0, detail: (r.stdout || r.stderr || String(r.error)).trim() };
+    return versao(this.bin);
   }
 
   protected command(prompt: string, worktree: Worktree, outFile: string) {
@@ -256,8 +268,8 @@ export class CodexCodingAgent extends CliCodingAgent {
     };
   }
 
-  protected readResult(_stdout: string, outFile: string): string {
-    return existsSync(outFile) ? readFileSync(outFile, 'utf8').trim() : '';
+  protected async readResult(_stdout: string, outFile: string): Promise<string> {
+    return existsSync(outFile) ? (await readFile(outFile, 'utf8')).trim() : '';
   }
 }
 
@@ -300,8 +312,8 @@ export class DeepSeekCodingAgent extends CliCodingAgent {
 
   async available() {
     if (!this.bin) return { ok: false, detail: 'a CLI do Claude Code não foi encontrada; é ela que roda o DeepSeek em --bare' };
-    const r = spawnSync(this.bin, ['--version'], { encoding: 'utf8', windowsHide: true });
-    if (r.status !== 0) return { ok: false, detail: (r.stdout || r.stderr || String(r.error)).trim() };
+    const r = await versao(this.bin);
+    if (!r.ok) return r;
     try {
       await this.requireBalance();
     } catch (err) {

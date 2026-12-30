@@ -30,7 +30,9 @@ export function escolherLegenda(meta: { language?: string | null; subtitles?: Li
   const manual = (original && achar(manuais, (l) => base(l) === base(original)))
     ?? achar(manuais, (l) => base(l) === 'pt') ?? achar(manuais, (l) => base(l) === 'en') ?? manuais[0] ?? null;
   if (manual) return { idioma: manual, auto: false };
-  const auto = achar(autos, (l) => /-orig$/i.test(l))
+  // Vídeo dublado traz uma faixa -orig por idioma. Só vale a do idioma falado.
+  const auto = (original && achar(autos, (l) => /-orig$/i.test(l) && base(l) === base(original)))
+    ?? (original ? null : achar(autos, (l) => /-orig$/i.test(l)))
     ?? (original && achar(autos, (l) => l.toLowerCase() === original))
     ?? achar(autos, (l) => l === 'pt' || l === 'pt-BR') ?? achar(autos, (l) => l === 'en') ?? null;
   return auto ? { idioma: auto, auto: true } : null;

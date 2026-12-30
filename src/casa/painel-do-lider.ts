@@ -30,7 +30,7 @@ type Preparo = {
 };
 
 type Rotas = {
-  ler: (oque: string, q: URLSearchParams) => Promise<unknown>;
+  ler: (oque: string, q: URLSearchParams, previa?: boolean) => Promise<unknown>;
   fazer: (acao: string, d: Dados, aprovado?: boolean) => Promise<unknown>;
 };
 
@@ -91,9 +91,11 @@ export const CATALOGO: Entrada[] = [
   ver('inicio', 'Início', 'Trabalho em andamento, problemas, sugestões e pendências'),
   ver('mensagens', 'Conversas', 'Histórico da conversa e respostas', {
     ...canal, fio: '?identificador do fio', antes: '?número para buscar mensagens anteriores',
+    tarefa: '?id da tarefa para ler só a última resposta do bot nesta conversa direta',
   }),
   ver('mensagem', 'Conversas', 'Abrir uma mensagem', id),
   ver('bot', 'Equipe', 'Ficha, regras, memória, versões e uso do bot', nome),
+  ver('principios', 'Memória', 'Princípios e metas, diário e prova', {}, 'nunca', 'O diário com as respostas é privado do dono.'),
   ver('opcoes', 'Equipe', 'Motores, vozes, autonomias e ferramentas disponíveis'),
   ver('versao-do-bot', 'Equipe', 'Abrir uma versão anterior do bot', {
     ...nome, id: 'identificador da versão',
@@ -101,8 +103,8 @@ export const CATALOGO: Entrada[] = [
   ver('tarefas', 'Tarefas', 'Quadro de tarefas, mensagens e bots trabalhando'),
   ver('rotinas', 'Automações', 'Agenda, gatilhos, prazos, vigias e painéis'),
   ver('arquivos', 'Arquivos', 'Listar arquivos, notas abertas e compartilhamentos'),
-  ver('arquivo', 'Arquivos', 'Abrir arquivo, texto, versões e notas', {
-    ...bot, caminho: 'caminho do arquivo',
+  ver('arquivo', 'Arquivos', 'Abrir arquivo, texto, versões, notas e testes de clientes', {
+    ...bot, caminho: 'caminho do arquivo', print: '?nome do print de um achado para consultar só a foto',
   }),
   ver('avisos', 'Início', 'Consultar notificações'),
   ver('memorias', 'Memória', 'Consultar lembranças', {
@@ -125,8 +127,10 @@ export const CATALOGO: Entrada[] = [
   }),
   ver('contas', 'Contas', 'Contas do Claude e do ChatGPT que os bots usam, plano, versão, limite e o modelo de cada nível'),
   ver('conta-login', 'Contas', 'Acompanhar um login aberto', id, 'nunca', conta),
+  ver('saude', 'Ajustes', 'Diagnóstico local do servidor, banco, atraso, memória e filas'),
   ver('ajustes', 'Ajustes', 'Consultar disco, aparelhos e configurações sem dados do cofre'),
   ver('pessoas', 'Acesso', 'Consultar convidados e grupos permitidos, sem chaves de convite'),
+  ver('whatsapp', 'Ajustes', 'Consultar a conexão e os avisos do WhatsApp'),
   ver('celular', 'Acesso', 'Consultar acesso pelo celular', {}, 'nunca', acesso),
   ver('gasto-hoje', 'Gastos', 'Consultar consumo e limite de hoje'),
   ver('consumo', 'Gastos', 'Ver quanto já foi usado de cada conta conectada: porcentagem do plano, tokens, saldo e uso extra', {
@@ -144,11 +148,15 @@ export const CATALOGO: Entrada[] = [
   ver('meet', 'Reuniões', 'Consultar estado da reunião'),
   ver('sites', 'Sites', 'Listar sites e endereços locais'),
   ver('estudo', 'Estudo', 'Lições e reincidências por bot. Use o id da linha em estudo-voltar para desfazer.', { bot: '?Filtrar por bot' }),
-  ver('garimpo', 'Garimpo', 'Consultar pesquisa, perfil e resultados'),
+  ver('garimpo', 'Garimpo', 'Consultar pesquisa, perfil, palavras e resultados'),
+  ver('garimpo-busca', 'Garimpo', 'Procurar nas ofertas e no texto dos anúncios', { busca: 'Texto a procurar' }),
+  ver('garimpo-cartoes', 'Garimpo', 'Consultar cartões e detalhes das ofertas', { chaves: 'Lista JSON de até 60 chaves' }),
+  ver('garimpo-foto', 'Garimpo', 'Consultar o endereço local da foto da página de venda', id),
   ver('navegadores', 'Navegador', 'Consultar estado das janelas dos bots'),
 
   // Primeiro uso e preferências
   fazer('chrome', 'Ferramentas', 'Vincular a extensão do Chrome', {}, 'nunca', 'O código de acesso é de uso único e só aparece no computador do dono.'),
+  fazer('iniciar-com-windows', 'Ajustes', 'Abrir junto com o computador', { ligar: 'sim ou não' }, 'nunca', aparelho),
   fazer('comeco-nome', 'Início', 'Alterar nome do dono', nome),
   fazer('obra-parar', 'Equipe', 'Parar uma obra', id),
   fazer('obra-continuar', 'Equipe', 'Continuar a última obra parada', id, 'sim', 'Retoma uma alteração no próprio programa.'),
@@ -184,10 +192,14 @@ export const CATALOGO: Entrada[] = [
   fazer('projeto-fechar', 'Projetos', 'Fechar projeto', canal),
 
   // Conversas
+  fazer('perguntar-recorte', 'Conversas', 'Perguntar sobre a área marcada no computador', {
+    ...bot, texto: 'pergunta', anexos: 'um recorte PNG', sessao: '?ligação aberta',
+  }, 'nunca', aparelho),
   fazer('enviar', 'Conversas', 'Escrever numa conversa, no seu nome (para dar trabalho a um bot, use night_mandar)', {
     ...canal, texto: '?texto da mensagem', fio: '?identificador do fio',
     anexos: '?lista de até 10 objetos com arquivo',
   }),
+  fazer('usar-reserva', 'Tarefas', 'Usar o saldo reservado em uma tarefa', id, 'nunca', 'Só o dono pode liberar a reserva em Início.'),
   fazer('parar-tudo', 'Conversas', 'Interromper todos os trabalhos em conversa'),
   fazer('parar-mensagem', 'Conversas', 'Interromper resposta em andamento', id),
   fazer('responder-perguntas', 'Conversas', 'Responder perguntas de uma mensagem', {
@@ -240,6 +252,12 @@ export const CATALOGO: Entrada[] = [
   fazer('bot-voltar-versao', 'Equipe', 'Restaurar versão do bot', {
     ...bot, id: 'identificador da versão',
   }),
+  fazer('principio-salvar', 'Memória', 'Escrever, aprovar, editar ou arquivar princípio', {}, 'nunca', 'Só o dono ativa ou arquiva princípios.'),
+  fazer('principio-propor', 'Memória', 'Pedir sugestão de princípio', {}, 'nunca', 'O dono escolhe quando estudar o diário.'),
+  fazer('decisoes-trazer', 'Memória', 'Trazer escolhas anteriores', {}, 'nunca', 'Só o dono importa seu histórico.'),
+  fazer('decisoes-provar', 'Memória', 'Rodar a prova às cegas', {}, 'nunca', 'Só o dono pede a prova.'),
+  fazer('meta-criar', 'Projetos', 'Criar uma meta', {}, 'nunca', 'O dono define a meta.'),
+  fazer('meta-atualizar', 'Projetos', 'Medir ou arquivar uma meta', {}, 'nunca', 'Só o dono confirma a leitura e a fonte.'),
   fazer('regra-por', 'Memória', 'Adicionar regra para um bot ou para todos', {
     bot: '?nome do bot, obrigatório se todos não for true',
     todos: '?booleano', texto: 'regra de até 600 caracteres',
@@ -267,9 +285,11 @@ export const CATALOGO: Entrada[] = [
   fazer('tarefa-mudar', 'Tarefas', 'Editar, mover ou transferir tarefa', {
     ...id, titulo: '?novo título', detalhe: '?nova descrição',
     dono: '?nome do bot responsável', estado: '?coluna válida do quadro',
+    estadoEsperado: '?só altera se ainda estiver nesta coluna (todo, working, blocked, review ou done)',
     motivo: '?motivo da parada quando estado for blocked',
   }),
   fazer('tarefa-comecar', 'Tarefas', 'Iniciar execução de tarefa', id),
+  fazer('bot-retomar', 'Tarefas', 'Retomar bot pausado', bot, 'nunca', 'Use retomar só com pedido explícito do dono.'),
   fazer('bot-parar', 'Tarefas', 'Cancelar trabalho atual do bot', bot),
   fazer('tarefa-de-novo', 'Tarefas', 'Tentar executar tarefa novamente', {
     ...id, nota: '?orientação de até 2000 caracteres',
@@ -287,6 +307,7 @@ export const CATALOGO: Entrada[] = [
   }),
   fazer('rotina-decidir', 'Automações', 'Ligar ou pausar rotina', { ...id, ...ligar }),
   fazer('rotina-ja', 'Automações', 'Executar rotina agora', id),
+  fazer('rotina-normal', 'Automações', 'Desativar o script desta rotina', id),
   fazer('rotinas-pausar', 'Automações', 'Pausar ou retomar todas as rotinas', {
     pausar: 'booleano, true para pausar e false para retomar',
   }),
@@ -307,14 +328,18 @@ export const CATALOGO: Entrada[] = [
   fazer('estudo-agora', 'Estudo', 'Começar estudo da equipe agora'),
   fazer('estudo-voltar', 'Estudo', 'Desfazer aprendizado', id),
   fazer('garimpo-comecar', 'Garimpo', 'Iniciar pesquisa de oportunidades', {
-    assunto: 'tema da pesquisa', pais: '?códigos dos países separados por vírgula', buscas: '?quantidade de buscas, padrão 8',
+    assunto: '?tema da pesquisa, vazio usa as palavras aprendidas', pais: '?códigos dos países separados por vírgula', buscas: '?quantidade de buscas, padrão 8',
   }),
   fazer('garimpo-continuar', 'Garimpo', 'Continuar pesquisa de oportunidades'),
   fazer('garimpo-parar', 'Garimpo', 'Parar pesquisa e conservar resultados'),
   fazer('garimpo-perfil', 'Garimpo', 'Alterar perfil de pesquisa', {
     perfil: 'objeto com o perfil',
   }),
-  fazer('garimpo-limpar', 'Garimpo', 'Apagar todos os resultados do garimpo', {}, 'sim', apagar),
+  fazer('garimpo-palavra', 'Garimpo', 'Fixar, tirar ou voltar uma palavra na fila automática', {
+    busca: 'campo busca da palavra, incluindo o país quando houver', acao: 'fixar, tirar ou voltar ao normal',
+  }),
+  fazer('garimpo-webapp', 'Garimpo', 'Pedir ao Dr. Lune um protótipo local da oferta', { chave: 'chave da oferta' }, 'nunca'),
+  fazer('garimpo-limpar', 'Garimpo', 'Apagar todos os resultados e palavras do garimpo', {}, 'sim', apagar),
   fazer('painel-agora', 'Automações', 'Atualizar painel agora', id),
   fazer('painel-parar', 'Automações', 'Ligar ou pausar atualização de painel', {
     ...id, ...ligar,
@@ -323,7 +348,7 @@ export const CATALOGO: Entrada[] = [
   fazer('vigia-ligar', 'Automações', 'Ligar ou pausar vigia', { ...id, ...ligar }),
   fazer('prazo-tirar', 'Automações', 'Remover acompanhamento de prazo', id),
   fazer('vigia-tirar', 'Automações', 'Excluir vigia', id),
-  fazer('sugestao', 'Início', 'Aceitar ou recusar sugestão da ronda', {
+  fazer('sugestao', 'Início', 'Decidir sugestão da ronda. Modelar ideia exige pedido específico do dono nesta rodada', {
     ...id, aceita: 'booleano',
   }),
   fazer('gatilho-tirar', 'Automações', 'Excluir gatilho', id),
@@ -374,7 +399,9 @@ export const CATALOGO: Entrada[] = [
   fazer('habilidade-zip', 'Habilidades', 'Consultar habilidades dentro de ZIP', {
     arquivo: 'caminho do anexo ZIP',
   }),
-  fazer('habilidade-guardar', 'Habilidades', 'Arquivar habilidade sem uso', nome),
+  fazer('habilidade-comparar', 'Habilidades', 'Comparar com e sem a habilidade no Codex', { ...nome, nova: '?Novo SKILL.md para comparar' }, 'nunca', tela),
+  fazer('habilidade-guardar', 'Habilidades', 'Arquivar habilidade sem uso', nome, 'sim', 'Sem pedido do dono, mostre o cartão.'),
+  fazer('habilidade-restaurar', 'Habilidades', 'Restaurar habilidade arquivada', { ...nome, versao: 'versão arquivada' }, 'sim', 'Sem pedido do dono, mostre o cartão.'),
   fazer('pacote-ler', 'Habilidades', 'Examinar pacote anexado', {
     ...nome, arquivo: 'caminho do anexo',
   }),
@@ -417,6 +444,15 @@ export const CATALOGO: Entrada[] = [
     ...nome, site: 'domínio permitido', valor: 'segredo', bots: '?lista de bots',
   }, 'nunca', conta),
   fazer('cofre-tirar', 'Contas', 'Remover segredo do cofre', nome, 'nunca', conta),
+  fazer('whatsapp-conectar', 'Ajustes', 'Iniciar a conexão do WhatsApp para o dono ler o QR em Ajustes'),
+  fazer('whatsapp-parear', 'Contas', 'Informar números para conectar o WhatsApp', {}, 'nunca', conta),
+  fazer('whatsapp-avisos', 'Ajustes', 'Escolher avisos do WhatsApp', {
+    aprovar: '?booleano', demorado: '?booleano', falha: '?booleano', pergunta: '?booleano', resposta: '?booleano', bot: '?booleano', andamento: '?booleano',
+  }),
+  fazer('whatsapp-contatos', 'Ajustes', 'Atualizar contatos do WhatsApp'),
+  fazer('whatsapp-teste', 'Ajustes', 'Mandar teste ao WhatsApp do dono'),
+  fazer('whatsapp-retomar', 'Ajustes', 'Retomar o WhatsApp agora'),
+  fazer('whatsapp-desconectar', 'Ajustes', 'Desconectar o WhatsApp ou cancelar só a tentativa de conexão', { tentativa: '?booleano' }, 'sim', conta),
   fazer('push-ligar', 'Ajustes', 'Registrar aparelho para notificações', {
     inscricao: 'objeto de inscrição do navegador',
   }, 'nunca', aparelho),
@@ -461,6 +497,7 @@ export const CATALOGO: Entrada[] = [
   fazer('site-publicar', 'Sites', 'Publicar site na internet', nome, 'sim', externo),
   fazer('site-tirar', 'Sites', 'Retirar site do ar ou remover registro local', nome, 'sim',
     'Pode retirar um site publicado da internet.'),
+  fazer('olheiro-contas', 'Navegador', 'Entrar nas contas do Olheiro', {}, 'nunca', conta),
   fazer('navegador-fechar', 'Navegador', 'Fechar janela do bot', bot),
 ];
 
@@ -645,10 +682,12 @@ function conferir(e: Entrada, dados: unknown): string[] {
     }
 
     let valido: boolean;
-    if (booleanos.has(k)) {
+    if (e.nome === 'whatsapp-avisos' || e.nome === 'whatsapp-desconectar' || booleanos.has(k)) {
       valido = typeof v === 'boolean';
     } else if (e.nome === 'conta-mudar' && k === 'antes') {
       valido = typeof v === 'string';
+    } else if (e.nome === 'habilidade-restaurar' && k === 'versao') {
+      valido = texto(v);
     } else if (numericos.has(k)) {
       valido = numero(v);
     } else if (listas.has(k)) {
@@ -804,7 +843,7 @@ export class PainelDoLider {
       for (const [k, v] of Object.entries(dados)) {
         if (v !== undefined) q.set(k, String(v));
       }
-      return compacto(e.nome === 'limites' ? limitesDoPainel() : await this.rotas.ler(e.nome, q));
+      return compacto(e.nome === 'limites' ? limitesDoPainel() : await this.rotas.ler(e.nome, q, true));
     } catch (erro) {
       return erroDaRota(e, erro);
     }

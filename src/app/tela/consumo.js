@@ -60,7 +60,7 @@ function cartao(c) {
   const s = c.saldo;
   const cr = c.creditos;
   const usados = cr?.usado;
-  const conta = c.conta === 'Padrão do computador'
+  const conta = c.id === 'chatgpt-voz' ? h('small', 'Conta da voz') : c.conta === 'Padrão do computador'
     ? h('small', c.conta) : c.conta ? original('small', c.conta) : null;
 
   return h('article.quadro.consumo-conta',
@@ -68,6 +68,7 @@ function cartao(c) {
       h('div.lin-t', original('strong', c.nome), conta),
       c.plano ? h('span.selo', `Plano ${c.plano}`) : null),
     c.janelas.map((j) => barra(rotulo(j), j.usado, j.volta)),
+    c.minutosDeVoz ? h('small', `Tempo estimado de ligação · ${c.minutosDeVoz} min`) : null,
     tokens(c.tokens),
     cr ? h('div.consumo-creditos',
       cr.limite > 0 ? barra('Caracteres', 100 * usados / cr.limite, cr.volta) : null,

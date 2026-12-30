@@ -15,7 +15,21 @@ const MESMO_ERRO = 3;
 const ERROS_SEGUIDOS = 10;
 const ESCREVE = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
 
-const curto = (s: string, n = 120) => { const t = s.replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n - 3)}...` : t; };
+// Pare de normalizar assim que o prefixo estiver completo. Uma falha pode trazer MB de saída.
+function prefixo(s: string, n: number, numeros = false) {
+  let t = '', espaco = false, digito = false;
+  for (const c of s) {
+    if (/\s/.test(c)) { espaco = !!t; digito = false; continue; }
+    if (espaco) { t += ' '; espaco = false; }
+    if (numeros && /\d/.test(c)) {
+      if (!digito) t += '#';
+      digito = true;
+    } else { t += c; digito = false; }
+    if (t.length >= n) break;
+  }
+  return t.slice(0, n);
+}
+const curto = (s: string, n = 120) => { const t = prefixo(s, n + 1); return t.length > n ? `${t.slice(0, n - 3)}...` : t; };
 
 export class DetectorDeCirculo {
   private readonly chamadas: string[] = [];
@@ -28,6 +42,10 @@ export class DetectorDeCirculo {
   linha(l: string): string | null {
     let ev: Record<string, any>;
     try { ev = JSON.parse(l) as Record<string, any>; } catch { return null; }
+    return this.evento(ev);
+  }
+
+  evento(ev: Record<string, any>): string | null {
     if (!ev || typeof ev !== 'object') return null;
     return this.motor === 'claude' ? this.claude(ev) : this.codex(ev);
   }
@@ -72,7 +90,7 @@ export class DetectorDeCirculo {
     if (erro === null) { this.seguidos = 0; return null; }
     this.seguidos++;
     // Hora, linha e duração mudam de uma vez para a outra; o erro é o mesmo.
-    const chave = erro.replace(/\d+/g, '#').replace(/\s+/g, ' ').trim().slice(0, 600);
+    const chave = prefixo(erro, 600, true);
     const vezes = (this.erros.get(chave) ?? 0) + 1;
     this.erros.set(chave, vezes);
     if (vezes >= MESMO_ERRO) return `bateu no mesmo erro ${vezes} vezes (${curto(erro)})`;

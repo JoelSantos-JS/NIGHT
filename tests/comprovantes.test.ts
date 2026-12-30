@@ -10,6 +10,18 @@ const verificar = (resposta: string, ferramentas: UsoDeFerramenta[]) =>
   conferirAcao(juiz, resposta, { resultado: resposta + '\nProva: {"acao":true}', ferramentas, arquivosEscritos: [] }, []);
 const consulta = { nome: 'mcp:night/chrome', alvo: '{"acao":"ler"}' };
 
+test('recibo do dono não confirma contato nem e-mail na conversa', async () => {
+  for (const [nome, resposta] of [['whatsapp_enviar', 'Enviei a mensagem ao João.'], ['email_enviar', 'Enviei o e-mail.']] as const) {
+    const ferramentas = [{ nome: 'mcp:night/' + nome, alvo: '{}', erro: true as const }, { nome: 'mcp__night__whatsapp_avisar', alvo: '{}' }];
+    let consulta = '';
+    const aviso = await conferirAcao(async p => { consulta = p; return juiz(); }, resposta,
+      { resultado: resposta, ferramentas, arquivosEscritos: [] }, [{ nome: 'whatsapp_avisar' }]);
+    assert.ok(aviso);
+    assert.match(consulta, /enviar_dono/);
+    assert.match(consulta, nome === 'email_enviar' ? /enviar_email/ : /enviar_contato/);
+  }
+});
+
 test('Wikipédia, 27/12 — com os comprovantes antigos e incompletos não chama o juiz', async () => {
   const resposta = "☕ [Café](https://pt.wikipedia.org/wiki/Caf%C3%A9) — Os grãos são sementes do fruto do cafeeiro. Antes da torra, são chamados de café verde.\n\n🫐 [Açaí](https://pt.wikipedia.org/wiki/A%C3%A7a%C3%AD) — Fruto amazônico tradicionalmente consumido também com farinha, peixe assado ou camarão.\n\n🧀 [Pão de queijo](https://pt.wikipedia.org/wiki/P%C3%A3o_de_queijo) — Símbolo da culinária mineira, feito com polvilho doce ou azedo, queijo, ovos, óleo e sal.\n\nPesquisei em segundo plano, registrei as anotações e fechei as três abas, preservando a sua.";
   const ferramentas = [

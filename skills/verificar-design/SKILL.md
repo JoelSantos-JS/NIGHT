@@ -25,6 +25,10 @@ O script falha (código 1) quando:
 - no navegador: erro de JavaScript, recurso que não carregou, ou a página mais larga que a tela no celular.
 
 ## Dirigir
+Chame `testar_clientes` com `arquivo` apontando para o HTML final. Rode de novo a cada versão.
+Registre o resultado e os casos repetidos na Prova. Mostre os achados ao dono em Arquivos,
+com o perfil e os passos. Ele decide cada ajuste. Se a ferramenta faltar, diga o que ficou sem testar.
+
 O script abre a página em 390 × 844 e 1440 × 900, rola até o fim e conta botões e links de ação. Ele não clica em
 link externo nem em checkout.
 

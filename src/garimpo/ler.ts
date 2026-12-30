@@ -1,6 +1,6 @@
 // Adaptado de Garimpo de Ofertas (c) 2026 thallisribeiro, licença MIT: ver LICENCA-garimpo-de-ofertas.txt.
 // Lê o anúncio sem IA: de onde veio, tipo de produto, ângulo, primeira frase, preço e funil. São pistas, não certezas.
-import { lerCards } from '../radar/browser-source.ts';
+import { lerCards, totalDeResultados } from '../radar/browser-source.ts';
 
 export type Tipo = 'arquivo' | 'app' | 'curso' | 'fisico' | 'servico' | 'outro';
 export interface Anuncio {
@@ -20,8 +20,6 @@ const TIPOS: Record<string, RegExp> = {
   fisico: /frete gr[áa]tis|entrega (r[áa]pida|em todo|para todo)|pronta entrega|envio imediato|\bloja f[ií]sica|parcelamos|em at[ée] \d+x sem juros|estoque|c[áa]psulas|suplemento|tecido|colch[ãa]o|cole[çc][ãa]o/i,
   servico: /agende|agendamento|consultoria|advog|escrit[óo]rio|\bcl[ií]nica\b|atendimento (presencial|humanizado)|or[çc]amento sem compromisso|visite|venha (conhecer|para)|nossa equipe|im[óo]ve(l|is)|financiamento|cons[óo]rcio|empr[ée]stimo|vagas? (aberta|de emprego)/i,
 };
-const CAT_FORA = /real estate|imobili|lawyer|law firm|advogad|bank|insurance|restaurant|car dealership|hospital|political|governo|government|games|video game|tv |television|movie|entretenimento/i;
-const CAT_FISICO = /clothing|jewelry|shopping|retail|furniture|cosmetics|loja|vestu[áa]rio|joalher/i;
 export function tipo(t: string, dom = ''): Tipo {
   const p: Record<string, number> = { arquivo: conta(t, TIPOS.arquivo!) * 1.3, app: conta(t, TIPOS.app!) + (/play\.google|apps\.apple|^app\./.test(dom) ? 3 : 0), curso: conta(t, TIPOS.curso!), fisico: conta(t, TIPOS.fisico!) * 1.2, servico: conta(t, TIPOS.servico!) };
   const [k, v] = Object.entries(p).sort((a, b) => b[1] - a[1])[0]!;
@@ -67,24 +65,25 @@ export function funil(link = '', dominio = '', pagina: { texto: string; final: s
 // A primeira frase que a pessoa lê.
 export const gancho = (t: string): string => (t.split(/\n+/).map((l) => l.trim()).find((l) => l.length > 12) ?? '').replace(/^([^.!?]{25,}?[.!?])\s.*$/s, '$1').slice(0, 170);
 
-export function precos(t: string): { principal: number | null; recorrente: boolean } {
+export function precos(t: string) {
   // o contexto é olhado por fora do casamento, senão um preço engole o vizinho ("R$ 194,00 R$ 67,00")
   const L = [...t.matchAll(/R\$\s*(\d{1,3}(?:\.\d{3})+|\d{1,5})(?:,\s*(\d{2}))?/g)].map((m) => {
     const v = Number(m[1]!.replace(/\./g, '') + '.' + (m[2] || '00'));
     const a = t.slice(Math.max(0, m.index - 28), m.index).toLowerCase().replace(/\s+/g, ' ');
     const d = t.slice(m.index + m[0].length, m.index + m[0].length + 22).toLowerCase();
     return {
-      v, de: /\b(de|valor|era|antes|valia|total)\s*:?\s*$/.test(a) && !/\d+\s*x\s*de\s*$/.test(a), parcela: /\d+\s*x\s*(de\s*)?$/.test(a),
+      v, brinde: /\b(ganhe|economize|economia de|desconto de)\s*(mais de|até)?\s*:?\s*$/.test(a) || /^\s*(em|de)\s+(b[ôo]nus|desconto|presentes?|economia)\b/.test(d), de: /\b(de|valor|era|antes|valia|total)\s*:?\s*$/.test(a) && !/\d+\s*x\s*de\s*$/.test(a), parcela: /\d+\s*x\s*(de\s*)?$/.test(a),
       por: /(por|apenas|hoje|só|somente|vista)[^r]{0,14}$/.test(a), mes: /^\s*(\/|por|ao|a cada)?\s*m[êe]s|^\s*\/\s*m\b|mensa/.test(d),
     };
-  }).filter((x) => x.v >= 1 && x.v < 20000);
+  // "Compre hoje e ganhe R$ 153 em bônus" é o presente, não o preço.
+  }).filter((x) => x.v >= 1 && x.v < 20000 && !x.brinde);
   const bons = L.filter((x) => !x.de && !x.parcela);
   const p = bons.find((x) => x.mes) || bons.filter((x) => x.por).sort((a, b) => a.v - b.v)[0] || [...bons].sort((a, b) => a.v - b.v)[0] || L[0];
-  return { principal: p?.v ?? null, recorrente: L.some((x) => x.mes) || /cancele quando quiser|assinatura mensal|plano mensal/i.test(t) };
+  return { planos: [...new Set(bons.map(x => x.v))].slice(0, 4), principal: p?.v ?? null, recorrente: L.some((x) => x.mes) || /cancele quando quiser|assinatura mensal|plano mensal/i.test(t) };
 }
 
 // O que procurar em cada área.
-export const AREAS: Record<string, [string, string]> = {
+const AREAS: Record<string, [string, string]> = {
   oficio: ['Ofícios e obra', 'eletricista|encanador|pedreiro|mestre de obras|pintor|gesseiro|marceneiro|serralheiro|vidraceiro|marmoraria|soldador|mecânico|oficina mecânica|funilaria|estética automotiva|instalador de ar condicionado|energia solar integrador|cftv|chaveiro|assistência técnica celular|motorista de aplicativo|caminhoneiro|transportadora|piscineiro|jardineiro|dedetização|limpeza pós obra|diarista|drywall|telhado|impermeabilização|topógrafo|costureira|gráfica rápida|comunicação visual'],
   comida: ['Comida', 'confeiteira|bolo no pote|salgados|marmita|restaurante|hamburgueria|pizzaria|açaí|padaria|lanchonete|churrasco|food truck|boas práticas manipulação de alimentos|tabela nutricional|rótulo de alimentos|cardápio digital|ficha técnica|mercadinho|açougue|sorveteria|cafeteria'],
   saude: ['Saúde', 'dentista|clínica médica|fisioterapeuta|nutricionista|psicólogo|psicopedagoga|fonoaudióloga|terapeuta ocupacional|assistente social|enfermagem|cuidador de idosos|farmácia|podóloga|massoterapeuta|terapeuta holística|veterinário|banho e tosa|personal trainer|pilates|prontuário|anamnese|laudo psicológico|vigilância sanitária'],
@@ -100,7 +99,6 @@ export const AREAS: Record<string, [string, string]> = {
   vendas: ['Vendas e loja', 'loja de roupas|semijoias|revendedora|brechó|loja virtual|shopee vendedor|mercado livre vendedor|tiktok shop|afiliado|instagram para negócios|social media|gestor de tráfego|google meu negócio|fotos de produto|catálogo whatsapp|cobrança pelo whatsapp|crediário'],
 };
 const palavras = Object.fromEntries(Object.entries(AREAS).map(([k, [, t]]) => [k, [...new Set(t.split('|'))]]));
-export const palavrasDe = (a: string): string[] => palavras[a] ?? [];
 const deTermo = new Map(Object.entries(palavras).flatMap(([k, l]) => l.map((p) => [p, k] as const)));
 const escapar = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const RE = Object.entries(palavras).map(([k, l]) => [k, new RegExp(`(?<![\\p{L}\\d])(${l.map(escapar).join('|')})s?(?![\\p{L}\\d])`, 'giu')] as const);
@@ -143,5 +141,20 @@ export const doTexto = (tela: string): Anuncio[] => lerCards(tela).map((c) => ({
   id: c.id, paginaId: '', pagina: c.pagina, curtidas: null, inicio: c.inicio ? Date.parse(`${c.inicio}T00:00:00Z`) : null, variacoes: c.copias, titulo: c.titulo.slice(0, 200), texto: c.corpo.slice(0, 2500),
   link: c.destino ?? (c.host ? `https://${c.host}/` : ''), dominio: c.host ?? '', img: '', video: false, termos: [],
 }));
+/** O que está escrito em volta de cada preço: quem lê sabe se é o produto, a parcela, o bônus ou o que se fatura. */
+export function trechosDePreco(t: string): string[] {
+  const s = t.replace(/\s+/g, ' '); const r: string[] = []; let ate = -1;
+  for (const m of s.matchAll(/(?:R\$|US\$|€|£|\$)\s?\d[\d.,]*|\d[\d.,]*\s?€/g)) {
+    if (m.index < ate) continue;
+    ate = m.index + m[0].length + 30; r.push(s.slice(Math.max(0, m.index - 35), ate).trim());
+  }
+  // O preço final costuma vir no fim da página: guarda o começo e o fim.
+  return [...new Set(r.length > 8 ? [...r.slice(0, 4), ...r.slice(-4)] : r)];
+}
+/** Só o cabeçalho da busca, sem confundir promessas do texto dos anúncios com o total. */
+export function totalDaPagina(tela: string) {
+  const linha = tela.split(/Identificação da biblioteca|Library ID/i, 1)[0]!.match(/^\s*~?\s*\d+(?:[.,]\d{3})*\s*(?:mil\s+)?(?:resultados?|results?)\b/im);
+  return linha ? totalDeResultados(linha[0].replaceAll(',', '').replace(/results?\b/i, 'resultados')) : null;
+}
 /** A Meta pediu login, verificação ou pausa, e não mostrou anúncio nenhum. */
-export const bloqueou = (tela: string): boolean => /temporariamente|tente novamente mais tarde|muitas solicita|fazer login para continuar|entre para continuar|confirme que (é|você)|não é um robô|security check|captcha|verifica[çc][ãa]o de segurança|try again later|log in to continue/i.test(tela);
+export const bloqueou = (tela: string): boolean => /temporariamente|tente novamente mais tarde|muitas solicita|(?:fazer|faça) login para continuar|entre para continuar|confirme que (é|você)|não é um robô|security check|captcha|verifica[çc][ãa]o de segurança|try again later|log ?in to continue/i.test(tela);

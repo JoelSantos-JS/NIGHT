@@ -63,6 +63,26 @@ for (const via of ['tela', 'conversa']) test(`retomar pela ${via} consome o id n
   assert.match(await c.conversa(id), /Obra parada não encontrada/);
 });
 
+test('parar, continuar e parar de novo antes de a primeira parada guardar não perde as alterações', async t => {
+  mkdirSync('.tmp', { recursive: true });
+  const pasta = mkdtempSync('.tmp/retomada-');
+  let soltar!: (v: { diferenca: string }) => void;
+  const melhorias = { pasta, impede: () => null, copia: () => pasta, largar() {}, comparar: () => new Promise(ok => { soltar = ok; }) };
+  const obras = new Obras({ melhorias } as unknown as ConstructorParameters<typeof Obras>[0]);
+  t.mock.method(obras, 'iniciar', () => {});
+  const origem = { bot: 'lider', canal: 'bot:lider', fio: null };
+  const um = obras.comecar(origem, 'Corrigir busca', 'pequena', Promise.resolve(true));
+  (obras as unknown as { fila: { copia?: string }[] }).fila[0]!.copia = 'c1';
+  obras.parar(um.id);
+  const dois = obras.comecar(origem, '', '', Promise.resolve(true), um.id);
+  obras.parar(dois.id);
+  await new Promise(ok => setTimeout(ok, 5));
+  soltar({ diferenca: 'diff --git a/src/x.ts b/src/x.ts\n+conserto\n' });
+  await obras.fechar();
+  const historico = (new Obras({ melhorias } as unknown as ConstructorParameters<typeof Obras>[0]) as unknown as { historico: { id: string; antiga?: string }[] }).historico;
+  assert.match(historico.find(p => p.id === dois.id)?.antiga ?? '', /conserto/);
+});
+
 test('a linha em inglês traduz os dois motivos de reversão sem traduzir o pedido', async t => {
   class Elemento {
     filhos: (Elemento | string)[] = [];

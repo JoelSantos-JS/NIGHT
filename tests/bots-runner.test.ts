@@ -8,6 +8,8 @@ import { promptDoBot, pedidoDoBot } from '../src/bots/prompt.ts';
 import { carregarBots } from '../src/bots/registry.ts';
 import { BotRunner, comandoDoBot, mensagemDoFim, type Comando, type Saida } from '../src/bots/runner.ts';
 import type { Juiz } from '../src/bots/checagem.ts';
+import { Avanco } from '../src/bots/avanco.ts';
+import { lerJsonCodex, lerStreamClaude } from '../src/bots/transcricao.ts';
 import { MemoriaBotStore } from '../src/bots/store.ts';
 
 const RAIZ = join(import.meta.dirname, '..');
@@ -47,6 +49,21 @@ function criar(cmd: Comando, rel: string) {
 }
 
 describe('runtime dos bots', () => {
+  test('o sistema ensina o comando do cercado ao Codex que implementa a obra', async () => {
+    const f = falso(() => ({}));
+    const { runner, trabalho } = montar(f.executar);
+    await runner.rodar('design', 'faça', { parteDe: 'codex', obra: { pasta: trabalho, sinal: new AbortController().signal, escrevendo() {} } });
+    const sistema = f.chamadas[0]!.cmd.args.find(a => a.startsWith('developer_instructions='))!;
+    assert.match(sistema, /node --experimental-transform-types --no-warnings --test --experimental-test-isolation=none/);
+    assert.doesNotMatch(sistema, /--import tsx/);
+  });
+  test('a obra não fica registrada como bloqueada por causa do formato da resposta; a que quebrou fica', async () => {
+    for (const [saida, veredito] of [[{ stdout: JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: 'Corrigi e o teste passou.' } }) }, 'pronto'], [{ code: 1 }, 'bloqueado']] as const) {
+      const { runner, trabalho } = montar(falso(() => saida).executar);
+      const r = await runner.rodar('design', 'faça', { parteDe: 'codex', modo: 'entrega', obra: { pasta: trabalho, sinal: new AbortController().signal, escrevendo() {} } });
+      assert.equal(r.rodada.veredito, veredito);
+    }
+  });
   test('prompt fixo: identidade, seções do BOT.md, skills com a regra de ler o SKILL.md, regras e formato, nessa ordem', () => {
     const bot = carregarBots(pastaBots, SKILLS).bots.get('design')!;
     const p = promptDoBot(bot, { pasta: 'D:/NIGHT-data/bots/design', skills: [{ nome: 'frontend-design', descricao: 'Guidance\nfor design' }] });
@@ -203,7 +220,7 @@ describe('conferência no runner (fase 2)', () => {
     const r = await runner.rodar('marketing', 'escreve a copy da oferta 2');
     assert.equal(r.status, 'pronto');
     assert.equal(r.rodadas, 2);
-    assert.match(chamadas[1]!.cmd.args[1]!, /Conferência do DarkLune \(volta 1\)[\s\S]*A conferência achou que falta: .*SKILL\.md.*sem criar ou rodar nada/);
+    assert.match(chamadas[1]!.cmd.args[1]!, /Conferência do DarkLune \(volta 1\)[\s\S]*A conferência achou que falta: .*sem criar ou rodar nada/);
     const rodadas = await store.rodadas();
     assert.equal(rodadas.length, 2);
     assert.equal(rodadas[0]!.tarefaId, rodadas[1]!.tarefaId, 'mesmo pedido');
@@ -214,14 +231,84 @@ describe('conferência no runner (fase 2)', () => {
     assert.equal(primeira.conferencia!.skillIgnorada, 'copywriting');
   });
 
-  test('três rodadas sem passar viram bloqueado, com o que faltou', async () => {
+  test('mudança no fim de documento longo conta uma vez e só com gravação confirmada', () => {
+    const c = { veredito: 'continuar' as const, por: 'teste', falta: ['conferir'], skillIgnorada: null, semProva: false };
+    for (const motor of ['codex', 'claude']) {
+      const avanco = new Avanco();
+      const conferir = (volta: number, fim: string, erro = false) => {
+        const args = { titulo: 'Relatório', texto: 'a'.repeat(199999) + fim };
+        const t = motor === 'codex' ? lerJsonCodex(linha({ type: 'item.completed', item: {
+          type: 'mcp_tool_call', server: 'night', tool: 'documento_escrever', arguments: args, result: { isError: erro } } }))
+          : lerStreamClaude([linha({ type: 'assistant', message: { content: [
+            { type: 'tool_use', id: 'd', name: 'mcp__night__documento_escrever', input: args }] } }),
+          linha({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'd', is_error: erro }] } })].join('\n'));
+        assert.equal(t.ferramentas[0]!.alvo.length, 300);
+        return avanco.conferir(RAIZ, t, c, volta, false).veredito;
+      };
+      assert.equal(conferir(0, '1'), 'continuar');
+      assert.equal(conferir(1, '2'), 'continuar');
+      assert.equal(conferir(2, '2'), 'bloqueado');
+      assert.equal(conferir(3, '3', true), 'bloqueado');
+    }
+  });
+
+  test('a primeira correção sem avanço para com o motivo na entrega e no banco', async () => {
     const { executar, chamadas } = falso(() => ({ stdout: pronto() }));
-    const { runner } = montar(executar);
+    const { runner, store } = montar(executar);
     const r = await runner.rodar('design', 'faz a oferta');
-    assert.equal(chamadas.length, 3);
+    assert.equal(chamadas.length, 2);
     assert.equal(r.status, 'bloqueado');
-    assert.equal(r.rodadas, 3);
-    assert.match(mensagemDoFim(runner.bot('design')!, r), /ficou bloqueado \(3 rodadas: a conferência devolveu 2 vezes\).*Faltou: .*verificar-design/);
+    assert.equal(r.rodadas, 2);
+    assert.match(mensagemDoFim(runner.bot('design')!, r), /ficou bloqueado .*Faltou: .*não trouxe avanço.*sem criar ou rodar nada/);
+    assert.equal((await store.rodadas()).find(x => x.volta === 1)?.veredito, 'bloqueado');
+  });
+
+  test('arquivo alterado e comando novo permitem mais voltas, repetir o mesmo conteúdo para', async () => {
+    let n = 0;
+    const { executar } = falso(cmd => {
+      n++;
+      writeFileSync(join(cmd.cwd, 'entrega.txt'), String(Math.min(n, 3)));
+      const passo = n === 4 ? { name: 'Bash', input: { command: 'conferir' } } : { name: 'Write', input: { file_path: 'entrega.txt' } };
+      return { stdout: [linha({ type: 'assistant', message: { content: [{ type: 'tool_use', ...passo }] } }),
+        linha({ type: 'result', result: 'Status: continuar\nResultado: trabalho ' + n })].join('\n') };
+    });
+    const r = await montar(executar).runner.rodar('design', 'prepare a entrega');
+    assert.equal(r.rodadas, 5);
+    assert.match(r.conferencia.parada!, /não trouxe avanço/);
+  });
+
+  test('progresso contínuo respeita o teto do pedido e o do motor', async () => {
+    let n = 0;
+    const { executar } = falso(() => ({ stdout: [
+      linha({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Read', input: { file_path: 'fonte' + ++n } }] } }),
+      linha({ type: 'result', result: 'Status: continuar' })].join('\n') }));
+    const { runner } = montar(executar);
+    assert.equal((await runner.rodar('design', 'leia', { saldo: 4 })).rodadas, 4);
+    const r = await runner.rodar('design', 'leia');
+    assert.equal(r.rodadas, 7);
+    assert.match(r.conferencia.parada!, /limite/);
+  });
+
+  test('a IA distingue licença dispensável de informação do dono, sem cobrar papo, voz ou espera da turma', async () => {
+    let resposta = 'Posso começar?\nStatus: perguntar\nDesbloqueia: autorização para fazer o rascunho';
+    const { executar, chamadas } = falso(() => ({ stdout: linha({ type: 'item.completed', item: { type: 'agent_message', text: resposta } }) }));
+    const { runner } = montar(executar);
+    let decisoes = 0;
+    runner['o'].casa = { mandou: async () => { decisoes++; resposta = 'Aqui está o rascunho.'; return decisoes === 1; } };
+    const chat = { modo: 'conversa' as const };
+    assert.equal((await runner.rodar('design', 'escreva', chat)).rodadas, 2);
+    resposta = 'Qual é a data?\nStatus: perguntar\nDesbloqueia: a data do evento';
+    assert.equal((await runner.rodar('design', 'convite', chat)).status, 'perguntar');
+    resposta = 'Bom dia!';
+    await runner.rodar('design', 'oi', chat);
+    resposta = 'Status: continuar';
+    const voz = await runner.rodar('design', 'continue', { ...chat, voz: true });
+    assert.ok(voz.rodada.voz && !voz.rodada.origem, 'na ligação o trabalho continua contando para o aprendizado');
+    assert.equal((await runner['o'].store.historicoDeHabilidades!()).at(-1)?.rodadas, 0);
+    const r = await runner.rodar('design', 'estude', { ...chat, aprendizado: { fontes: new Set(), aguardando: 'turma' } });
+    assert.equal(r.status, 'pronto');
+    assert.equal(decisoes, 2);
+    assert.equal(chamadas.length, 6);
   });
 
   test('o juiz de outro fornecedor pode devolver um pronto; juiz do mesmo fornecedor é ignorado', async () => {

@@ -1,5 +1,6 @@
 // Monta o DarkLune: memória, modelo local, roteador, pesquisadores, executor de tarefas e coordenador.
 // Usado pelo modo texto, pelo modo voz e pelo teste de voz.
+import { recuperacao } from './saude.ts';
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
@@ -48,14 +49,16 @@ import type { AdSource } from '../radar/collect.ts';
 import { findCodexLiveBin } from './voz-ao-vivo.ts';
 import { OpenBotEspelho } from '../openbot/espelho.ts';
 import { carregarBots } from '../bots/registry.ts';
-import { BotRunner, executarDeVerdade } from '../bots/runner.ts';
+import { BotRunner, executarDeVerdade, SemConta } from '../bots/runner.ts';
 import { PgTranscricaoStore } from '../transcricao/store.ts';
 import { aoUsar } from '../agents/uso.ts';
 import { LimitesDeGasto } from '../agents/limites.ts';
 import { motivoDoTeto, PgUsoStore } from '../agents/uso-store.ts';
 import { TranscricaoServico } from '../transcricao/servico.ts';
 import { WhisperDoNight } from '../transcricao/stt.ts';
-import { OlhoCodex } from '../transcricao/visao.ts';
+import { claudeDoOlheiro } from '../aprendizado/discussao.ts';
+import { Rodada as RodadaDeLeitura } from '../aprendizado/leitores.ts';
+import { leitoresDaCasa, olhoDaCasa } from '../transcricao/visao.ts';
 import { Orquestra } from '../bots/orquestra.ts';
 import { RegrasDoDono } from '../bots/regras-do-dono.ts';
 import { Agenda } from '../bots/agenda.ts';
@@ -70,6 +73,7 @@ import { Casa } from '../casa/casa.ts';
 import { CasaStore } from '../casa/store.ts';
 import { testadorDeProposta } from '../bots/avaliar.ts';
 import { JuizCodex, JuizClaude } from '../bots/checagem.ts';
+import { ScriptsDeRotina } from '../bots/scripts-rotina.ts';
 
 /** Pasta de dados do DarkLune; cada parte fica fora do repositório. */
 export interface NightPaths {
@@ -267,10 +271,15 @@ export async function createNight(opts: CreateNightOptions = {}) {
   // As contas do Claude e do Codex que atendem os bots: login de verdade, pelo programa de cada um.
   const contasDeIA = new Contas({ arquivo: join(nightPaths().data, 'contas.json'), raiz: join(nightPaths().data, 'contas') });
   // Sem isto, o primeiro pedido depois de abrir não sabe quais contas estão prontas.
-  void contasDeIA.listar().catch(() => undefined);
+  void contasDeIA.listar().catch(() => null);
   const consumo = new Consumo({ contas: contasDeIA, dados: nightPaths().data, outras: () => casa?.contasComChave() ?? [] });
   // Leitura, conferência e segunda opinião usam as mesmas contas dos bots, e não só o login padrão do computador.
-  const contaDo = (ia: Ia) => () => { const c = contasDeIA.escolher(ia, null, (id) => consumo.usado(id)); return c ? contasDeIA.ambiente(c.id) : {}; };
+  const contaDo = (ia: Ia) => () => {
+    const c = contasDeIA.escolher(ia, null, id => consumo.usado(id));
+    if (!c) throw new SemConta('Conta indisponível.');
+    return contasDeIA.ambiente(c.id);
+  };
+  const juiz = () => new JuizCodex(undefined, undefined, undefined, 'juiz', contaDo('codex'));
   const bots = new BotRunner({
     registro: carregarBots(join(equipe, 'bots'), pastasSkills),
     pastaBots: join(equipe, 'bots'),
@@ -280,7 +289,7 @@ export async function createNight(opts: CreateNightOptions = {}) {
     pastaTrabalho: join(nightPaths().data, 'bots'),
     regrasDoDono: (bot) => regrasDosBots.doBot(bot), conferirLicoes: (b, p, e) => regrasDosBots.conferir(b, p, e),
     casa: casaDosBots,
-    juiz: () => new JuizCodex(),
+    juiz,
     claudeModelo: process.env.NIGHT_BOTS_CLAUDE_MODEL ?? '',
     codexModelo: process.env.NIGHT_BOTS_CODEX_MODEL ?? '',
     modelos,
@@ -298,9 +307,9 @@ export async function createNight(opts: CreateNightOptions = {}) {
   const drStore = await PgDrStore.open();
   const drNight = new DrNight({
     bots: botStore, dr: drStore, raiz: equipe, runner: bots, autoaprovar: tiposDoAmbiente(), livre: !process.env.NIGHT_DR_AUTO,
-    // Teste da fase 5 antes do painel: gasta cota (2 versões x casos x 2 motores), por isso só com NIGHT_DR_TESTAR=on.
+    // Teste da fase 5 antes do painel: gasta cota (2 versões x casos), por isso só com NIGHT_DR_TESTAR=on.
     testar: process.env.NIGHT_DR_TESTAR === 'on'
-      ? testadorDeProposta({ raiz: equipe, pastaResultados: join(nightPaths().data, 'dr', 'testes'), juiz: () => new JuizCodex() })
+      ? testadorDeProposta({ raiz: equipe, casa: () => casa?.contasDaComparacao, pastaResultados: join(nightPaths().data, 'dr', 'testes'), juiz, ocupada: () => casa?.ocupada() ?? true })
       : null,
     // Regra dura aprovada vira tarefa de código no próprio DarkLune, revisada pelo outro agente (o merge espera o Joel).
     tarefaDeCodigo: async (objetivo) => {
@@ -321,17 +330,28 @@ export async function createNight(opts: CreateNightOptions = {}) {
   const usoStore = await PgUsoStore.open();
   const limites = new LimitesDeGasto(join(nightPaths().data, 'gasto.json'));
   const pararDeMedir = aoUsar((u) => { usoStore.gravar(u).catch(() => {}); });
-  // Transcrição de vídeos (fase 7): legendas pelo yt-dlp, resumo pelo Codex da assinatura, base no Postgres.
   const transcricaoStore = await PgTranscricaoStore.open();
+  const lerVideo = executarDeVerdade(10 * 60_000);
+  const leitores = leitoresDaCasa(lerVideo, contasDeIA, consumo);
+  const resumoVideo = {
+    codex: new JuizCodex(undefined, undefined, 240_000, 'transcricao', contaDo('codex')),
+    claude: new JuizClaude(undefined, undefined, 240_000, 'transcricao', contaDo('claude')),
+  };
   const transcricoes = new TranscricaoServico({
     store: transcricaoStore,
+    pastaFontes: nightPaths().data,
     pasta: join(nightPaths().data, 'transcricoes'),
-    executar: executarDeVerdade(10 * 60_000),
-    resumidor: process.env.NIGHT_TRANSCRICAO_RESUMO === 'off' ? null : new JuizCodex(undefined, undefined, 240_000, 'transcricao', contaDo('codex')),
+    executar: lerVideo,
+    resumidor: process.env.NIGHT_TRANSCRICAO_RESUMO === 'off' ? null : {
+      id: 'codex/claude',
+      perguntar: p => new RodadaDeLeitura(leitores, AbortSignal.timeout(480_000))
+        .tentar('codex', (_, ia) => resumoVideo[ia].perguntar(p)),
+    },
     // Ouvir o áudio sem legenda: Whisper local do serviço de voz (de graça). NIGHT_TRANSCRICAO_STT=groq usa o Groq (pago).
     ouvinte: new WhisperDoNight(executarDeVerdade(90 * 60_000)),
-    // Ver o vídeo: quadros no Codex da assinatura. NIGHT_TRANSCRICAO_VER = auto (padrão), on ou off.
-    olho: new OlhoCodex(executarDeVerdade(10 * 60_000)),
+    olho: olhoDaCasa(leitores), leitores: leitoresDaCasa(lerVideo, contasDeIA, consumo, true),
+    // Para a turma sugerir quem recebe a habilidade.
+    bots: () => bots.bots().map(({ nome, titulo }) => ({ nome, titulo })),
     ver: (['on', 'off'] as const).find((v) => v === process.env.NIGHT_TRANSCRICAO_VER) ?? 'auto',
   });
   const agenda = new Agenda(drNight, drStore, join(equipe, 'bots', 'agenda.json'));
@@ -340,15 +360,24 @@ export async function createNight(opts: CreateNightOptions = {}) {
   const revisaoStore = await PgRevisaoStore.open();
   const ouvintesDasRotinas = new Set<(texto: string) => void>();
   const agendaDosBots = new AgendaDosBots(
-    { bots: () => orquestra.botsCompletos(), rodando: () => orquestra.rodando(), rodarRotina: (b, p, r) => orquestra.rodarRotina(b, p, r) },
+    { bots: () => orquestra.botsCompletos(), rodando: () => orquestra.rodando(), rodarRotina: orquestra.rodarRotina.bind(orquestra) },
     rotinaStore,
     {
+      contas: () => contasDeIA.listar(),
+      unica: () => contasDeIA.unica('codex'),
+      scripts: await ScriptsDeRotina.abrir(join(nightPaths().data, 'scripts-rotinas.json'), {
+        ler: (bot, p, sinal) => casa!.porta.lerRotina(bot, p, sinal),
+        curta: bots.curtaRotina.bind(bots),
+        metas: { de: (b) => casa?.metas.de(b) ?? [], atualizar: (d) => casa!.metas.atualizar(d) },
+        confere: (r, resposta) => !regrasDosBots.conferir(r.bot, r.pedido, { resposta, arquivos: [] }).length,
+        pode: (b, desde) => !!casa && bots.bot(b.nome)?.hash === b.hash && orquestra.podeSeguir(b.nome, desde),
+      }),
       aoTerminar: (r, texto) => {
         for (const fn of ouvintesDasRotinas) fn(texto);
         void casa?.contarFim(r.bot, texto, { rotina: r.id }).catch(() => undefined);
       },
       // Lista do DougBot, item 9: o teto só para o que roda sem o Joel (as rotinas).
-      teto: () => motivoDoTeto(usoStore, limites.tetoDia),
+      get teto() { return limites.tetoDia > 0 ? () => motivoDoTeto(usoStore, limites.tetoDia) : undefined; },
     },
   );
   const rotinas = {
@@ -429,11 +458,10 @@ export async function createNight(opts: CreateNightOptions = {}) {
   // O que estava rodando quando o DarkLune fechou não recomeça sozinho.
   const stuck = unlock ? await tasks.reconcile() : [];
   // Trabalhadores de Radar e vídeo: só a janela com a trava executa; a outra só registra pedidos.
+  let retomados = 0;
   const jobRunners: Partial<Record<'radar' | 'video' | 'lowticket', JobRunner>> = {};
   // As rotinas do Dr. Lune só rodam na janela que tem a trava de execução.
   if (unlock && process.env.NIGHT_DR !== 'off') agenda.iniciar();
-  // As rotinas dos bots também só rodam na janela com a trava (NIGHT_ROTINAS=off desliga todas).
-  if (unlock && process.env.NIGHT_ROTINAS !== 'off') agendaDosBots.iniciar();
   if (unlock) {
     const narrator = new Narrator(opts.synth ?? synthSemVoz, artifacts, { workDir: paths.videoWork });
     const images = new FlowImagesPorNumero(
@@ -476,7 +504,7 @@ export async function createNight(opts: CreateNightOptions = {}) {
     for (const job of await memory.listJobs({ status: ['running'] })) {
       if (job.kind === 'radar' || job.kind === 'video' || job.kind === 'lowticket') {
         const runner = jobRunners[job.kind];
-        if (runner) runInBackground(memory, runner, job);
+        if (runner) { runInBackground(memory, runner, job); retomados++; }
       }
     }
   }
@@ -536,17 +564,20 @@ export async function createNight(opts: CreateNightOptions = {}) {
   casa = new Casa({
     store: await CasaStore.open(), botStore, orquestra, agenda: agendaDosBots, uso: usoStore, limites, regras: regrasDosBots,
     data: nightPaths().data, pastaBots: join(equipe, 'bots'), habilidadesProntas, raizDoPrograma: raizNight, videos: transcricoes,
+    leitores: leitoresDaCasa(lerVideo, contasDeIA, consumo, claudeDoOlheiro),
     recarregar: () => bots.recarregar(), erros: () => bots.erros(), pastaDoBot: (b) => bots.pastaDoBot(b),
     night: async (texto) => {
       const r = await coordenadorDaCasa.handle(texto, undefined, { origem: 'dono' });
       return { texto: textoInteiro(r), ...(r.followUp ? { depois: r.followUp.then(textoInteiro) } : {}) };
     },
     criarBot: (d) => drNight.criarBot(d),
+    propostaDr: (bloco, rodada) => drNight.propostaDaConversa(bloco, rodada),
     // A consulta recebe só a pergunta. O runner normal inclui a ficha, as memórias e a pasta do bot.
-    parte: async (b, tipo, pedido, conta) => {
+    parte: async (b, tipo, pedido, conta, sinal) => {
       if (tipo !== 'pesquisa' && tipo !== 'oferta') return bots.parte(b, tipo, pedido);
       const { texto, ia } = tipo === 'pesquisa'
-        ? await pesquisar(pedido, { contas: contasDeIA, usado: id => consumo.usado(id) }, conta)
+        ? await pesquisar(pedido, { contas: contasDeIA, sinal, usado: id => consumo.usado(id),
+          reserva: (c, modelo) => consumo.reserva(c, modelo) }, conta)
         : { ia: 'claude' as const, texto: await new JuizClaude(undefined, undefined, 120_000, 'oferta', contaDo('claude')).perguntar(pedido) };
       casaDosBots.aoParte?.(b, { motor: ia, tipo, ok: true });
       return { ok: true, texto };
@@ -556,6 +587,8 @@ export async function createNight(opts: CreateNightOptions = {}) {
     }),
     conferirAcao: (p) => new JuizCodex(undefined, undefined, 40_000, 'comprovantes', contaDo('codex')).perguntar(p),
     modelos, contasDeIA, consumo,
+    resumidor: unlock && process.env.NIGHT_RESUMO_CONVERSA !== 'off'
+      ? new JuizCodex('gpt-6.2-sol', undefined, 120_000, 'resumo-conversa', contaDo('codex')) : undefined,
     leitor: (p: string) => new JuizCodex(undefined, undefined, 120_000, 'leitor', contaDo('codex')).perguntar(p),
     ...(process.env.NIGHT_ESCOLHA === 'off' ? {} : { perguntar: (p: string) => quemEscolhe.perguntar(p) }),
     teto: () => motivoDoTeto(usoStore, limites.tetoDia),
@@ -563,7 +596,14 @@ export async function createNight(opts: CreateNightOptions = {}) {
   });
   casa.ligar(casaDosBots);
   // Só a janela com a trava mexe na fila; a outra só lê.
-  if (unlock) { await casa.abrir(); casa.iniciarSozinhos(); }
+  if (unlock) {
+    const garimpo = await casa.abrir();
+    if (process.env.NIGHT_ROTINAS !== 'off') agendaDosBots.iniciar();
+    casa.iniciarSozinhos(async n => {
+      const texto = recuperacao(casa.conversas.interrompidas, n + casa.conversas.turmasNaFila, stuck.length, retomados, garimpo);
+      if (texto) await casa.avisar({ id: 'reinicio', tipo: 'bot', titulo: 'Depois da interrupção', texto, onde: 'inicio', local: true });
+    });
+  }
   // Fecha os pools abertos aqui; o da memória continua sendo fechado por quem chamou.
   // O close da memória também fecha estes: night, night:voz, night:teste e o e2e já fecham
   // a memória no fim, e sem isso o processo ficaria preso num pool esquecido.

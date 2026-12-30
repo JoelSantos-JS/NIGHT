@@ -3,10 +3,75 @@
 // Um manifesto guarda o hash de cada arquivo copiado: se alguém editou a cópia à mão, o DarkLune não sobrescreve e
 // avisa, para a edição não sumir em silêncio.
 
+import { emFundo } from '../core/em-fundo.ts';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { SkillResumo } from './prompt.ts';
+import type { Rodada } from './store.ts';
+import { Indice } from '../casa/busca.ts';
+
+const fundo = emFundo(import.meta.url, {
+  preparar(origem: OrigemSkills, nomes: string[], pasta: string) {
+    let versao = '';
+    sincronizarSkills(origem, nomes, pasta, v => { versao = v; });
+    return versao;
+  },
+});
+export const prepararSkills = (origem: OrigemSkills, nomes: string[], pasta: string) => fundo('preparar', origem, [...nomes], pasta);
+
+export const POUCAS = 15;
+export type BuscaDeSkills = (consulta: string, inicio: number, abrir: string) => Promise<string>;
+
+/** O texto do histórico só participa da pontuação local. Nunca vai para o prompt. */
+export function indiceDeSkills(todas: SkillResumo[], usos: Pick<Rodada, 'pedido' | 'skillsLidas'>[] = []) {
+  const indice = new Indice(), porNome = new Map(todas.map(s => [s.nome, s]));
+  const frequencia = new Map<string, number>();
+  for (const { nome, descricao } of todas)
+    indice.por({ id: nome, onde: nome, fonte: 'skill', texto: descricao, quando: '' });
+  for (const r of usos) for (const nome of r.skillsLidas) {
+    if (!porNome.has(nome)) continue;
+    const n = (frequencia.get(nome) ?? 0) + 1;
+    frequencia.set(nome, n);
+    if (n <= 4) indice.por({ id: nome, onde: '', fonte: 'uso:' + nome, texto: r.pedido, quando: '' });
+  }
+  return (pedido: string) => {
+    const notas = new Map<string, number>(), historico = new Map<string, number>();
+    for (const a of indice.procurar(pedido, indice.tamanho)) {
+      if (a.fonte === 'skill') notas.set(a.id, a.nota);
+      else historico.set(a.id, Math.max(historico.get(a.id) ?? 0, a.nota));
+    }
+    for (const [id, valor] of historico) notas.set(id, (notas.get(id) ?? 0) + 0.65 * valor);
+    const nota = (nome: string) => notas.get(nome)! * (1 + Math.min(0.25, (frequencia.get(nome) ?? 0) / 10));
+    return [...notas.keys()].sort((a, b) => nota(b) - nota(a)).map(nome => porNome.get(nome)!);
+  };
+}
+
+export function acervoDoBot(origem: OrigemSkills, nomes: string[], pasta: string, pedido: string, usos?: Pick<Rodada, 'pedido' | 'skillsLidas'>[], abertas = new Set<string>()) {
+  const todas = resumoDasSkills(origem, nomes), procurar = indiceDeSkills(todas, usos);
+  const skills = procurar(pedido).slice(0, 5);
+  for (const s of skills) abertas.add(s.nome);
+  const ligadas = [...abertas].filter(n => nomes.includes(n));
+  let fila = Promise.resolve();
+  const buscar: BuscaDeSkills = async (consulta, inicio, abrir) => {
+    if (abrir) {
+      if (!nomes.includes(abrir)) throw Error('Essa habilidade não está ligada a este bot.');
+      const vez = fila.then(async () => {
+        if (ligadas.includes(abrir)) return;
+        await prepararSkills(origem, [...ligadas, abrir], pasta);
+        ligadas.push(abrir);
+        abertas.add(abrir);
+      });
+      fila = vez.catch(() => {});
+      await vez;
+      return 'Abra ' + PASTAS_DE_SKILL.map(p => p + '/' + abrir + '/SKILL.md').join(' ou ');
+    }
+    const lista = consulta ? procurar(consulta) : todas;
+    return lista.slice(inicio, inicio + 10).map(s => '- ' + s.nome + ': ' + s.descricao.slice(0, 400)).join('\n') +
+      (lista.length > inicio + 10 ? '\nMais com inicio=' + (inicio + 10) : '') || 'Nenhuma encontrada.';
+  };
+  return { skills, buscar, ligadas, pronta: () => fila };
+}
 
 /** As duas pastas, relativas à pasta de trabalho do bot. */
 export const PASTAS_DE_SKILL = ['.claude/skills', '.agents/skills'] as const;
@@ -49,12 +114,37 @@ function arquivosDe(raiz: string, base = raiz): string[] {
   return out.sort();
 }
 
-function lerManifesto(destino: string): Manifesto {
+function lerManifesto(destino: string, origem: OrigemSkills) {
+  let salvo;
   try {
-    return JSON.parse(readFileSync(path.join(destino, MANIFESTO), 'utf8')) as Manifesto;
+    salvo = JSON.parse(readFileSync(path.join(destino, MANIFESTO), 'utf8'));
   } catch {
-    return {};
+    return { antes: {} as Manifesto, migrar: false };
   }
+  if (salvo?.versao === 2) return { antes: salvo.skills as Manifesto, migrar: false };
+  const antes: Manifesto = {};
+  for (const [nome, hashes] of Object.entries((salvo ?? {}) as Manifesto)) {
+    const fonte = pastaDaSkill(origem, nome);
+    antes[nome] = {};
+    const pasta = path.join(destino, nome);
+    if (!existsSync(pasta)) continue;
+    for (const arq of arquivosDe(pasta)) {
+      const hash = hashes?.[arq], alvo = path.join(destino, nome, arq);
+      if (!hash || !existsSync(alvo)) continue;
+      const dados = readFileSync(alvo);
+      if (sha(dados) !== hash) continue; // Editado depois do manifesto.
+      // O formato antigo também registrava arquivos particulares. Guarde a versão
+      // incerta fora da pasta lida pelo motor antes de atualizar ou retirar.
+      const original = fonte && path.join(fonte, arq);
+      if (!original || !existsSync(original) || hash !== sha(readFileSync(original))) {
+        const copia = path.join(destino, '..', 'skills-antigas', hash, nome, arq);
+        mkdirSync(path.dirname(copia), { recursive: true });
+        if (!existsSync(copia) || sha(readFileSync(copia)) !== hash) writeFileSync(copia, dados, { flag: 'wx' });
+      }
+      antes[nome][arq] = hash;
+    }
+  }
+  return { antes, migrar: true };
 }
 
 /**
@@ -69,7 +159,7 @@ export function sincronizarSkills(origem: OrigemSkills, skills: readonly string[
   for (const rel of PASTAS_DE_SKILL) {
     const destino = path.join(pastaBot, rel);
     mkdirSync(destino, { recursive: true });
-    const antes = lerManifesto(destino);
+    const { antes, migrar } = lerManifesto(destino, origem);
     const depois: Manifesto = {};
     for (const skill of skills) {
       let arquivos = fontes.get(skill);
@@ -96,7 +186,7 @@ export function sincronizarSkills(origem: OrigemSkills, skills: readonly string[
           if (hashAntigo === undefined || atual !== hashAntigo) {
             atuais.push(atual);
             resultado.preservados.push(`${rel}/${skill}/${arq}`);
-            depois[skill][arq] = hashAntigo ?? atual;
+            if (hashAntigo !== undefined) depois[skill][arq] = hashAntigo;
             continue;
           }
         }
@@ -105,17 +195,35 @@ export function sincronizarSkills(origem: OrigemSkills, skills: readonly string[
         writeFileSync(alvo, dados);
         depois[skill][arq] = sha(dados);
       }
+      // Na atualização, só retire arquivos que ainda são a cópia que gravamos.
+      const antigos = antes[skill] ?? {};
+      if (Object.keys(antigos).some(arq => !Object.hasOwn(depois[skill]!, arq))) {
+        const pasta = path.join(destino, skill);
+        for (const arq of arquivosDe(pasta)) {
+          const hash = antigos[arq];
+          if (!hash || Object.hasOwn(depois[skill]!, arq)) continue;
+          const alvo = path.join(pasta, arq), atual = sha(readFileSync(alvo));
+          if (atual === hash) rmSync(alvo);
+          else {
+            depois[skill][arq] = hash;
+            atuais.push(atual);
+            resultado.preservados.push(`${rel}/${skill}/${arq}`);
+          }
+        }
+      }
       if (rel === PASTAS_DE_SKILL[0]) resultado.copiadas.push(skill);
     }
     for (const [skill, arquivos] of Object.entries(antes)) {
       if (skills.includes(skill)) continue;
-      const editado = Object.entries(arquivos).some(([arq, h]) => {
+      const pasta = path.join(destino, skill);
+      // Sair da seleção da rodada não pode apagar um arquivo acrescentado à cópia.
+      const extra = existsSync(pasta) && arquivosDe(pasta).some(arq => !Object.hasOwn(arquivos, arq));
+      const editado = extra || Object.entries(arquivos).some(([arq, h]) => {
         const alvo = path.join(destino, skill, arq);
         return existsSync(alvo) && sha(readFileSync(alvo)) !== h;
       });
       if (editado) {
         if (versao) {
-          const pasta = path.join(destino, skill);
           for (const arq of arquivosDe(pasta)) atuais.push(arq, sha(readFileSync(path.join(pasta, arq))));
         }
         resultado.preservados.push(`${rel}/${skill}`);
@@ -126,8 +234,8 @@ export function sincronizarSkills(origem: OrigemSkills, skills: readonly string[
       if (rel === PASTAS_DE_SKILL[0]) resultado.removidas.push(skill);
     }
     if (versao) atuais.push(JSON.stringify(depois));
-    if (JSON.stringify(antes) !== JSON.stringify(depois)) {
-      writeFileSync(path.join(destino, MANIFESTO), `${JSON.stringify(depois, null, 2)}\n`);
+    if (migrar || JSON.stringify(antes) !== JSON.stringify(depois)) {
+      writeFileSync(path.join(destino, MANIFESTO), `${JSON.stringify({ versao: 2, skills: depois }, null, 2)}\n`);
     }
   }
   versao?.(sha(atuais.join('')));

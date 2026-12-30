@@ -32,7 +32,8 @@ export function cartaoDeDecisao(d, depois) {
 /** Algo que o Dr. Lune percebeu e ninguém pediu. Só acontece com um toque; dispensado não volta. */
 export function cartaoDeSugestao(s, depois) {
   const vai = (aceita) => async () => { const r = await fazer('sugestao', { id: s.id, aceita }); depois?.(); return r; };
-  return h('article.pede.sugere', h('div.pede-q', avatar(app.bot(s.bot)), h('div', h('strong', s.titulo), h('span.sub', ` com ${nomeDe(s.bot)}`))), h('p.sub', s.porque), h('div.acoes', acao('b.forte', s.pedido ? 'Pode fazer' : 'Adicionar', vai(true)), acao('b', 'Dispensar', vai(false))));
+  const modelar = s.bot === 'olheiro' && s.pedido?.startsWith('Modela a ideia ');
+  return h('article.pede.sugere', h('div.pede-q', avatar(app.bot(s.bot)), h('div', h('strong', s.titulo), h('span.sub', ` com ${nomeDe(s.bot)}`))), h('p.sub', s.porque), h('div.acoes', acao('b.forte', modelar ? 'Modelar ideia' : s.pedido ? 'Pode fazer' : 'Adicionar', vai(true)), acao('b', 'Dispensar', vai(false))));
 }
 
 export async function inicio(v) {
@@ -61,6 +62,10 @@ export async function inicio(v) {
       i.paineis?.length ? h('section.bloco', h('div.bloco-t', h('h2', 'Painéis')), i.paineis.map((p) => h('a.lin', { href: `#/arquivo/${p.bot}/${p.arquivo.split('/').map(encodeURIComponent).join('/')}` }, avatar(app.bot(p.bot), 'p'), h('span.lin-t', h('strong', p.nome), h('span.sub', p.erro ? 'Uma fonte não respondeu' : p.atualizado ? `Atualizado ${quando(p.atualizado)}` : 'Ainda sem dado'))))) : null,
       i.sugestoes?.length ? h('section.bloco', h('div.bloco-t', h('h2', 'O Dr. Lune sugere')), i.sugestoes.map((s) => cartaoDeSugestao(s, de()))) : null,
       h('section.bloco', h('div.bloco-t', h('h2', 'O time agora'), i.vivos.length ? acao('b.p.para', 'Parar tudo', () => fazer('parar-tudo', {})) : null, h('a', { href: '#/equipe' }, 'Ver todos')),
+        i.fila?.map(f => h('p.sub', h('span', f.motivo), ' · ' + f.quantidade, f.nome ? ' · ' + f.nome : '',
+          f.desde ? h('span.tempo', { dados: { desde: new Date(f.desde).toISOString() } }, duracao(f.desde)) : null,
+          f.ate ? h('span', ' · ', quandoVem(new Date(f.ate))) : null,
+          f.id ? acao('b.p', 'Usar a reserva nesta tarefa', async () => { await fazer('usar-reserva', { id: f.id }); pinta(); }) : null)),
         time.length || frentes.length ? h('div.ceu',
           frentes.map(t => h('a', { href: `#/conversa/${encodeURIComponent(`bot:${t.bot}`)}`, dados: { frente: t.frente }, title: t.pedido },
             avatar(app.bot(t.bot), 'medio', 'anda'), h('span.uma', { style: { 'max-width': '100%' } }, t.pedido), h('small.anda', h('span.tempo', { dados: { desde: t.desde } }, duracao(t.desde))))),
@@ -70,8 +75,8 @@ export async function inicio(v) {
             return h('a', { href: `#/conversa/${encodeURIComponent(`bot:${b.nome}`)}`, title: t?.pedido || b.titulo }, avatar(b, 'medio', f), h('span.uma', nomeDe(b.nome)), h('small', { class: f }, f === 'pede' ? 'espera você' : t ? h('span.tempo', { dados: { desde: t.desde } }, duracao(t.desde)) : 'livre'));
           })) : h('p.sub', 'O time ainda está vazio. Peça ao Dr. Lune para montar.')),
       h('div.dois',
-        h('section.quadro', h('h2', 'A seguir'), i.pausada ? h('p.sub', 'As rotinas estão pausadas.') : prox.length ? prox.map((r) => h('a.lin', { href: '#/rotinas' }, avatar(app.bot(r.bot)), h('span.lin-t', h('strong', r.nome), h('span.sub', quandoVem(r.d))))) : h('p.sub', 'Nada marcado. Diga a um bot "todo dia às 8" e ele faz sozinho.'),
-          rotinasNovas.length ? h('a.lin', { href: '#/rotinas' }, h('span.lin-t', h('strong', rotinasNovas.length > 1 ? `${rotinasNovas.length} rotinas esperando para ligar` : 'Uma rotina esperando para ligar'), h('span.sub', 'Só rodam depois do seu sim.'))) : null),
+        h('section.quadro', h('h2', 'A seguir'), i.pausada ? h('p.sub', 'As rotinas estão pausadas.') : prox.length ? prox.map((r) => h('a.lin', { href: '#/ajustes/rotinas' }, avatar(app.bot(r.bot)), h('span.lin-t', h('strong', r.nome), h('span.sub', quandoVem(r.d))))) : h('p.sub', 'Nada marcado. Diga a um bot "todo dia às 8" e ele faz sozinho.'),
+          rotinasNovas.length ? h('a.lin', { href: '#/ajustes/rotinas' }, h('span.lin-t', h('strong', rotinasNovas.length > 1 ? `${rotinasNovas.length} rotinas esperando para ligar` : 'Uma rotina esperando para ligar'), h('span.sub', 'Só rodam depois do seu sim.'))) : null),
         h('section.quadro', h('h2', 'Tarefas'), i.tarefas.aFazer || i.tarefas.paradas ? [h('a.lin', { href: '#/tarefas' }, h('span.lin-t', `${i.tarefas.aFazer} a fazer`)), i.tarefas.paradas ? h('a.lin', { href: '#/tarefas' }, h('span.lin-t', `${i.tarefas.paradas} parada${i.tarefas.paradas > 1 ? 's' : ''}`)) : null] : h('p.sub', 'Nenhuma tarefa aberta.'))));
   };
   await pinta();

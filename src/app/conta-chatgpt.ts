@@ -6,7 +6,10 @@
 
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { MedidaVoz } from './medida-voz.ts';
+import { lerConsumoVoz } from '../agents/consumo.ts';
 
+type ConsumoVoz = ReturnType<typeof lerConsumoVoz> & { minutosDeVoz?: number };
 const CLIENT_ID = 'app_EMoamEEZ73f0CkXaXp7hrann';
 const ORIGEM = 'darklune';
 const VERSAO = '0.1.0';
@@ -72,6 +75,7 @@ export class ContaChatGpt {
   private renovando: Promise<ChavesDaConta> | null = null;
   /** Muda quando a pessoa entra ou sai: renovação pedida antes disso não grava nem apaga nada. */
   private geracao = 0;
+  private login = new AbortController();
   private readonly pedir: typeof fetch;
   private readonly auth: string;
   private readonly agora: () => number;
@@ -87,8 +91,59 @@ export class ContaChatGpt {
     } catch { return null; }
   }
   get versaoDaConta(): number { return this.geracao; }
+  get fimDoLogin(): AbortSignal { return this.login.signal; }
   get entrou(): boolean { return this.ler() !== null; }
   get noMeio(): boolean { return this.entrando !== null; }
+
+  mesmaConta(id: string): boolean { return !!id && this.ler()?.conta === id; }
+
+  private medida = new MedidaVoz();
+  private proxima = 0;
+  /** A espera longa dos eventos não fica presa na consulta do consumo. */
+  acompanhar(compartilhada: () => boolean) {
+    if (this.agora() >= this.proxima) {
+      const vez = this.proxima = this.agora() + 60_000;
+      void this.consumo(true).then(d => {
+        if (!d || this.proxima !== vez) return;
+        this.medida.medir(d, compartilhada());
+        if (!d.limite) d.minutosDeVoz = this.medida.minutos(d);
+      });
+    }
+    return this.ultima?.janelas.filter(j => !j.volta || Date.parse(j.volta) > this.agora());
+  }
+
+  pausarMedida() { this.proxima = 0; this.medida.pausar(); }
+
+  private ultima: ConsumoVoz | null = null;
+  private lendo: Promise<ConsumoVoz | null> | null = null;
+  async consumo(forcar = false): Promise<ConsumoVoz | null> {
+    if (!this.entrou) return null;
+    if (this.lendo) return this.lendo;
+    const agora = this.agora(), d = this.ultima;
+    if (!forcar && d && agora >= Date.parse(d.em) && agora - Date.parse(d.em) < 60_000 &&
+        !d.janelas.some(j => j.volta && Date.parse(j.volta) <= agora)) return d;
+    const login = this.fimDoLogin;
+    const controle = new AbortController();
+    const signal = AbortSignal.any([login, controle.signal]);
+    const consultar = async () => {
+      const c = await this.chaves();
+      signal.throwIfAborted();
+      const r = await this.pedir('https://chatgpt.com/backend-api/wham/usage', {
+        method: 'GET', redirect: 'error', signal,
+        headers: { Authorization: 'Bearer ' + c.access, 'chatgpt-account-id': c.conta },
+      });
+      return r.ok ? r.json() : null;
+    };
+    // O prazo inclui a espera pela renovação, sem cancelar a chave de uso único.
+    let timer: NodeJS.Timeout;
+    const prazo = new Promise<null>(ok => { timer = setTimeout(() => { controle.abort(); ok(null); }, 10_000); });
+    this.lendo = Promise.race([consultar().catch(() => null), prazo]).then(v => {
+      if (login.aborted || !this.entrou) return null;
+      const uso = lerConsumoVoz(v, this.agora());
+      return this.ultima = { ...uso, minutosDeVoz: uso.limite ? undefined : this.medida.minutos(uso) };
+    }).finally(() => { clearTimeout(timer); if (!login.aborted) this.lendo = null; });
+    return this.lendo;
+  }
 
   /** Abre a volta neste computador e devolve o endereço para abrir no navegador. Clicar de novo devolve o mesmo. */
   async entrar(): Promise<{ url: string; fim: Promise<boolean> }> {
@@ -115,7 +170,15 @@ export class ContaChatGpt {
   aoSair: (() => void) | null = null;
   sair(): void { this.acabarLogin(false); this.virar(); this.o.guarda.tirar(); this.aoSair?.(); }
   parar(): void { this.acabarLogin(false); }
-  private virar(): void { this.geracao++; this.renovando = null; this.modeloDaVoz = 0; this.contaDaVoz = null; }
+  private virar(): void {
+    this.ultima = this.lendo = null;
+    this.proxima = 0;
+    this.medida = new MedidaVoz();
+    this.geracao++; this.renovando = null; this.modeloDaVoz = 0; this.contaDaVoz = null;
+    const anterior = this.login;
+    this.login = new AbortController();
+    anterior.abort(new Error('A conta da voz mudou.'));
+  }
 
   /** Chave boa para usar agora, renovada se precisar. */
   async chaves(): Promise<ChavesDaConta> {

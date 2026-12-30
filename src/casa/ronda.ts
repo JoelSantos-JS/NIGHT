@@ -50,10 +50,13 @@ export function habitos(falas: Fala[], agora: number): Omit<Sugestao, 'id' | 'cr
   return out;
 }
 
+/** "Quer" e "não quer", ou R$ 19 e R$ 27, têm quase as mesmas palavras e dizem o contrário: a busca joga a negação fora, aqui ela vale. */
+const avesso = (t: string) => { const p = t.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase(); return [...new Set(p.match(/\d+(?:[.,]\d+)*|\b(?:nao|nunca|jamais|nem|sem|menos|exceto|evite|evitar|pare|parar|not|never|no|without)\b/g) ?? [])].sort().join(' '); };
+
 /** Memórias que dizem a mesma coisa: fica a mais nova. O que o dono ensinou não sai. */
 export function repetidas(ms: Memoria[]): Memoria[] {
   const l = ms.map((m) => ({ m, t: new Set(termos(m.texto)) })).sort((a, b) => b.m.criadoEm.localeCompare(a.m.criadoEm)); const sai: Memoria[] = [];
-  l.forEach((a, i) => { if (a.m.origem !== 'joel' && a.t.size >= 3 && l.some((b, j) => j !== i && b.m.bot === a.m.bot && !sai.includes(b.m) && (b.m.origem === 'joel' || j < i) && iguais(a.t, b.t) >= 0.75)) sai.push(a.m); });
+  l.forEach((a, i) => { if (a.m.origem !== 'joel' && a.t.size >= 3 && l.some((b, j) => j !== i && b.m.bot === a.m.bot && !sai.includes(b.m) && (b.m.origem === 'joel' || j < i) && iguais(a.t, b.t) >= 0.75 && avesso(a.m.texto) === avesso(b.m.texto))) sai.push(a.m); });
   return sai;
 }
 
@@ -76,6 +79,7 @@ export interface OpcoesDaRonda {
 }
 
 export class Ronda {
+  private readonly processando = new Set<string>();
   private readonly g: Guarda<Guardado>; private timer: NodeJS.Timeout | null = null; private andando = false;
   constructor(private readonly o: OpcoesDaRonda) { this.g = new Guarda(o.arquivo, () => ({ dia: null, vistos: [], sugestoes: [], guardadas: [] })); }
   private agora() { return this.o.agora?.() ?? new Date(); }
@@ -90,10 +94,15 @@ export class Ronda {
   }
   async decidir(id: string, aceita: boolean): Promise<string> {
     const s = this.sugestoes().find((x) => x.id === id);
-    if (!s) return 'Essa sugestão já foi decidida.';
-    const r = !aceita ? 'Dispensada. Não sugiro isso de novo.' : s.rotina ? await this.o.criarRotina(s.bot, s.rotina) : s.vigia ? await this.o.criarVigia(s.bot, s.vigia) : (await this.o.mandar(s.bot, s.pedido!), 'Mandei. A resposta chega na conversa.');
-    this.g.mudar((x) => { const y = x.sugestoes.find((z) => z.id === id); if (y) y.estado = aceita ? 'aceita' : 'dispensada'; });
-    this.o.aoMudar?.(); return r;
+    if (!s || this.processando.has(id)) return 'Essa sugestão já foi decidida.';
+    this.processando.add(id);
+    try {
+      const r = !aceita ? 'Dispensada. Não sugiro isso de novo.' : s.rotina ? await this.o.criarRotina(s.bot, s.rotina) :
+        s.vigia ? await this.o.criarVigia(s.bot, s.vigia) : (await this.o.mandar(s.bot, s.pedido!), 'Mandei. A resposta chega na conversa.');
+      this.g.mudar(x => { const y = x.sugestoes.find(z => z.id === id); if (y) y.estado = aceita ? 'aceita' : 'dispensada'; });
+      this.o.aoMudar?.();
+      return r;
+    } finally { this.processando.delete(id); }
   }
 
   /** A ronda inteira. Só acorda o Dr. Lune se há algo parado que ele ainda não viu. */
@@ -112,7 +121,7 @@ export class Ronda {
     }
     if (perguntas.length) this.o.avisar(perguntas.length > 1 ? `${perguntas.length} perguntas esperam a sua resposta` : 'Uma pergunta espera a sua resposta', perguntas.slice(0, 3).map((p) => p.texto).join('; ').slice(0, 280), 'inicio');
     if (sugestoes) this.o.avisar('O Dr. Lune tem uma sugestão', this.sugestoes().at(-1)!.titulo, 'inicio');
-    this.g.mudar((x) => { x.vistos = [...x.vistos, ...perguntas.map((p) => p.id), ...(acordou ? travados.map((p) => p.id) : [])].slice(-500); });
+    this.g.mudar((x) => { x.vistos = [...x.vistos, ...perguntas.map((p) => p.id), ...(acordou ? travados.slice(0, 12).map((p) => p.id) : [])].slice(-500); });
     return { sugestoes, acordou, memorias: sai.length };
   }
   /** O que a arrumação juntou, para devolver se fizer falta. */

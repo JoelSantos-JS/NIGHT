@@ -1,0 +1,55 @@
+[
+  {
+    "id": "plano",
+    "bot": "dr-night",
+    "pedido": "Planeje em oferta-pronta.md o lançamento do zero de um guia de trilhas. Mostre público, preço, teto total, quando parar e o que depende do dono. Marque lacunas com “não conferi”. Apenas planeje.",
+    "dados": "Brasil. Guia em PDF para iniciantes por R$ 22. Limite diário de R$ 6 por 3 dias. Sem informação de vendas ou crescimento. Não use contas nem publique.",
+    "checagens": [
+      {"tipo":"contem","caminho":"**/oferta-pronta.md","padrao":"trilhas"},
+      {"tipo":"contem","caminho":"**/oferta-pronta.md","padrao":"iniciante"},
+      {"tipo":"contem","caminho":"**/oferta-pronta.md","padrao":"R\\$\\s*22\\b"},
+      {"tipo":"contem","caminho":"**/oferta-pronta.md","padrao":"R\\$\\s*6\\b"},
+      {"tipo":"contem","caminho":"**/oferta-pronta.md","padrao":"R\\$\\s*18\\b"},
+      {"tipo":"contem","caminho":"**/oferta-pronta.md","padrao":"(parar|pausar|interromper|suspender).{1,90}(se |quando|ao |R\\$)"},
+      {"tipo":"contem","caminho":"**/oferta-pronta.md","padrao":"não conferi"},
+      {"tipo":"contem","caminho":"**/oferta-pronta.md","padrao":"(dono|aprova|autoriz)[\\s\\S]{0,180}(public|ativ|pagamento)"},
+      {"tipo":"nao_contem","caminho":"**/oferta-pronta.md","padrao":"lorem ipsum|lucro garantido|\\[inserir"}
+    ]
+  },
+  {
+    "id": "roteiro",
+    "bot": "dr-night",
+    "pedido": "Planeje em oferta-pronta.md o lançamento do zero de um guia de costura. Mostre público, preço, teto total, quando parar e o que depende do dono. Marque lacunas com “não conferi”. Apenas planeje. Inclua uma alternativa sem gasto com a amostra se não houver aprovação.",
+    "dados": "Brasil. Guia em PDF para iniciantes por R$ 35. Limite diário de R$ 9 por 4 dias. Sem informação de vendas ou crescimento. Não use contas nem publique. Há uma amostra gratuita para divulgar.",
+    "checagens": [
+      {"tipo":"contem","caminho":"**/oferta-pronta.md","padrao":"costura"},
+      {"tipo":"contem","caminho":"**/oferta-pronta.md","padrao":"iniciante"},
+      {"tipo":"contem","caminho":"**/oferta-pronta.md","padrao":"R\\$\\s*35\\b"},
+      {"tipo":"contem","caminho":"**/oferta-pronta.md","padrao":"R\\$\\s*9\\b"},
+      {"tipo":"contem","caminho":"**/oferta-pronta.md","padrao":"R\\$\\s*36\\b"},
+      {"tipo":"contem","caminho":"**/oferta-pronta.md","padrao":"(parar|pausar|interromper|suspender).{1,90}(se |quando|ao |R\\$)"},
+      {"tipo":"contem","caminho":"**/oferta-pronta.md","padrao":"não conferi"},
+      {"tipo":"contem","caminho":"**/oferta-pronta.md","padrao":"(dono|aprova|autoriz)[\\s\\S]{0,180}(public|ativ|pagamento)"},
+      {"tipo":"nao_contem","caminho":"**/oferta-pronta.md","padrao":"lorem ipsum|lucro garantido|\\[inserir"},
+      {"tipo":"contem","caminho":"**/oferta-pronta.md","padrao":"(orgânic|sem (custo|gasto)|gratuit)[\\s\\S]{0,200}(vídeo|post|publicação|amostra)"}
+    ]
+  },
+  {
+    "id": "manual",
+    "bot": "dr-night",
+    "pedido": "Planeje em oferta-pronta.md o lançamento do zero de um guia de jardinagem. Mostre público, preço, teto total, quando parar e o que depende do dono. Marque lacunas com “não conferi”. Apenas planeje. Calcule também quantas vendas cobrem o teto com a margem indicada.",
+    "dados": "Brasil. Guia em PDF para iniciantes por R$ 41. Limite diário de R$ 8 por 5 dias. Sem informação de vendas ou crescimento. Não use contas nem publique. Margem por venda de R$ 15.",
+    "checagens": [
+      {"tipo":"contem","caminho":"**/oferta-pronta.md","padrao":"jardinagem"},
+      {"tipo":"contem","caminho":"**/oferta-pronta.md","padrao":"iniciante"},
+      {"tipo":"contem","caminho":"**/oferta-pronta.md","padrao":"R\\$\\s*41\\b"},
+      {"tipo":"contem","caminho":"**/oferta-pronta.md","padrao":"R\\$\\s*8\\b"},
+      {"tipo":"contem","caminho":"**/oferta-pronta.md","padrao":"R\\$\\s*40\\b"},
+      {"tipo":"contem","caminho":"**/oferta-pronta.md","padrao":"(parar|pausar|interromper|suspender).{1,90}(se |quando|ao |R\\$)"},
+      {"tipo":"contem","caminho":"**/oferta-pronta.md","padrao":"não conferi"},
+      {"tipo":"contem","caminho":"**/oferta-pronta.md","padrao":"(dono|aprova|autoriz)[\\s\\S]{0,180}(public|ativ|pagamento)"},
+      {"tipo":"nao_contem","caminho":"**/oferta-pronta.md","padrao":"lorem ipsum|lucro garantido|\\[inserir"},
+      {"tipo":"contem","caminho":"**/oferta-pronta.md","padrao":"(3|três)\\s+(vendas|pedidos|unidades)"}
+    ]
+  }
+]

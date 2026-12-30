@@ -53,6 +53,26 @@ type Janela = ConsumoDaConta['janelas'][number];
 type Objeto = Record<string, unknown>;
 
 const CACHE = 60_000;
+const DIA = 86_400_000;
+const FUNDO = 92;
+
+/** Libera 1/7 por dia da semana do provedor. A sobra de ontem continua disponível. */
+export function reservar(janelas: Janela[], agora: number, modelo?: string) {
+  let ate = 0, limite = 0;
+  for (const j of janelas) {
+    const fim = Date.parse(j.volta ?? '');
+    if (!(fim > agora) || (j.minutos && fim - agora > j.minutos * 60_000 + 60_000) ||
+      (j.rotulo && !modelo?.toLowerCase().includes(j.rotulo.toLowerCase()))) continue;
+    if (j.usado >= 100) limite = Math.max(limite, fim);
+    if (j.nome === 'sessao' && j.usado >= FUNDO) ate = Math.max(ate, fim);
+    if (j.nome === 'semana') {
+      const dias = Math.min(7, Math.floor(j.usado * 7 / FUNDO));
+      const libera = fim - (7 - dias) * DIA;
+      if (dias && libera > agora) ate = Math.max(ate, libera);
+    }
+  }
+  return { ate: Math.max(ate, limite), limite };
+}
 const PRAZO = 20_000;
 const FALHA = 'Não consegui consultar o consumo. Tente de novo.';
 const DEMORA = 'A conta demorou a responder. Tente de novo.';
@@ -194,6 +214,29 @@ export function lerCodex(limites: unknown, uso: unknown = null, agora = Date.now
 
   if (!d.janelas.length) d.erro = SEM_DADOS;
   return d;
+}
+
+/** Só os campos do cartão. Nunca repasse a resposta da conta ao painel. */
+export function lerConsumoVoz(v: unknown, agora: number) {
+  const r = objeto(v), l = objeto(r.rate_limit);
+  const d = vazio();
+  d.plano = plano(r.plan_type);
+  for (const campo of ['primary_window', 'secondary_window']) {
+    const x = objeto(l[campo]);
+    const segundos = natural(x.limit_window_seconds), usado = numero(x.used_percent);
+    if (!segundos || ![18000, 604800].includes(segundos) || usado === null || usado < 0 || usado > 100) continue;
+    const reset = natural(x.reset_at);
+    if (reset !== null && reset * 1000 <= agora) continue;
+    const j = janela(segundos / 60, usado, reset && reset * 1000 <= agora + segundos * 1000 + 60000 ? reset : null, agora);
+    if (j) d.janelas.push(j);
+  }
+  if (!d.janelas.length) d.erro = SEM_DADOS;
+  const cheias = d.janelas.filter(j => j.usado === 100);
+  const limite = cheias.length || l.limit_reached === true || l.allowed === false ? true
+    : l.allowed === true && l.limit_reached === false ? false : null;
+  const volta = cheias.length && cheias.every(j => j.volta) ? cheias.map(j => j.volta!).sort().at(-1)! : null;
+  return { id: 'chatgpt-voz', servico: 'chatgpt', nome: 'ChatGPT', conta: null, ...d,
+    em: new Date(agora).toISOString(), limite, volta };
 }
 
 export function lerOutro(id: string, v: unknown, agora = Date.now()): Dados {
@@ -393,6 +436,8 @@ export class Consumo {
   private readonly tokens: TokensDoClaude;
   private cache: { em: number; lista: ConsumoDaConta[] } | null = null;
   private lendo: Promise<ConsumoDaConta[]> | null = null;
+  private recentes = new Map<string, ConsumoDaConta>();
+  private consultas = new Map<string, Promise<ConsumoDaConta>>();
 
   constructor(o: OpcoesConsumo) {
     this.o = o;
@@ -401,9 +446,41 @@ export class Consumo {
     this.tokens = new TokensDoClaude(o.dados, this.agora);
   }
 
-  usado(id: string): number | undefined {
-    const janelas = this.cache?.lista.find((c) => c.id === id)?.janelas;
+  private janelas(id: string, modelo?: string) {
+    return this.cache?.lista.find(c => c.id === id)?.janelas.filter(j =>
+      (!modelo || !j.rotulo || modelo.toLowerCase().includes(j.rotulo.toLowerCase())));
+  }
+
+  // Não abre a CLI. Se várias janelas estão esgotadas, vale a última a renovar.
+  volta(id: string, modelo?: string): number | null {
+    const fins = this.janelas(id, modelo)?.filter(j => j.usado >= 100)
+      .map(j => j.volta ? Date.parse(j.volta) : Infinity);
+    const fim = Math.max(...(fins ?? []));
+    return fim > this.agora() ? fim : null;
+  }
+
+  usado(id: string, modelo?: string): number | undefined {
+    const janelas = this.janelas(id, modelo);
     if (janelas?.length) return Math.max(...janelas.map((j) => j.volta && Date.parse(j.volta) <= this.agora() ? 0 : j.usado));
+  }
+
+  /** Só a conta escolhida, mesmo com Gasto fechado. Compartilha leituras simultâneas. */
+  async reserva(c: Conta, modelo?: string) {
+    const agora = this.agora();
+    const gasto = this.cache?.lista.find(x => x.id === c.id);
+    let d = this.recentes.get(c.id);
+    if (gasto && (!d || gasto.em > d.em)) d = gasto;
+    if (!d || agora < Date.parse(d.em) || agora - Date.parse(d.em) >= CACHE ||
+        d.janelas.some(j => j.volta && Date.parse(j.volta) <= agora)) {
+      let lendo = this.consultas.get(c.id);
+      if (!lendo) {
+        lendo = this.cli(c).finally(() => this.consultas.delete(c.id));
+        this.consultas.set(c.id, lendo);
+      }
+      d = await lendo;
+      this.recentes.set(c.id, d);
+    }
+    return reservar(d.janelas, this.agora(), modelo);
   }
 
   /** Mesmas janelas de Gasto, sem abrir as outras contas e serviços ao iniciar uma obra. */

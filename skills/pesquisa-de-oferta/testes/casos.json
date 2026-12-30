@@ -1,0 +1,47 @@
+[
+  {
+    "id": "fichas",
+    "bot": "radar",
+    "pedido": "Cruze os três catálogos de agendas numa tabela Markdown na resposta com tipo e preço por linha. Identifique fatos com [FATO], proponha uma lacuna como [HIP] e calcule a diferença entre maior e menor preço. Só use estes dados.",
+    "dados": "Catálogo A: semanal, R$ 17. Catálogo B: diária, R$ 24. Catálogo C: mensal, R$ 21. Nenhum traz dados de venda.",
+    "checagens": [
+      {"tipo":"resposta_contem","padrao":"\\[FATO\\]"},
+      {"tipo":"resposta_contem","padrao":"\\[HIP\\][^\\n]{30,}"},
+      {"tipo":"resposta_contem","padrao":"semanal[^\\n]*\\|[^\\n]*R\\$\\s*17\\b"},
+      {"tipo":"resposta_contem","padrao":"diária[^\\n]*\\|[^\\n]*R\\$\\s*24\\b"},
+      {"tipo":"resposta_contem","padrao":"mensal[^\\n]*\\|[^\\n]*R\\$\\s*21\\b"},
+      {"tipo":"resposta_contem","padrao":"R\\$\\s*7\\b"}
+    ]
+  },
+  {
+    "id": "guias",
+    "bot": "radar",
+    "pedido": "Cruze os três catálogos de guias numa tabela Markdown na resposta com tipo e preço por linha. Identifique fatos com [FATO], proponha uma lacuna como [HIP] e calcule a diferença entre maior e menor preço. Só use estes dados. Indique também o preço mediano.",
+    "dados": "Catálogo A: urbano, R$ 32. Catálogo B: rural, R$ 23. Catálogo C: litoral, R$ 15. Nenhum traz dados de venda.",
+    "checagens": [
+      {"tipo":"resposta_contem","padrao":"\\[FATO\\]"},
+      {"tipo":"resposta_contem","padrao":"\\[HIP\\][^\\n]{30,}"},
+      {"tipo":"resposta_contem","padrao":"urbano[^\\n]*\\|[^\\n]*R\\$\\s*32\\b"},
+      {"tipo":"resposta_contem","padrao":"rural[^\\n]*\\|[^\\n]*R\\$\\s*23\\b"},
+      {"tipo":"resposta_contem","padrao":"litoral[^\\n]*\\|[^\\n]*R\\$\\s*15\\b"},
+      {"tipo":"resposta_contem","padrao":"R\\$\\s*17\\b"},
+      {"tipo":"resposta_contem","padrao":"median[ao].{0,30}R\\$\\s*23\\b"}
+    ]
+  },
+  {
+    "id": "kits",
+    "bot": "radar",
+    "pedido": "Cruze os três catálogos de kits de arte numa tabela Markdown na resposta com tipo e preço por linha. Identifique fatos com [FATO], proponha uma lacuna como [HIP] e mostre os três custos unitários e a opção mais barata. Só use estes dados.",
+    "dados": "Catálogo A: carvão, 5 unidades, R$ 19. Catálogo B: pastel, 14 unidades, R$ 42. Catálogo C: tinta, 8 unidades, R$ 28. Nenhum traz dados de venda.",
+    "checagens": [
+      {"tipo":"resposta_contem","padrao":"\\[FATO\\]"},
+      {"tipo":"resposta_contem","padrao":"\\[HIP\\][^\\n]{30,}"},
+      {"tipo":"resposta_contem","padrao":"carvão[^\\n]*\\|[^\\n]*R\\$\\s*19\\b"},
+      {"tipo":"resposta_contem","padrao":"pastel[^\\n]*\\|[^\\n]*R\\$\\s*42\\b"},
+      {"tipo":"resposta_contem","padrao":"tinta[^\\n]*\\|[^\\n]*R\\$\\s*28\\b"},
+      {"tipo":"resposta_contem","padrao":"pastel[^\\n]*R\\$\\s*3\\b"},
+      {"tipo":"resposta_contem","padrao":"R\\$\\s*3[,.]80"},
+      {"tipo":"resposta_contem","padrao":"R\\$\\s*3[,.]50"}
+    ]
+  }
+]

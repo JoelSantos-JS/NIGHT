@@ -2,7 +2,7 @@
 nome: produto
 titulo: Produto low-ticket (estrutura, PDFs e bônus)
 motor: codex
-skills: [modelar-oferta, transformar-em-webapp, conta-da-assinatura, pesquisa-de-oferta, verificar-design]
+skills: [modelar-oferta, transformar-em-webapp, desenhar-tela, conta-da-assinatura, pesquisa-de-oferta, verificar-design, raio-x-do-publico]
 autonomia: rascunho
 pode_falar_com: [chefe, design, marketing]
 web: sim

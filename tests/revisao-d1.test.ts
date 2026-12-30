@@ -38,6 +38,14 @@ function montar(executar: (op: any, pedido: string) => Promise<void | string>, e
       return Object.assign(m, dados, { meta: { ...m.meta, ...dados.meta } });
     },
     esperas: async () => [],
+    fecharAjuda: async (id: string, meta: object, sintese?: object) => {
+      const m = mensagens[Number(id)];
+      if (!m.meta.ajudaPendente) return null;
+      delete m.meta.ajudaPendente;
+      Object.assign(m.meta, meta);
+      return sintese ? store.criarMensagem({ canal: m.canal, autor: m.autor, fio: m.fio, texto: '', estado: 'fila',
+        meta: { ...sintese, origemAjuda: id } }) : null;
+    },
     aceitarClaude: async (id: string) => {
       const m = mensagens[Number(id)];
       if (m.meta.seguiu) return false;
@@ -223,6 +231,8 @@ test('conferência do combinado corrige uma vez e mantém o elo no fechamento', 
   assert.equal(mensagens[2].meta.elo, 11);
   assert.equal(mensagens[3].meta.elo, 12);
   assert.equal(mensagens[3].meta.correcaoAcao, true);
+  assert.equal(mensagens[3].meta.origemAjuda, mensagens[2].id);
+  assert.equal(mensagens[2].meta.ajudaPendente, undefined);
 });
 
 test('a porta deixa passar só o que faltou e uma nova fala independente pode repetir a ação', async () => {

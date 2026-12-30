@@ -18,6 +18,29 @@ const clique = { nome: 'mcp:night/navegador_clicar', alvo: '{"item":1}', erro: t
 const leitura = { nome: 'mcp:night/navegador_ver', alvo: '{}' };
 const envio = { nome: 'mcp__night__email_enviar', alvo: '{}' };
 
+test('sucesso em outro destino não comprova a entrega declarada', () => {
+  const dono = { nome: 'mcp:night/whatsapp_avisar', alvo: '{}' };
+  const contato = { nome: 'mcp__night__whatsapp_enviar', alvo: '{}' };
+  for (const [relato, destino, outro] of [
+    ['Enviei a mensagem ao João.', contato, dono], ['Mandei o áudio para João.', contato, dono],
+    ['Enviei o e-mail ao João.', envio, contato], ['Enviei ao WhatsApp do dono.', dono, contato],
+    ['Enviei para você.', dono, contato], ['Enviei a mensagem ao João e avisei o dono.', contato, dono],
+    ['Mandei pro João.', contato, dono], ['Áudio enviado ao João.', contato, dono],
+  ] as const) {
+    const falha = { ...destino, erro: true } as const;
+    for (const usos of [[falha, outro], [outro]]) {
+      const c = conferirPorRegras(entrada(relato, ...usos));
+      assert.equal(c.semProva, true, relato);
+      assert.notEqual(c.veredito, 'pronto');
+    }
+    assert.equal(conferirPorRegras(entrada(relato, falha, outro, destino)).veredito, 'pronto', relato);
+  }
+  assert.equal(conferirPorRegras(entrada('Enviei.', { ...contato, erro: true }, dono)).semProva, true);
+  assert.equal(conferirPorRegras(entrada('Enviei pelo WhatsApp.', envio)).semProva, true);
+  assert.equal(conferirPorRegras(entrada('Enviei ao João e enviei ao dono.', dono)).semProva, true);
+  assert.equal(conferirPorRegras(entrada('Enviei ao dono.', { ...contato, erro: true }, dono)).semProva, false);
+});
+
 test('6: depois de um clique com erro, ler não prova alteração, independentemente da frase', async () => {
   for (const relato of ['Mandei o e-mail.', 'Tudo resolvido.']) {
     const e = entrada(relato, clique, leitura);

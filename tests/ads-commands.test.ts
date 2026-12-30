@@ -17,12 +17,13 @@ import { FakeLlm, resetTestDb, TEST_URL, truncateAll } from './helpers.ts';
 describe('regras de low-ticket e campanha', () => {
   const r = (t: string) => ruleIntent(t, []);
 
-  test('links da oferta saem com a URL original', () => {
-    assert.deepEqual(r('a página da oferta 2 é https://Loja.example/Rotina'),
+  test('links da oferta saem com a URL original', async () => {
+    const decidir = (texto: string, campo: string, numero: number) => new NightRouter({ id: 'falso', perguntar: async () => JSON.stringify({ campo, numero }) }, async () => []).route(texto, 'pt-BR').then(r => r.intent);
+    assert.deepEqual(await decidir('a página da oferta 2 é https://Loja.example/Rotina', 'pagina', 2),
       { kind: 'offer-link', number: 2, field: 'pagina', urls: ['https://Loja.example/Rotina'] });
-    assert.deepEqual(r('o checkout da oferta dois é https://pay.example/x.'),
+    assert.deepEqual(await decidir('o checkout da oferta dois é https://pay.example/x.', 'checkout', 2),
       { kind: 'offer-link', number: 2, field: 'checkout', urls: ['https://pay.example/x'] });
-    assert.deepEqual(r('as imagens da oferta 3 são https://a.example/1.png, https://a.example/2.png'),
+    assert.deepEqual(await decidir('as imagens da oferta 3 são https://a.example/1.png, https://a.example/2.png', 'imagens', 3),
       { kind: 'offer-link', number: 3, field: 'imagens', urls: ['https://a.example/1.png', 'https://a.example/2.png'] });
     assert.equal(r('a página da oferta 2 é http://inseguro.example')?.kind === 'offer-link', false, 'só https vira link');
   });
@@ -112,7 +113,12 @@ describe('coordenador: produto e campanha', () => {
   }
 
   const make = (opts: { conta?: string | null; reader?: MetaInsightsReader } = {}) => {
-    const llm = new FakeLlm();
+    // Quem entende o pedido de cadastrar endereço é a IA; aqui ela é de mentira e lê o pedido do teste.
+      const llm = new FakeLlm((m) => {
+        const p = m.at(-1)!.content, numero = Number(/da oferta (\d+)/.exec(p)?.[1]);
+        const campo = p.includes('as imagens da oferta') ? 'imagens' : p.includes('o checkout da oferta') ? 'checkout' : 'pagina';
+        return p.startsWith('Responda null salvo') ? JSON.stringify({ campo, numero }) : 'ok';
+      });
     return new NightCoordinator(mem, new NightRouter(llm, async () => []), { chatters: [llm],
       radar, links, campaign: { writer, adAccountId: opts.conta === undefined ? 'act_1' : opts.conta },
       campaignReader: opts.reader,

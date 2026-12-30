@@ -124,3 +124,18 @@ test('pela conversa: o endereço abre de verdade, separado do painel, e publicar
     assert.equal((await c.ler('sites')).sites[0].nome, 'cobra');
   } finally { await c.fechar(); }
 });
+
+test('duas publicações do mesmo app saem uma depois da outra', async () => {
+  const pasta = mkdtempSync(join(tmpdir(), 'site-')), de = join(pasta, 'loja'); mkdirSync(de); writeFileSync(join(de, 'index.html'), 'um');
+  const s = new Sites({ pasta: join(pasta, 'ar'), token: () => null });
+  s.colocar('design', de, 'loja', 'loja');
+  let juntas = 0, maximo = 0; const foi: string[] = [];
+  (s as unknown as { publicarAgora: (n: string, em: string, a: { dados: Buffer }[]) => Promise<void> }).publicarAgora = async (_n, _em, a) => {
+    foi.push(a[0]!.dados.toString()); maximo = Math.max(maximo, ++juntas); await new Promise(ok => setTimeout(ok, 5)); juntas--;
+  };
+  const todas = [s.publicar('loja'), s.publicar('loja')];
+  writeFileSync(join(de, 'index.html'), 'dois, sem aprovação'); s.colocar('design', de, 'loja', 'loja');
+  await Promise.all(todas);
+  assert.equal(maximo, 1);
+  assert.deepEqual(foi, ['um', 'um'], 'vai a versão aprovada');
+});

@@ -1,26 +1,35 @@
 // A casca da tela: barra do lado, endereços (#/...), o que muda sozinho (eventos) e a busca rápida.
-import { $, h, por, ler, fazer, icone, avatar, quando, recado, janela, texto, campo, varias, acao, confirmar, menu, trocar, nomeDe, duracao, pintarTime } from './nucleo.js';
-import { conversa, abrirFio } from './conversa.js';
+import { $, h, por, ler, fazer, subir, icone, avatar, quando, recado, janela, texto, campo, varias, acao, confirmar, menu, trocar, nomeDe, duracao, pintarTime } from './nucleo.js';
+import { conversa, abrirFio, passoCurto } from './conversa.js';
+import { escritorio } from './escritorio.js';
 import { inicio } from './inicio.js';
 import { comeco } from './comeco.js';
 import { idioma, usarIdioma } from './idioma.js';
 import { equipe, paginaDoBot, novoBot } from './equipe.js';
 import { tarefas } from './tarefas.js';
-import { rotinas } from './rotinas.js';
 import { arquivos, arquivo } from './arquivos.js';
 import { docs, doc } from './docs.js';
 import { ferramentas, navegador } from './ferramentas.js';
 import { garimpo } from './garimpo.js';
 import { habilidades } from './habilidades.js';
+import { principios } from './principios.js';
 import { gasto, ajustes, avisos } from './ajustes.js';
+import { sessaoDaVoz } from './voz.js';
+import { receberRecorte } from './recorte.js';
+import { RECORTE } from './en.js';
 
 export const app = { resumo: { canais: [], bots: [], vivos: [], avisosNovos: 0, aprovacoes: 0 }, bot: (n) => app.resumo.bots.find((b) => b.nome === n) || { nome: n }, ir: (r) => { location.hash = r; }, ouvintes: new Set() };
 
 /** Convidado só tem as conversas dos grupos dele; o servidor recusa o resto de qualquer jeito. */
 const soConversa = () => Boolean(app.resumo.pessoa);
-const TELAS = { inicio, comeco, conversa: (v, a) => conversa(v, a[0], a[1]), conversas: telaDeConversas, equipe, bot: (v, a) => paginaDoBot(v, a[0], a[1]), 'novo-bot': novoBot, tarefas, rotinas, arquivos, arquivo: (v, a) => arquivo(v, a[0], a.slice(1).join('/')), garimpo, docs, doc: (v, a) => doc(v, a[0]), ferramentas, navegador: (v, a) => (a[0] ? navegador(v, a[0]) : ferramentas(v)), habilidades, gasto, ajustes, avisos, mais: telaMais };
-const MENU = [['inicio', 'Início'], ['tarefas', 'Tarefas'], ['rotinas', 'Rotinas'], ['arquivos', 'Arquivos'], ['docs', 'Documentos', 'Textos seus que os bots leem e escrevem']];
-const MAIS = [['garimpo', 'Garimpo', 'O que parece vender bem nos anúncios'], ['equipe', 'Equipe', 'Quem está no time, e criar um bot'], ['habilidades', 'Habilidades', 'O que os bots sabem fazer passo a passo'], ['ferramentas', 'Ferramentas', 'Contas e programas que eles podem usar'], ['gasto', 'Gasto', 'Quanto cada um usou do seu plano'], ['ajustes', 'Ajustes', 'Seu nome, contas, avisos e celular']];
+window.aoRecorte?.(receberRecorte(() => ({
+  bots: soConversa() ? [] : app.resumo.bots.filter(b => !b.pausado).map(b => [b.nome, nomeDe(b.nome)]),
+  tema: document.documentElement.dataset.tema, frases: idioma() === 'en' ? RECORTE : {},
+  sessao: sessaoDaVoz(),
+}), subir, fazer));
+const TELAS = { inicio, escritorio: (v) => escritorio(v, app, passoCurto, resumo), comeco, conversa: (v, a) => conversa(v, a[0], a[1]), conversas: telaDeConversas, equipe, bot: (v, a) => paginaDoBot(v, a[0], a[1]), 'novo-bot': novoBot, tarefas, arquivos, arquivo: (v, a) => arquivo(v, a[0], a.slice(1).join('/')), garimpo, docs, doc: (v, a) => doc(v, a[0]), ferramentas, navegador: (v, a) => (a[0] ? navegador(v, a[0]) : ferramentas(v)), habilidades, principios: v => principios(v, app.resumo), gasto, ajustes, avisos, mais: telaMais };
+const MENU = [['inicio', 'Início'], ['escritorio', 'Escritório', 'Veja o time na base lunar'], ['tarefas', 'Tarefas'], ['arquivos', 'Arquivos'], ['docs', 'Documentos', 'Textos seus que os bots leem e escrevem']];
+const MAIS = [['garimpo', 'Garimpo', 'O que parece vender bem nos anúncios'], ['equipe', 'Equipe', 'Quem está no time, e criar um bot'], ['principios', 'Princípios e metas', 'Como decidir e medir resultados'], ['habilidades', 'Habilidades', 'O que os bots sabem fazer passo a passo'], ['ferramentas', 'Ferramentas', 'Contas e programas que eles podem usar'], ['gasto', 'Gasto', 'Quanto cada um usou do seu plano'], ['ajustes', 'Ajustes', 'Seu nome, contas, avisos e celular']];
 
 /** O que o bot está fazendo agora: 'anda', 'pede' ou nada. */
 export const faseDe = (n) => (app.resumo.pedindo?.includes(n) ? 'pede' : app.resumo.vivos.some((v) => v.bot === n && !v.frente) ? 'anda' : '');
@@ -31,12 +40,17 @@ export const nomeDaConversa = (c) => (c.tipo === 'grupo' ? c.nome : nomeDe(c.nom
 const previa = (c) => { const u = c.ultima; if (!u) return app.bot(c.nome).titulo || c.topico || (c.tipo === 'grupo' ? c.bots.map(nomeDe).join(', ') : c.id === 'night' ? 'O que está rodando, avisos e pesquisa rápida' : 'Nenhuma mensagem ainda'); const t = u.texto.replace(/[*_`#>]+/g, '').replace(/\s+/g, ' ').trim(); return `${u.autor === 'voce' ? 'Você: ' : c.tipo === 'grupo' ? `${nomeDe(u.autor)}: ` : ''}${t || (u.estado === 'fila' ? 'na fila' : u.estado === 'parada' ? 'parada' : 'escrevendo')}`; };
 const linhaDoBot = (c) => { const v = c.tipo === 'direto' && app.resumo.vivos.find((x) => x.bot === c.nome && !x.frente); const f = c.tipo === 'direto' ? faseDe(c.nome) : ''; const tempo = v ? duracao(v.desde).replace(/ \d+ s$/, '') : ''; return f === 'pede' ? 'Precisa do seu sim' : v ? `Trabalhando há ${tempo}` : previa(c); };
 
-/** Para onde um aviso leva: uma conversa, um arquivo ou o início. */
-const doAviso = (onde) => (!onde || onde === 'inicio' ? '#/inicio' : onde === 'garimpo' ? '#/garimpo' : onde.startsWith('arquivo:') ? `#/arquivo/${onde.slice(8)}` : `#/conversa/${encodeURIComponent(onde)}`);
+export function doAviso(onde) {
+  if (!onde || onde === 'inicio') return '#/inicio';
+  if (onde === 'rotinas' || onde === 'whatsapp') return '#/ajustes/' + onde;
+  if (onde === 'garimpo' || onde === 'equipe') return '#/' + onde;
+  return onde.startsWith('arquivo:') ? `#/arquivo/${onde.slice(8)}` : `#/conversa/${encodeURIComponent(onde)}`;
+}
 
 let atual = null;
 export async function desenhar() {
   const [nome, ...args] = (location.hash.replace(/^#\/?/, '') || 'inicio').split('/').map((x) => { try { return decodeURIComponent(x); } catch { return x; } });
+  if (nome === 'rotinas') { location.replace('#/ajustes/rotinas'); return; }
   if (nome === 'ir') { location.replace(doAviso(args.join('/'))); return; }
   const fn = soConversa() ? (nome === 'conversa' ? TELAS.conversa : telaDeConversas) : TELAS[nome] || inicio;
   atual?.sair?.();
@@ -82,7 +96,7 @@ export function lado() {
       grupos.length || soConversa() ? h('div.lado-t', h('span', 'Grupos')) : null, grupos.slice(0, soConversa() ? 99 : 3).map((c) => itemDeConversa(c)), !soConversa() && sobram > 0 ? h('a.ver-mais', { href: '#/conversas' }, `Ver mais ${sobram}`) : null,
       soConversa() ? null : [h('div.lado-t', h('span', 'Time'), h('button.ib', { type: 'button', title: 'Criar', 'aria-label': 'Criar bot ou grupo', onclick: (e) => menu(e.currentTarget, [{ texto: 'Criar um bot', fn: () => app.ir('#/novo-bot') }, { texto: 'Criar um grupo', fn: () => novoGrupo() }]) }, icone('mais'))),
         diretos.length ? diretos.map((c) => itemDeConversa(c)) : h('p.falta-lua', 'Ninguém ainda. Conte ao Dr. Lune o que você precisa e ele monta o time.'), night ? itemDeConversa(night) : null]),
-    h('div.lado-pe', soConversa() ? h('form', { method: 'post', action: '/sair' }, h('p.sub', `${app.resumo.pessoa}, você entrou por convite.`), h('button.b.lk', 'Sair')) : [...MENU.slice(0, 4), ['mais', 'Mais']].map(nav)));
+    h('div.lado-pe', soConversa() ? h('form', { method: 'post', action: '/sair' }, h('p.sub', `${app.resumo.pessoa}, você entrou por convite.`), h('button.b.lk', 'Sair')) : [...MENU.slice(0, -1), ['mais', 'Mais']].map(nav)));
   $('.lado-rola', l).scrollTop = rolagem;
   const cel = soConversa() ? [['conversas', 'Conversas']] : [['inicio', 'Início'], ['conversas', 'Conversas'], ['tarefas', 'Tarefas'], ['avisos', 'Avisos'], ['mais', 'Mais']];
   const novas = r.canais.reduce((a, c) => a + c.novas, 0);
@@ -99,7 +113,7 @@ function telaDeConversas(v) {
   pinta();
   return { ouvir: (e) => { if (e.tipo === 'resumo') pinta(); } };
 }
-function telaMais(v) { trocar(v, h('header.topo', h('div.topo-t', h('h1', 'Mais'))), h('div.lista', [...(matchMedia('(max-width: 760px)').matches ? [['rotinas', 'Rotinas', 'O que eles fazem sozinhos no horário'], ['arquivos', 'Arquivos', 'Tudo que eles já entregaram']] : []), MENU[4], ...MAIS].map(([id, n, s]) => h('a.lin', { href: `#/${id}` }, icone(id), h('span.lin-t', h('strong', n), h('span.sub', s)))))); }
+function telaMais(v) { trocar(v, h('header.topo', h('div.topo-t', h('h1', 'Mais'))), h('div.lista', [...(matchMedia('(max-width: 760px)').matches ? [MENU[1], ['arquivos', 'Arquivos', 'Tudo que eles já entregaram']] : []), MENU.at(-1), ...MAIS].map(([id, n, s]) => h('a.lin', { href: `#/${id}` }, icone(id), h('span.lin-t', h('strong', n), h('span.sub', s)))))); }
 
 export function novoGrupo() {
   const nome = texto('', { maxLength: 60, placeholder: 'Lançamento de janeiro' }); const topico = texto('', { maxLength: 300, placeholder: 'Do que este grupo trata (os bots leem)' });
@@ -130,7 +144,7 @@ function busca() {
     if (!itens.length) trocar(lista, h('p.sub', 'Nada com essas palavras.'));
   };
   const filtra = (t) => { const q = t.toLowerCase(); return [
-    ['Ir para', [...MENU, ...MAIS, ['novo-bot', 'Criar um bot']].filter(([, n]) => n.toLowerCase().includes(q)).map(([id, n]) => ({ nome: n, para: `#/${id}` }))],
+    ['Ir para', [...MENU, ...MAIS, ['ajustes/rotinas', 'Rotinas'], ['novo-bot', 'Criar um bot']].filter(([, n]) => n.toLowerCase().includes(q)).map(([id, n]) => ({ nome: n, para: `#/${id}` }))],
     ['Conversas', app.resumo.canais.filter((c) => nomeDaConversa(c).toLowerCase().includes(q) || c.nome.toLowerCase().includes(q)).slice(0, 8).map((c) => ({ nome: nomeDaConversa(c), sub: app.bot(c.nome).titulo || c.topico, para: `#/conversa/${encodeURIComponent(c.id)}` }))]]; };
   const roda = async () => {
     const t = i.value.trim(); const n = ++vez; pinta(filtra(t));
@@ -150,7 +164,7 @@ function busca() {
 }
 addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); busca(); }
-  if (!soConversa() && e.altKey && /^[1-5]$/.test(e.key)) { e.preventDefault(); app.ir(`#/${MENU[Number(e.key) - 1][0]}`); }
+  if (!soConversa() && e.altKey && /^[1-5]$/.test(e.key) && MENU[Number(e.key) - 1]) { e.preventDefault(); app.ir(`#/${MENU[Number(e.key) - 1][0]}`); }
 });
 
 // ---------- Eventos ----------
@@ -169,11 +183,14 @@ function faixaDaTela(estado) {
   document.body.prepend(h('div.tela-ao-vivo', { role: 'status' }, h('span', 'Dr. Lune está vendo a sua tela'), parar));
 }
 
-let pedindo = null;
+let pedindo = null, versaoResumo = 0;
 export async function resumo() {
   pedindo ??= (async () => { await new Promise((ok) => setTimeout(ok, 60)); pedindo = null;
+    const vez = ++versaoResumo;
+    const dados = await ler('resumo');
+    if (vez !== versaoResumo) return;
     const anterior = app.resumo.idioma;
-    app.resumo = await ler('resumo');
+    app.resumo = dados;
     // Uma mudança pelo painel já vale na próxima pintura, sem interromper a ligação.
     if (anterior && anterior !== app.resumo.idioma && !app.resumo.pessoa) usarIdioma(app.resumo.idioma);
     pintarTime(app.resumo.bots); faixaDaTela(app.resumo.telaAoVivo); lado(); atual?.ouvir?.({ tipo: 'resumo' }); })();
@@ -188,11 +205,10 @@ async function avisoDaAba() {
   const n = new Notification(a.titulo, { body: a.texto, tag: a.id, icon: '/tela/icone-192.png' });
   n.onclick = () => { focus(); app.ir(doAviso(a.onde)); n.close(); };
 }
-function ligarEventos() {
+function ligarEventos(caiu = false) {
   const es = new EventSource('/api/casa/eventos');
-  let caiu = false;
   es.onopen = () => { document.body.classList.remove('sem-conexao'); if (caiu) { caiu = false; resumo().then(desenhar, () => {}); } };
-  es.onerror = () => { caiu = true; document.body.classList.add('sem-conexao'); if (es.readyState === 2) setTimeout(ligarEventos, 3000); };
+  es.onerror = () => { caiu = true; document.body.classList.add('sem-conexao'); if (es.readyState === 2) setTimeout(() => ligarEventos(true), 3000); };
   es.onmessage = (m) => {
     const e = JSON.parse(m.data);
     if (e.tipo === 'ligar') return void import('./voz.js').then((x) => x.tocar(e));

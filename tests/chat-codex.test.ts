@@ -349,7 +349,10 @@ for (const modo of ['', 'trave']) test('parar interrompe o turno ' + modo, async
   const pedido = c.conversar('aguarde ' + modo);
   await c.iniciou(pedido);
   c.time.cancelar(c.bot.nome);
-  assert.equal((await pedido).raiz.rodada?.rodada.estado, 'falhou');
+  const rodada = (await pedido).raiz.rodada!.rodada;
+  assert.equal(rodada.estado, 'terminou');
+  assert.equal(rodada.veredito, null);
+  assert.equal(rodada.conferencia?.por, 'interrompida');
   assert.deepEqual(c.pedidos('turn/interrupt'), [{ threadId: 'fio1', turnId: 'vez1' }]);
   assert.equal(c.paradas(), modo ? 1 : 0);
   assert.equal(c.exec.length, 0);

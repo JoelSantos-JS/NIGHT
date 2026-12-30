@@ -5,12 +5,12 @@ description: Use para transformar a copy de uma oferta numa página de vendas de
 
 # Montar a página de vendas
 
+Antes de criar a página, consulte `especialistas_buscar` e cite o canal, o minuto e o link da ideia que usar.
 A página é uma vendedora, não um documento bonito. Quem olha tem de ver o produto e querer aquilo antes de ler.
 
 ## 1. Antes de abrir o editor
 - Leia o pagina.md se houver. Se a primeira tela falhou no leitor_frio, indique o risco e entregue o pedido.
-- Veja de 2 a 3 páginas que vendem para o mesmo público, no celular. Anote o que faz parecer loja de verdade: tamanho do título, foto, ritmo das seções, card da oferta. Use o jeito, nunca a imagem ou o texto delas.
-- Escolha uma direção em uma frase, que venha do público e do produto ("mesa de cozinha, fim de tarde, papel e lápis de cor"). Todas as imagens e cores saem dela.
+- Antes de criar imagens ou HTML, siga `desenhar-tela`. Compare as duas aberturas com a copy e o produto reais. Use a direção escolhida na página inteira.
 
 ## 2. As imagens
 Faça a lista antes de criar. O mínimo:
@@ -44,8 +44,8 @@ Faça a lista antes de criar. O mínimo:
 
 ## 4. Conferir
 1. Rode a verificar-design. Ela reprova primeira tela sem imagem de verdade ou sem botão.
-2. Chame `leitor_frio` com `verificacao/primeira-tela.txt`.
-3. Olhe os dois prints como comprador: dá para saber o que é só pelas imagens? O olho vai ao botão? Alguma parte parece feita às pressas? Mude as 3 piores e tire os prints de novo.
+2. Use a leitura dos dez perfis feita em verificar-design. Só se a ferramenta `testar_clientes` estiver indisponível, chame `leitor_frio` com `verificacao/primeira-tela.txt`.
+3. Feche `desenhar-tela` com notas nos dois tamanhos, leitura independente só do print e correções. O leitor da copy avalia o texto separadamente.
 
 ## O ChatGPT não está ligado?
 Monte tudo o que não depende de imagem criada, use fotos das folhas ou telas reais do produto, ou foto livre para uso comercial (Unsplash, Pexels), com o link no `LEIA.md`, e deixe em `imagens.md` o pedido pronto de cada imagem que falta, com o nome do arquivo que ela vai ter na página. Diga ao Joel, em uma frase, que falta ligar o ChatGPT para as fotos.

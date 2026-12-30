@@ -5,6 +5,7 @@ description: Use quando houver uma gravação bruta para editar (aula, YouTube, 
 
 # Editar vídeo
 
+Antes de criar um criativo em vídeo, consulte `especialistas_buscar` e cite o canal, o minuto e o link da ideia que usar.
 O que se paga a um editor numa gravação falada é quase sempre isto: tirar o que sobra, dar ritmo ao miolo e caprichar no primeiro e no último minuto. Dá para entregar no mesmo dia.
 
 ## 1. Veja antes de cortar

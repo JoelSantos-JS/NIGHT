@@ -211,11 +211,18 @@ export async function navegador(v, bot) {
     await comandos;
   };
   const pinta = () => {
+    if (est?.loginManual) {
+      barra.hidden = passos.hidden = true;
+      trocar(aviso, 'Entre no YouTube na janela do computador. Feche todas as janelas desse perfil antes de devolver.');
+      trocar(topoA, acao('b.forte', 'Fechei e quero devolver', async () => { const r = await fazer('olheiro-contas', { terminei: true }); await pega(); return r; }));
+      return;
+    }
     tela.classList.toggle('minha', !!est?.assumido);
     const e = est?.ensinando; passos.hidden = !e; if (e) trocar(passos, h('h2', 'O que ele anotou'), e.length ? h('ol', e.slice(-12).map((x) => h('li', x))) : h('p.sub', 'Abra o site e faça a tarefa.'));
     trocar(aviso, e ? 'Ele está vendo. Senha não é gravada.' : !est?.aberto ? 'Fechado. Assuma para abrir, ou espere o bot usar.' : est.assumido ? 'Com você: clique e digite na tela. O bot espera você devolver. O que você digita aqui não vai para o bot.' : 'Você está vendo o bot usar.');
     if (e) trocar(topoA, acao('b.forte', 'Terminei', async () => { ensina(); return null; }), acao('b', 'Cancelar', async () => { limparPendencias(); await comandos; const r = await fazer('navegador-assumir', { bot, sim: false }); await pega(); return r; }));
     else trocar(topoA, bot === 'reuniao' ? acao('b.perigo', 'Sair da reunião', async () => fazer('meet-sair')) : SEM_BOT[bot] ? '' : acao('b', 'Ensinar', async () => { const r = await fazer('ensinar', { bot }); await pega(); tela.focus(); return r; }), acao(est?.assumido ? 'b.forte' : 'b', est?.assumido ? 'Devolver ao bot' : 'Assumir', async () => { const assumir = !est?.assumido; if (!assumir) await terminarEntrada(); const r = await fazer('navegador-assumir', { bot, sim: assumir }); await pega(); if (est?.assumido) tela.focus(); return r; }), est?.aberto ? acao('b', 'Fechar', async () => { await terminarEntrada(); const r = await fazer('navegador-fechar', { bot }); await pega(); return r; }) : '');
+    if (bot === 'olheiro' && !est?.aberto) topoA.prepend(acao('b.forte', 'Entrar no YouTube', async () => { const r = await fazer('olheiro-contas'); await pega(); return r; }));
     barra.hidden = !est?.assumido; if (document.activeElement !== end) end.value = est?.url || '';
   };
   let ultimaLeitura = 0;

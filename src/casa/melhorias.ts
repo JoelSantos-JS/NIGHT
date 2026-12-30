@@ -7,7 +7,10 @@
 //   senha, internet, outros programas ou o que apaga: ele vê linha por linha e decide;
 // - os arquivos de antes ficam guardados: ele desfaz com um toque, e se o programa não abrir, volta sozinho
 //   (src/app/melhoria-guarda.mjs).
+import { emFundo } from '../core/em-fundo.ts';
+import { medirOperacao } from '../app/operacao.ts';
 import { spawn } from 'node:child_process';
+import { setTimeout as esperar } from 'node:timers/promises';
 import { createHash, randomBytes } from 'node:crypto';
 import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { copyFile, rm } from 'node:fs/promises';
@@ -147,13 +150,26 @@ const rodarNode: Rodar = (args, o) => new Promise((ok) => {
   p.on('error', (e) => { clearTimeout(t); ok({ code: null, saida: e.message }); }); p.on('close', (code, signal) => { clearTimeout(t); ok({ code: signal || p.killed ? null : code, saida: s }); });
 });
 
+// Retire do caminho antes da próxima operação. A árvore pode levar segundos para sumir no Windows.
+function retirar(pasta: string) {
+  if (!existsSync(pasta)) return;
+  const antiga = pasta + '-removendo-' + randomBytes(4).toString('hex');
+  renameSync(pasta, antiga);
+  void rm(antiga, { recursive: true, force: true, maxRetries: 3 }).catch(e => console.error('[melhoria]', e));
+}
+
 export class Melhorias {
   readonly pasta: string;
   private readonly emProva = new Map<string, string>();
   private readonly prontas = new Map<string, Conferida>();
   private readonly duracoes = new Map<string, number>();
   private readonly aprovados = new Map<string, Map<string, { chave: string; passaram: number }>>();
-  constructor(private readonly o: { raiz: string; oficina: () => string; rodar?: Rodar; agora?: () => Date }) { this.pasta = path.join(o.raiz, '.melhorias'); }
+  constructor(private readonly o: { raiz: string; oficina: () => string; rodar?: Rodar; agora?: () => Date; emLigacao?: () => boolean }) { this.pasta = path.join(o.raiz, '.melhorias'); }
+
+  async esperarLigacao(signal?: AbortSignal): Promise<void> {
+    while (this.o.emLigacao?.()) await esperar(1000, undefined, { signal });
+    signal?.throwIfAborted();
+  }
 
   /** Motivo para não dar, ou null. No app instalado o código já vem montado e sem os testes. */
   impede(): string | null {
@@ -169,6 +185,10 @@ export class Melhorias {
     return readdirSync(this.pasta).filter((x) => /^m[0-9a-f]{8}$/.test(x) && existsSync(path.join(this.pasta, x, 'melhoria.json'))).map((x) => this.achar(x)).sort((a, b) => b.criadaEm.localeCompare(a.criadaEm));
   }
   copia(id: string): string { this.ficha(id); return path.join(this.o.oficina(), id); }
+
+  copiar(bot: string, pedido: string) {
+    return fundo('abrir', this.o.raiz, this.o.oficina(), bot, pedido);
+  }
 
   /** A via manual só descarta a cópia manual anterior. */
   abrir(bot: string, pedido: string): Melhoria {
@@ -203,24 +223,27 @@ export class Melhorias {
       const lotes = await Promise.allSettled(LEVA.filter(x => existsSync(path.join(this.o.raiz, x))).map(copiar));
       for (const lote of lotes) if (lote.status === 'rejected') throw lote.reason;
       sinal.throwIfAborted();
-      return this.registrar(id, bot, pedido, true);
-    } catch (e) { this.tirarCopia(id); rmSync(path.join(this.pasta, id), { recursive: true, force: true }); throw e; }
+      writeFileSync(path.join(alvo, '.andamento-da-obra.md'), 'Feito:\nO que falhou e motivo:\nPróximo passo:\n');
+      const base = await fundo('retrato', alvo);
+      sinal.throwIfAborted();
+      return this.registrar(id, bot, pedido, true, base);
+    } catch (e) { this.tirarCopia(id); retirar(path.join(this.pasta, id)); throw e; }
   }
 
-  private registrar(id: string, bot: string, pedido: string, obra: boolean) {
+  private registrar(id: string, bot: string, pedido: string, obra: boolean, base = retrato(this.copia(id))) {
     const alvo = this.copia(id);
     symlinkSync(path.join(this.o.raiz, 'node_modules'), path.join(alvo, 'node_modules'), 'junction');
     const m = this.gravar({ id, bot, ...(obra ? { obra } : {}), pedido: pedido.slice(0, 600), resumo: '', estado: 'aberta', criadaEm: (this.o.agora?.() ?? new Date()).toISOString(), arquivos: [] });
-    writeFileSync(path.join(this.pasta, id, 'base.json'), JSON.stringify([...retrato(alvo)]));
+    writeFileSync(path.join(this.pasta, id, 'base.json'), JSON.stringify([...base]));
     return m;
   }
   largar(id: string): void {
     const m = this.achar(id); if (m.estado === 'no-ar' || m.estado === 'aplicando') throw new Error('essa já está no ar: desfaça antes');
-    this.tirarCopia(id); this.prontas.delete(id); if (m.estado !== 'desfeita') rmSync(path.join(this.pasta, id), { recursive: true, force: true });
+    this.tirarCopia(id); this.prontas.delete(id); if (m.estado !== 'desfeita') retirar(path.join(this.pasta, id));
   }
   private tirarCopia(id: string): void {
     this.aprovados.delete(id);
-    const c = this.copia(id); if (existsSync(c)) { rmSync(path.join(c, 'node_modules'), { force: true }); rmSync(c, { recursive: true, force: true }); }
+    const c = this.copia(id); if (existsSync(c)) { rmSync(path.join(c, 'node_modules'), { force: true }); retirar(c); }
   }
 
   mudancas(id: string, obra = false) {
@@ -248,6 +271,12 @@ export class Melhorias {
     return { conflito, arquivos, problemas, diferenca: partes.join('\n\n'), atencao: [...atencao] };
   }
 
+  comparar(id: string, obra: boolean) {
+    // Queda no meio da contraprova deixa o código antigo na cópia. Durante uma contraprova viva, quem restaura é ela.
+    if (!this.emProva.has(id)) this.restaurarProva(id);
+    return fundo('mudancas', this.o.raiz, this.o.oficina(), id, obra);
+  }
+
   diferencaDaObra(id: string) {
     // A contraprova troca temporariamente o código pelo original.
     const ativa = this.emProva.get(id);
@@ -264,7 +293,8 @@ export class Melhorias {
     const m = this.achar(id); if (m.estado !== 'aberta' && m.estado !== 'pronta') throw new Error('essa já foi fechada: abra outra');
     if (!!m.obra !== obra) throw new Error('essa cópia pertence a outro trabalho');
     this.restaurarProva(id);
-    const v = this.mudancas(id, obra); const chave = sha(JSON.stringify(v.arquivos)); const ja = this.prontas.get(id);
+    const v = await this.comparar(id, obra); sinal?.throwIfAborted();
+    const chave = sha(JSON.stringify(v.arquivos)); const ja = this.prontas.get(id);
     if (ja?.ok && ja.chave === chave && !v.problemas.length) { await revisar?.(ja); return ja; }
     const r: Conferida = { ok: false, ...v, testes: '', chave }; if (v.problemas.length) return r;
     const leitura = revisar?.(r);
@@ -288,7 +318,8 @@ export class Melhorias {
     sinal?.throwIfAborted();
     if (tipos.code !== 0) { r.problemas.push(`o verificador de tipos reclamou:\n${tipos.saida.slice(0, 3000)}`); return r; }
     const mudados = new Map(r.arquivos.map(a => [a.caminho, a.hash]));
-    const quais = planoDeTestes(copia, mudados);
+    const quais = await fundo('planoDeTestes', copia, mudados);
+    sinal?.throwIfAborted();
     const cache = obra ? this.aprovados.get(id) ?? new Map<string, { chave: string; passaram: number }>() : undefined;
     if (cache) this.aprovados.set(id, cache);
     let passaram = 0;
@@ -425,11 +456,34 @@ export class Melhorias {
 
   /** Depois do sim: põe no lugar exatamente o que foi conferido e mostrado. */
   porNoLugar(id: string, chave: string, resumo: string, obra = false): Melhoria {
+    return this.aplicar(id, chave, resumo, obra, this.mudancas(id, obra));
+  }
+
+  // Comparação pesada fora do processo. A troca e a última validação dos alvos são indivisíveis.
+  async instalar(id: string, chave: string, resumo: string, obra: boolean, sinal: AbortSignal) {
+    let v;
+    do {
+      await this.esperarLigacao(sinal);
+      v = await this.comparar(id, obra);
+    } while (this.o.emLigacao?.());
+    sinal.throwIfAborted();
+    if (obra && existsSync(path.join(this.pasta, 'pendente.json'))) return 'pendente';
+    if (obra && v.conflito) return false;
+    medirOperacao('obra.instalar', () => this.aplicar(id, chave, resumo, obra, v));
+    return true;
+  }
+
+  private aplicar(id: string, chave: string, resumo: string, obra: boolean, v: ReturnType<Melhorias['mudancas']>) {
     const m = this.achar(id); if (!!m.obra !== obra) throw new Error('essa cópia pertence a outro trabalho');
-    const v = this.mudancas(id, obra);
     if (v.problemas.length) throw new Error(v.problemas[0]);
     if (sha(JSON.stringify(v.arquivos)) !== chave || this.prontas.get(id)?.chave !== chave) throw new Error('a cópia mudou depois do sim: confira e peça de novo');
     if (existsSync(path.join(this.pasta, 'pendente.json'))) throw new Error('a melhoria anterior ainda não foi aberta: feche e abra o DarkLune antes de pôr outra');
+    const base = new Map(JSON.parse(readFileSync(path.join(this.pasta, id, 'base.json'), 'utf8')) as [string, string][]);
+    for (const a of v.arquivos) {
+      const real = path.join(this.o.raiz, a.caminho);
+      if ((existsSync(real) ? sha(readFileSync(real)) : undefined) !== base.get(a.caminho)
+        || sha(readFileSync(path.join(this.copia(id), a.caminho))) !== a.hash) throw new Error('o programa ou a cópia mudou depois do sim: confira de novo');
+    }
     const antes = path.join(this.pasta, id, 'antes');
     for (const a of v.arquivos) if (!a.novo) { const g = path.join(antes, a.caminho); mkdirSync(path.dirname(g), { recursive: true }); copyFileSync(path.join(this.o.raiz, a.caminho), g); }
     // A ficha e o aviso vêm antes do primeiro arquivo: se cair no meio, a próxima abertura sabe voltar.
@@ -466,7 +520,7 @@ export class Melhorias {
       throw e;
     }
     this.tirarCopia(id); this.prontas.delete(id);
-    if (obra) rmSync(path.join(this.pasta, id, 'original'), { recursive: true, force: true });
+    if (obra) retirar(path.join(this.pasta, id, 'original'));
     return feita;
   }
 
@@ -478,6 +532,7 @@ export class Melhorias {
 
   /** Volta ao que era. Só se ninguém mexeu nos arquivos depois. */
   async desfazer(id: string): Promise<Melhoria> {
+    await this.esperarLigacao();
     const m = this.achar(id); if (m.estado !== 'no-ar') throw new Error('essa melhoria não está no ar');
     for (const a of m.arquivos) { const p = path.join(this.o.raiz, a.caminho); if (!existsSync(p) || sha(readFileSync(p)) !== a.hash) throw new Error(`${a.caminho} mudou depois desta melhoria: desfaça a mais nova antes`); }
     // @ts-expect-error JavaScript puro de propósito
@@ -486,3 +541,13 @@ export class Melhorias {
     return this.gravar({ ...m, estado: 'desfeita', desfeitaEm: (this.o.agora?.() ?? new Date()).toISOString() });
   }
 }
+
+const fundo = emFundo(import.meta.url, {
+  retrato, planoDeTestes,
+  abrir(raiz: string, oficina: string, bot: string, pedido: string): Melhoria {
+    return new Melhorias({ raiz, oficina: () => oficina }).abrir(bot, pedido);
+  },
+  mudancas(raiz: string, oficina: string, id: string, obra: boolean): ReturnType<Melhorias['mudancas']> {
+    return new Melhorias({ raiz, oficina: () => oficina }).mudancas(id, obra);
+  },
+});

@@ -8,6 +8,9 @@ export const PAISES: Record<string, Pais> = {
   FR: { nome: 'França', lingua: 'fr', moeda: '€' }, DE: { nome: 'Alemanha', lingua: 'de', moeda: '€' }, GB: { nome: 'Reino Unido', lingua: 'en', moeda: '£' }, US: { nome: 'Estados Unidos', lingua: 'en', moeda: '$' },
   MX: { nome: 'México', lingua: 'es', moeda: '$' }, AR: { nome: 'Argentina', lingua: 'es', moeda: '$' }, CO: { nome: 'Colômbia', lingua: 'es', moeda: '$' }, CL: { nome: 'Chile', lingua: 'es', moeda: '$' },
 };
+/** Quanto vale em real, arredondado (29/12/2026). Só escolhe a faixa da nota; o preço na tela fica na moeda de lá. */
+const CAMBIO: Record<string, number> = { $: 5.7, '€': 6, '£': 7.2, MXN: 0.28, ARS: 0.0035, COP: 0.0017, CLP: 0.0056 };
+export const emReais = (n: number, moeda: string): number => n * (CAMBIO[moeda] ?? 1);
 export const LINGUAS: Record<string, string> = { pt: 'português de Portugal', es: 'espanhol', it: 'italiano', fr: 'francês', de: 'alemão', en: 'inglês' };
 // Metade é o filtro que todo mundo usa (preço e garantia); a outra metade é o que a pessoa recebe, onde pouca gente procura.
 const FRASES: Record<string, string> = {
@@ -18,6 +21,8 @@ const FRASES: Record<string, string> = {
   de: '7 tage garantie|fertige vorlagen|lebenslanger zugang|zum ausdrucken|einmalige zahlung|rezepte pdf|sofortiger zugang|aktivitäten für kinder|nur heute|wochenplaner|ebook|schritt für schritt zuhause',
   en: '7 day guarantee|ready made templates|lifetime access|printable|one time payment|recipes pdf|instant access|activities for kids|today only|weekly planner|ebook|step by step at home',
 };
+/** Frase de venda se procura inteira: solta, "7 day guarantee" traz qualquer loja. */
+export const fraseInteira = (pais: string, termo: string): boolean => pais !== 'BR' && termo.includes(' ') && FRASES[PAISES[pais]!.lingua]!.split('|').includes(termo);
 const JUNTO: Record<string, string[]> = { pt: ['pdf', 'modelos prontos', 'ebook'], es: ['pdf', 'plantillas', 'ebook'], it: ['pdf', 'modelli', 'ebook'], fr: ['pdf', 'modèles', 'ebook'], de: ['pdf', 'vorlagen', 'ebook'], en: ['pdf', 'templates', 'ebook'] };
 
 const COMUNS: Record<string, string> = {
@@ -78,10 +83,10 @@ export async function assuntosPorPais(assunto: string, paises: string[], dados: 
   return r;
 }
 /** O menor preço que não é o riscado, na moeda do país. */
-export function precoFora(t: string, moeda: string): { principal: number | null; recorrente: boolean } {
+export function precoFora(t: string, moeda: string) {
   const peso = Object.entries(PESOS).find(([, [codigo]]) => codigo === moeda);
   const s = peso ? `\\b${moeda}\\b|\\b${peso[0]}\\$|(?<![A-Z])\\$` : SIMBOLO[moeda];
-  if (!s) return { principal: null, recorrente: false };
+  if (!s) return { principal: null, recorrente: false, planos: [] };
   const n = '(\\d{1,3}(?:[.,\\s]\\d{3})+(?:[.,]\\d{2})?|\\d{1,6}(?:[.,]\\d{2})?)(?![\\d])';
   if (peso || moeda === '$') {
     // Um código explícito vale mais que o cifrão, inclusive em "$ 27 USD".
@@ -98,7 +103,7 @@ export function precoFora(t: string, moeda: string): { principal: number | null;
   })).filter((x) => x.v >= x.minimo && x.v < 1_000_000);
   const bons = l.filter((x) => !x.de && !x.parcela);
   const p = bons.find((x) => x.mes) ?? [...bons].sort((a, b) => a.v - b.v)[0];
-  return { principal: p?.v ?? null, recorrente: p?.mes ?? false };
+  return { planos: [...new Set(bons.map(x => x.v))].slice(0, 4), principal: p?.v ?? null, recorrente: p?.mes ?? false };
 }
 
 // ---------- Parece de brasileiro? ----------
@@ -126,7 +131,13 @@ const pedacos = (t: string): Set<string> => { const w = limpo(t).slice(0, 160); 
 /** Para cada texto, os outros que repetem boa parte dele. Texto curto demais não se compara. */
 export function parecidos(l: { chave: string; texto: string }[]): Map<string, string[]> {
   const x = l.map((o) => ({ k: o.chave, s: pedacos(o.texto) })).filter((o) => o.s.size >= 6); const r = new Map<string, string[]>(); const onde = new Map<string, number[]>();
-  x.forEach((o, i) => { for (const p of o.s) onde.set(p, [...(onde.get(p) ?? []), i]); });
+  x.forEach((o, i) => {
+    for (const p of o.s) {
+      const ids = onde.get(p);
+      if (!ids) onde.set(p, [i]);
+      else if (ids.length <= 60) ids.push(i); // Com 61 já é comum demais para comparar.
+    }
+  });
   x.forEach((o, i) => {
     const n = new Map<number, number>(); for (const p of o.s) { const d = onde.get(p)!; if (d.length <= 60) for (const j of d) if (j !== i) n.set(j, (n.get(j) ?? 0) + 1); }
     const c = [...n].filter(([j, q]) => q / (o.s.size + x[j]!.s.size - q) >= 0.4).map(([j]) => x[j]!.k); if (c.length) r.set(o.k, c);

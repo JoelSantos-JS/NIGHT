@@ -25,6 +25,12 @@ const anuncios = (base: string, l: O[]) => l.flatMap(([nome, titulo, texto, dias
 })));
 const pagina = (l: object[], mais: boolean) => JSON.stringify({ data: { ad_library_main: { search_results_connection: { edges: l, page_info: { has_next_page: mais } } } } });
 
+/** Mesmos dados da Biblioteca, sem depender de um navegador instalado. */
+export function respostaDaBiblioteca(tipo: 'oficina' | 'fraca' | 'varias') {
+  const curso: O = ['Afiar', 'Curso de afiação', 'Aprenda com um especialista famoso.', 45, 2, 4, ''];
+  return pagina(anuncios('http://127.0.0.1', tipo === 'oficina' ? [curso] : tipo === 'fraca' ? OFERTAS.slice(-1) : OFERTAS), false);
+}
+
 export async function biblioteca() {
   const pedidos: string[] = [];
   const s = createServer((q, r) => {
@@ -33,6 +39,7 @@ export async function biblioteca() {
     if (u.pathname.startsWith('/venda/')) { const o = [...OFERTAS, ...LA_FORA].find((x) => x[0] === decodeURIComponent(u.pathname.slice(7)))!; pedidos.push(`venda:${o[0]}`); return r.end(`<title>${o[0]}</title><h1>${o[1]}</h1><p>${o[2]}</p><p>${o[6]}</p>`); }
     if (u.pathname === '/api/graphql/') { r.setHeader('content-type', 'application/json'); return r.end(pagina(anuncios(base, OFERTAS.slice(4)), false)); }
     if (u.pathname !== '/ads/library/') { r.statusCode = 404; return r.end(); }
+    if (u.searchParams.has('view_all_page_id')) return r.end('<h1>~94 resultados</h1>');
     const pais = u.searchParams.get('country') ?? 'BR'; pedidos.push(pais === 'BR' ? termo : `${pais}:${termo}`);
     if (pais === 'IT') return r.end(`<h1>Biblioteca</h1><script type="application/json">${pagina(anuncios(base, LA_FORA), false)}</script>`);
     if (/barrado/.test(termo)) return r.end('<h1>Confirme que é você</h1><p>Você precisa fazer login para continuar.</p>');

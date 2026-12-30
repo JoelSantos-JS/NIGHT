@@ -64,7 +64,7 @@ test('só o cartão libera os pedidos do dono, sem liberar gatilho nem envio, e 
   } finally { await c.fechar(); }
 });
 
-test('o juiz recebe quatro falas anteriores do dono e a proposta, mesmo sem citação literal', async () => {
+test('o juiz recebe as catorze falas anteriores do dono e a proposta, mesmo sem citação literal', async () => {
   let pergunta = '', viu = false;
   const c = await montarCasa(async ({ porta }) => {
     viu = !(await porta.usar('tela_ver', { para: 'ler a nota', pedido_dele: 'ver a tela' })).erro;
@@ -72,13 +72,14 @@ test('o juiz recebe quatro falas anteriores do dono e a proposta, mesmo sem cita
   }, time, { tela, perguntar: async (p) => { if (p.includes('<acao>')) pergunta = p; return '{"pediu": true}'; } });
   try {
     const fala = (texto: string, meta: Record<string, unknown> = { voz: true }) => c.casa.store.criarMensagem({ canal, autor: 'voce', texto, meta });
-    for (const t of ['descartada', 'olha', 'a nota', 'na tela', 'pode']) await fala(t);
+    const falas = [...Array.from({ length: 10 }, (_, i) => 'papo ' + i), 'olha', 'a nota', 'na tela', 'pode'];
+    for (const t of ['descartada', ...falas]) await fala(t);
     await fala('convidado', { digitou: true, pessoaId: 'outra' });
     await fala('gatilho', {});
     await c.casa.store.criarMensagem({ canal, autor: bot, texto: 'Posso olhar agora?' });
     await c.conversar(canal, 'vai');
     assert.ok(viu);
-    assert.ok(pergunta.includes('<anteriores>["olha","a nota","na tela","pode"]</anteriores>'));
+    assert.ok(pergunta.includes('<anteriores>' + JSON.stringify(falas) + '</anteriores>'));
     assert.ok(pergunta.includes('<bot>Posso olhar agora?</bot>'));
     assert.ok(pergunta.includes('<dono>vai</dono>'));
   } finally { await c.fechar(); }

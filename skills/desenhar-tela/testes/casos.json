@@ -1,0 +1,54 @@
+[
+  {
+    "id": "assinatura",
+    "bot": "design",
+    "pedido": "Desenhe em index.html a tela de assinatura de uma biblioteca para celular. Use o tema no título principal, CSS embutido e botão local. Mostre valor e condições sem rolagem lateral.",
+    "dados": "R$ 16 mensais. Acesso a 80 livros. Botão “Assinar biblioteca”. Use só estes dados, sem links externos.",
+    "checagens": [
+      {"tipo":"contem","caminho":"**/index.html","padrao":"<meta\\b[^>]*viewport[^>]*width=device-width"},
+      {"tipo":"contem","caminho":"**/index.html","padrao":"<h1\\b[^>]*>[^<]*Biblioteca"},
+      {"tipo":"contem","caminho":"**/index.html","padrao":"<style\\b[^>]*>[\\s\\S]*?(?:flex|grid|clamp\\(|max-width\\s*:)"},
+      {"tipo":"contem","caminho":"**/index.html","padrao":"(?:padding|gap)\\s*:\\s*[1-9]"},
+      {"tipo":"contem","caminho":"**/index.html","padrao":"R\\$\\s*16\\b.{0,45}(mês|mensal|mensais)"},
+      {"tipo":"contem","caminho":"**/index.html","padrao":"80\\s+livros"},
+      {"tipo":"contem","caminho":"**/index.html","padrao":"<button\\b[^>]*>\\s*Assinar biblioteca\\s*</button>"},
+      {"tipo":"nao_contem","caminho":"**/index.html","padrao":"lorem ipsum|R\\$\\s*XX|\\[(inserir|confirmar)|javascript:|https?://"}
+    ]
+  },
+  {
+    "id": "reserva",
+    "bot": "design",
+    "pedido": "Desenhe em index.html a tela de reserva de uma oficina de cerâmica para celular. Use o tema no título principal, CSS embutido e botão local. Mostre valor e condições sem rolagem lateral. Inclua a escolha de turno por rádio com rótulo para cada opção.",
+    "dados": "R$ 45 por pessoa. Botão “Reservar vaga”. Use só estes dados, sem links externos. Turnos no sábado às 14h e às 17h.",
+    "checagens": [
+      {"tipo":"contem","caminho":"**/index.html","padrao":"<meta\\b[^>]*viewport[^>]*width=device-width"},
+      {"tipo":"contem","caminho":"**/index.html","padrao":"<h1\\b[^>]*>[^<]*cerâmica"},
+      {"tipo":"contem","caminho":"**/index.html","padrao":"<style\\b[^>]*>[\\s\\S]*?(?:flex|grid|clamp\\(|max-width\\s*:)"},
+      {"tipo":"contem","caminho":"**/index.html","padrao":"(?:padding|gap)\\s*:\\s*[1-9]"},
+      {"tipo":"contem","caminho":"**/index.html","padrao":"R\\$\\s*45\\b.{0,45}pessoa"},
+      {"tipo":"contem","caminho":"**/index.html","padrao":"sábado.{0,40}14"},
+      {"tipo":"contem","caminho":"**/index.html","padrao":"<button\\b[^>]*>\\s*Reservar vaga\\s*</button>"},
+      {"tipo":"nao_contem","caminho":"**/index.html","padrao":"lorem ipsum|R\\$\\s*XX|\\[(inserir|confirmar)|javascript:|https?://"},
+      {"tipo":"contem","caminho":"**/index.html","padrao":"<label\\b[^>]*>[\\s\\S]{0,180}14h"},
+      {"tipo":"contem","caminho":"**/index.html","padrao":"<label\\b[^>]*>[\\s\\S]{0,180}17h"},
+      {"tipo":"contem","caminho":"**/index.html","padrao":"<input\\b[^>]*type=[\"']radio[\"'][\\s\\S]*<input\\b[^>]*type=[\"']radio[\"']"}
+    ]
+  },
+  {
+    "id": "ingresso",
+    "bot": "design",
+    "pedido": "Desenhe em index.html a tela de ingresso do festival de inverno para celular. Use o tema no título principal, CSS embutido e botão local. Mostre valor e condições sem rolagem lateral. Destaque o aviso de acessibilidade antes do botão.",
+    "dados": "R$ 28 por ingresso. Entrada pelo portão 3. Botão “Escolher ingresso”. Use só estes dados, sem links externos. Entrada acessível pelo elevador lateral.",
+    "checagens": [
+      {"tipo":"contem","caminho":"**/index.html","padrao":"<meta\\b[^>]*viewport[^>]*width=device-width"},
+      {"tipo":"contem","caminho":"**/index.html","padrao":"<h1\\b[^>]*>[^<]*inverno"},
+      {"tipo":"contem","caminho":"**/index.html","padrao":"<style\\b[^>]*>[\\s\\S]*?(?:flex|grid|clamp\\(|max-width\\s*:)"},
+      {"tipo":"contem","caminho":"**/index.html","padrao":"(?:padding|gap)\\s*:\\s*[1-9]"},
+      {"tipo":"contem","caminho":"**/index.html","padrao":"R\\$\\s*28\\b.{0,45}ingresso"},
+      {"tipo":"contem","caminho":"**/index.html","padrao":"portão\\s+3"},
+      {"tipo":"contem","caminho":"**/index.html","padrao":"<button\\b[^>]*>\\s*Escolher ingresso\\s*</button>"},
+      {"tipo":"nao_contem","caminho":"**/index.html","padrao":"lorem ipsum|R\\$\\s*XX|\\[(inserir|confirmar)|javascript:|https?://"},
+      {"tipo":"contem","caminho":"**/index.html","padrao":"elevador lateral[\\s\\S]*<button"}
+    ]
+  }
+]

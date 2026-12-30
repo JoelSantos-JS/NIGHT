@@ -1,3 +1,4 @@
+import { leitoresDaCasa, olhoDaCasa } from '../src/transcricao/visao.ts';
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -446,6 +447,8 @@ test('ordem, preferência, limite e desligamento escolhem a próxima conta', asy
 
   await f.contas.listar();
   assert.equal(f.contas.escolher('claude')?.id, a.id);
+  assert.equal(f.contas.unica('codex'), true);
+  assert.equal(f.contas.unica('claude'), false);
   assert.equal(f.contas.escolher('claude', b.id)?.id, b.id);
   assert.equal(f.contas.escolher('claude', c.id)?.id, a.id);
   const uso = (id: string) => id === a.id ? 80 : 15;
@@ -464,6 +467,9 @@ test('ordem, preferência, limite e desligamento escolhem a próxima conta', asy
   const bloqueada = (await f.contas.listar()).find((x) => x.id === b.id)!;
   assert.equal(bloqueada.limiteAte, '2026-12-26T12:15:00.000Z');
 
+  const fim = Date.parse(bloqueada.limiteAte!);
+  assert.equal(f.contas.volta('claude', id => id === a.id ? fim + 1 : null), fim);
+  assert.equal(f.contas.volta('claude', id => id === a.id ? fim - 1 : fim + 1), fim - 1);
   f.contas.mudar(a.id, { ligada: false });
   assert.equal(f.contas.escolher('claude'), null);
 
@@ -483,6 +489,23 @@ test('ordem, preferência, limite e desligamento escolhem a próxima conta', asy
   assert.throws(() => f.contas.ambiente('inexistente'), /não encontrada/);
 });
 
+test('ao abrir, a conta ligada serve antes de a consulta responder; a desligada nunca', async t => {
+  const f = preparar(t);
+  const a = await f.contas.cadastrar('codex', 'A', f.pasta('a'));
+  f.contas.mudar('codex-padrao', { ligada: false });
+  const depois = new Contas(f.opcoes);
+  assert.equal(depois.escolher('codex')?.id, a.id);
+  assert.equal(depois.escolher('codex', a.id, undefined, true), null, 'obra espera a resposta');
+  f.contas.mudar(a.id, { ligada: false });
+  assert.equal(new Contas(f.opcoes).escolher('codex'), null);
+  // Quem já respondeu que não tem login sai da lista.
+  f.contas.mudar(a.id, { ligada: true });
+  f.conectadas.clear();
+  const fora = new Contas(f.opcoes);
+  await fora.listar();
+  assert.equal(fora.escolher('codex'), null);
+});
+
 test('ordem, nome, uso e limite sobrevivem à reinicialização', async (t) => {
   const f = preparar(t);
   const a = await f.contas.cadastrar('codex', 'A', f.pasta('a'));
@@ -493,7 +516,7 @@ test('ordem, nome, uso e limite sobrevivem à reinicialização', async (t) => {
   f.contas.limite(b.id);
 
   const outra = new Contas(f.opcoes);
-  assert.equal(outra.escolher('codex'), null);
+  assert.equal(outra.escolher('codex')?.id, 'codex-padrao', 'nem a desligada nem a que está no limite');
 
   const lista = (await outra.listar()).filter((c) => c.ia === 'codex');
   assert.deepEqual(lista.map((c) => c.id), ['codex-padrao', b.id, a.id]);
@@ -608,4 +631,55 @@ test('lerLimite entende hora, período, fuso, virada do dia e duração', () => 
   assert.equal(lerLimite('Versão 1.2.3, processo iniciado às 14:30', agora), null);
   assert.equal(lerLimite('Resets 29:72 UTC', agora), null);
   assert.equal(lerLimite('Resets 4pm (Fuso/Inexistente)', agora), null);
+});
+
+test('visão pula Codex a 100%, usa só a conta do Claude e grava um novo limite da CLI', async t => {
+  const f = preparar(t);
+  const a = await f.contas.cadastrar('codex', 'A', f.pasta('a'));
+  const b = await f.contas.cadastrar('claude', 'B', f.pasta('b'));
+  await f.contas.listar();
+  const fim = Date.parse('2026-12-26T12:20:00Z');
+  const saldos: string[] = [];
+  const chamadas: string[][] = [];
+  const leitores = leitoresDaCasa(async cmd => {
+    chamadas.push(cmd.args);
+    assert.equal(cmd.env.CLAUDE_CONFIG_DIR, b.pasta);
+    assert.ok(cmd.args.includes('--no-session-persistence'));
+    const result = chamadas.length === 1 ? '[{"cena":"foto"}]' : 'usage limit, retry in 10 minutes';
+    return { code: 0, stdout: JSON.stringify({ type: 'result', is_error: chamadas.length > 1, result }), stderr: '', morto: false };
+  }, f.contas, { usado: id => id === a.id ? 100 : 10, volta: id => id === a.id ? fim : null,
+    reserva: async c => { saldos.push(c.id); return { ate: 0, limite: 0 }; } });
+  const ver = () => olhoDaCasa(leitores).ver([{ t: 0, arquivo: 'quadro.jpg' }], 'foto', new AbortController().signal);
+  assert.equal((await ver())[0]?.cena, 'foto');
+  await assert.rejects(ver(), /12:10:00/);
+  await assert.rejects(ver(), /12:20:00/);
+  assert.equal(chamadas.length, 2);
+  assert.equal(f.contas.volta('claude'), fim - 600000);
+  assert.deepEqual(saldos, [b.id, b.id]);
+});
+
+test('Codex da voz fica por último, inclusive na rotação, salvo escolha do dono', async t => {
+  const f = preparar(t);
+  f.contas.mudar('codex-padrao', { ligada: false });
+  const pasta = f.pasta('voz');
+  writeFileSync(join(pasta, 'auth.json'), JSON.stringify({ tokens: { account_id: 'id-privado' } }));
+  const a = await f.contas.cadastrar('codex', 'A', pasta);
+  const b = await f.contas.cadastrar('codex', 'B', f.pasta('b'));
+  f.contas.voz = { entrou: true, mesmaConta: id => id === 'id-privado' };
+  const escolher = (frente = 0) => f.contas.escolher('codex', a.id, id => id === a.id ? 2 : 82, false, frente)?.id;
+  assert.equal(escolher(), b.id);
+  assert.equal(escolher(1), b.id);
+  const claims = { 'https://api.openai.com/auth': { chatgpt_account_id: 'id-privado' } };
+  const token = 'a.' + Buffer.from(JSON.stringify(claims)).toString('base64url') + '.b';
+  writeFileSync(join(pasta, 'auth.json'), JSON.stringify({ tokens: { id_token: token } }));
+  assert.equal(escolher(), b.id);
+  assert.equal(f.contas.compartilhaVoz(), true);
+  assert.equal((await f.contas.paraObra('codex')).find(c => c.id === a.id)?.daVoz, true);
+  assert.equal(f.contas.escolher('codex', null, id => id === a.id ? 2 : 100)?.id, a.id);
+  assert.doesNotMatch(JSON.stringify(await f.contas.listar()), /id-privado/);
+  f.contas.mudar(a.id, { primeira: true });
+  assert.equal(escolher(), a.id);
+  f.contas.mudar(a.id, { primeira: false });
+  f.contas.mudar(b.id, { ligada: false });
+  assert.equal(escolher(), a.id);
 });

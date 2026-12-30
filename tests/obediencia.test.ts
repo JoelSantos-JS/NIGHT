@@ -202,8 +202,10 @@ for (const voz of [false, true]) test('resposta final da ' + (voz ? 'voz' : 'con
 
 test('só a retomada do dono libera o trabalho, inclusive na própria voz', async () => {
   const c = ligacao({}).conversas;
+  let pedido = 'Pause o dr-night.';
   const { usar } = await porta(true, {
-    comando: { pedidoDele: () => 'pedido do dono', falando: () => true, parar: (b: string, l: string[]) => c.pararOutros(b, l) },
+    conferirAcao: async (consulta: string) => JSON.stringify({ autorizou: consulta.includes('Retome o dr-night.') }),
+    comando: { pedidoDele: () => pedido, falando: () => true, parar: (b: string, l: string[]) => c.pararOutros(b, l) },
     pausado: (b: string) => c.pausado(b), retomar: (l: string[]) => c.retomarBots(l),
   });
   const bots = [bot.nome];
@@ -211,7 +213,10 @@ test('só a retomada do dono libera o trabalho, inclusive na própria voz', asyn
   assert.ok(c.pausado(bot.nome));
   const dados = { arquivo: 'nova.txt', texto: 'tarefa' };
   assert.ok((await usar('arquivo_escrever', dados)).isError);
-  await usar('retomar', { bots });
+  assert.ok((await usar('retomar', { bots })).isError);
+  assert.ok(c.pausado(bot.nome));
+  pedido = 'Retome o dr-night.';
+  assert.ok(!(await usar('retomar', { bots })).isError);
   assert.ok(!c.pausado(bot.nome));
   assert.ok(!(await usar('arquivo_escrever', dados)).isError);
 });

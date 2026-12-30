@@ -1,9 +1,12 @@
 // Gasto, avisos e ajustes.
-import { linhaDaObra, h, ler, fazer, estado, acao, liga, avatar, cabeca, campo, texto, escolha, varias, janela, quando, mil, vazio, confirmar, copiar, recado, trocar, nomeDe } from './nucleo.js';
-import { app, resumo } from './app.js';
+import { tituloCurto } from './tarefas.js';
+import { semTraduzir, icone, linhaDaObra, h, ler, fazer, estado, acao, liga, avatar, cabeca, campo, texto, escolha, varias, janela, quando, mil, vazio, confirmar, copiar, recado, trocar, nomeDe } from './nucleo.js';
+import { rotinas } from './rotinas.js';
+import { app, doAviso, resumo } from './app.js';
 import { IDIOMAS, idioma } from './idioma.js';
 import { listaDeMemorias } from './equipe.js';
 import { tomDoSom } from './tom.js';
+import { whatsapp } from './whatsapp.js';
 import { contas } from './contas.js';
 import { consumoDasContas } from './consumo.js';
 
@@ -41,11 +44,10 @@ export async function gasto(v) {
   await pinta();
 }
 
-const vaiPara = (o) => (!o || o === 'inicio' ? '#/inicio' : o.startsWith('arquivo:') ? `#/arquivo/${o.slice(8)}` : `#/conversa/${encodeURIComponent(o)}`);
 export async function avisos(v) {
   const pinta = async () => { const l = await ler('avisos'); const n = l.filter((a) => !a.lidoEm).length;
-    trocar(v, cabeca('Avisos', n ? `${n} novo${n > 1 ? 's' : ''}` : 'Tudo lido.', n ? acao('b', 'Marcar tudo como lido', async () => { await fazer('avisos-ler'); await pinta(); }) : null, h('a.b', { href: '#/ajustes' }, 'Receber no celular')),
-      l.length ? h('div.lista', l.map((a) => h('a.lin', { href: vaiPara(a.onde), class: a.lidoEm ? 'lida' : '', onclick: () => { if (!a.lidoEm) fazer('avisos-ler', { id: a.id }).catch(() => {}); } }, h('span.estado', { class: a.lidoEm ? '' : 'novo' }), h('span.lin-t', h('strong', a.titulo.replace(/^[\w-]+(?= )/, (n) => (app.resumo.bots.some((b) => b.nome === n) ? nomeDe(n) : n))), a.texto ? h('span.sub.duas-l', a.texto) : null), h('span.sub.dir', quando(a.criadoEm))))) : vazio('Nenhum aviso.', 'Quando um bot terminar, perguntar algo ou precisar do seu sim, aparece aqui.')); };
+    trocar(v, cabeca('Avisos', n ? `${n} novo${n > 1 ? 's' : ''}` : 'Tudo lido.', n ? acao('b', 'Marcar tudo como lido', async () => { await fazer('avisos-ler'); await pinta(); }) : null, h('a.b', { href: '#/ajustes/avisos' }, 'Receber no celular')),
+      l.length ? h('div.lista', l.map((a) => h('a.lin', { href: doAviso(a.onde), class: a.lidoEm ? 'lida' : '', onclick: () => { if (!a.lidoEm) fazer('avisos-ler', { id: a.id }).catch(() => {}); } }, h('span.estado', { class: a.lidoEm ? '' : 'novo' }), h('span.lin-t', h('strong', a.titulo.replace(/^[\w-]+(?= )/, (n) => (app.resumo.bots.some((b) => b.nome === n) ? nomeDe(n) : n))), a.texto ? h('span.sub.duas-l', a.texto) : null), h('span.sub.dir', quando(a.criadoEm))))) : vazio('Nenhum aviso.', 'Quando um bot terminar, perguntar algo ou precisar do seu sim, aparece aqui.')); };
   await pinta(); return { ouvir: (e) => { if (e.tipo === 'mudou' && e.o === 'avisos') pinta().catch(() => {}); } };
 }
 
@@ -134,7 +136,7 @@ function pessoas(g, pinta) {
         p ? acao('b', 'Link novo', async () => { if (p.entrou && !(await confirmar('Mandar um link novo?', 'A senha de agora deixa de valer e a pessoa cria outra.', 'Criar link'))) return; const r = await fazer('pessoa-link', { id: p.id }); j.fechar(); pinta(); mostrarLink(p.nome, r.link); }) : null,
         acao('b.forte', p ? 'Salvar' : 'Criar convite', async () => { const r = await fazer(p ? 'pessoa-mudar' : 'pessoa-convidar', { id: p?.id, nome: nome.value, canais: q.valores() }); j.fechar(); pinta(); if (r.link) mostrarLink(nome.value, r.link); return p ? r : null; }))]); if (!p) nome.focus(); };
   return h('section.quadro', h('div.quadro-t', h('h2', 'Pessoas'), g.pode && g.grupos.length ? acao('b', 'Convidar', () => escolher(null)) : null),
-    !g.pode ? h('p.sub', 'Para convidar alguém, ligue "No celular" aqui em cima e crie a sua senha, ou use o DarkLune num servidor.') : !g.grupos.length ? h('p.sub', 'Crie um grupo primeiro: a pessoa entra só nos grupos que você escolher.') : g.pessoas.length ? null : h('p.sub', 'Só você entra. Convide alguém para um grupo e vocês conversam juntos com os bots.'),
+    !g.pode ? h('p.sub', 'Para convidar alguém, ligue "No celular" em "Avisos e celular" e crie a sua senha, ou use o DarkLune num servidor.') : !g.grupos.length ? h('p.sub', 'Crie um grupo primeiro: a pessoa entra só nos grupos que você escolher.') : g.pessoas.length ? null : h('p.sub', 'Só você entra. Convide alguém para um grupo e vocês conversam juntos com os bots.'),
     g.pessoas.map((p) => h('button.lin', { type: 'button', onclick: () => escolher(p) }, h('span.lin-t', h('strong', p.nome), h('span.sub', `${p.canais.map((c) => g.grupos.find((x) => x.id === c)?.nome).filter(Boolean).join(', ') || 'nenhum grupo'}${p.entrou ? '' : ', ainda não abriu o convite'}`)))));
 }
 
@@ -154,7 +156,7 @@ async function conferirVozes() {
 function melhoriasNoCodigo(x, pinta) {
   const l = x.lista.filter((m) => m.entrouEm);
   return h('section.quadro', h('h2', 'O que ele melhorou no DarkLune'), h('p.sub', 'O Dr. Lune testa e revisa cada mudança. Você pode desfazer aqui.'), linhaDaObra(),
-    l.length ? l.map((m) => h('div.lin', h('span.lin-t', h('strong', m.resumo), h('span.sub', m.estado === 'desfeita' ? m.motivo ? 'Desfeita: o DarkLune não abriu com ela.' : 'Desfeita.' : quando(m.entrouEm))),
+    l.length ? l.map((m) => h('div.lin', h('div.lin-t', h('details.aj-mudou', h('summary', semTraduzir(() => h('strong', tituloCurto(m.resumo)))), semTraduzir(() => h('p.sub', m.resumo))), h('span.sub', m.estado === 'desfeita' ? m.motivo ? 'Desfeita: o DarkLune não abriu com ela.' : 'Desfeita.' : quando(m.entrouEm))),
       m.estado === 'no-ar' ? acao('b.p', 'Desfazer', async () => { if (!(await confirmar('Desfazer esta melhoria?', 'Os arquivos voltam ao que eram. Vale quando você fechar e abrir o DarkLune.', 'Desfazer'))) return null; const r = await fazer('melhoria-desfazer', { id: m.id }); await pinta(); return r; }) : null))
       : h('p.sub', 'Nenhuma ainda.'));
 }
@@ -188,7 +190,7 @@ function vozesDoTime(x, pinta) {
     x.direta ? h('div.lin', h('span.lin-t', h('strong', 'Voz direta ligada'), h('span.sub', 'A ligação vai deste navegador para o ChatGPT, sem abrir o Codex. Cada bot fala com a voz dele.')), acao('b.p', 'Sair', async () => { if (!(await confirmar('Desligar a voz direta?', 'As ligações voltam a passar pelo Codex, mais lentas.', 'Desligar'))) return null; await fazer('voz-sair', {}); await pinta(); return null; }))
       : !x.local ? h('div.aviso-voz', h('strong', x.entrando ? 'Login em andamento' : 'Voz direta desligada'), h('p', 'Entre com o ChatGPT pelo painel do computador.'))
       : h('div.aviso-voz', h('p', 'Entre com o ChatGPT uma vez para a ligação abrir mais rápido e cada bot falar com a própria voz. Hoje ela passa pelo Codex, que usa a voz da sua conta para todos.'), h('div.acoes', acao('b.forte', x.entrando ? 'Abrir o login de novo' : 'Entrar com o ChatGPT', () => entrarNaVoz(pinta))), h('p.sub', 'É o mesmo login do Codex, feito neste computador. A chave fica no cofre do DarkLune.')),
-    h('h3', 'A voz de cada bot'), h('p.sub', 'Escolher a voz de outro bot troca as duas.'),
+    h('h3', 'A voz de cada bot'), h('p.sub', 'As mudanças valem para a próxima ligação. Escolher a voz de outro bot troca as duas.'),
     h('div.vozes', x.bots.map((b) => h('label.voz-bot', avatar(app.bot(b.nome), 'p'), h('strong', nomeDe(b.nome)),
       escolha(b.voz || '', [...(b.voz ? [] : [['', 'escolha uma voz']]), ...ordem.map((v) => { const d = x.bots.find((y) => y.voz === v.voz && y.nome !== b.nome); return [v.voz, `${nomeDaVoz(v.voz)}${d ? ` (${nomeDe(d.nome)})` : ''}`]; })], { 'aria-label': `Voz de ${nomeDe(b.nome)}`, onchange: async (e) => { try { const r = await fazer('bot-voz', { bot: b.nome, voz: e.target.value }); if (r?.texto) recado(r.texto); } catch (er) { recado(er.message, true); } await pinta(); } })))),
     h('details', h('summary', 'Voz feminina ou masculina'), h('p.sub', 'O bot fala de si no gênero da voz. O DarkLune descobre pelo som na primeira ligação; se errar, corrija aqui.'),
@@ -225,10 +227,51 @@ function vozesDoTime(x, pinta) {
 /** Tamanho de disco como o Windows mostra: 1 GB = 1024 MB. */
 const emDisco = (b) => { const [n, u] = b >= 1024 ** 4 ? [b / 1024 ** 4, 'TB'] : b >= 1024 ** 3 ? [b / 1024 ** 3, 'GB'] : [b / 1024 ** 2, 'MB']; return `${new Intl.NumberFormat(idioma() === 'en' ? 'en-US' : 'pt-BR', { maximumFractionDigits: n < 10 ? 1 : 0 }).format(n)} ${u}`; };
 const espacoLivre = (d) => (d ? `${emDisco(d.livre)} livres de ${emDisco(d.total)} no disco onde ficam os seus dados.` : 'Não consegui ver o espaço livre do disco agora.');
-export async function ajustes(v) {
+/** Perguntar ao Windows leva alguns segundos: a tela abre sem esperar e a chave se acerta quando a resposta chega. */
+function inicializacao() {
+  const nota = h('p.sub', { role: 'status' }, 'Consultando o Windows…');
+  const mostrar = (inicio) => {
+    chave.checked = inicio === 'on';
+    chave.disabled = inicio === 'erro';
+    trocar(nota, inicio === 'erro' ? 'Não consegui consultar a inicialização do Windows.' :
+      inicio === 'banco' ? 'O banco deste DarkLune foi definido só no terminal. Salve NIGHT_DATABASE_URL nas variáveis do Windows e tente de novo.' :
+      inicio === 'bloqueado' ? 'O Windows desativou o atalho. Reative o DarkLune nos aplicativos de inicialização do Windows.' :
+        'O DarkLune inicia minimizado quando você entra no Windows.');
+  };
+  const { e, i: chave } = liga('Abrir junto com o computador', false, { disabled: true, onchange: async () => {
+    chave.disabled = true;
+    try { mostrar((await fazer('iniciar-com-windows', { ligar: chave.checked })).inicio); }
+    catch (err) { chave.checked = !chave.checked; chave.disabled = false; recado(err.message, true); }
+  } });
+  ler('ajustes', { geral: '1' }).then((d) => mostrar(d.inicio), () => mostrar('erro'));
+  return h('section.quadro', h('h2', 'Inicialização'), e, nota);
+}
+
+export async function ajustes(v, [rota] = []) {
+  const assuntos = [
+    ['contas', 'Contas', 'equipe'], ['modelos', 'Modelos', 'ritmo'], ['rotinas', 'Rotinas', 'rotinas'],
+    ['whatsapp', 'WhatsApp', 'fio'], ['avisos', 'Avisos e celular', 'sino'], ['geral', 'Geral', 'ajustes'], ['dados', 'Dados', 'arquivos'],
+  ];
+  const assunto = assuntos.find(([id]) => id === rota);
+  const atual = assunto?.[0] || 'contas';
+  const conteudo = h('div.aj-conteudo');
+  const nav = h('nav.aj-assuntos', { 'aria-label': 'Ajustes' }, assuntos.map(([id, nome, desenho]) =>
+    h('a', { href: '#/ajustes/' + id, 'aria-current': atual === id ? 'page' : null }, icone(desenho), nome, icone('volta'))));
+  trocar(v, h('div.aj-pagina', { class: assunto ? 'aj-aberta' : '' },
+    cabeca('Ajustes'), h('a.aj-volta', { href: '#/ajustes' }, icone('volta'), 'Ajustes'),
+    h('div.aj-corpo', nav, conteudo)));
+  if (atual === 'rotinas') return rotinas(conteudo);
+  if (assunto) conteudo.append(h('h1.aj-nome', assunto[1]));
+  const quadros = h('div.estreita');
+  conteudo.append(quadros);
+  if (atual === 'whatsapp') { quadros.append(whatsapp()); return; }
   const acesso = h('div');
   const pinta = async () => {
-    const [d, e, mem, cel] = await Promise.all([ler('ajustes'), estado(), ler('memorias', { bot: '' }), ler('celular')]); const [gente, vozes, codigo, quem] = await Promise.all([ler('pessoas'), ler('vozes'), ler('melhorias'), ler('contas')]);
+    const [d, e, mem, cel, gente, vozes, codigo, quem] = await Promise.all([
+      ler('ajustes'), atual === 'dados' && estado(), atual === 'dados' && ler('memorias', { bot: '' }),
+      atual === 'avisos' && ler('celular'), atual === 'contas' && ler('pessoas'), atual === 'modelos' && ler('vozes'),
+      atual === 'dados' && ler('melhorias'), ['contas', 'modelos'].includes(atual) && ler('contas'),
+    ]);
     const tema = document.documentElement.dataset.tema || 'escuro'; const temIa = new Set(d.ias.map((i) => i.id));
     const ia = (p) => { const nome = texto(p.nome || '', { maxLength: 80 }); const url = texto(p.url || '', { type: 'url' }); const modelo = texto(p.modelo || '', { placeholder: 'nome do modelo no serviço' }); const chave = texto('', { type: 'password', autocomplete: 'off', placeholder: p.temChave ? 'já guardada' : '' }); const reforca = liga('Pode reforçar a copy dos bots', p.reforca === true);
       const conta = h('p', { role: 'status' });
@@ -248,9 +291,11 @@ export async function ajustes(v) {
       const j = janela(p.nome || 'Outra IA', [h('p.sub', `${p.dica || ''} O uso é cobrado na sua conta nesse serviço, fora dos seus planos do Claude e do ChatGPT.`), p.id ? null : campo('Nome', nome), p.id && p.id !== 'propria' ? null : campo('Endereço', url, 'Compatível com a API da Anthropic.'), campo('Modelo', modelo), campo('Chave', chave, 'Fica no cofre. Ninguém vê, nem o bot.'), reforca.e, h('p.sub', 'Ligado, um bot com a copy pronta pede a ela 3 versões mais fortes, e você vê como vieram. Sai deste computador só a copy, o que ele sabe do produto e as copys que você já escolheu.'), conta, h('div.acoes.fim', p.temChave !== undefined ? acao('b', 'Tirar', async () => { const r = await fazer('ia-tirar', { id: p.id }); j.fechar(); await pinta(); return r; }) : null, acao('b', 'Salvar e testar', async () => { conta.textContent = 'Testando…'; try { const { id } = await salvar(); conta.textContent = (await fazer('ia-testar', { id })).texto; } catch (e) { conta.textContent = `Não ligou: ${e.message}`; } }), acao('b.forte', 'Salvar', async () => { const r = await salvar(); j.fechar(); return r; }))]); };
     const cofre = () => { const nome = texto('', { maxLength: 80, placeholder: 'Login da loja' }); const site = texto('', { placeholder: 'loja.com.br' }); const valor = texto('', { type: 'password', autocomplete: 'off' }); const q = varias([], [['todos', 'todos'], ...d.bots.map((b) => [b, b])]); const j = janela('Guardar no cofre', [campo('Nome', nome, 'É por este nome que o bot pede.'), campo('Site em que pode ser usada', site), campo('Senha ou valor', valor), h('div.campo', h('span', 'Quem pode usar'), q.e), h('div.acoes.fim', acao('b.forte', 'Guardar', async () => { const r = await fazer('cofre-por', { nome: nome.value, site: site.value, valor: valor.value, bots: q.valores() }); j.fechar(); await pinta(); return r; }))]); };
     const meuNome = texto(app.resumo.dono || '', { maxLength: 40, autocomplete: 'given-name' });
-    const chrome = ['127.0.0.1', 'localhost'].includes(location.hostname) ? await fazer('chrome') : null;
-    trocar(v, cabeca('Ajustes'), h('div.estreita',
-      contas(quem, pinta),
+    const chrome = atual === 'contas' && ['127.0.0.1', 'localhost'].includes(location.hostname) ? await fazer('chrome') : null;
+    const [acessos, modelos] = quem ? contas(quem, pinta) : [];
+    trocar(quadros,
+      atual === 'contas' && [
+      acessos, pessoas(gente, pinta),
       chrome?.codigo ? h('section.quadro',
         h('div.quadro-t', h('h2', 'Chrome'), acao('b', 'Atualizar', async () => { await pinta(); })),
         h('strong', chrome.ligada ? 'Extensão ligada' : 'Extensão desligada'),
@@ -259,6 +304,9 @@ export async function ajustes(v) {
           h('li', 'Abra a extensão DarkLune, informe o código e clique em Ligar.')),
         h('p.sub', 'Código de uso único, válido por 5 minutos.'),
         h('div.em-linha', h('pre', chrome.codigo), h('button.b', { type: 'button', onclick: x => copiar(chrome.codigo, x.currentTarget) }, 'Copiar'))) : null,
+      ],
+      atual === 'geral' && [
+      d.inicio && !window.aoRecorte && inicializacao(),
       h('section.quadro', h('h2', 'Seu nome'), h('div.em-linha', meuNome, acao('b', 'Salvar', async () => { await fazer('comeco-nome', { nome: meuNome.value }); await resumo(); return { texto: 'Os bots vão usar esse nome.' }; })), h('p.sub', 'É como o DarkLune e os bots chamam você.')),
       h('section.quadro', h('h2', 'Idioma'), h('div.varias', IDIOMAS.map(([id, n]) => h('label.ficha-op', h('input', { type: 'radio', name: 'idioma', checked: idioma() === id, onchange: async () => {
         const anterior = idioma();
@@ -276,19 +324,31 @@ export async function ajustes(v) {
         }
       } }), h('span', n)))), h('p.sub', 'A tela e as respostas dos bots.')),
       h('section.quadro', h('h2', 'Aparência'), h('div.varias', [['escuro', 'Preto'], ['claro', 'Claro']].map(([id, n]) => h('label.ficha-op', h('input', { type: 'radio', name: 'tema', checked: tema === id, onchange: () => { document.documentElement.dataset.tema = id; localStorage.setItem('night-tema', id); } }), h('span', n))))),
+      ],
+      atual === 'avisos' && [
       h('section.quadro', h('h2', 'Avisos neste aparelho'), h('p.sub', 'Quando um bot termina, pergunta algo ou precisa do seu sim.'), h('div.acoes', acao('b.forte', 'Ligar avisos aqui', async () => { try { return await ligarAvisos(d.push); } finally { await pinta().catch((e) => recado(e.message, true)); } }), d.aparelhos ? h('span.sub', `${d.aparelhos} aparelho${d.aparelhos > 1 ? 's cadastrados' : ' cadastrado'}`) : null)),
       h('section.quadro', h('h2.titulo-servico', cel ? marca({ id: 'tailscale' }) : null, 'No celular'), cel ? trocar(acesso, noCelular(cel, pinta)) : [h('p', 'Abra este endereço no navegador do celular, entre com a sua senha e escolha "Adicionar à tela de início".'), h('div.em-linha', h('pre', location.origin), h('button.b', { type: 'button', onclick: (x) => copiar(location.origin, x.currentTarget) }, 'Copiar'))]),
-      vozesDoTime(vozes, pinta),
-      codigo.impede && !codigo.lista.length ? null : melhoriasNoCodigo(codigo, pinta),
-      pessoas(gente, pinta),
+      ],
+      atual === 'modelos' && [
+      modelos, vozesDoTime(vozes, pinta),
       h('section.quadro', h('h2', 'Outras IAs'), h('p.sub', 'Opcionais, cobradas por uso no serviço de cada uma. Os bots não precisam delas para trabalhar.'), d.ias.map((i) => h('button.lin.com-marca', { type: 'button', onclick: () => ia({ ...i, dica: d.iasProntas.find((x) => x.id === i.id)?.dica }) }, h('span.marca-estado', marca(d.iasProntas.find((x) => x.id === i.id && x.url === i.url) || alvoDoServidor(i)), h('span.estado', { class: i.temChave ? 'ok' : 'falta' })), h('span.lin-t', h('strong', i.nome), h('span.sub', i.temChave ? `${i.modelo} · chave guardada` : 'falta a chave')))),
         h('div.chips', d.iasProntas.filter((i) => !temIa.has(i.id)).map((i) => h('button.chip', { type: 'button', onclick: () => ia(i) }, marca(i), i.nome.split(' (')[0])), h('button.chip', { type: 'button', onclick: () => ia({}) }, 'Outro endereço'))),
+      ],
+      atual === 'dados' && [
+        d.local && acao('b', 'Copiar diagnóstico', async b => {
+          const r = await fetch('/api/casa/saude', { cache: 'no-store' });
+          const { diagnostico } = await r.json();
+          if (!diagnostico) throw new Error('Não consegui ler o diagnóstico.');
+          await copiar(diagnostico, b);
+        }),
+      codigo.impede && !codigo.lista.length ? null : melhoriasNoCodigo(codigo, pinta),
       h('section.quadro', h('div.quadro-t', h('h2', 'Cofre'), acao('b', 'Guardar senha', cofre)), h('p.sub', 'O navegador do bot preenche sem ele ver o valor, e só no site que você disser.'), d.cofre.map((c) => h('div.lin', h('span.lin-t', h('strong', c.nome), h('span.sub', `${c.site}, ${c.bots.map(nomeDe).join(', ') || 'ninguém usa'}`)), acao('b.p', 'Apagar', async () => { if (!(await confirmar(`Apagar ${c.nome} do cofre?`, 'Não dá para desfazer.', 'Apagar', true))) return; const r = await fazer('cofre-tirar', { nome: c.nome }); await pinta(); return r; })))),
       h('section.quadro', h('h2', 'O que todos os bots sabem'), listaDeMemorias(mem.filter((m) => !m.bot), '', pinta)),
       h('section.quadro', h('h2', 'Seus dados'), h('p', espacoLivre(d.disco)), h('p.sub', 'Um zip com bots, conversas, documentos, tarefas, memória e arquivos. Senhas e logins ficam de fora.'), h('div.acoes', h('a.b', { href: '/api/casa/copia', download: true }, 'Baixar cópia'))),
       h('details.quadro', h('summary', 'Conexões'), e.conexoes.map((c) => h('div.lin.com-marca', h('span.marca-estado', marca({ id: c.agente || c.id, nome: c.nome }), h('span.estado', { class: c.ok ? 'ok' : 'falta' })), h('span.lin-t', h('strong', c.nome), h('span.sub', c.detalhe))))),
       e.openbot?.tarefas?.length || e.openbot?.relatos?.length ? h('details.quadro', h('summary', 'OpenBot'), e.openbot.tarefas.map((t) => h('div.lin', h('span.lin-t', h('strong', t.agente), h('span.sub', t.texto), t.resposta ? h('span', t.resposta) : null))), e.openbot.relatos.map((r) => h('div.lin', h('span.lin-t', h('strong', r.tela), h('span.sub', r.texto)), h('span.sub', quando(r.em))))) : null,
-      document.querySelector('meta[name=night-sair]').content ? h('section.quadro', h('form', { method: 'post', action: '/sair' }, h('button.b', 'Sair deste aparelho'))) : null));
+      document.querySelector('meta[name=night-sair]').content ? h('section.quadro', h('form', { method: 'post', action: '/sair' }, h('button.b', 'Sair deste aparelho'))) : null,
+      ]);
   };
   await pinta();
   return { ouvir(e) {

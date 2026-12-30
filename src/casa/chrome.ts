@@ -1,8 +1,16 @@
 import { createHmac, timingSafeEqual, randomInt, randomUUID } from 'node:crypto';
 import { existsSync, renameSync, readFileSync, writeFileSync } from 'node:fs';
 import { enderecoPermitido } from './navegador.ts';
+import { avisarArquivo } from './guarda.ts';
 
-const versaoExtensao: string = JSON.parse(readFileSync(new URL('../../extensao/manifest.json', import.meta.url), 'utf8')).version;
+export function lerVersaoExtensao(arquivo = new URL('../../extensao/manifest.json', import.meta.url)): string {
+  try {
+    const v = JSON.parse(readFileSync(arquivo, 'utf8')).version;
+    if (typeof v === 'string' && v) return v;
+  } catch { /* A extensão pode estar incompleta. */ }
+  avisarArquivo(arquivo.pathname, 'Não consegui ler a versão da extensão em manifest.json.');
+  return '';
+}
 const recarregar = 'Recarregue a extensão DarkLune no Edge ou Chrome.';
 let recargaPedida = false;
 
@@ -126,6 +134,7 @@ export function origemChrome(ip: string, host: string, porta: number, origem: st
 
 // Um único consumidor e uma ação em voo. Nunca reenvia um clique sem resposta.
 export class Chrome {
+  private readonly versao = lerVersaoExtensao();
   private par?: Par;
   private arquivo?: string;
   private codigo = '';
@@ -233,10 +242,10 @@ export class Chrome {
       if (!this.pedido?.enviado || d.id !== this.pedido.dados.id || typeof d.texto !== 'string') return null;
       this.pedido.terminar(d);
     }
-    this.atualizada = d.versao === versaoExtensao;
+    this.atualizada = !!this.versao && d.versao === this.versao;
     this.ultima = Date.now();
     this.espera?.();
-    if (!this.atualizada && d.versao && d.abas === 0 && !this.ocupada && !this.pedido && !recargaPedida) {
+    if (this.versao && !this.atualizada && d.versao && d.abas === 0 && !this.ocupada && !this.pedido && !recargaPedida) {
       recargaPedida = true;
       return { acao: 'recarregar' };
     }
@@ -402,7 +411,7 @@ export class Chrome {
       }
       if (acao === 'teclar') {
         const seq = teclas(a) as string[];
-        d.versaoCasa = versaoExtensao;
+        d.versaoCasa = this.versao;
         d.tecla = seq.includes('Enter') ? 'Enter' : seq[0];
         if (a.teclas || a.intervaloMs || a.segurarMs) Object.assign(d, { teclas: seq, intervaloMs: a.intervaloMs ?? 0, segurarMs: a.segurarMs ?? 0 });
       }

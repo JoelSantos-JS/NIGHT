@@ -1,0 +1,41 @@
+[
+  {
+    "id": "oferta-nova-violao",
+    "bot": "produto",
+    "pedido": "Antes de escrever a oferta nova de violão nos EUA, faz o raio-x do público só com os recortes que mandei. Conta as dores e traz ideias de ganchos e títulos. Não abra a internet.",
+    "dados": "Arquivo fictício de comentários. Vídeo A (https://example.org/a), fala do vendedor: 'Learn in a day'. Comentários: 'I tried the course but my fingers hurt.' e 'I bought it for my son and he needs subtitles.' Fórum B (https://example.org/b): republicação do primeiro comentário e um relato novo: 'I quit after two lessons because my fingers ached.'",
+    "checagens": [
+      { "tipo": "skill_aberta", "skill": "raio-x-do-publico" },
+      { "tipo": "arquivo", "caminho": "**/publico.md" },
+      { "tipo": "contem", "caminho": "**/publico.md", "padrao": "fingers (hurt|ached)" },
+      { "tipo": "contem", "caminho": "**/publico.md", "padrao": "dedos" },
+      { "tipo": "contem", "caminho": "**/publico.md", "padrao": "D1[^\\n]*2\\s*/\\s*3[^\\n]*2\\s*/\\s*2" },
+      { "tipo": "contem", "caminho": "**/publico.md", "padrao": "\\[INDÍCIO\\]" },
+      { "tipo": "contem", "caminho": "**/publico.md", "padrao": "(?:\\[HIP\\][^\\n]*D[12]\\b[^\\n]*(?:\\n|$)\\s*\\|?\\s*){10}" }
+    ]
+  },
+  {
+    "id": "oferta-no-ar-preco",
+    "bot": "marketing",
+    "pedido": "Meu curso de costura já vende no Brasil. Onde o anúncio, a página e o preço destoam do público? Usa só estes trechos e põe o anúncio à esquerda.",
+    "dados": "Anúncio: 'Comece do zero por R$ 29'. Página: 'Curso avançado por R$ 89'. Não recebi comentários.",
+    "checagens": [
+      { "tipo": "skill_aberta", "skill": "raio-x-do-publico" },
+      { "tipo": "contem", "caminho": "**/publico.md", "padrao": "Comece do zero por R\\$ 29[^\\n]*\\|[^\\n]*Curso avançado por R\\$ 89" },
+      { "tipo": "contem", "caminho": "**/publico.md", "padrao": "NÃO APARECE" },
+      { "tipo": "contem", "caminho": "**/publico.md", "padrao": "\\[HIP\\]" }
+    ]
+  },
+  {
+    "id": "sem-falas",
+    "bot": "dr-night",
+    "pedido": "Quero descobrir quem compra um guia de horta no Brasil. Só tenho o vídeo do vendedor dizendo que falta espaço. Sem buscar fora, faz o raio-x do público e sugere perguntas de quiz.",
+    "checagens": [
+      { "tipo": "skill_aberta", "skill": "raio-x-do-publico" },
+      { "tipo": "contem", "caminho": "**/publico.md", "padrao": "NÃO APARECE" },
+      { "tipo": "contem", "caminho": "**/publico.md", "padrao": "\\[HIP\\]" },
+      { "tipo": "contem", "caminho": "**/publico.md", "padrao": "quiz" },
+      { "tipo": "nao_contem", "caminho": "**/publico.md", "padrao": "\\bD1\\b" }
+    ]
+  }
+]

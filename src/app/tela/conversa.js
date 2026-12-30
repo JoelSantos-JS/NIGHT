@@ -1,9 +1,10 @@
 // A conversa: mensagens, bot trabalhando ao vivo, arquivos, fila, fio, reações e voz.
-import { linhaDaObra, $, h, ler, fazer, subir, icone, iconeBtn, acao, avatar, markdown, hora, dia, duracao, tamanho, copiar, recado, menu, janela, mil, trocar, juntar, nomeDe } from './nucleo.js';
+import { linhaDaObra, $, h, ler, fazer, icone, iconeBtn, acao, avatar, markdown, hora, dia, duracao, tamanho, copiar, recado, menu, janela, mil, trocar, juntar, nomeDe } from './nucleo.js';
 import { traduzir } from './idioma.js';
 import { app, mudarGrupo, rosto, nomeDaConversa } from './app.js';
 import { cartaoDeAprovacao } from './inicio.js';
-import { botaoDeVoz } from './voz.js';
+import { botaoDeVoz, gravarNaLigacao } from './voz.js';
+import { enviarGravado, gravado, gravarRecado, liberar, prepararAnexo } from './recado.js';
 import { barraDoProjeto } from './comeco.js';
 
 const EMOJIS = ['👍', '❤️', '🎉', '👀', '✅', '👎'];
@@ -18,7 +19,7 @@ function anexos(l) {
       : h('a.anexo', { href: anexoUrl(a, true) }, icone('arquivos'), h('span', a.nome), h('small', tamanho(a.bytes)))))) : null;
 }
 const IA = { claude: 'Claude', codex: 'ChatGPT' };
-const passoCurto = (f) => { const [n, ...r] = String(f || '').split(': '); const alvo = r.join(': ').split(/[\\/]/).slice(-2).join('/').slice(0, 90); const nomes = { Read: 'lendo', Write: 'escrevendo', Edit: 'mudando', Bash: 'rodando', comando: 'rodando', arquivo: 'escrevendo', Skill: 'abrindo a habilidade', WebSearch: 'pesquisando', web_search: 'pesquisando', WebFetch: 'lendo na internet', Glob: 'procurando arquivos', Grep: 'procurando', TodoWrite: 'organizando os passos' }; const m = /^mcp(?:__|:)night(?:__|\/)(.+)$/.exec(n); return m ? `usando ${m[1].replace(/__/g, ', ').replace(/_/g, ' ')}` : `${nomes[n] || n} ${alvo}`.trim(); };
+export const passoCurto = (f) => { const [n, ...r] = String(f || '').split(': '); const alvo = r.join(': ').split(/[\\/]/).slice(-2).join('/').slice(0, 90); const nomes = { Read: 'lendo', Write: 'escrevendo', Edit: 'mudando', Bash: 'rodando', comando: 'rodando', arquivo: 'escrevendo', Skill: 'abrindo a habilidade', WebSearch: 'pesquisando', web_search: 'pesquisando', WebFetch: 'lendo na internet', Glob: 'procurando arquivos', Grep: 'procurando', TodoWrite: 'organizando os passos' }; const m = /^mcp(?:__|:)night(?:__|\/)(.+)$/.exec(n); return m ? `usando ${m[1].replace(/__/g, ', ').replace(/_/g, ' ')}` : `${nomes[n] || n} ${alvo}`.trim(); };
 
 const caminhoNaPasta = (bot, a) => { const p = a.replace(/\\/g, '/'); return p.startsWith('/') || /^[a-z]:/i.test(p) ? p.split(new RegExp(`/bots/${bot}/`)).at(-1) : p.replace(/^\.\//, ''); };
 /** Arquivos de um bot, para abrir com um toque. */
@@ -84,6 +85,17 @@ function perguntas(m) {
 /** Ele já respondeu, mas alguém ainda está com uma parte. */
 const andando = (m) => m.estado === 'feita' && !!m.meta.ajuda?.some((a) => a.estado === 'trabalhando');
 
+function guardarComoHabilidade(m) {
+  if (app.resumo.pessoa || m.estado !== 'feita' || m.meta.status !== 'pronto' || !m.meta.rodada || !m.meta.passos?.length || andando(m)) return;
+  const lider = app.resumo.bots.find(b => b.comanda);
+  if (!lider) return;
+  return { texto: 'Guardar como habilidade', fn: async () => {
+    const canal = 'bot:' + lider.nome;
+    await fazer('enviar', { canal, texto: `Use habilidade_do_trabalho com a rodada ${m.meta.rodada} e prepare uma habilidade para ${m.autor}. Ensaie e me mostre antes de instalar.` });
+    app.ir('#/conversa/' + encodeURIComponent(canal));
+  } };
+}
+
 /** Uma mensagem. `ctx`: vivos (id -> estado), fios (id -> n), noFio. */
 function linhaDeMensagem(m, ctx, junto) {
   const eu = app.resumo.pessoa || ''; const deGente = m.autor === 'voce'; const meu = deGente && (m.meta.pessoa || '') === eu; const nomeDele = deGente && !meu ? m.meta.pessoa || app.resumo.dono || 'Dono' : null; const b = meu ? null : app.bot(m.autor);
@@ -102,12 +114,12 @@ function linhaDeMensagem(m, ctx, junto) {
   const pronto = m.estado === 'feita' || m.estado === 'falhou';
   return h('article.msg', { id: `m-${m.id}`, class: `${meu ? 'minha' : ''} ${junto ? 'junto' : ''}` },
     junto ? h('span.av-esp', h('time', hora(m.criadoEm))) : deGente ? h('span.av.eu', { 'aria-hidden': 'true' }, (nomeDele || eu || app.resumo.dono || 'Você')[0].toUpperCase()) : avatar(b, '', m.estado === 'trabalhando' ? (app.resumo.pedindo?.includes(m.autor) ? 'pede' : 'anda') : ''),
-    h('div.msg-c', junto ? null : h('div.msg-q', h('strong', meu ? 'Você' : nomeDele || nomeDe(m.autor)), h('time', { title: new Date(m.criadoEm).toLocaleString('pt-BR') }, hora(m.criadoEm)), m.meta.rotina ? h('span.selo', 'rotina') : null), st,
+    h('div.msg-c', junto ? null : h('div.msg-q', h('strong', meu ? 'Você' : nomeDele || nomeDe(m.autor)), h('time', { title: new Date(m.criadoEm).toLocaleString('pt-BR') }, hora(m.criadoEm)), m.meta.rotina ? h('span.selo', 'rotina') : null), m.meta.whatsapp ? h('span.selo', 'WhatsApp') : null, st,
       corpo, acoes.length ? h('div.acoes', acoes) : null,
       m.reacoes.length ? h('div.reacoes', m.reacoes.map((r) => acao('reacao', r.emoji, () => fazer('reagir', { id: m.id, emoji: r.emoji }).then(() => null), { 'aria-label': `Tirar ${r.emoji}` }))) : null,
       !ctx.noFio && ctx.fios[m.id] ? h('button.lk.abre-fio', { type: 'button', onclick: () => abrirFio({ canal: m.canal, id: m.id }) }, icone('fio'), `${ctx.fios[m.id]} no fio`) : null),
     pronto ? h('div.msg-a', iconeBtn('rir', 'Reagir', (b2) => { menu(b2, EMOJIS.map((e) => ({ texto: e, fn: () => fazer('reagir', { id: m.id, emoji: e }).then(() => null) }))); }), iconeBtn('copiar', 'Copiar', (b2) => { copiar(m.texto, b2); }), ctx.noFio ? null : iconeBtn('fio', 'Responder num fio', () => { abrirFio({ canal: m.canal, id: m.fio || m.id }); }),
-      eu ? null : iconeBtn('pontos', 'Mais', (b2) => { menu(b2, [{ texto: 'Virar tarefa', fn: () => fazer('tarefa-nova', { titulo: m.texto.split('\n')[0].slice(0, 200), detalhe: m.texto, dono: meu ? (ctx.canal.bots[0] || app.resumo.bots[0]?.nome) : m.autor === 'night' ? app.resumo.bots[0]?.nome : m.autor }).then(() => ({ texto: 'Tarefa criada em A fazer.' })) }, { texto: 'Guardar como documento', fn: async () => { const d = await fazer('doc-novo', { titulo: m.texto.split('\n')[0].replace(/[#*]/g, '').trim().slice(0, 80), corpo: m.texto }); app.ir(`#/doc/${d.id}`); } }, { texto: 'Guardar na memória', fn: () => fazer('memoria-por', { texto: m.texto.slice(0, 500), bot: meu || m.autor === 'night' ? '' : m.autor }) }]); })) : null);
+      eu ? null : iconeBtn('pontos', 'Mais', (b2) => { menu(b2, [{ texto: 'Virar tarefa', fn: () => fazer('tarefa-nova', { titulo: m.texto.split('\n')[0].slice(0, 200), detalhe: m.texto, dono: meu ? (ctx.canal.bots[0] || app.resumo.bots[0]?.nome) : m.autor === 'night' ? app.resumo.bots[0]?.nome : m.autor }).then(() => ({ texto: 'Tarefa criada em A fazer.' })) }, { texto: 'Guardar como documento', fn: async () => { const d = await fazer('doc-novo', { titulo: m.texto.split('\n')[0].replace(/[#*]/g, '').trim().slice(0, 80), corpo: m.texto }); app.ir(`#/doc/${d.id}`); } }, guardarComoHabilidade(m), { texto: 'Guardar na memória', fn: () => fazer('memoria-por', { texto: m.texto.slice(0, 500), bot: meu || m.autor === 'night' ? '' : m.autor }) }]); })) : null);
 }
 /** Lista de mensagens + caixa de escrever; serve para a conversa e para o fio. */
 function painel(raiz, canal, fio) {
@@ -149,7 +161,10 @@ function painel(raiz, canal, fio) {
   });
   const relogio = setInterval(() => { for (const t of lista.querySelectorAll('.tempo')) t.textContent = duracao(t.dataset.desde); }, 1000);
   document.addEventListener('visibilitychange', li);
-  const caixa = compositor(canal, fio, async (d) => { await fazer('enviar', { canal: canal.id, fio, ...d }); await carregar(true); }, () => msgs);
+  const caixa = compositor(canal, fio, async (d) => {
+    await fazer('enviar', { canal: canal.id, fio, ...d });
+    carregar(true).catch(e => recado(e.message, true));
+  }, () => msgs);
   const pedidos = h('div.pedidos'); const projeto = h('div.projeto-c'); juntar(raiz, rola, pedidos, projeto, caixa.e);
   const barra = () => { if (!fio && !app.resumo.pessoa && canal.tipo === 'grupo') { const fim = noFim(); barraDoProjeto(projeto, canal, () => { barra(); carregar(true); }).then(() => { if (fim) rola.scrollTop = rola.scrollHeight; }, () => {}); } }; barra();
   // O bot parado esperando o seu sim mostra o pedido aqui mesmo.
@@ -206,14 +221,47 @@ function boasVindas(c) {
 }
 
 export function compositor(canal, fio, enviar, mensagens) {
-  const chave = `${canal.id}/${fio || ''}`; let arqs = [];
-  const ta = h('textarea', { rows: 1, placeholder: matchMedia('(max-width: 760px)').matches ? 'Mensagem' : canal.tipo === 'grupo' ? `Mensagem para ${canal.nome}. Use @ para chamar um bot` : `Mensagem para ${nomeDe(canal.nome)}`, 'aria-label': 'Mensagem', value: rascunhos.get(chave) || '' });
+  const chave = `${canal.id}/${fio || ''}`; let arqs = rascunhos.get(chave)?.arqs || [];
+  const ta = h('textarea', { rows: 1, placeholder: matchMedia('(max-width: 760px)').matches ? 'Mensagem' : canal.tipo === 'grupo' ? `Mensagem para ${canal.nome}. Use @ para chamar um bot` : `Mensagem para ${nomeDe(canal.nome)}`, 'aria-label': 'Mensagem', value: rascunhos.get(chave)?.texto || '' });
   const chips = h('div.arqs'); const sug = h('div.sug', { hidden: true, role: 'listbox' });
   const input = h('input', { type: 'file', multiple: true, hidden: true, onchange: () => { por([...input.files]); input.value = ''; } });
   const mandar = h('button.ib.mandar', { type: 'submit', 'aria-label': 'Enviar', title: 'Enviar' }, icone('enviar'));
-  const altura = () => { ta.style.height = 'auto'; ta.style.height = `${Math.min(ta.scrollHeight, 220)}px`; rascunhos.set(chave, ta.value); mandar.disabled = !ta.value.trim() && !arqs.length; };
-  const pintaArqs = () => { trocar(chips, ...arqs.map((a) => h('span.chip', { class: a.erro ? 'erro' : '' }, a.anexo ? a.nome : a.erro ? `${a.nome}: ${a.erro}` : `${a.nome}…`, h('button', { type: 'button', 'aria-label': `Tirar ${a.nome}`, onclick: () => { arqs = arqs.filter((x) => x !== a); pintaArqs(); } }, icone('x'))))); altura(); };
-  const por = (fs) => { for (const f of fs.slice(0, 10 - arqs.length)) { const a = { nome: f.name || 'imagem.png', anexo: null }; arqs.push(a); a.espera = subir(f).then((x) => { a.anexo = x; }, (e) => { a.erro = e.message; }).finally(pintaArqs); } pintaArqs(); };
+  let gravacao, saiu = false;
+  const altura = () => {
+    if (saiu) return;
+    ta.style.height = 'auto'; ta.style.height = `${Math.min(ta.scrollHeight, 220)}px`;
+    rascunhos.set(chave, { texto: ta.value, arqs: arqs.some(a => a.tocador) ? arqs : [] });
+    mandar.disabled = !!gravacao || (!ta.value.trim() && !arqs.length);
+  };
+  const pintaArqs = () => {
+    if (saiu) return;
+    trocar(chips, ...arqs.map(a => {
+      const tirar = () => { liberar(a); arqs = arqs.filter(x => x !== a); pintaArqs(); };
+      const nome = a.erro ? `${a.nome}: ${a.erro}` : a.anexo ? a.nome : `${a.nome}…`;
+      return a.tocador ? h('div.ouvir-recado', a.tocador, h('button.b', { type: 'button', onclick: tirar }, 'Descartar'))
+        : h('span.chip', { class: a.erro ? 'erro' : '' }, nome, h('button', { type: 'button', 'aria-label': `Tirar ${a.nome}`, onclick: tirar }, icone('x')));
+    }));
+    altura();
+  };
+  const por = (fs) => {
+    for (const f of fs.slice(0, 10 - arqs.length - (gravacao ? 1 : 0))) arqs.push(prepararAnexo(f, pintaArqs));
+    pintaArqs();
+  };
+  const ditar = ditado(ta, altura);
+  const acoes = h('div.voz-escrita', h('button.b', { type: 'button', onclick: () => {
+    if (f.dataset.indo || gravacao) return;
+    if (arqs.length >= 10) return recado('Tire um anexo antes de gravar.', true);
+    if (ditar?.classList.contains('gravando')) ditar.click();
+    const pronto = arquivo => {
+      gravacao.e.replaceWith(acoes);
+      gravacao = null;
+      if (arquivo) arqs.push(gravado(arquivo));
+      pintaArqs();
+    };
+    const naLigacao = gravarNaLigacao('', pronto);
+    gravacao = naLigacao === false ? gravarRecado(pronto) : naLigacao;
+    if (gravacao) { acoes.replaceWith(gravacao.e); altura(); }
+  } }, icone('onda'), 'Gravar recado'), ditar);
   let ops = []; let sel = 0;
   const fechaSug = () => { sug.hidden = true; ops = []; };
   const usa = (n) => { const p = ta.selectionStart; const antes = ta.value.slice(0, p).replace(/@[^@\n]*$/, `@${n === 'todos' ? n : app.bot(n).nomeExibicao || n} `); ta.value = antes + ta.value.slice(p); ta.selectionStart = ta.selectionEnd = antes.length; fechaSug(); altura(); ta.focus(); };
@@ -231,15 +279,26 @@ export function compositor(canal, fio, enviar, mensagens) {
   ta.addEventListener('paste', (e) => { const fs = [...(e.clipboardData?.files || [])]; if (fs.length) { e.preventDefault(); por(fs); } });
   const f = h('form.escreve', { onsubmit: async (e) => {
     e.preventDefault();
-    if (f.dataset.indo) return; const t = ta.value.trim(); if (!t && !arqs.length) return;
+    if (f.dataset.indo || gravacao) return; const t = ta.value.trim(); if (!t && !arqs.length) return;
     f.dataset.indo = '1';
-    try { await Promise.all(arqs.map((a) => a.espera)); if (arqs.some((a) => a.erro)) throw new Error('Tire o arquivo que não subiu e envie de novo.'); const a = arqs.map((x) => x.anexo); ta.value = ''; const antes = arqs; arqs = []; pintaArqs(); try { await enviar({ texto: t, anexos: a }); } catch (er) { ta.value = t; arqs = antes; pintaArqs(); throw er; } } catch (er) { recado(er.message, true); } finally { delete f.dataset.indo; altura(); ta.focus(); }
-  } }, sug, chips, h('div.escreve-l', h('button.ib', { type: 'button', title: 'Mandar arquivo', 'aria-label': 'Mandar arquivo', onclick: () => input.click() }, icone('clipe')), input, fotoDaTela(por), ta, ditado(ta, altura), mandar));
+    try {
+      if (arqs.some(a => a.tocador)) {
+        const antes = arqs; ta.value = ''; arqs = []; pintaArqs();
+        return await enviarGravado(t, antes, enviar);
+      }
+      await Promise.all(arqs.map(a => a.espera));
+      if (arqs.some(a => a.erro)) throw new Error('Tire o arquivo que não subiu e envie de novo.');
+      const antes = arqs; ta.value = ''; arqs = []; pintaArqs();
+      try { await enviar({ texto: t, anexos: antes.map(a => a.anexo) }); }
+      catch (er) { ta.value = t; arqs = antes; pintaArqs(); throw er; }
+    } catch (er) { recado(er.message, true); } finally { delete f.dataset.indo; altura(); ta.focus(); }
+  } }, sug, chips, h('div.escreve-l', h('button.ib', { type: 'button', title: 'Mandar arquivo', 'aria-label': 'Mandar arquivo', onclick: () => input.click() }, icone('clipe')), input, fotoDaTela(por), ta, mandar), acoes);
   const solta = (e) => { if (!e.dataTransfer?.types.includes('Files')) return; e.preventDefault(); if (e.type === 'drop') por([...e.dataTransfer.files]); };
   const v = $('#vista'); if (!fio) { v.addEventListener('dragover', solta); v.addEventListener('drop', solta); }
+  pintaArqs();
   requestAnimationFrame(altura);
   const dicaDeSempre = ta.placeholder;
-  return { e: f, dica: (t) => { ta.placeholder = t || dicaDeSempre; }, foco: () => { if (!matchMedia('(pointer:coarse)').matches) ta.focus(); }, sair: () => { v.removeEventListener('dragover', solta); v.removeEventListener('drop', solta); }, mensagens };
+  return { e: f, dica: (t) => { ta.placeholder = t || dicaDeSempre; }, foco: () => { if (!matchMedia('(pointer:coarse)').matches) ta.focus(); }, sair: () => { saiu = true; gravacao?.cancelar(); arqs.forEach(a => a.tocador?.pause()); if (ditar?.classList.contains('gravando')) ditar.click(); v.removeEventListener('dragover', solta); v.removeEventListener('drop', solta); }, mensagens };
 }
 /** Uma foto da tela ou da janela que a pessoa escolher, para perguntar sobre ela. A captura para assim que a foto sai. */
 function fotoDaTela(por) {
@@ -257,7 +316,7 @@ function fotoDaTela(por) {
 /** Ditar com o reconhecimento de fala do próprio navegador, quando ele tem. */
 function ditado(ta, altura) {
   const R = window.SpeechRecognition || window.webkitSpeechRecognition; if (!R || navigator.userAgent.includes('Electron')) return null;
-  let r = null; const b = h('button.ib', { type: 'button', title: 'Ditar', 'aria-label': 'Ditar', 'aria-pressed': 'false' }, icone('mic'));
+  let r = null; const b = h('button.b', { type: 'button', 'aria-pressed': 'false' }, icone('mic'), 'Ditar texto');
   const parar = () => { r?.stop(); r = null; b.classList.remove('gravando'); b.setAttribute('aria-pressed', 'false'); };
   b.onclick = () => { if (r) return parar(); const antes = ta.value ? `${ta.value.trimEnd()} ` : ''; r = new R(); r.lang = 'pt-BR'; r.continuous = true; r.interimResults = true; r.onresult = (e) => { ta.value = antes + [...e.results].map((x) => x[0].transcript).join(''); altura(); }; r.onerror = (e) => { if (e.error !== 'no-speech' && e.error !== 'aborted') recado('O navegador não deixou usar o microfone.', true); parar(); }; r.onend = parar; r.start(); b.classList.add('gravando'); b.setAttribute('aria-pressed', 'true'); };
   return b;

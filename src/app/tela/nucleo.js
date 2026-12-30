@@ -1,6 +1,6 @@
 // Peças que toda tela usa: criar elementos (texto sempre como texto), falar com o servidor, Markdown seguro e datas.
 import { traduzir } from './idioma.js';
-export const TOKEN = document.querySelector('meta[name=night-token]').content;
+export let TOKEN = document.querySelector('meta[name=night-token]').content;
 export const $ = (s, em = document) => em.querySelector(s);
 
 /** Maior que zero = o texto é de gente ou de bot: não traduz. */
@@ -42,6 +42,8 @@ export const juntar = (e, ...filhos) => por(e, filhos);
 export function por(e, filhos) { for (const f of filhos.flat(9)) if (f !== null && f !== undefined && f !== false && f !== '') e.append(f instanceof Node ? f : dizer(String(f))); return e; }
 
 const I = {
+  principios: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',
+  escritorio: '<path d="M3 14h18M5 14v6m14-6v6M7 4h10v7H7zM12 11v3M5 17h14"/>',
   inicio: '<path d="M4 11.5 12 5l8 6.5V19a1 1 0 0 1-1 1h-4v-5H9v5H5a1 1 0 0 1-1-1z"/>',
   tarefas: '<rect x="4" y="5" width="4.5" height="14" rx="1.2"/><rect x="10" y="5" width="4.5" height="9" rx="1.2"/><rect x="16" y="5" width="4" height="11.5" rx="1.2"/>',
   rotinas: '<circle cx="12" cy="12" r="8"/><path d="M12 7.5V12l3 2"/>',
@@ -58,6 +60,7 @@ const I = {
   mais: '<path d="M12 5v14M5 12h14"/>', ligar: '<path d="M6.2 4.5h2.6l1.5 4-1.9 1.4a11 11 0 0 0 5.7 5.7l1.4-1.9 4 1.5v2.6a1.8 1.8 0 0 1-2 1.8A14.6 14.6 0 0 1 4.4 6.5a1.8 1.8 0 0 1 1.8-2z"/>', baixo: '<path d="m6 9.5 6 6 6-6"/>', x: '<path d="m6 6 12 12M18 6 6 18"/>', enviar: '<path d="M12 19V6M6.5 11 12 5.5 17.5 11"/>', parar: '<rect x="7" y="7" width="10" height="10" rx="1.5"/>',
   clipe: '<path d="m19 11-7.5 7.5a4.5 4.5 0 0 1-6.4-6.4l8-8a3 3 0 0 1 4.3 4.3l-7.9 7.9a1.5 1.5 0 0 1-2.1-2.1l7-7"/>',
   ritmo: '<path d="M5.6 18a8.5 8.5 0 1 1 12.8 0M12.9 12.9l3-3.6"/><circle cx="12" cy="14" r="1.4"/>',
+  onda: '<path d="M3 10v4m4.5-8v12M12 3v18m4.5-14v10M21 10v4"/>',
   mic: '<rect x="9.2" y="4" width="5.6" height="10" rx="2.8"/><path d="M6 11.5a6 6 0 0 0 12 0M12 17.5V21"/>', som: '<path d="M4 10v4h3l4 3.5v-11L7 10zM15 9a4 4 0 0 1 0 6M17.5 6.5a8 8 0 0 1 0 11"/>',
   fio: '<path d="M5 5h14v10H11l-4 4v-4H5z"/>', copiar: '<rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5v-3a1 1 0 0 0-1-1h-9a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h3"/>', baixar: '<path d="M12 4v11M7.5 11l4.5 4.5 4.5-4.5M5 19.5h14"/>',
   volta: '<path d="M14.5 5.5 8 12l6.5 6.5"/>', certo: '<path d="m5 12.5 4.5 4.5L19 7.5"/>', tela: '<rect x="3.5" y="5" width="17" height="11.5" rx="1.5"/><path d="M9 20h6M12 16.5V20"/>', menu: '<path d="M4 7h16M4 12h16M4 17h16"/>', pontos: '<circle cx="6" cy="12" r=".9"/><circle cx="12" cy="12" r=".9"/><circle cx="18" cy="12" r=".9"/>', rir: '<circle cx="12" cy="12" r="8"/><path d="M9 14.2a3.6 3.6 0 0 0 6 0M9.3 9.8h.01M14.7 9.8h.01"/>',
@@ -71,10 +74,33 @@ export async function ler(oque, q = {}) {
   for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== null && v !== '') u.searchParams.set(k, v);
   return resposta(await pedir(u, { cache: 'no-store' }));
 }
-export const fazer = async (acao, dados = {}) => resposta(await pedir(`/api/casa/${acao}`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Night': TOKEN }, body: JSON.stringify(dados) }));
-export const subir = async (arq) => resposta(await pedir(`/api/casa/anexo?nome=${encodeURIComponent(arq.name || 'imagem.png')}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'X-Night': TOKEN }, body: arq }));
+export const fazer = async (acao, dados = {}, signal) => {
+  const r = await resposta(await pedir(`/api/casa/${acao}`, { method: 'POST', signal, headers: { 'Content-Type': 'application/json', 'X-Night': TOKEN }, body: JSON.stringify(dados) }));
+  if (acao === 'enviar' && dados.idPedido && r?.id !== dados.idPedido) throw Error('O DarkLune não respondeu direito.');
+  return r;
+};
+export const subir = async (arq, signal) => resposta(await pedir(`/api/casa/anexo?nome=${encodeURIComponent(arq.name || 'imagem.png')}`, { method: 'POST', signal, headers: { 'Content-Type': 'application/octet-stream', 'X-Night': TOKEN }, body: arq }));
 /** Rotas antigas do painel (decisões e voz): o token vai no corpo. */
-export const postar = async (rota, dados) => { const r = await pedir(rota, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...dados, token: TOKEN }) }); return r.json().catch(() => ({ texto: 'O DarkLune não respondeu direito.' })); };
+export async function postar(rota, dados, signal) {
+  // Um envio preso não pode bloquear as transcrições do canal que voltou.
+  if (rota === '/api/voz/canal') signal ??= AbortSignal.timeout(8000);
+  const enviar = () => pedir(rota, { method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...dados, token: TOKEN }) });
+  const usado = TOKEN;
+  let r = await enviar();
+  // O token é conferido antes da ação. Só repita uma recusa explícita do servidor.
+  if (r.status === 403 && ['/api/voz/eventos', '/api/voz/iniciar', '/api/voz/parar'].includes(rota)) {
+    const erro = await r.json().catch(() => ({}));
+    if (!erro.tokenInvalido) return erro;
+    if (usado === TOKEN) {
+      const pagina = await pedir('/painel', { cache: 'no-store', signal });
+      const novo = new DOMParser().parseFromString(await pagina.text(), 'text/html').querySelector('meta[name=night-token]')?.content;
+      if (novo && usado === TOKEN) TOKEN = $('meta[name=night-token]').content = novo;
+    }
+    if (usado === TOKEN) return erro;
+    r = await enviar();
+  }
+  return r.json().catch(() => ({ texto: 'O DarkLune não respondeu direito.' }));
+}
 export const estado = async () => resposta(await pedir('/api/estado', { cache: 'no-store' }));
 async function resposta(r) {
   if (r.status === 401) { location.href = '/entrar'; throw new Error('Entre de novo.'); }

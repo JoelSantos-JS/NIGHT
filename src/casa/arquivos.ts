@@ -1,6 +1,8 @@
 // Arquivos da casa: o que o Joel manda na conversa (NIGHT_DATA/anexos) e o que os bots fazem (NIGHT_DATA/bots/<bot>),
 // com as versões anteriores guardadas. Nenhum caminho sai da pasta certa, e o que o navegador abre vai com o tipo certo.
 
+import { medirOperacao } from '../app/operacao.ts';
+import { setImmediate as ceder } from 'node:timers/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import { copyFileSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -11,6 +13,7 @@ const MAX_VERSAO = 10 * 1024 * 1024;
 const VERSOES = 20;
 
 const TIPOS: Record<string, string> = {
+  '.weba': 'audio/webm', '.opus': 'audio/ogg',
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.svg': 'image/svg+xml',
   '.mp4': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.m4a': 'audio/mp4',
   '.pdf': 'application/pdf', '.html': 'text/html; charset=utf-8', '.htm': 'text/html; charset=utf-8', '.md': 'text/markdown; charset=utf-8', '.txt': 'text/plain; charset=utf-8',
@@ -21,6 +24,8 @@ const TIPOS: Record<string, string> = {
 export const tipoDe = (nome: string): string => TIPOS[path.extname(nome).toLowerCase()] ?? 'application/octet-stream';
 
 export interface ArquivoDoBot { bot: string; caminho: string; bytes: number; mudouEm: string; tipo: string }
+
+const recentes = (a: ArquivoDoBot, b: ArquivoDoBot) => b.mudouEm.localeCompare(a.mudouEm);
 
 export class Arquivos {
   constructor(private readonly pasta: string, private readonly pastaDoBot: (bot: string) => string | null) {}
@@ -50,7 +55,7 @@ export class Arquivos {
     if (!real.startsWith(realpathSync(raiz) + path.sep)) throw new Error('caminho fora da pasta');
     return real;
   }
-  private raiz(bot: string): string {
+  raiz(bot: string): string {
     const p = this.pastaDoBot(bot);
     if (!p) throw new Error('esse bot não existe');
     return p;
@@ -79,24 +84,36 @@ export class Arquivos {
   }
 
   listar(bots: string[], limite = 400): ArquivoDoBot[] {
+    return medirOperacao('arquivos.listar', () => [...this.percorrer(bots)].sort(recentes).slice(0, limite));
+  }
+
+  async listarEmPartes(bots: string[], limite: number) {
     const out: ArquivoDoBot[] = [];
+    for (const a of this.percorrer(bots)) {
+      out.push(a);
+      if (out.length % 64 === 0) await ceder();
+    }
+    return out.sort(recentes).slice(0, limite);
+  }
+
+  private *percorrer(bots: string[]) {
+    let n = 0;
     const vistas = new Set<string>();
     for (const bot of bots) {
       const raiz = this.pastaDoBot(bot);
       if (!raiz || !existsSync(raiz) || vistas.has(raiz)) continue;
       vistas.add(raiz);
-      const andar = (dir: string, rel: string, fundo: number) => {
-        if (fundo > 6 || out.length > 5000) return;
+      function* andar(dir: string, rel: string, fundo: number): Generator<ArquivoDoBot> {
+        if (fundo > 6 || n > 5000) return;
         for (const e of readdirSync(dir, { withFileTypes: true })) {
           if (e.name.startsWith('.') || e.name === 'node_modules' || e.name === '__pycache__') continue;
           const r = rel ? `${rel}/${e.name}` : e.name;
-          if (e.isDirectory()) andar(path.join(dir, e.name), r, fundo + 1);
-          else if (e.isFile()) { const s = statSync(path.join(dir, e.name)); out.push({ bot, caminho: r, bytes: s.size, mudouEm: s.mtime.toISOString(), tipo: tipoDe(r).split(';')[0]! }); }
+          if (e.isDirectory()) yield* andar(path.join(dir, e.name), r, fundo + 1);
+          else if (e.isFile()) { const s = statSync(path.join(dir, e.name), { throwIfNoEntry: false }); if (!s) continue; n++; yield { bot, caminho: r, bytes: s.size, mudouEm: s.mtime.toISOString(), tipo: tipoDe(r).split(';')[0]! }; }
         }
       };
-      andar(raiz, '', 0);
+      yield* andar(raiz, '', 0);
     }
-    return out.sort((a, b) => b.mudouEm.localeCompare(a.mudouEm)).slice(0, limite);
   }
 
   // ---------- Versões ----------
@@ -104,6 +121,18 @@ export class Arquivos {
   private pastaDasVersoes(bot: string, caminho: string): string { return path.join(this.pasta, 'versoes', bot, createHash('sha256').update(caminho).digest('hex').slice(0, 24)); }
 
   /** Guarda como está agora o que o bot acabou de escrever. O igual à última versão não repete. */
+  private fila = Promise.resolve();
+  guardarDaRodada(bot: string, escritos: string[]) {
+    const vez = this.fila.then(async () => {
+      for (const e of new Set(escritos)) {
+        medirOperacao('arquivos.versoes', () => this.guardarVersoes(bot, [e]));
+        await ceder();
+      }
+    });
+    this.fila = vez.catch(() => {});
+    return vez;
+  }
+
   guardarVersoes(bot: string, escritos: string[]): void {
     const raiz = this.pastaDoBot(bot);
     if (!raiz || !existsSync(raiz)) return;

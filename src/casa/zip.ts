@@ -1,16 +1,29 @@
 // Zip pequeno, sem dependência: escreve (para cópia de segurança, pacote e Word) e lê (habilidades e pacotes).
 // A leitura recusa caminho que sai da pasta, arquivo cifrado e zip que cresce demais ao abrir.
-import { crc32, deflateRawSync, inflateRawSync } from 'node:zlib';
+import { medirOperacao } from '../app/operacao.ts';
+import { promisify } from 'node:util';
+import { deflateRaw, crc32, deflateRawSync, inflateRawSync } from 'node:zlib';
 
 export interface ArquivoZip { nome: string; dados: Buffer }
 
 export function escreverZip(arquivos: ArquivoZip[]): Buffer {
+  return medirOperacao('zip.criar', () => montar(arquivos, a => deflateRawSync(a.dados)));
+}
+
+export async function compactar(arquivos: ArquivoZip[]) {
+  const comprimir = promisify(deflateRaw);
+  const blocos = new Map<ArquivoZip, Buffer>();
+  for (const a of arquivos) blocos.set(a, await comprimir(a.dados));
+  return medirOperacao('zip.criar', () => montar(arquivos, a => blocos.get(a)!));
+}
+
+function montar(arquivos: ArquivoZip[], bloco: (a: ArquivoZip) => Buffer) {
   const partes: Buffer[] = [];
   const central: Buffer[] = [];
   let pos = 0;
   for (const a of arquivos) {
     const nome = Buffer.from(a.nome, 'utf8');
-    const comp = deflateRawSync(a.dados);
+    const comp = bloco(a);
     const crc = crc32(a.dados) >>> 0;
     const comum = Buffer.alloc(26);
     comum.writeUInt16LE(20, 0); comum.writeUInt16LE(0x0800, 2); comum.writeUInt16LE(8, 4); comum.writeUInt32LE(0x5b210000, 6);
@@ -56,7 +69,7 @@ export function lerZip(b: Buffer, o: { maxArquivos?: number; maxBytes?: number }
     const ini = local + 30 + b.readUInt16LE(local + 26) + b.readUInt16LE(local + 28);
     const bruto = b.subarray(ini, ini + comp);
     if (metodo !== 0 && metodo !== 8) throw new Error('o zip usa uma compressão que não conheço');
-    out.push({ nome, dados: metodo === 0 ? Buffer.from(bruto) : inflateRawSync(bruto, { maxOutputLength: Math.max(1, real) }) });
+    out.push({ nome, dados: metodo === 0 ? Buffer.from(bruto) : medirOperacao('zip.abrir', () => inflateRawSync(bruto, { maxOutputLength: Math.max(1, real) })) });
   }
   return out;
 }

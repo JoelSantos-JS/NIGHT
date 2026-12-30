@@ -7,13 +7,15 @@
 //    devolve JSON. Só é chamado quando as regras deixaram passar um "pronto". Falhou ou respondeu torto: fica a regra.
 
 import { dizQueEntregou, dizQueFez } from './intencao.ts';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync } from 'node:fs';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { agentEnv } from '../agents/env.ts';
 import { abrirCli } from '../agents/processo.ts';
 import { findClaudeBin, findCodexBin } from '../agents/research.ts';
 import { contarUso, usoDoClaude, usoDoCodex } from '../agents/uso.ts';
+import { POUCAS } from './skills.ts';
 import { BLOCO_MANDAR, type SkillResumo } from './prompt.ts';
 import type { Bot, Motor } from './registry.ts';
 import { lerSaida } from './regras.ts';
@@ -23,7 +25,8 @@ import { falhaSemSucesso, normalizarOperacao, operacoesExternas, provaExterna, o
 import { precisaDoSim } from '../casa/conectores.ts';
 
 export interface Conferencia {
-  veredito: Veredito;
+  /** Uma interrupção externa encerra a rodada sem julgar o bot. */
+  veredito: Veredito | null;
   /** No máximo 3 instruções curtas para a próxima volta. */
   falta: string[];
   /** Skill que batia com o pedido e não foi aberta (o Dr. Lune lê). */
@@ -40,6 +43,7 @@ export interface Conferencia {
   prova?: string[];
   /** O DarkLune parou a rodada porque o bot andava em círculo (item 8). */
   circulo?: string;
+  parada?: string;
 }
 
 export interface EntradaDaConferencia {
@@ -55,8 +59,6 @@ export interface EntradaDaConferencia {
   modo?: 'entrega' | 'opiniao' | 'conversa';
   /** Na mesma conversa, uma volta anterior já trabalhou: esta não precisa fazer tudo de novo para valer. */
   jaFez?: boolean;
-  /** Conversa que continua: as habilidades foram abertas nas mensagens de antes. */
-  continua?: boolean;
   /** O DarkLune já mandou seguir uma vez neste pedido: a segunda resposta vale como está. */
   cobrado?: boolean;
   /** Mudou algo num app lá fora e não leu de volta: a ordem para conferir. */
@@ -65,6 +67,8 @@ export interface EntradaDaConferencia {
   regrasDoDono?: string[];
   /** Ele só falou, oferecendo ou perguntando algo: um modelo leu a conversa e diz se o dono tinha mandado fazer. */
   mandou?: boolean;
+  /** A IA confirmou que é só licença para um passo reversível já pedido. */
+  licenca?: boolean;
   /** A resposta tem palavra de quem fez ("parei", "pronto"), e um modelo leu que ele não está fingindo: pode ser "não parei nada". */
   honesto?: boolean;
   /** Fala numa ligação: uma rodada só. Quem espera é gente, e o trabalho de verdade fica para depois dela. */
@@ -79,16 +83,16 @@ export interface Juiz {
   perguntar(prompt: string): Promise<string>;
 }
 
-/** Pedido pequeno fora das skills (anotar uma decisão): ele diz por quê e não gasta uma volta abrindo o que não serve. */
-const NENHUMA_SERVE = /nenhuma (?:skill|habilidade) serve\s*:\s*\S.{8,}/i;
 const VERIFICACAO = /\b(verificar-[a-z0-9-]+)\b/g;
 /** Pesquisa entregue na resposta também é trabalho feito: não precisa de arquivo só para provar. */
-const PESQUISA = /^(WebSearch|WebFetch|web_search)$/;
+const PESQUISA = /^(WebSearch|WebFetch|web_search|(?:mcp__night__|mcp:night\/)(?:pagina_ler|garimpo_ver|navegador_abrir))$/;
 /** Ferramentas que contam como "fez algo" para o bot que escreve. */
 const FAZ = new Set(['Write', 'Edit', 'MultiEdit', 'Bash', 'NotebookEdit', 'comando', 'arquivo']);
 
 /** Trabalho feito pela porta do DarkLune: num app conectado, no navegador, num documento, num e-mail. */
-const FAZ_PELA_PORTA = /^(?:mcp__night__|mcp:night\/)([a-z0-9-]+__[\w-]+|app_usar|documento_escrever|tarefa_criar|email_enviar|navegador_\w+|rodar_comando|parte_com)$/;
+/** Começam um trabalho ao fundo e o resultado chega sozinho, como mensagem nova. Cobrar antes disso só repete a resposta e gasta limite. */
+const CHEGA_SOZINHO = /^(?:mcp__night__|mcp:night\/)(?:garimpo_comecar|aprender|aprender_turma|obra_comecar|meet_entrar|codigo_conferir|codigo_entregar)$/;
+const FAZ_PELA_PORTA = /^(?:mcp__night__|mcp:night\/)([a-z0-9-]+__[\w-]+|app_usar|documento_escrever|tarefa_criar|email_enviar|whatsapp_(?:enviar|avisar)|navegador_\w+|rodar_comando|parte_com)$/;
 
 /** O que é do dono: parar nisso é certo, e o DarkLune nunca empurra. */
 const SO_DO_DONO = /(Joel|voc[eê]) (me )?(mand|pass|entreg|cola|abr|mostr)|gast|pag(ar|amento|o\b)|compr|assin|cr[eé]dito|cart[aã]o|dinheiro|or[cç]amento|pre[cç]o|public|post(ar|e\b)|sub(ir|a) (o|a) (an[uú]ncio|campanha)|envi|mand(ar|e|o) (para|pro|pra|o e-?mail|a mensagem)|e-?mail|apag|exclu|delet|instal|senha|login|conta\b|entrar n|acesso|chave|token|autoriz|aprov|permiss|sim (dele|do Joel|seu)|seu sim|depoimento|documento pessoal|cpf|cnpj/i;
@@ -141,7 +145,7 @@ export function pareceFingir(e: Pick<EntradaDaConferencia, 'modo' | 'voz' | 'cob
   return e.modo === 'conversa' && !e.voz && !e.cobrado && !DE_OUTRO.test(e.pedido) && !e.transcricao.ferramentas.length && !jaTrabalhou(e.transcricao) && dizQueEntregou(e.transcricao.resultado);
 }
 
-/** Só documentos simples fora do esquema podem dispensar a skill. Código e outros formatos continuam protegidos. */
+/** Uma conversa que só gravou documentos simples fora do esquema dispensa o juiz. */
 function documentoLivre(bot: Bot, arquivos: string[]): boolean {
   if (!arquivos.length || !arquivos.every(a => /\.(md|txt)$/i.test(a))) return false;
   try {
@@ -155,7 +159,7 @@ function documentoLivre(bot: Bot, arquivos: string[]): boolean {
 /** O tamanho só desconta o protocolo. A suficiência do conteúdo cabe ao juiz. */
 function temTextoEntregue(t: Transcricao): boolean {
   const corpo = t.resultado.replace(/^\s*\**(Status|Resultado|Prova|Desbloqueia|Objetivo|Checagem \d+)\**\s*:.*$/gim, '').trim();
-  return corpo.length >= 24;
+  return corpo.length > 0;
 }
 
 /** Uma consulta posterior não muda o resultado da última tentativa de alteração. */
@@ -175,11 +179,21 @@ function alteracao(f: UsoDeFerramenta): boolean {
   });
 }
 
+function comandosDeVerificacao(t: Transcricao, v: string) {
+  return t.ferramentas.filter(f => (f.nome === 'Bash' || f.nome === 'comando') && f.alvo.includes(v) && !/SKILL\.md/.test(f.alvo));
+}
+
 function semJuiz(e: EntradaDaConferencia, regras: Conferencia): Conferencia {
   if (regras.veredito !== 'pronto' || e.modo === 'opiniao') return regras;
   const ultima = e.transcricao.ferramentas.findLast(alteracao) ?? e.anteriores?.findLast(alteracao);
-  if (!ultima?.erro && !ultima?.alteracaoNaoConfirmada) return regras;
-  return { ...regras, veredito: 'bloqueado', semProva: true, falta: ['a última alteração não foi confirmada. Não repita a operação'] };
+  if (ultima?.erro || ultima?.alteracaoNaoConfirmada) return { ...regras, veredito: 'bloqueado', semProva: true, falta: ['a última alteração não foi confirmada. Não repita a operação'] };
+  // Sem juiz, só cobre o verificador se o bot realmente produziu a página ou o anúncio.
+  if (e.transcricao.arquivosEscritos.some(a => /\.html?$|anuncios\.json$/i.test(a))) {
+    for (const [v] of e.bot.secoes['Pronto quando'].matchAll(VERIFICACAO)) {
+      if (!comandosDeVerificacao(e.transcricao, v).length) return { ...regras, veredito: 'continuar', falta: [`rode a verificação ${v} e ponha o resultado na Prova`] };
+    }
+  }
+  return regras;
 }
 
 /** Um resultado negativo relatado responde à consulta. O erro bruto continua na gravação. */
@@ -211,6 +225,31 @@ function regrasDaRodada(e: EntradaDaConferencia): Conferencia {
   const falta: string[] = [];
   const base = { skillIgnorada: null as string | null, semProva: false, por: 'regras' };
   if (e.falhou) return { ...base, veredito: 'bloqueado', falta: [`a rodada não terminou: ${t.resultado.slice(0, 200)}`] };
+  if (bloco.status === 'pronto' && e.modo !== 'opiniao') {
+    const paginas = new Map<string, number>();
+    for (const f of [...(e.anteriores ?? []), ...t.ferramentas]) {
+      const c = f.clientes;
+      if (!c || f.erro || f.pendente) continue;
+      if (c.passou && !c.achados) paginas.delete(c.arquivo);
+      else paginas.set(c.arquivo, c.achados);
+    }
+    if (paginas.size) return { ...base, por: 'clientes', veredito: 'perguntar',
+      falta: [...paginas].map(([p, n]) => `${p} — ${n ? n + ' achados' : 'teste incompleto'}. Mostre as provas ao dono para ele decidir.`) };
+  }
+  // A prova pertence à última versão criada neste pedido e sobrevive às voltas do bot.
+  const versoes = new Map<string, string | null>();
+  for (const uso of [...(e.anteriores ?? []), ...t.ferramentas]) {
+    const x = uso.aprendizado, nome = x?.criada ?? x?.mudou;
+    if (!x || !nome || uso.erro || uso.pendente || uso.alteracaoNaoConfirmada) continue;
+    const antes = versoes.get(nome);
+    if (x.instalada && (!antes || antes === JSON.stringify([x.estudo, x.instalada]))) versoes.set(nome, null);
+    else if ((x.criada && x.estudo) || x.rascunho || antes === null) versoes.set(nome, JSON.stringify([x.estudo, x.versao]));
+  }
+  const nome = [...versoes].find(([, pendente]) => pendente)?.[0];
+  if (nome && bloco.status !== 'bloqueado' && bloco.status !== 'perguntar') {
+    return { ...base, por: 'teste da habilidade', semProva: true, veredito: e.cobrado ? 'bloqueado' : 'continuar',
+      falta: [`A habilidade ${nome} ainda não está pronta. Rode com entrada real. Guarde a saída em arquivo ou documento próprio. Depois registre a conferência em "Prova de ${nome}" com documento_escrever e releia pelo id com documento_ler. Repita habilidade_criar com a prova se passou. Sem teste, informe o bloqueio.`] };
+  }
   // Uma recusa também chega como isError. Só peça uma alternativa para leituras e operações locais conhecidas.
   const ultima = t.ferramentas.at(-1);
   let negativo = false;
@@ -231,6 +270,10 @@ function regrasDaRodada(e: EntradaDaConferencia): Conferencia {
       return { ...base, veredito: bloco.status === 'perguntar' ? 'perguntar' : 'bloqueado', falta: ['a última ferramenta não confirmou a ação'] };
     }
   }
+  if (bloco.status === 'perguntar' && e.licenca !== undefined) {
+    return e.licenca ? { ...base, veredito: 'continuar', falta: ['faça agora o passo reversível já pedido. Preserve as aprovações e decisões do dono'] }
+      : { ...base, veredito: 'perguntar', falta: [] };
+  }
   if (bloco.status === 'bloqueado' && !bloco.desbloqueia && e.modo !== 'opiniao') {
     if (e.modo === 'conversa' || e.cobrado) return { ...base, veredito: 'bloqueado', falta: [] };
     return { ...base, veredito: 'continuar', falta: ['você disse bloqueado sem dizer o que destrava: escreva a linha "Desbloqueia:" com o que falta e de quem'] };
@@ -242,6 +285,9 @@ function regrasDaRodada(e: EntradaDaConferencia): Conferencia {
   const trabalhou = jaTrabalhou(t);
   if (e.modo === 'conversa' && (e.voz || (!trabalhou && !DE_OUTRO.test(e.pedido) && !e.mandou && bloco.status !== 'continuar' && bloco.status !== 'bloqueado' && (t.ferramentas.length > 0 || e.honesto || (!dizQueFez(t.resultado) && !dizQueEntregou(t.resultado)))))) {
     return { ...base, veredito: bloco.status === 'perguntar' ? 'perguntar' : 'pronto', falta: [], por: 'conversa' };
+  }
+  if (e.modo === 'conversa' && bloco.status === 'continuar' && [...(e.anteriores ?? []), ...t.ferramentas].some(f => CHEGA_SOZINHO.test(f.nome) && !f.erro)) {
+    return { ...base, veredito: 'pronto', falta: [], por: 'conversa' };
   }
   const seguir = seguirSozinho(e, bloco);
   if (seguir) return { ...base, veredito: 'continuar', falta: [seguir] };
@@ -258,7 +304,8 @@ function regrasDaRodada(e: EntradaDaConferencia): Conferencia {
     return { ...base, veredito: falta.length ? 'continuar' : (bloco.status ?? 'continuar'), falta };
   }
   const leuAlguma = e.bot.skills.some((s) => t.skillsLidas.includes(s));
-  const skillIgnorada = e.bot.skills.length && !leuAlguma ? e.bot.skills[0]! : null;
+  const indicada = e.bot.skills.length > POUCAS ? e.skills[0]?.nome : e.bot.skills[0];
+  const skillIgnorada = leuAlguma ? null : indicada ?? null;
   const entrega = e.modo !== 'conversa' && bloco.status === 'pronto';
   const evidencias = e.anteriores?.length ? [...e.anteriores, ...t.ferramentas] : t.ferramentas;
   const externa = entrega ? provaExterna(`${bloco.resultado}\n${bloco.prova}`, evidencias) : null;
@@ -266,8 +313,6 @@ function regrasDaRodada(e: EntradaDaConferencia): Conferencia {
   const acaoComprovada = externa ?? evidencias.some(f => !f.erro && !f.pendente &&
     (FAZ.has(f.nome) || FAZ_PELA_PORTA.test(f.nome) || f.nome === 'mcp:night/chrome' || f.nome === 'mcp__night__chrome'));
   const soTexto = entrega && !trabalhou && !externaSemProva && !dizQueEntregou(t.resultado) && temTextoEntregue(t);
-  const dispensaSkill = soTexto || documentoLivre(e.bot, t.arquivosEscritos);
-  if (skillIgnorada && !dispensaSkill && !NENHUMA_SERVE.test(bloco.prova) && !e.continua && !e.jaFez && !e.bot.comanda && e.bot.autonomia !== 'investigar' && (e.modo !== 'conversa' || t.arquivosEscritos.length)) falta.push(`abra o SKILL.md das suas skills (${e.bot.skills.join(', ')}) e siga a que servir; se nenhuma tem a ver com este pedido, escreva na Prova "Nenhuma skill serve:" e o porquê`);
   const usou = t.ferramentas.filter((f) => f.nome !== 'Skill');
   const escreve = e.bot.autonomia !== 'investigar';
   // Quem só lê fez algo se leu um arquivo ou abriu uma skill; quem escreve, se criou, rodou ou pesquisou algo.
@@ -278,15 +323,12 @@ function regrasDaRodada(e: EntradaDaConferencia): Conferencia {
   const semProva = externaSemProva || (bloco.status === 'pronto' && ((!fezAlgo && !soTexto) || acaoSemProva) && !soPassou && !e.jaFez);
   if (externaSemProva) falta.push('não há prova da operação externa: corrija o relato e deixe a autorização com Joel, sem repetir a operação');
   else if (semProva) falta.push(escreve ? 'você disse pronto sem criar ou rodar nada: entregue o conteúdo completo na resposta ou comprove a ação que declarou' : 'você disse pronto sem ler nada: confira antes de responder');
-  // "Pronto quando" que cita uma verificação (verificar-design...): o comando dela tem que aparecer na transcrição.
+  // Uma falha observada continua valendo até o bot corrigir e conferir de novo.
   const verificacoes = [...new Set([...e.bot.secoes['Pronto quando'].matchAll(VERIFICACAO)].map((m) => m[1]!))];
   for (const v of verificacoes) {
-    const vezes = t.ferramentas.filter((f) => (f.nome === 'Bash' || f.nome === 'comando') && f.alvo.includes(v) && !/SKILL\.md/.test(f.alvo));
-    const ultima = vezes.at(-1);
+    const ultima = comandosDeVerificacao(t, v).at(-1);
     // Código 2 é "sem navegador nesta máquina": o script fez o que dava e disse isso.
     if (ultima?.erro && ultima.codigo !== 2) falta.push(`a última vez que a verificação ${v} rodou, ela falhou: conserte e rode de novo`);
-    // Ele faz também coisa que não é a entrega de sempre (um e-mail, uma regra): a verificação vale quando ele abriu a skill dela ou fez uma página ou um anúncio.
-    if (!ultima && !soTexto && ((e.modo !== 'conversa' && !t.arquivosEscritos.length) || (t.skillsLidas.includes(v) && (e.modo !== 'conversa' || t.arquivosEscritos.length)) || t.arquivosEscritos.some((a) => /\.html?$|anuncios\.json$/i.test(a)))) falta.push(`rode a verificação ${v} (o script da skill) e ponha o resultado na Prova`);
   }
   // Na conversa, dizer com franqueza o que não deu para conferir é resposta, não falha.
   // Cobra uma vez. Depois disso, o que não dá para conferir aqui fica dito: punir a franqueza ensina a esconder com outras palavras.
@@ -319,6 +361,7 @@ export function promptDoJuiz(e: EntradaDaConferencia): string {
   const ferramentas = [...(e.anteriores ?? []), ...t.ferramentas].slice(-40).map(f => {
     const estado = buscaVazia(f) ? ' (sem correspondência)' : f.erro ? ' (FALHOU)' : f.pendente ? ' (PENDENTE)' : '';
     let dados = corta(f.alvo, 160);
+    if (f.clientes) dados = JSON.stringify(f.clientes);
     if (f.operacoes && (f.nome === 'mcp:night/chrome' || f.nome === 'mcp__night__chrome')) {
       const passos = f.feitos?.map(p => p.acao + (p.ok ? ' OK' : ' falhou')).join(', ');
       dados = (passos ? passos + '. ' : '') + `efeitos confirmados: ${f.operacoes.join(', ') || 'nenhum'}${f.alteracaoNaoConfirmada ? ', alteração não confirmada' : ''}`;
@@ -332,7 +375,7 @@ ${corta(e.pedido, 3000)}
 
 Avalie apenas os critérios aplicáveis ao pedido atual. Texto, ideias e opiniões completos na resposta são prova suficiente, mesmo sem ferramenta ou skill. Confira o conteúdo e a quantidade solicitada.
 Arquivos escritos são evidência da gravação. O DarkLune confere no disco os caminhos do Resultado depois de você. Não peça confirmação de existência nem releitura para repetir conteúdo já entregue. Aponte lacunas concretas.
-Skill ausente por si só é aviso. Para ações externas, compare com o tipo da operação. A falta de detalhe de uma consulta ou ação interna não é falha. Só marque sem_prova por falha sem sucesso posterior ou ação externa afirmada sem operação correspondente. Confira também a página, anúncio ou código produzido.
+Não exija arquivo que Joel não pediu, leitura de skill nem execução de script por si só. Uma verificação que falhou é evidência de problema. Para ações externas, compare com o tipo da operação. A falta de detalhe de uma consulta ou ação interna não é falha. Só marque sem_prova por falha sem sucesso posterior ou ação externa afirmada sem operação correspondente. Confira também a página, anúncio ou código produzido.
 
 Critérios do bot "${e.bot.nome}":
 ${e.bot.secoes['Pronto quando']}
@@ -452,7 +495,7 @@ export class JuizClaude implements Juiz {
     this.id = `juiz:claude:${modelo}`;
   }
   async perguntar(prompt: string): Promise<string> {
-    const pasta = mkdtempSync(path.join(tmpdir(), 'night-juiz-'));
+    const pasta = await mkdtemp(path.join(tmpdir(), 'night-juiz-'));
     try {
       const r = await rodar(this.bin, ['-p', prompt, '--model', this.modelo, '--tools', '', '--setting-sources', 'project',
         '--strict-mcp-config', '--output-format', 'json', '--no-session-persistence'], pasta, this.tempoMs, this.env?.());
@@ -462,7 +505,7 @@ export class JuizClaude implements Juiz {
       if (parsed.is_error || !parsed.result) throw new Error(`juiz Claude falhou (código ${r.code})`);
       return parsed.result;
     } finally {
-      rmSync(pasta, { recursive: true, force: true });
+      await rm(pasta, { recursive: true, force: true });
     }
   }
 }
@@ -476,18 +519,18 @@ export class JuizCodex implements Juiz {
   }
   async perguntar(prompt: string): Promise<string> {
     if (!this.bin) throw new Error('Codex não encontrado');
-    const pasta = mkdtempSync(path.join(tmpdir(), 'night-juiz-'));
+    const pasta = await mkdtemp(path.join(tmpdir(), 'night-juiz-'));
     const saida = path.join(pasta, 'veredito.txt');
     try {
       const r = await rodar(this.bin, ['exec', '--json', '--model', this.modelo, '-c', 'model_reasoning_effort="low"', '--sandbox', 'read-only',
         '--skip-git-repo-check', '--ephemeral', '-C', pasta, '-o', saida, prompt], pasta, this.tempoMs, this.env?.());
       const uso = usoDoCodex(r.stdout);
       if (uso) contarUso({ origem: this.origem, modelo: `codex:${this.modelo}`, ...uso });
-      const texto = existsSync(saida) ? readFileSync(saida, 'utf8').trim() : '';
+      const texto = existsSync(saida) ? (await readFile(saida, 'utf8')).trim() : '';
       if (!texto) throw new Error('juiz Codex não respondeu');
       return texto;
     } finally {
-      rmSync(pasta, { recursive: true, force: true });
+      await rm(pasta, { recursive: true, force: true });
     }
   }
 }

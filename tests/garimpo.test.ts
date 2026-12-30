@@ -52,11 +52,10 @@ test('cache separa país e URL, aceita o domínio antigo e não empresta reais �
   assert.equal(ofertas([{ ...i, link: 'https://loja.com.br/y' }], limpar(), { [chavePagina('IT', i.link)]: pagina(19, '19 €') }, HOJE)[0]!.paginaAberta, false);
 });
 
-test('as 12 páginas começam pela rodada atual, mesmo com nota menor', () => {
+test('abre primeiro as páginas da rodada atual', () => {
   const antigas = Array.from({ length: 15 }, (_, i) => ad({ dominio: `loja${i}.com`, link: `https://loja${i}.com` }));
   const nova = ad({ rodada: true, dominio: 'nova.it', paises: ['IT'], inicio: HOJE - 31 * 864e5, variacoes: 5 });
   const l = paraAbrir(ofertas([...antigas, nova], limpar(), {}, HOJE));
-  assert.equal(l.length, 12);
   assert.equal(l[0]!.dominio, 'nova.it');
 });
 
@@ -88,10 +87,11 @@ test('assunto informado ganha da tradução e só pergunta pelas línguas que fa
   assert.deepEqual(await assuntosPorPais('receitas', ['IT'], {}, async () => { throw new Error('sem IA'); }), {});
 });
 
-test('a mesma oferta tem nota diferente para quem procura outra coisa, sempre com o motivo', () => {
+test('o perfil muda o gosto e os motivos, preserva a nota do guia', () => {
   const l = [ad({}), ad({ paginaId: '2', pagina: 'Agenda', dominio: 'agenda.app', link: 'https://agenda.app', titulo: 'Sistema de agenda', texto: 'Aplicativo com assinatura mensal de R$ 49,90/mês. Teste grátis.' })];
   const caixa = ofertas(l, limpar({ objetivo: 'caixa', preco: '0-47' }), {}, HOJE); const mes = ofertas(l, limpar({ objetivo: 'recorrencia' }), {}, HOJE);
-  const nota = (o: typeof mes, n: string) => o.find((x) => x.nome === n)!; assert.ok(nota(mes, 'Agenda').nota > nota(caixa, 'Agenda').nota); assert.equal(mes[0]!.nome, 'Agenda');
+  const nota = (o: typeof mes, n: string) => o.find((x) => x.nome === n)!; assert.ok(nota(mes, 'Agenda').gosto > nota(caixa, 'Agenda').gosto);
+  assert.equal(nota(mes, 'Agenda').nota, nota(caixa, 'Agenda').nota); assert.equal(mes[0]!.nome, 'Loja');
   assert.ok(nota(mes, 'Loja').motivos.some(([s, t]) => s === '-' && t === 'Cobra uma vez só')); assert.ok(nota(caixa, 'Loja').motivos.some(([s, t]) => s === '+' && /faixa de preço/.test(t)));
   assert.equal(nota(mes, 'Agenda').recorrente, true); assert.equal(nota(caixa, 'Loja').preco, 47);
 });
@@ -102,13 +102,13 @@ test('número que não aparece fica sem número, e pouca prova fica embaixo', ()
   assert.equal(precos('De R$ 197,00 por 12x de R$ 9,70 ou R$ 97,00 à vista').principal, 97); assert.equal(mercado([o!]), null, 'sem ofertas para comparar, não inventa mercado');
 });
 
-test('site dividido não junta vendedores diferentes; o que evitar derruba a nota', () => {
+test('site dividido não junta vendedores diferentes; o que evitar derruba o gosto', () => {
   const l = ofertas([ad({ paginaId: 'a', pagina: 'A', dominio: 'hotmart.com' }), ad({ paginaId: 'b', pagina: 'B', dominio: 'hotmart.com', texto: 'Planilha para emagrecer, com renda extra.' })], limpar({ evitar: ['saude', 'dinheiro'] }), {}, HOJE);
   assert.equal(l.length, 2); assert.equal(l.at(-1)!.nome, 'B'); assert.ok(l.at(-1)!.motivos.some(([, t]) => t === 'Faz promessa de saúde'));
   assert.deepEqual(limpar({ objetivo: 'hackear', tipos: ['<script>'], preco: 5 }), limpar());
 });
 
-test('buscas: o assunto vem primeiro, e sem assunto varia as áreas sem repetir o que já leu', () => {
+test('buscas: o assunto vem primeiro, e sem assunto usa as sementes sem repetir o que já leu', () => {
   assert.deepEqual(termos('Crochê, tricô', limpar({ tipos: ['arquivo'] }), 4), ['crochê', 'tricô', 'crochê pdf', 'tricô pdf']);
   const a = termos('', limpar(), 5); assert.equal(new Set(a).size, 5); assert.ok(!termos('', limpar(), 5, new Set(a)).some((t) => a.includes(t)));
 });
@@ -130,7 +130,7 @@ test('num navegador de verdade: garimpa, abre a página de venda, mostra ao vivo
     const o = (n: string) => v.ofertas.find((x: any) => x.nome === n); assert.equal(o('Bolo com Lucro').preco, 47); assert.equal(o('Bolo com Lucro').precoDe, 'página'); assert.equal(o('Agenda da Navalha').recorrente, true); assert.equal(o('Novato Kit').passou, false); assert.equal(o('Sono de Anjo').titulo, '');
     assert.equal(v.mercado.repetido[0].nome, 'Garantia e teste grátis'); assert.ok(v.mercado.livre.some((x: any) => x.nome === 'Prazo chegando')); assert.ok(!lib.pedidos.includes('venda:Novato Kit'), 'só abre a página das que têm prova');
     const r = await fetch(`${c.base}/api/casa/navegador-tela?bot=garimpo`); assert.equal(r.headers.get('content-type'), 'image/jpeg');
-    await c.fazer('garimpo-perfil', { perfil: { objetivo: 'recorrencia' } }); assert.equal((await c.ler('garimpo')).ofertas[0].nome, 'Agenda da Navalha');
+    await c.fazer('garimpo-perfil', { perfil: { objetivo: 'recorrencia' } }); assert.deepEqual((await c.ler('garimpo')).ofertas.map((x: any) => x.nota), v.ofertas.map((x: any) => x.nota));
 
     await c.fazer('garimpo-comecar', { assunto: 'barrado', buscas: 3 }); const b = await fase('bloqueado'); assert.equal(b.andamento.feitas, 0); assert.equal(b.andamento.fila.length, 3); assert.equal(b.anuncios, 29, 'o que já tinha fica');
     const n = lib.pedidos.length; await new Promise((ok) => setTimeout(ok, 400)); assert.equal(lib.pedidos.length, n, 'não tenta de novo sozinho');
@@ -139,7 +139,7 @@ test('num navegador de verdade: garimpa, abre a página de venda, mostra ao vivo
 
     // O bot pede, segue a vida, e o resultado chega para ele.
     let r2: any; roteiro = async ({ porta, pedido }) => { if (/terminou/.test(pedido)) { r2 = pedido; return fim('Vale modelar a agenda.'); } const x = await porta!.usar('garimpo_comecar', { assunto: 'agenda', buscas: 1 }); assert.match(x.texto, /Começou: 1 buscas/); return fim('Garimpando.'); };
-    await c.conversar('bot:radar', 'vê o que vende de agenda'); await c.ate(() => r2, 30_000); assert.match(r2, /Agenda da Navalha/); assert.match(r2, /Quase ninguém usa/);
+    await c.conversar('bot:radar', 'vê o que vende de agenda'); await c.ate(() => r2, 30_000); assert.match(r2, /Barbearia cheia/); assert.match(r2, /Nichos já usados/);
     let nomes: string[] = []; roteiro = async ({ porta }) => { nomes = (await porta!.pedir('tools/list')).result.tools.map((t: any) => t.name); return fim('ok'); }; await c.conversar('bot:escritor', 'oi'); assert.ok(!nomes.includes('garimpo_comecar'), 'quem não pesquisa não garimpa');
   } finally { await c.fechar(); await lib.fechar(); }
 });
@@ -147,7 +147,7 @@ test('num navegador de verdade: garimpa, abre a página de venda, mostra ao vivo
 test('fora do Brasil: busca na língua, preço na moeda, pista com motivo e quem roda quase igual', () => {
   assert.deepEqual(buscasFora('IT', 'ricette, bambini', new Set()).slice(0, 3), ['IT|ricette', 'IT|bambini', 'IT|ricette pdf']); assert.deepEqual(abreBusca('IT|ricette'), { pais: 'IT', termo: 'ricette' }); assert.deepEqual(abreBusca('bolo'), { pais: 'BR', termo: 'bolo' });
   const a = buscasFora('FR', '', new Set()); assert.ok(!buscasFora('FR', '', new Set([a[0]!])).includes(a[0]!), 'sem assunto, não repete o que já leu');
-  assert.equal(precoFora('Invece di 97,00 € solo 19,90 €', '€').principal, 19.9); assert.equal(precoFora('Was $197 now only $27.00', '$').principal, 27); assert.deepEqual(precoFora('9,99 € al mese', '€'), { principal: 9.99, recorrente: true }); assert.equal(precoFora('Solo $1.299,00', '$').principal, 1299); assert.equal(precoFora('Por apenas R$ 27,00', '$').principal, null, 'real não é dólar');
+  assert.equal(precoFora('Invece di 97,00 € solo 19,90 €', '€').principal, 19.9); assert.equal(precoFora('Was $197 now only $27.00', '$').principal, 27); assert.deepEqual(precoFora('9,99 € al mese', '€'), { principal: 9.99, recorrente: true, planos: [9.99] }); assert.equal(precoFora('Solo $1.299,00', '$').principal, 1299); assert.equal(precoFora('Por apenas R$ 27,00', '$').principal, null, 'real não é dólar');
   assert.deepEqual(pistasDeBrasil({ texto: 'Ricette per bambini', dominio: 'ricette.it' }, 'IT'), []); assert.ok(pareceBrasil(pistasDeBrasil({ texto: 'Ricette', dominio: 'ricette.it', hosts: ['pay.kiwify.com.br'] }, 'IT')));
   assert.ok(!pareceBrasil(pistasDeBrasil({ texto: 'Ricette', dominio: 'ricette.it', hosts: ['pay.hotmart.com'] }, 'IT')), 'Hotmart sozinha não prova nada'); assert.equal(pistasDeBrasil({ texto: 'Você, por R$ 10', dominio: 'x.com.br' }, 'BR').length, 0);
   const t = 'Tuo figlio non mangia le verdure? Scopri 120 ricette facili e veloci per bambini, con lista della spesa pronta da stampare.';
@@ -168,7 +168,7 @@ test('garimpo em dois países num navegador de verdade: reveza, pede o país cer
   } finally { await c.fechar(); await lib.fechar(); }
 });
 
-test('anúncio em outra língua perde nota e não entra na conta do mercado', () => {
+test('anúncio em outra língua perde pontos de gosto e não entra na conta do mercado', () => {
   assert.equal(linguaDe('Você ainda monta orçamento no papel e perde a noite? Aplicativo para eletricista, com garantia.'), 'pt'); assert.equal(linguaDe('Tu hijo no come verduras? Descubre las recetas fáciles para niños con la lista del mercado y sin estrés.'), 'es');
   assert.equal(linguaDe('Dein Kind isst nicht? Die besten Rezepte für die Familie, mit Einkaufsliste und ohne Stress.'), 'de'); assert.equal(linguaDe('Get the guide for your kids and cook without stress. This is the easy way to start.'), 'en'); assert.equal(linguaDe('Kit digital PDF'), '');
   const [o] = ofertas([ad({ titulo: '', texto: 'Dein Kind isst nicht? Die besten Rezepte für die Familie, mit Einkaufsliste und ohne Stress.' })], limpar(), {}, HOJE); assert.equal(o!.lingua, 'de'); assert.ok(o!.motivos.some(([s, t]) => s === '-' && /alemão/.test(t)));

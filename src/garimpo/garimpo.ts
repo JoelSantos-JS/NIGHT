@@ -3,22 +3,30 @@
 //
 // Trava: pediram login, verificação ou pausa, ele para e avisa. Não troca de conta, de perfil nem de rede, não resolve
 // verificação e não volta sozinho. Quem decide continuar é a pessoa, e entrar no Facebook é escolha dela.
+import { setTimeout as esperar } from 'node:timers/promises';
+import { Acervo } from './acervo.ts';
 import type { Page } from 'playwright-core';
-import { Guarda } from '../casa/guarda.ts';
-import { abreBusca, buscasFora, juntaBusca, nomeDaLingua, PAISES, precoFora } from './fora.ts';
-import { bloqueou, doJson, doTexto, FUNIS, precos, type Anuncio } from './ler.ts';
-import { chavePagina, limpar, mercado, ofertas, PADRAO, porPais, regua, termos, type Mercado, type Oferta, type PaginaLida, type Perfil } from './nota.ts';
+import { Navegacao, type Visitas } from './navegacao.ts';
+import { abreBusca, juntaBusca, PAISES } from './fora.ts';
+import { bloqueou, totalDaPagina, type Anuncio } from './ler.ts';
+import { chavePagina, limpar, mercado, ofertas, PADRAO, porPais, type Oferta, type PaginaLida, type Perfil } from './nota.ts';
+import { listar, marcar, montarFila, propor, recontar, recuperar, registrar, type Memoria } from './palavras.ts';
+import { urlDaPagina } from '../radar/browser-source.ts';
+import { candidatas, lerFoto, limitarFotos, paraAbrir } from './fotos.ts';
+import { comparar, descrever, paraMarcar } from './resumo.ts';
+import { cartao, copia, mural, procurar } from './mural.ts';
+
+export { paraAbrir };
 
 /** A janela dele no navegador do DarkLune: perfil próprio, separado dos bots. */
 export const JANELA = 'garimpo';
-const MAX_ANUNCIOS = 6000; const MAX_BUSCAS = 60; const PAGINAS_POR_VEZ = 12;
+const MAX_ANUNCIOS = 6000; const MAX_BUSCAS = 60;
 
 export type Fase = 'novo' | 'lendo' | 'paginas' | 'parado' | 'bloqueado' | 'erro' | 'fim';
-export interface Andamento { fase: Fase; texto: string; termo: string; feitas: number; total: number; achados: number; em: string | null; fila: string[]; assunto: string; para: string | null }
-interface Guardado { perfil: Perfil; anuncios: Anuncio[]; paginas: Record<string, PaginaLida & { em: string }>; lidos: Record<string, { em: string; n: number }>; andamento: Andamento }
-export interface Ritmo { abrir: number; rolar: number; rolagens: number; entre: () => number; pagina: number }
-/** Devagar de propósito: é o passo de alguém olhando. */
-const RITMO: Ritmo = { abrir: 7500, rolar: 3200, rolagens: 8, entre: () => 25_000 + Math.random() * 20_000, pagina: 3000 };
+export interface Andamento { fase: Fase; texto: string; termo: string; feitas: number; total: number; achados: number; em: string | null; fila: string[]; assunto: string; comAssunto?: string[]; para: string | null }
+export interface Guardado extends Memoria { consultadas?: number; perfil: Perfil; anuncios: Anuncio[]; paginas: Record<string, PaginaLida & { em: string }>; andamento: Andamento }
+export interface Ritmo { abrir: number; rolar: number; rolagens: number; entre: () => number; pagina: number; queda: number }
+const SEM_REDE = /ERR_(NAME_NOT_RESOLVED|INTERNET_DISCONNECTED|NETWORK_CHANGED|CONNECTION_RESET|ADDRESS_UNREACHABLE|TIMED_OUT|CONNECTION_TIMED_OUT)/;
 
 export interface OpcoesDoGarimpo {
   arquivo: string;
@@ -32,161 +40,311 @@ export interface OpcoesDoGarimpo {
   biblioteca?: string; ritmo?: Partial<Ritmo>; agora?: () => number;
 }
 
-const NOVO: Andamento = { fase: 'novo', texto: '', termo: '', feitas: 0, total: 0, achados: 0, em: null, fila: [], assunto: '', para: null };
-const reais = (n: number) => `R$ ${n.toFixed(2).replace('.', ',').replace(',00', '')}`;
-
-export function paraAbrir(l: Oferta[]): Oferta[] {
-  return l.filter((o) => o.passou && !o.paginaAberta && !abreBusca(o.chave).termo.startsWith('pagina:') && /^https?:/.test(o.link))
-    .sort((a, b) => Number(b.rodada) - Number(a.rodada)).slice(0, PAGINAS_POR_VEZ);
-}
+export const NOVO: Andamento = { fase: 'novo', texto: '', termo: '', feitas: 0, total: 0, achados: 0, em: null, fila: [], assunto: '', para: null };
+const saldo = (n: number) => n === 1 ? '1 oferta boa' : `${n} ofertas boas`;
+const bloqueio = 'A Meta pediu login, verificação ou uma pausa. Parei aqui.';
 
 export class Garimpo {
-  private readonly g: Guarda<Guardado>; private readonly r: Ritmo;
+  private readonly g: Acervo;
+  /** Uma tentativa de foto por rodada: com o limite de fotos cheio, a mais velha sai e não pode voltar para a fila. */
+  private tentadas = new Set<string>();
   private fim: AbortController | null = null; private rodando: Promise<void> | null = null;
-  constructor(private readonly o: OpcoesDoGarimpo) {
-    this.r = { ...RITMO, ...o.ritmo };
-    this.g = new Guarda(o.arquivo, () => ({ perfil: { ...PADRAO }, anuncios: [], paginas: {}, lidos: {}, andamento: { ...NOVO } }));
+  constructor(private readonly o: OpcoesDoGarimpo, private visitas: Visitas = new Navegacao(o)) {
+    this.g = new Acervo(o.arquivo, () => ({ perfil: { ...PADRAO }, anuncios: [], paginas: {}, lidos: {}, palavras: {}, vistas: [], andamento: { ...NOVO } }));
+    const x = this.dados();
+    if (!x.palavras || !x.andamento || !x.perfil || !x.paginas) {
+      x.perfil ??= { ...PADRAO }; x.paginas ??= {}; x.andamento ??= { ...NOVO };
+      if (!x.palavras) recuperar(x);
+      this.g.gravar(x);
+    }
   }
   private agora() { return this.o.agora?.() ?? Date.now(); }
   private hoje() { return new Date(this.agora()).toISOString(); }
   /** O programa fechou no meio: fica parado com o botão de continuar, e não volta sozinho. */
-  abrir(): void { if (/lendo|paginas/.test(this.g.ler().andamento.fase)) this.anda({ fase: 'parado', texto: 'O DarkLune fechou no meio do garimpo.' }); }
-  private anda(m: Partial<Andamento>): Andamento { const a = this.g.mudar((x) => { x.andamento = { ...x.andamento, ...m, em: this.hoje() }; }).andamento; this.o.aoMudar?.(); return a; }
-
-  ver(): { perfil: Perfil; andamento: Andamento; ofertas: Oferta[]; mercado: Mercado | null; anuncios: number; buscas: number; pronto: boolean } {
-    const x = this.g.ler(); const l = ofertas(x.anuncios, x.perfil, x.paginas, this.agora());
-    return { perfil: x.perfil, andamento: x.andamento, ofertas: l, mercado: mercado(l), anuncios: x.anuncios.length, buscas: Object.keys(x.lidos).length, pronto: this.o.disponivel() };
+  abrir(): boolean {
+    const x = this.dados();
+    this.g.migrar(x);
+    if (x.andamento.fase !== 'lendo' && x.andamento.fase !== 'paginas') return false;
+    this.anda({ fase: 'parado', texto: 'O DarkLune fechou no meio do garimpo.' });
+    return true;
   }
-  mudarPerfil(p: Record<string, unknown>): void { this.g.mudar((x) => { x.perfil = limpar({ ...x.perfil, ...p }); }); this.o.aoMudar?.(); }
-  limparTudo(): void { if (this.fim) throw new Error('pare o garimpo antes'); this.g.mudar((x) => { x.anuncios = []; x.paginas = {}; x.lidos = {}; x.andamento = { ...NOVO }; }); this.o.aoMudar?.(); }
+  private aviso?: NodeJS.Timeout;
+  private proximoAviso = 0;
+  private avisar(imediato = false) {
+    if (!this.o.aoMudar) return;
+    const falta = this.proximoAviso - Date.now();
+    if (!imediato && falta > 0) {
+      this.aviso ??= setTimeout(() => this.avisar(true), falta);
+      return;
+    }
+    clearTimeout(this.aviso); this.aviso = undefined;
+    this.proximoAviso = Date.now() + 3000;
+    this.o.aoMudar();
+  }
+  private anda(m: Partial<Andamento>): Andamento {
+    const x = this.dados();
+    const andamento = { ...x.andamento, ...m, em: this.hoje() };
+    this.g.andar(andamento);
+    if (this.cache) Object.assign(this.cache, { x: { ...x, andamento }, versao: this.g.versao() });
+    if (!m.fase || m.fase === 'paginas') this.avisar();
+    else if (m.fase === 'lendo' || !this.fim) this.avisar(true); // o finally avisa o fim
+    return structuredClone(andamento);
+  }
+
+  // Outra gravação (inclusive de fora) invalida a leitura.
+  private cache?: { versao: string; x: Guardado; lista?: Oferta[]; em: number; ate: number };
+  private dados() {
+    if (this.cache && this.cache.versao !== this.g.versao()) this.cache = undefined;
+    this.cache ??= { versao: this.g.versao(), x: this.g.ler(), em: 0, ate: 0 };
+    return this.cache.x;
+  }
+  /** Só andamento e palavras mudaram. As demais escritas invalidam pela versão. */
+  private gravar(x: Guardado) {
+    this.g.gravar(x);
+    if (this.cache) Object.assign(this.cache, { x, versao: this.g.versao() });
+  }
+  private memorizar(x: Guardado, lista: Oferta[], em: number) {
+    // Dias no ar contam 24 h desde cada início. Uma tentativa sem foto também vence em 24 h.
+    let ate = em + 864e5;
+    for (const { inicio } of x.anuncios) if (inicio !== null) {
+      const proximo = inicio + (Math.floor((em - inicio) / 864e5) + 1) * 864e5;
+      ate = Math.min(ate, proximo);
+    }
+    for (const p of Object.values(x.paginas)) if (p.foto === '') {
+      const volta = Date.parse(p.em) + 864e5;
+      if (volta > em) ate = Math.min(ate, volta);
+    }
+    this.cache = { x, lista, em, ate, versao: this.g.versao() };
+    return lista;
+  }
+  private ofertas(x: Guardado) {
+    const em = this.agora(), c = this.cache;
+    if (c?.lista && c.x === x && em >= c.em && em < c.ate) return c.lista;
+    return this.memorizar(x, ofertas(x.anuncios, x.perfil, x.paginas, em, x), em);
+  }
+  foto(id: string) { return lerFoto(this.o.arquivo, id); }
+  private leitura() {
+    const x = this.dados(); const l = this.ofertas(x);
+    const dados = structuredClone({ perfil: x.perfil, andamento: x.andamento, palavras: listar(x, l, this.agora()) });
+    return { ...dados, ofertas: l, mercado: mercado(l), anuncios: x.anuncios.length, buscas: Object.keys(x.lidos).length, pronto: this.o.disponivel() };
+  }
+  ver(max?: number) {
+    const v = this.leitura();
+    return { ...v, ofertas: (max === undefined ? v.ofertas : v.ofertas.slice(0, max)).map(copia) };
+  }
+  mural() {
+    const v = this.leitura();
+    const origens = new Set(v.palavras.map(p => p.origem?.oferta));
+    return { ...v, ofertas: mural(v.ofertas, origens), parcial: true };
+  }
+  procurar(busca: string) { return procurar(this.ofertas(this.dados()), busca); }
+  cartoes(chaves: string[]) {
+    const quais = new Set(chaves);
+    return this.ofertas(this.dados()).filter(o => quais.has(o.chave)).map(cartao);
+  }
+  get andamento() { return structuredClone(this.dados().andamento); }
+  proporPalavras(sugestoes: unknown, marcas?: unknown) {
+    let l = this.ofertas(this.dados());
+    const x = this.g.ler(); const em = this.agora();
+    const marcadas = marcar(x, l, marcas);
+    if (marcadas) { l = ofertas(x.anuncios, x.perfil, x.paginas, em, x); recontar(x, l); }
+    const novas = propor(x, l, sugestoes);
+    const principal = l.filter(o => o.rodada && o.lista === 'principal').length;
+    const nicho = l.filter(o => o.rodada && o.lista === 'nicho').length;
+    if (marcadas && x.andamento?.fase === 'fim') x.andamento.texto = saldo(principal + nicho);
+    if (novas.length || marcadas) {
+      this.gravar(x);
+      if (marcadas) this.memorizar(x, l, em);
+      this.avisar(!this.fim);
+    }
+    if (marcadas) this.completar();
+    return { novas, marcadas, principal, nicho, ...(marcadas ? paraMarcar(l, x) : { faltam: 0, leva: '' }) };
+  }
+  mudarPalavra(busca: string, acao: string): void {
+    const x = this.dados();
+    if (!Object.hasOwn(x.palavras, busca)) throw new Error('Palavra não encontrada.');
+    if (!['fixar', 'tirar', 'voltar'].includes(acao)) throw new Error('Escolha fixar, tirar ou voltar.');
+    const p = { ...x.palavras[busca]!, fixada: acao === 'fixar', tirada: acao === 'tirar' };
+    this.gravar({ ...x, palavras: { ...x.palavras, [busca]: p } });
+    this.avisar(true);
+  }
+  mudarPerfil(p: Record<string, unknown>): void { this.g.mudar((x) => { x.perfil = limpar({ ...x.perfil, ...p }); }); this.avisar(true); }
+  limparTudo(): void {
+    if (this.fim) throw new Error('pare o garimpo antes');
+    limitarFotos(this.o.arquivo, 0);
+    this.g.gravar({ perfil: this.dados().perfil, anuncios: [], paginas: {}, lidos: {}, palavras: {}, vistas: [], andamento: { ...NOVO } });
+    this.avisar(true);
+  }
 
   comecar(p: { assunto?: string; buscas?: number; para?: string | null; paises?: string[]; /** O assunto na língua de cada país. */ assuntos?: Record<string, string> } = {}): Andamento {
     if (this.fim) throw new Error('já tem um garimpo andando');
     if (!this.o.disponivel()) throw new Error('não achei Edge nem Chrome neste computador: instale um dos dois');
-    const x = this.g.ler(); const n = Math.min(MAX_BUSCAS, Math.max(1, Math.round(p.buscas ?? 8)));
-    const lidos = new Set(Object.keys(x.lidos));
+    const x = this.dados(); const n = Math.min(MAX_BUSCAS, Math.max(1, Math.round(p.buscas ?? 8)));
     const onde = [...new Set((p.paises?.length ? p.paises : ['BR']).map((c) => c.trim().toUpperCase()))];
     for (const c of onde) if (!Object.hasOwn(PAISES, c)) throw new Error(`não conheço o país ${c}`);
     if (n < onde.length) throw new Error(`escolha pelo menos ${onde.length} buscas para consultar todos os países`);
-    // Um país de cada vez, revezando: se parar no meio, já viu um pouco de todos.
-    const filas = onde.map((c) => {
-      const assunto = p.assuntos?.[c] ?? p.assunto ?? '';
-      return c === 'BR' ? termos(assunto, x.perfil, n, lidos) : buscasFora(c, assunto, lidos);
-    }); const fila: string[] = [];
-    for (let i = 0; fila.length < n && filas.some((f) => i < f.length); i++) for (const f of filas) if (f[i] !== undefined && fila.length < n) fila.push(f[i]!);
+    const assuntos = Object.fromEntries(onde.map(c => [c, p.assuntos?.[c] ?? p.assunto ?? '']));
+    const comAssunto = onde.filter(c => assuntos[c]!.trim()); const agora = this.agora();
+    const palavras = comAssunto.length === onde.length ? [] : listar(x, this.ofertas(x), agora);
+    const fila = montarFila(assuntos, x.perfil, n, palavras, agora);
     if (!fila.length) throw new Error('não sobrou busca nova: escreva um assunto');
-    this.g.mudar((x) => { for (const a of x.anuncios) delete a.rodada; });
-    return this.soltar({ ...NOVO, fila, total: fila.length, assunto: (p.assunto ?? '').trim().slice(0, 200), para: p.para ?? null });
+    this.g.mudar(x => {
+      x.novas = []; x.consultadas = 0;
+      for (const a of x.anuncios) delete a.rodada;
+      for (const p of Object.values(x.palavras)) delete p.leitura;
+    });
+    this.tentadas.clear();
+    return this.soltar({ ...NOVO, fila, total: fila.length, assunto: (p.assunto ?? '').trim().slice(0, 200), comAssunto, para: p.para ?? null });
   }
   /** Segue de onde parou, só quando a pessoa manda. */
   continuar(): Andamento {
     if (this.fim) throw new Error('já tem um garimpo andando');
-    const a = this.g.ler().andamento; if (!a.fila.length) throw new Error('não ficou nada para continuar');
+    const a = this.dados().andamento;
+    if (!a.fila.length && !(a.feitas && /bloqueado|erro|parado/.test(a.fase))) throw new Error('não ficou nada para continuar');
     return this.soltar(a);
   }
   private soltar(a: Andamento): Andamento {
     this.fim = new AbortController(); const r = this.anda({ ...a, fase: 'lendo', texto: 'Abrindo a Biblioteca de Anúncios', termo: '' });
-    this.rodando = this.rodar(this.fim.signal).catch((e: Error) => { this.acaba({ fase: 'erro', texto: `Parei: ${e.message.split('\n')[0]!.slice(0, 200)}` }); }).finally(() => { this.fim = null; this.rodando = null; this.o.aoMudar?.(); });
+    this.rodando = this.rodar(this.fim.signal).catch((e: Error) => { this.acaba({ fase: 'erro', texto: `Parei: ${e.message.split('\n')[0]!.slice(0, 200)}` }); }).finally(() => { this.fim = null; this.rodando = null; this.avisar(true); this.completar(); });
     return r;
   }
-  get andando(): boolean { return this.rodando !== null; }
+  get andando(): boolean { return this.fim !== null; }
+  reservar() { this.g.reservar(); }
   async parar(): Promise<void> { this.fim?.abort(); await this.rodando; }
-  private acaba(m: Partial<Andamento> & { texto: string }): void { const a = this.anda({ ...m, termo: '' }); this.o.aoTerminar?.(a, this.resumo(10)); }
-  private espera(ms: number, sinal: AbortSignal): Promise<void> { return new Promise((ok) => { if (sinal.aborted) return ok(); const t = setTimeout(fim, ms); function fim() { clearTimeout(t); sinal.removeEventListener('abort', fim); ok(); } sinal.addEventListener('abort', fim); }); }
-
+  private acaba(m: Partial<Andamento> & { texto: string }): void { const a = this.anda({ ...m, termo: '' }); this.o.aoTerminar?.(a, a.fase === 'fim' ? this.resumo(30, '', { rodada: true }) : ''); }
+  /** Falta foto ou contagem do que a IA disse que serve. */
+  private fotosPendentes() { return paraAbrir(this.ofertas(this.dados()), true, this.tentadas); }
+  private pendente() { return this.fotosPendentes().length > 0 || this.porContar(true).length > 0; }
+  /** Depois das marcas: a foto da página e a contagem de anúncios só do que serve. No fim, a IA completa o que viu na página.
+   *  Bloqueio, erro ou parada: só volta quando a pessoa manda. */
+  private completar(): boolean {
+    if (this.fim || /bloqueado|erro|parado/.test(this.dados().andamento?.fase ?? '') || !this.pendente()) return false;
+    const fim = this.fim = new AbortController(); const sinal = fim.signal;
+    this.rodando = (async () => {
+      let barrado = false;
+      while (!sinal.aborted && !barrado && this.pendente()) {
+        while (!sinal.aborted && this.fotosPendentes().length) await this.abrirPaginas(sinal, true);
+        barrado = !sinal.aborted && await this.contar(sinal, true);
+      }
+      if (sinal.aborted) return void this.anda({ fase: 'parado', texto: 'Você parou o garimpo.', termo: '' });
+      this.fechar(barrado);
+    })().catch((e: Error) => { this.anda({ fase: 'erro', texto: `Parei: ${e.message.split('\n')[0]!.slice(0, 200)}` }); }).finally(() => {
+      this.fim = null; this.rodando = null; this.avisar(true); this.completar();
+    });
+    return true;
+  }
+  private fechar(barrado = false): void {
+    const x = this.dados(); const l = this.ofertas(x);
+    const copia = this.g.ler(); recontar(copia, l); this.gravar(copia);
+    this.acaba(barrado ? { fase: 'bloqueado', texto: bloqueio } : { fase: 'fim', texto: saldo(l.filter(o => o.rodada && o.passou).length) });
+  }
   private async rodar(sinal: AbortSignal): Promise<void> {
-    let vazias = 0;
+    let vazias = 0; let quedas = 0;
     for (;;) {
-      const a = this.g.ler().andamento; const termo = a.fila[0]; if (!termo || sinal.aborted) break;
+      const x = this.dados(); const a = x.andamento; const termo = a.fila[0]; if (!termo || sinal.aborted) break;
+      const comAssunto = a.comAssunto?.includes(abreBusca(termo).pais) ?? !!a.assunto;
+      if (!comAssunto && x.palavras[termo]?.tirada) { this.anda({ fila: a.fila.slice(1), total: a.total - 1 }); continue; }
       const b = abreBusca(termo); const nome = `"${b.termo}"${b.pais === 'BR' ? '' : `, ${PAISES[b.pais]!.nome}`}`; this.anda({ termo, texto: `Lendo ${nome}` });
-      const r = await this.ler(termo, sinal); if (sinal.aborted) break;
+      let r: Awaited<ReturnType<Visitas['ler']>>;
+      try { r = await this.visitas.ler(termo, sinal); } catch (e) {
+        if (sinal.aborted) break;
+        // Internet que cai volta: espera e tenta a mesma busca, até meia hora.
+        if (!SEM_REDE.test(String(e)) || ++quedas > 30) throw e;
+        this.anda({ texto: 'Sem internet. Tento de novo em um minuto.' }); await esperar(this.o.ritmo?.queda ?? 60_000, undefined, { signal: sinal }).catch(() => {}); continue;
+      }
+      quedas = 0; if (sinal.aborted) break;
       vazias = r.anuncios.length ? 0 : vazias + 1;
       // Três buscas seguidas sem nada também é a Meta fechando a porta: melhor parar do que insistir.
-      if (r.barrado || vazias >= 3) { this.acaba({ fase: 'bloqueado', texto: r.barrado ? 'A Meta pediu login, verificação ou uma pausa. Parei aqui.' : 'Três buscas seguidas voltaram vazias. Parei: pode ser a Meta pedindo pausa.' }); return; }
-      const novos = this.guardar(r.anuncios, termo);
-      this.g.mudar((x) => { x.lidos[termo] = { em: this.hoje(), n: r.anuncios.length }; });
+      if (r.barrado || vazias >= 3) { this.acaba({ fase: 'bloqueado', texto: r.barrado ? bloqueio : 'Três buscas seguidas voltaram vazias. Parei: pode ser a Meta pedindo pausa.' }); return; }
+      const novos = this.guardar(r.anuncios, termo, comAssunto);
       this.anda({ fila: a.fila.slice(1), feitas: a.feitas + 1, achados: a.achados + novos, texto: `${r.anuncios.length} anúncios em ${nome}` });
-      if (a.fila.length > 1) await this.espera(this.r.entre(), sinal);
+      if (a.fila.length > 1) await this.visitas.pausa(null, sinal);
     }
-    if (!sinal.aborted) await this.abrirPaginas(sinal);
+    // Com um bot para separar, a foto e a contagem esperam ele dizer o que serve.
+    if (!sinal.aborted && !this.dados().andamento.para && await this.contar(sinal)) { this.acaba({ fase: 'bloqueado', texto: bloqueio }); return; }
+    if (!sinal.aborted && !this.dados().andamento.para) await this.abrirPaginas(sinal);
     if (sinal.aborted) { this.anda({ fase: 'parado', texto: 'Você parou o garimpo.', termo: '' }); return; }
-    const n = this.ver().ofertas.filter((o) => o.passou).length; const g = regua(this.g.ler().perfil);
-    this.acaba({ fase: 'fim', texto: n ? `${n} ${n === 1 ? 'oferta passou' : 'ofertas passaram'} na sua régua: ${g.dias} dias no ar e ${g.variacoes} variações.` : `Nenhuma oferta tem ${g.dias} dias no ar e ${g.variacoes} variações. Tente outro assunto ou peça menos prova.` });
+    this.fechar();
   }
 
-  private endereco(busca: string): string {
-    const { pais, termo } = abreBusca(busca);
-    const q = new URLSearchParams({ active_status: 'active', ad_type: 'all', country: pais, media_type: 'all', search_type: 'keyword_unordered', 'sort_data[mode]': 'total_impressions', 'sort_data[direction]': 'desc', q: termo });
-    return `${this.o.biblioteca ?? 'https://www.facebook.com/ads/library/'}?${q}`;
-  }
-  private async ler(termo: string, sinal: AbortSignal): Promise<{ anuncios: Anuncio[]; barrado: boolean }> {
-    return this.o.usar(async (p) => {
-      const vistos = new Map<string, Anuncio>(); let mais: boolean | null = null;
-      const somar = (t: string) => { const r = doJson(t); for (const a of r.anuncios) vistos.set(a.id, a); if (r.temMais !== null) mais = r.temMais; };
-      const ouvir = (r: { url(): string; text(): Promise<string> }) => { if (/graphql/.test(r.url())) void r.text().then((t) => { if (t.includes('collation_count')) somar(t); }).catch(() => undefined); };
-      p.on('response', ouvir);
-      try {
-        await p.goto(this.endereco(termo), { waitUntil: 'domcontentloaded', timeout: 60_000 });
-        await this.espera(this.r.abrir, sinal);
-        somar(await p.evaluate(`[...document.querySelectorAll('script[type="application/json"]')].map((x) => x.textContent || '').filter((x) => x.includes('collation_count') || x.includes('has_next_page')).join('\\n')`) as string);
-        const tela = async () => await p.evaluate('document.body ? document.body.innerText : ""') as string;
-        let t = await tela();
-        if (bloqueou(t) && !vistos.size && !doTexto(t).length) return { anuncios: [], barrado: true };
-        for (let i = 0, parado = 0; i < this.r.rolagens && mais !== false && parado < 2 && !sinal.aborted; i++) {
-          const antes = `${vistos.size}:${t.length}`;
-          await p.mouse.move(640, 500); await p.mouse.wheel(0, 4000); await this.espera(this.r.rolar, sinal);
-          t = await tela(); parado = `${vistos.size}:${t.length}` === antes ? parado + 1 : 0;
-        }
-        return { anuncios: vistos.size ? [...vistos.values()] : doTexto(t), barrado: false };
-      } finally { p.off('response', ouvir); }
-    }, sinal);
-  }
-  private guardar(l: Anuncio[], termo: string): number {
+  private guardar(l: Anuncio[], termo: string, comAssunto: boolean): number {
     let novos = 0; const { pais } = abreBusca(termo);
-    this.g.mudar((x) => {
-      const m = new Map<string, Anuncio>();
-      for (const a of x.anuncios.flatMap(porPais)) m.set(juntaBusca(a.paises![0]!, a.id), a);
-      for (const a of l) {
-        const k = juntaBusca(pais, a.id); const v = m.get(k);
-        if (!v) novos++;
-        m.delete(k);
-        m.set(k, { ...a, rodada: true, variacoes: Math.max(a.variacoes, v?.variacoes ?? 1), termos: [...new Set([...(v?.termos ?? []), termo])], paises: [pais] });
-      }
-      x.anuncios = [...m.values()].slice(-MAX_ANUNCIOS);
-    });
+    const x = this.g.ler();
+    const m = new Map<string, Anuncio>();
+    for (const a of x.anuncios.flatMap(porPais)) m.set(juntaBusca(a.paises![0]!, a.id), a);
+    for (const a of l) {
+      const k = juntaBusca(pais, a.id); const v = m.get(k);
+      if (!v) novos++;
+      m.delete(k);
+      m.set(k, { ...a, rodada: true, variacoes: Math.max(a.variacoes, v?.variacoes ?? 1), termos: [...new Set([...(v?.termos ?? []), termo])], paises: [pais] });
+    }
+    x.anuncios = [...m.values()].slice(-MAX_ANUNCIOS);
+    const em = this.agora();
+    const lista = registrar(x, termo, l, em, comAssunto);
+    this.g.gravar(x); this.memorizar(x, lista, em);
     return novos;
   }
 
-  /** A página de venda das melhores, uma vez cada: preço, se cobra todo mês e o caminho da venda. */
-  private async abrirPaginas(sinal: AbortSignal): Promise<void> {
-    const x = this.g.ler(); const l = paraAbrir(ofertas(x.anuncios, x.perfil, x.paginas, this.agora()));
+  /** A mesma pausa antes de cada visita à Biblioteca, inclusive a primeira depois das buscas. */
+  private porContar(soServe: boolean) {
+    const x = this.dados(); if ((x.consultadas ?? 0) >= 10) return [];
+    return candidatas(this.ofertas(x)).filter(o => {
+      const anterior = x.totais?.[chavePagina(o.paises[0]!, o.paginaId)];
+      return o.paginaId && (!soServe || o.serve) && !(anterior && this.agora() - anterior.em < 7 * 864e5);
+    });
+  }
+  private async contar(sinal: AbortSignal, soServe = false) {
+    const vistas = new Set<string>();
+    for (let o; (o = this.porContar(soServe).find(o => !vistas.has(chavePagina(o.paises[0]!, o.paginaId))));) {
+      const pais = o.paises[0]!; const chave = chavePagina(pais, o.paginaId);
+      vistas.add(chave);
+      await this.visitas.pausa(null, sinal);
+      if (sinal.aborted) break;
+      this.anda({ texto: `Lendo "${o.nome}"` });
+      const tela = await this.visitas.contagem(urlDaPagina(o.paginaId, pais), sinal);
+      if (sinal.aborted) break;
+      if (tela === null) { this.g.mudar(y => { y.consultadas = (y.consultadas ?? 0) + 1; }); continue; }
+      const total = totalDaPagina(tela.texto);
+      // Com o total na tela, a página abriu: a palavra suspeita veio do texto de um anúncio.
+      if (tela.porta || total === null && bloqueou(tela.texto)) return true;
+      this.g.mudar(y => {
+        y.consultadas = (y.consultadas ?? 0) + 1;
+        (y.totais ??= {})[chave] = { em: this.agora(), total };
+      });
+    }
+    return false;
+  }
+
+  private async abrirPaginas(sinal: AbortSignal, soServe = false): Promise<void> {
+    const l = soServe ? this.fotosPendentes() : paraAbrir(this.ofertas(this.dados()));
     if (l.length) this.anda({ fase: 'paginas', texto: `Abrindo ${l.length} páginas de venda para ver o preço` });
     for (const o of l) {
       if (sinal.aborted) return;
-      if (await this.o.permitido(o.link)) continue;
-      const lida = await this.o.usar(async (p) => {
-        await p.goto(o.link, { waitUntil: 'domcontentloaded', timeout: 30_000 }); await this.espera(this.r.pagina, sinal);
-        const t = String(await p.evaluate('document.body ? document.body.innerText : ""')).slice(0, 20_000); const v = o.moeda === 'R$' ? precos(t) : precoFora(t, o.moeda);
-        const rastro = await p.evaluate(`({ lang: document.documentElement.lang || '', hosts: [...document.querySelectorAll('a[href],script[src],iframe[src],form[action]')].map((x) => { try { return new URL(x.href || x.src || x.action).hostname } catch { return '' } }) })`) as { lang: string; hosts: string[] };
-        return { texto: t.slice(0, 7000), final: p.url(), preco: v.principal, recorrente: v.recorrente, lang: String(rastro.lang).slice(0, 12), hosts: [...new Set(rastro.hosts.filter(Boolean))].slice(0, 60), em: this.hoje() };
-      }, sinal).catch(() => null);
-      if (lida) { this.g.mudar((y) => { y.paginas[chavePagina(o.paises[0]!, o.link)] = lida; }); this.o.aoMudar?.(); }
+      this.tentadas.add(o.link);
+      const lida = await this.visitas.pagina(o, sinal);
+      if (sinal.aborted) return;
+      const chave = chavePagina(o.paises[0]!, o.link);
+      if (!lida) { this.g.mudar(y => { y.paginas[chave] = { texto: '', final: '', preco: null, recorrente: false, ...y.paginas[chave], foto: '', em: this.hoje() }; }); continue; }
+      const apagadas = limitarFotos(this.o.arquivo);
+      this.g.mudar(y => {
+        y.paginas[chave] = { ...lida, em: this.hoje() };
+        if (apagadas.size) for (const p of Object.values(y.paginas)) if (p.foto && apagadas.has(p.foto)) delete p.foto;
+      });
+      this.avisar();
     }
   }
 
   /** Para os bots: o que foi achado, em texto. O que veio de anúncio é dado de terceiro. */
-  resumo(quantas = 15, assunto = '', so: { pais?: string; lingua?: string; brasileiros?: boolean } = {}): string {
-    const x = this.g.ler();
+  resumo(quantas = 15, assunto = '', so: { pais?: string; lingua?: string; brasileiros?: boolean; rodada?: boolean } = {}): string {
+    const x = this.dados();
     const q = assunto.toLowerCase().trim();
-    const todas = ofertas(x.anuncios, x.perfil, x.paginas, this.agora());
-    const filtradas = todas.filter((o) => (!so.pais || o.paises.includes(so.pais)) && (!so.lingua || o.lingua === so.lingua) && (!so.brasileiros || o.brasileiro)).filter((o) => !q || `${o.nome} ${o.titulo} ${o.texto} ${o.termos.join(' ')}`.toLowerCase().includes(q));
+    const todas = this.ofertas(x);
+    if (so.rodada) return paraMarcar(todas, x).leva;
+    const filtradas = todas.filter((o) => (!so.pais || o.paises.includes(so.pais)) && (!so.lingua || o.lingua === so.lingua) && (!so.brasileiros || o.brasileiro)).filter((o) => !q || `${o.nome} ${o.nicho} ${o.titulo} ${o.texto} ${o.termos.join(' ')}`.toLowerCase().includes(q));
     const l = filtradas.slice(0, Math.min(30, Math.max(1, quantas)));
-    const v = { perfil: x.perfil, anuncios: x.anuncios.length, buscas: Object.keys(x.lidos).length, mercado: mercado(filtradas) };
     if (!l.length && (so.pais || so.lingua || so.brasileiros)) return `Nada assim no que já foi garimpado${so.brasileiros ? '. A pista de brasileiro só aparece fora do Brasil, e quase sempre depois de abrir a página' : ''}.`;
     if (!l.length) return q ? `Nada sobre "${assunto}" no que já foi garimpado.` : 'Nenhuma oferta garimpada ainda.';
-    const m = v.mercado; const g = regua(v.perfil);
-    return [`${v.anuncios} anúncios lidos em ${v.buscas} buscas. Régua: ${g.dias} dias no ar e ${g.variacoes} variações. A nota é estimada pelo texto e pelos números; tempo no ar é sinal de venda, não prova.`,
-      ...l.map((o, i) => `${i + 1}. ${o.nome} | nota ${o.nota} | ${o.passou ? 'passou na régua' : 'pouca prova'} | ${o.dias ?? '?'} dias no ar, ${o.variacoes} variações, ${o.novos30} anúncios novos em 30 dias | ${o.lingua ? `em ${nomeDaLingua(o.lingua)}` : 'língua não vista'} | ${o.preco === null ? 'preço não achado' : `${o.moeda === 'R$' ? reais(o.preco) : `${o.moeda} ${o.preco}`}${o.recorrente ? ' por mês' : ''} (lido ${o.precoDe === 'página' ? 'na página' : 'no anúncio'})`} | ${FUNIS[o.funil] ?? ''}\n   Primeira frase: "${o.gancho}"\n   Por quê: ${o.motivos.map(([s, t]) => `${s} ${t}`).join('; ')}${o.paises.join() === 'BR' ? '' : `\n   Onde vi: ${o.paises.map((c) => PAISES[c]?.nome ?? c).join(', ')}${o.pistas.length ? `. ${o.brasileiro ? 'Parece de brasileiro' : 'Pista fraca de brasileiro'}: ${o.pistas.join('; ')}` : ''}`}${o.iguais.length ? `\n   Quase o mesmo texto: ${o.iguais.slice(0, 8).map((x) => `${x.nome} (${x.paises.join(', ')})`).join('; ')}` : ''}\n   Anúncio: https://www.facebook.com/ads/library/?id=${o.anuncioId}${o.link ? `\n   Página: ${o.link}` : ''}`),
-      m ? `Mercado (${m.n} ofertas com prova). Todo mundo repete: ${m.repetido.map((x) => `${x.nome} (${x.usam})`).join(', ') || 'nada passou de 3 em cada 10'}. Quase ninguém usa: ${m.livre.map((x) => `${x.nome} (${x.usam})`).join(', ') || 'nada sobrando'}. Preço do meio: ${m.precoDoMeio === null ? 'não achado' : reais(m.precoDoMeio)}, lido em ${m.precosLidos}.` : 'Ainda não há 5 ofertas com prova para comparar o mercado.'].join('\n');
+    return [`${x.anuncios.length} anúncios lidos em ${Object.keys(x.lidos).length} buscas. Tempo no ar é sinal de venda, não prova.`,
+      ...l.map((o, i) => `${i + 1}. ${descrever(o, x)}`), comparar(filtradas)].join('\n');
   }
 }

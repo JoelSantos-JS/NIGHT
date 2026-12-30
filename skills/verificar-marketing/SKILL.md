@@ -5,6 +5,7 @@ description: Use sempre antes de dizer que copy, anúncio ou criativo está pron
 
 # Verificar anúncios
 
+Antes de criar a copy ou o anúncio, consulte `especialistas_buscar` e cite o canal, o minuto e o link da ideia que usar.
 ## Abrir
 Os anúncios ficam em `<subpasta>/anuncios.json`, uma lista assim:
 

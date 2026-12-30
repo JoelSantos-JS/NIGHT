@@ -158,7 +158,7 @@ test('não espera o bot acabar de responder para interromper a captura ao deslig
 test('Parar no painel não envia nem guarda o título da janela', async () => {
   const vivo = new TelaAoVivo(undefined, () => ({ foto: async () => quadro(), fechar() {} }));
   const rotas = rotasDoLider({
-    telaAoVivo: vivo, o: { orquestra: { botsCompletos: () => [], aoVivo: () => [] }, erros: () => [] },
+    telaAoVivo: vivo, emLigacao: () => false, o: { orquestra: { botsCompletos: () => [], aoVivo: () => [] }, erros: () => [] },
     store: { aprovacoes: async () => [], canais: async () => [], avisosNovos: async () => 0 },
     comeco: { nome: () => 'Joel', idioma: () => 'pt' },
   } as unknown as Casa);

@@ -126,6 +126,58 @@ describe('equipe, arquivos, gatilhos e cliente pelo servidor', () => {
     await assert.rejects(c.fazer('tarefa-mudar', { id, estado: 'inventado' }));
   });
 
+  test('Parar e começar pelo painel libera só o bot da tarefa, inclusive na nova tentativa', async () => {
+    const { id } = await c.fazer('tarefa-nova', { titulo: 'Revisar texto', dono: 'escritor' });
+    await c.fazer('rotinas-pausar', { pausar: true });
+    await c.fazer('bot-parar', { bot: 'leitor' });
+    try {
+      for (const acao of ['tarefa-comecar', 'tarefa-de-novo']) {
+        await c.fazer('bot-parar', { bot: 'escritor' });
+        roteiro = acao === 'tarefa-comecar' ? () => fim('Status: bloqueado\nResultado: falta texto\nProva: nenhuma') : escreve('revisto.md', 'ok');
+        const r = await c.fazer(acao, { id });
+        if (acao === 'tarefa-de-novo') assert.equal(r.iniciou, true);
+        assert.equal(c.casa.conversas.pausado('escritor'), false);
+        const estado = acao === 'tarefa-comecar' ? 'blocked' : 'done';
+        await c.ate(async () => (await c.botStore.tarefa(id))?.estado === estado);
+        assert.equal(c.casa.conversas.pausado('leitor'), true);
+        assert.equal(await c.agenda.pausadaTudo(), true);
+      }
+    } finally {
+      c.casa.conversas.retomarBots(['escritor', 'leitor']);
+      await c.fazer('rotinas-pausar', { pausar: false });
+    }
+  });
+
+  test('reabertura entre leitura e gravação do lote não perde estado nem título', async t => {
+    const { id } = await c.fazer('tarefa-nova', { titulo: 'Original', dono: 'escritor' });
+    await c.fazer('tarefa-mudar', { id, estado: 'blocked' });
+    const mudar = c.botStore.mudarTarefa.bind(c.botStore);
+    t.mock.method(c.botStore, 'mudarTarefa', async (...args: Parameters<typeof mudar>) => {
+      await c.botStore.moverTarefa(id, 'todo', 'teste');
+      return mudar(...args);
+    });
+    const r = await c.post('tarefa-mudar', { id, estado: 'done', estadoEsperado: 'blocked', titulo: 'Lote' });
+    const atual = await c.botStore.tarefa(id);
+    assert.equal(atual?.estado, 'todo');
+    assert.equal(atual?.titulo, 'Original');
+    assert.equal(r.status, 409);
+  });
+
+  test('recusa de retomada informa que a resposta não foi enviada', async () => {
+    const r = await c.fazer('tarefa-de-novo', { id: 'antiga', nota: 'O texto' });
+    assert.equal(r.iniciou, false);
+    assert.ok(r.texto);
+  });
+
+  test('busca a última entrega da tarefa e do autor antes das 60 mensagens recentes', async () => {
+    const canal = 'bot:escritor', autor = 'escritor', tarefa = 'antiga';
+    for (const texto of ['Primeira', 'Final']) await c.casa.store.criarMensagem({ canal, autor, texto, meta: { tarefa } });
+    await c.casa.store.criarMensagem({ canal, autor: 'leitor', texto: 'Outro', meta: { tarefa } });
+    for (let i = 0; i < 60; i++) await c.casa.store.criarMensagem({ canal, autor, texto: 'Nova', meta: { tarefa: 'outra' } });
+    const r = await c.ler('mensagens', { canal, tarefa });
+    assert.deepEqual(r.mensagens.map((m: any) => m.texto), ['Final']);
+  });
+
   test('rotina pela tela: salva no BOT.md, só roda ligada, muda e tira', async () => {
     const r = { bot: 'leitor', nome: 'manha', quando: 'seg,ter', hora: '08:00', pedido: 'Leia tudo' }; await c.fazer('rotina-salvar', r); assert.match(readFileSync(join(c.pastaBots, 'leitor', 'BOT.md'), 'utf8'), /- manha: seg,ter 08:00 \| Leia tudo/);
     assert.equal((await c.ler('rotinas')).rotinas[0].situacao, 'nova'); await c.fazer('rotina-salvar', { ...r, nome: 'cedo', antiga: 'manha', ligar: true }); const l = (await c.ler('rotinas')).rotinas; assert.equal(l.length, 1); assert.equal(l[0].nome, 'cedo'); assert.equal(l[0].situacao, 'ligada');

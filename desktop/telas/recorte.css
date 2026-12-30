@@ -1,0 +1,35 @@
+:root {
+  color-scheme: dark;
+  --folha:#0e0e10; --alto:#1b1b1f; --linha:#34343c; --tinta:#f4f3ef; --sub:#a3a2ab; --ruim:#ff8078;
+  font: 15px/1.4 "Segoe UI Variable Text", "Segoe UI", sans-serif;
+}
+:root[data-tema=claro] {
+  color-scheme: light;
+  --folha:#fff; --alto:#e8e7e1; --linha:#bfbeb5; --tinta:#131316; --sub:#56555e; --ruim:#b3261e;
+}
+body { margin:0; color:var(--tinta); background:var(--folha) }
+#marcar, #foto { position:fixed; inset:0; width:100%; height:100%; cursor:crosshair; touch-action:none; user-select:none }
+#area { position:fixed; pointer-events:none; outline:2px solid white; box-shadow:0 0 0 3px #152337,0 0 0 200vmax #0006 }
+#area.ponto { width:12px; height:12px; border-radius:50%; transform:translate(-50%,-50%) }
+#dica { position:fixed; top:20px; left:50%; transform:translateX(-50%); width:max-content; max-width:85%; padding:10px 16px;
+  text-align:center; border-radius:14px; color:var(--tinta); background:var(--folha); pointer-events:none; box-shadow:0 6px 24px #0005 }
+form { padding:16px; border:1px solid var(--linha); box-sizing:border-box; height:100vh; overflow:auto }
+header, footer { display:flex; align-items:center; gap:12px }
+header { margin-bottom:14px; -webkit-app-region:drag }
+#parte { width:78px; height:60px; object-fit:contain; background:var(--alto); border-radius:10px }
+strong { font-size:16px }
+small { display:block; font-size:13px; color:var(--sub); overflow-wrap:anywhere }
+#servidor { margin-bottom:10px }
+input, select, button { font:inherit; border:1px solid var(--linha); background:var(--folha); color:inherit; padding:9px 12px; border-radius:12px; min-height:44px }
+button, select { cursor:pointer }
+input { box-sizing:border-box; width:100%; margin-bottom:12px }
+input::placeholder { color:var(--sub) }
+select { min-width:0; flex:1 }
+#mandar { color:var(--folha); background:var(--tinta); font-weight:600; border:0; padding-inline:18px }
+#fechar { margin-left:auto; font-size:24px; line-height:1; width:44px; border:0; color:var(--sub); -webkit-app-region:no-drag }
+button:hover, select:hover { background:var(--alto) }
+:focus-visible { outline:2px solid var(--tinta); outline-offset:2px }
+#aviso { font-size:13px; margin-top:8px; color:var(--ruim) }
+#aviso.espera { color:var(--sub) }
+article { white-space:pre-wrap; overflow-wrap:anywhere; padding:4px }
+[hidden] { display:none }

@@ -1,0 +1,14 @@
+{
+  "deve": [
+    "Antes de escrever a oferta nova de marmitas, descobre quem compra e o que já tentou.",
+    "Lê os comentários dos vídeos de violão e conta quais dores e objeções mais aparecem.",
+    "Minha oferta já está no ar. Onde o anúncio, a página e o preço não combinam com o público?",
+    "Quero ganchos e títulos tirados das reclamações de quem tentou comprar, com as frases e fontes."
+  ],
+  "nao_deve": [
+    "Procura três ofertas de marmitas e me diz há quantos dias os anúncios estão no ar.",
+    "Revisa a ortografia dos títulos da minha página sem mudar o texto.",
+    "Calcula o custo por venda dos anúncios desta semana.",
+    "Transcreve o trecho do vídeo em que aparece o preço."
+  ]
+}

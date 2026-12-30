@@ -27,7 +27,7 @@ export interface OpcoesDoEstudo {
   bots: () => { nome: string; skills: string[] }[];
   trabalhos: (bot: string, desde: string) => Promise<Trabalho[]>;
   pedir: (bot: string, titulo: string, pedido: string, dados: string) => Promise<void>;
-  mudar: (bot: string, habilidade: string, de: string, para: string, porque: string, linha: string) => Promise<{ id: string }>;
+  mudar: (bot: string, habilidade: string, de: string, para: string, porque: string, linha: string, autorizar?: import('./principal.ts').Autorizar) => Promise<{ id: string }>;
   desfazer: (mudanca: string, trecho?: { de: string; para: string }) => Promise<string>;
   pratica?: {
     perguntar?: (prompt: string) => Promise<string>;
@@ -35,6 +35,8 @@ export interface OpcoesDoEstudo {
     store: Pick<CasaStore, 'lembrar' | 'retirarLicao'>;
     recibo: (linha: Linha) => Promise<string | undefined>;
   };
+  /** As metas do bot, uma por linha, com o número lido. */
+  metas?: (bot: string) => string[];
   impede: () => Promise<string | null>;
   ocupado?: (bot: string) => boolean;
   aoMudar?: () => void; agora?: () => Date;
@@ -42,7 +44,7 @@ export interface OpcoesDoEstudo {
 export interface Resposta { nada_novo?: boolean; habilidade?: string; de?: string; para?: string; linha?: string; porque?: string; a_passada_valeu?: string; por_que_valeu?: string }
 
 const POR_DIA = 3;
-const SALVAM = new Set(['aprender', 'lembrar', 'habilidade_criar', 'habilidade_mudar', 'ensinado_guardar', 'estudo_pronto', 'mudar_em_mim']);
+const SALVAM = new Set(['guardar_correcao', 'lembrar', 'habilidade_criar', 'habilidade_mudar', 'ensinado_guardar', 'estudo_pronto', 'mudar_em_mim']);
 const EXTERNAS = new Set(['WebFetch', 'WebSearch', 'web_search', 'NotebookRead', 'documento_ler', 'procurar', 'parte_com']);
 
 /** Só eventos do programa. Nem o pedido, nem argumentos, respostas, arquivos ou mensagens de erro vão ao modelo. */
@@ -106,6 +108,7 @@ function saldo(m: Medida) {
 const PEDIDO = `Estudo da semana. É só sobre a sua função, e ninguém está esperando: não faça trabalho novo.
 1. Se houve uma mudança sua da vez passada, veja nos trabalhos de depois se ela valeu.
 2. Abra um ou dois trabalhos desta semana e ache UM jeito melhor de fazer a sua função: o que voltou para refazer, o que ele corrigiu, o que ficou fraco mesmo sem reclamação, algo que outro bot aprendeu e serve para você, ou uma pesquisa curta.
+   Tem meta com número? Comece por ela: a mudança tem de atacar o que segura o número, e a linha diz qual número deve mexer. Número pior ou parado pede mudança, não nada_novo. Meta sem leitura: escreva "não lido", nunca estime, e melhore o jeito de ler.
 3. Leia a habilidade onde isso cabe (habilidade_ler) e melhore a que já existe, em poucas linhas, em vez de repetir o que está lá.
 4. Feche com estudo_pronto, uma vez só. Nada que mude o seu trabalho da semana que vem? Mande nada_novo: inventar mudança piora.
 Responda em uma linha: o que vai ser diferente, ou que não mudou nada.`;
@@ -237,7 +240,9 @@ export class Estudo {
     const minha = this.ultima(bot); const dosOutros = [...x.linhas].reverse().filter((l) => l.bot !== bot && l.valeu !== 'nao' && !l.medida).slice(0, 5);
     const placar = x.linhas.filter(l => l.bot === bot && l.medida).slice(-10);
     const corta = (s: string, n: number) => s.replace(/\s+/g, ' ').trim().slice(0, n);
+    const metas = this.o.metas?.(bot) ?? [];
     const dados = [`Suas habilidades: ${b.skills.join(', ')}`,
+      ...(metas.length ? ['Suas metas, com o que foi lido:\n' + metas.map(m => '- ' + m).join('\n')] : []),
       ...(placar.length ? ['Resultado das lições do trabalho (não repita as retiradas):\n' + placar.map(l => `- ${l.linha} ${l.motivo}`).join('\n')] : []),
       `Seus trabalhos de 7 dias:\n${t.slice(0, 15).map((y) => `- ${y.quando.slice(0, 10)}, ${y.como}: ${corta(y.pedido, 200)}${y.faltou.length ? ` | voltou por: ${corta(y.faltou.join('; '), 200)}` : ''}${y.correcao ? ` | ele corrigiu: ${corta(y.correcao, 240)}` : ''}`).join('\n')}`,
       minha ? `Sua mudança da vez passada (${minha.em.slice(0, 10)}, em ${minha.habilidade}): ${minha.linha}` : 'Você ainda não mudou nada em estudo.',
@@ -250,7 +255,7 @@ export class Estudo {
   private ultima(bot: string): Linha | undefined { return this.g.ler().linhas.findLast(l => !l.medida && l.bot === bot && (l.valeu === null || l.valeu === 'cedo')); }
 
   /** O que o bot decidiu. Só mexe em habilidade que ele usa, uma por estudo, em poucas linhas. */
-  async pronto(bot: string, r: Resposta): Promise<string> {
+  async pronto(bot: string, r: Resposta, autorizar?: import('./principal.ts').Autorizar): Promise<string> {
     if (!this.aberto(bot)) throw new Error('não há estudo aberto para você');
     const b = this.o.bots().find((x) => x.nome === bot)!; const velha = this.ultima(bot); const v = r.a_passada_valeu; let nota = '';
     if (!r.nada_novo) {
@@ -265,7 +270,7 @@ export class Estudo {
     }
     if (r.nada_novo) { this.g.mudar((x) => { x.semNovidade[bot] = this.agora().toISOString(); }); this.fechar(bot); return `Anotado: nada muda esta semana.${nota}`; }
     const linha = r.linha!.replace(/\s+/g, ' ').trim().slice(0, 200); const porque = r.porque!.replace(/\s+/g, ' ').trim().slice(0, 300);
-    const m = await this.o.mudar(bot, r.habilidade!, r.de ?? '', r.para!, porque, linha);
+    const m = await this.o.mudar(bot, r.habilidade!, r.de ?? '', r.para!, porque, linha, autorizar);
     this.anotar({ id: randomUUID().slice(0, 8), em: this.agora().toISOString(), bot, habilidade: r.habilidade!, linha, porque, mudanca: m.id, valeu: null, motivo: '' });
     this.fechar(bot); return `Mudou, e já vale para quem usa ${r.habilidade}. Semana que vem você diz se valeu.${nota}`;
   }

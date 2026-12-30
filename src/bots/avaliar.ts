@@ -16,7 +16,7 @@ import { acharArquivos } from './arquivos.ts';
 import { carregarBots, type Motor } from './registry.ts';
 
 export { acharArquivos };
-import { BotRunner, type Executar } from './runner.ts';
+import { BotRunner, type CasaDoBot, type Executar } from './runner.ts';
 import { MemoriaBotStore, type Rodada } from './store.ts';
 import type { Proposta } from './dr/store.ts';
 import type { ResultadoDoTeste, Testador } from './dr/dr.ts';
@@ -48,14 +48,26 @@ export interface Variante {
 export interface ResultadoCaso {
   caso: string;
   motor: Motor;
-  variante: 'A' | 'B';
+  variante: 'A' | 'B' | 'sem';
+  tokens: number | null;
+  ms: number;
   passou: boolean;
   falhas: string[];
   resposta: string;
   skillsAbertas: string[];
 }
 
+export interface Nota {
+  variante: ResultadoCaso['variante'];
+  passou: number;
+  rodadas: number;
+  tokens: number | null;
+  ms: number;
+}
+
 export interface Placar {
+  notas: Nota[];
+  sem?: number;
   registro: string;
   casos: number;
   motores: Motor[];
@@ -122,12 +134,17 @@ function checar(c: Checagem, pasta: string, r: { status: string | null; resposta
 }
 
 export interface OpcoesDaAvaliacao {
+  casa?: CasaDoBot;
   raiz: string;
   /** Nome da skill (ou do alvo) avaliada: vai no registro e no decisoes.tsv. */
   alvo: string;
   hipotese: string;
   atual: Variante;
-  nova: Variante;
+  nova?: Variante;
+  /** Compara também a entrega do mesmo bot sem o alvo. */
+  sem?: boolean;
+  ocupada?: () => boolean;
+  habilidadesLocais?: string;
   casos: Caso[];
   motores: Motor[];
   repeticoes?: number;
@@ -145,42 +162,84 @@ export interface OpcoesDaAvaliacao {
   agora?: () => Date;
 }
 
-/** Roda o par A/B em todos os casos e motores e devolve o placar. Grava o registro antes e a decisão depois. */
+/** A nota mede só a entrega. Na coluna sem habilidade, abrir o alvo invalida a comparação. */
 export async function avaliar(o: OpcoesDaAvaliacao): Promise<Placar> {
+  if (avaliando) throw Error('Já há uma comparação em andamento.');
+  avaliando = true;
+  try { return await comparar(o); } finally { avaliando = false; }
+}
+let avaliando = false;
+
+async function comparar(o: OpcoesDaAvaliacao): Promise<Placar> {
+  if ((o.casa || o.sem && !o.executar) && !o.casa?.conta) throw Error('Conta indisponível.');
+  if (!o.nova && !o.sem) throw Error('Falta a versão nova ou a rodada sem habilidade.');
+  const variantes: [ResultadoCaso['variante'], Variante][] = [['A', o.atual]];
+  if (o.nova) variantes.push(['B', o.nova]);
+  if (o.sem) variantes.push(['sem', o.atual]);
+  const livre = (interrompida = false) => { if (interrompida || o.ocupada?.()) throw Error('Comparação interrompida para dar vez ao seu trabalho ou ligação.'); };
+  livre();
   const repeticoes = Math.max(1, o.repeticoes ?? 1);
+  if (!o.casos.length || !o.motores.length || !Number.isSafeInteger(repeticoes)) throw Error('Confira os casos, motores e repetições.');
   const agora = (o.agora ?? (() => new Date()))();
   const resultados = o.pastaResultados ?? path.join(o.raiz, 'skills', o.alvo, 'testes');
   mkdirSync(resultados, { recursive: true });
   const hash = (v: Variante) => createHash('sha256').update(JSON.stringify(v.arquivos)).digest('hex').slice(0, 12);
   // 1. Registrar antes: o que vale como "passou" não muda depois de ver o resultado.
   const registro = path.join(resultados, `registro-${agora.toISOString().replace(/[:.]/g, '-')}.json`);
-  writeFileSync(registro, `${JSON.stringify({ alvo: o.alvo, hipotese: o.hipotese, quando: agora.toISOString(), atual: hash(o.atual), nova: hash(o.nova), motores: o.motores, repeticoes, casos: o.casos }, null, 2)}\n`);
+  writeFileSync(registro, `${JSON.stringify({ alvo: o.alvo, hipotese: o.hipotese, quando: agora.toISOString(), atual: hash(o.atual), nova: o.nova && hash(o.nova), sem: o.sem, motores: o.motores, repeticoes, casos: o.casos }, null, 2)}\n`);
   const lista: ResultadoCaso[] = [];
   const saidas = new Map<string, { A: string; B: string }>();
   const base = mkdtempSync(path.join(tmpdir(), 'night-'));
   try {
     let i = 0;
-    for (const [rotulo, variante] of [['A', o.atual], ['B', o.nova]] as const) {
+    for (const [rotulo, variante] of variantes) {
       const mundo = montarMundo(o.raiz, variante, path.join(base, NOMES_NEUTROS[i++ % NOMES_NEUTROS.length]!));
+      const pastas = [path.join(mundo, 'skills'), path.join(mundo, 'openbot', 'skills')];
+      if (o.habilidadesLocais) pastas.push(o.habilidadesLocais);
       for (const motor of o.motores) {
         for (const caso of o.casos) {
           for (let rep = 0; rep < repeticoes; rep++) {
             // 2. Pasta de trabalho com nome neutro, nova a cada rodada.
             const trabalho = path.join(base, `${NOMES_NEUTROS[(i++) % NOMES_NEUTROS.length]}-${randomUUID().slice(0, 6)}`);
-            const registroBots = carregarBots(path.join(mundo, 'bots'), [path.join(mundo, 'skills'), path.join(mundo, 'openbot', 'skills')]);
+            const registroBots = carregarBots(path.join(mundo, 'bots'), pastas);
             const bot = registroBots.bots.get(caso.bot);
             if (!bot) throw new Error(`o bot ${caso.bot} não carregou na versão ${rotulo}: ${registroBots.erros.join(' | ')}`);
             // "auto" escolheria a IA de novo por cima da que está em teste.
-            registroBots.bots.set(caso.bot, { ...bot, motor, auto: false });
+            if (o.sem && !bot.skills.includes(o.alvo)) throw Error(`${caso.bot} não tem a habilidade ${o.alvo}.`);
+            const skills = rotulo === 'sem' ? bot.skills.filter(s => s !== o.alvo) : bot.skills;
+            registroBots.bots.set(caso.bot, { ...bot, motor, skills, auto: false, provedor: null, modelo: bot.motor === motor ? bot.modelo : null });
+            const store = new MemoriaBotStore();
             const runner = new BotRunner({
-              registro: registroBots, store: new MemoriaBotStore(), pastaSkills: [path.join(mundo, 'skills'), path.join(mundo, 'openbot', 'skills')],
-              pastaTrabalho: trabalho, executar: o.executar, claudeBin: o.claudeBin, codexBin: o.codexBin, juiz: () => null, raizNight: o.raiz, maxVoltas: o.maxVoltas ?? 0,
+              registro: registroBots, store, pastaSkills: pastas, casa: o.casa,
+              pastaTrabalho: trabalho, executar: o.executar, claudeBin: o.claudeBin, codexBin: o.codexBin, juiz: () => null, raizNight: rotulo === 'sem' ? trabalho : o.raiz, maxVoltas: o.maxVoltas ?? 0,
             });
-            const r = await runner.rodar(caso.bot, caso.pedido, { dados: caso.dados });
+            livre();
+            const inicio = Date.now();
+            let interrompida = false;
+            const vigia = o.ocupada && setInterval(() => {
+              if (o.ocupada!()) { interrompida = true; runner.cancelar(caso.bot); }
+            }, 200);
+            // Design recebe o mesmo modelo e esforço, inclusive sem o texto de desenhar-tela.
+            const pagina = bot.nome === 'design' && bot.skills.includes('desenhar-tela');
+            const r = await runner.rodar(caso.bot, caso.pedido, { dados: caso.dados, exclusiva: true, pagina }).finally(() => clearInterval(vigia));
+            livre(interrompida);
+            if (o.sem && r.rodada.estado !== 'terminou') throw Error('Rodada incompleta. Comparação sem resultado.');
+            const arquivoAlvo = '/' + o.alvo + '/skill.md';
+            if (rotulo === 'sem' && (r.transcricao.skillsLidas.includes(o.alvo) ||
+                r.transcricao.arquivosLidos.some(a => a.replaceAll('\\', '/').toLowerCase().endsWith(arquivoAlvo)) ||
+                r.transcricao.ferramentas.some(f => !f.erro && ['Bash', 'comando'].includes(f.nome) &&
+                  f.alvo.replaceAll('\\', '/').toLowerCase().includes(arquivoAlvo))))
+              throw Error('A habilidade foi aberta na rodada sem ela. Comparação anulada.');
+            const ms = Date.now() - inicio;
+            const uso = (await store.rodadas()).map(x => x.tokens);
+            const tokens = uso.some(t => !t) ? null : uso.reduce((n, t) => n + t!.entrada + t!.cache + t!.saida, 0);
             const pasta = runner.pastaDoBot(runner.bot(caso.bot)!);
             // 4. Checar por código, e a skill aberta pela gravação (nunca pelo que o bot diz).
-            const falhas = caso.checagens.map((c) => checar(c, pasta, { status: r.status, resposta: r.transcricao.resultado, skills: r.transcricao.skillsLidas })).filter((x): x is string => x !== null);
-            lista.push({ caso: caso.id, motor, variante: rotulo, passou: falhas.length === 0, falhas, resposta: r.transcricao.resultado.slice(0, 4000), skillsAbertas: r.transcricao.skillsLidas });
+            const entrega = caso.checagens.filter(c => !o.sem || c.tipo !== 'skill_aberta' || c.skill !== o.alvo);
+            if (!entrega.length) throw Error(`Falta conferir a entrega de ${caso.id}.`);
+            const falhas = entrega.map((c) => checar(c, pasta, { status: r.status, resposta: r.transcricao.resultado, skills: r.transcricao.skillsLidas })).filter((x): x is string => x !== null);
+            lista.push({ tokens, ms, caso: caso.id, motor, variante: rotulo, passou: falhas.length === 0, falhas, resposta: r.transcricao.resultado.slice(0, 4000), skillsAbertas: r.transcricao.skillsLidas });
+            if (rotulo === 'sem') continue;
             const chave = `${caso.id}|${motor}|${rep}`;
             const par = saidas.get(chave) ?? { A: '', B: '' };
             par[rotulo] = r.transcricao.resultado.slice(0, 6000);
@@ -192,11 +251,11 @@ export async function avaliar(o: OpcoesDaAvaliacao): Promise<Placar> {
   } finally {
     rmSync(base, { recursive: true, force: true });
   }
-  const antes = lista.filter((r) => r.variante === 'A' && r.passou).length;
-  const depois = lista.filter((r) => r.variante === 'B' && r.passou).length;
+  const antes = lista.filter((r) => r.variante === (o.nova ? 'A' : 'sem') && r.passou).length;
+  const depois = lista.filter((r) => r.variante === (o.nova ? 'B' : 'A') && r.passou).length;
   // 5. Juiz às cegas, de outro fornecedor, com a ordem trocada; só com rubrica.
   let juiz: number | null = null;
-  if (o.rubrica && o.juiz) {
+  if (o.nova && o.rubrica && o.juiz) {
     juiz = 0;
     for (const [chave, par] of saidas) {
       const motor = chave.split('|')[1] as Motor;
@@ -204,6 +263,7 @@ export async function avaliar(o: OpcoesDaAvaliacao): Promise<Placar> {
       if (!j || j.motor === motor) continue;
       for (const trocado of [false, true]) {
         const [x, y] = trocado ? [par.B, par.A] : [par.A, par.B];
+        livre();
         const v = await perguntarJuiz(j, o.rubrica, x, y);
         if (v === 'empate' || v === null) continue;
         const venceuB = (v === 'B') !== trocado;
@@ -213,7 +273,16 @@ export async function avaliar(o: OpcoesDaAvaliacao): Promise<Placar> {
   }
   const veredito: Placar['veredito'] = depois > antes || (depois === antes && (juiz ?? 0) > 0) ? 'promover'
     : depois === antes ? 'aparar' : 'rejeitar';
-  const placar: Placar = { registro, casos: o.casos.length, motores: o.motores, antes, depois, juiz, veredito, resultados: lista };
+  const notas = variantes.map(([variante]) => {
+    const rs = lista.filter(r => r.variante === variante);
+    return { variante, passou: rs.filter(r => r.passou).length, rodadas: rs.length,
+      tokens: rs.some(r => r.tokens === null) ? null : rs.reduce((n, r) => n + r.tokens!, 0), ms: rs.reduce((n, r) => n + r.ms, 0) };
+  });
+  const sem = notas.find(n => n.variante === 'sem')?.passou;
+  const placar: Placar = { notas, sem, registro, casos: o.casos.length, motores: o.motores, antes, depois, juiz, veredito, resultados: lista };
+  if (o.sem) {
+    appendFileSync(path.join(resultados, 'comparacoes.jsonl'), JSON.stringify({ nome: o.alvo, em: agora.toISOString(), casos: new Set(o.casos.map(c => c.id)).size, notas }) + '\n');
+  }
   // 6. Resultado gravado: hipótese, antes, depois, diferença, veredito.
   const tsv = path.join(resultados, 'decisoes.tsv');
   if (!existsSync(tsv)) writeFileSync(tsv, 'data\thipotese\tantes\tdepois\tdiferenca\tjuiz\tveredito\n');
@@ -267,6 +336,7 @@ export function casosDaProposta(raiz: string, p: Pick<Proposta, 'bot'>, arquivo:
 }
 
 export interface OpcoesDoTestador {
+  casa?: () => CasaDoBot | undefined;
   raiz: string;
   /** Onde gravar registro e decisoes.tsv dos testes do Dr. Lune (fora do repositório: NIGHT_DATA/dr/testes). */
   pastaResultados: string;
@@ -276,9 +346,10 @@ export interface OpcoesDoTestador {
   claudeBin?: string;
   codexBin?: string | null;
   juiz?: (motor: Motor) => Juiz | null;
+  ocupada?: () => boolean;
 }
 
-/** O testador que o Dr. Lune usa: versão atual (A) contra a proposta (B), nos dois motores. Vence só se melhorar. */
+/** O testador que o Dr. Lune usa: versão atual (A) contra a proposta (B), por padrão no Codex. Vence só se melhorar. */
 export function testadorDeProposta(o: OpcoesDoTestador): Testador {
   return async (p, arquivo, depois, rodadas): Promise<ResultadoDoTeste | null> => {
     const casos = casosDaProposta(o.raiz, p, arquivo, rodadas, o.maxCasos ?? 5);
@@ -289,9 +360,9 @@ export function testadorDeProposta(o: OpcoesDoTestador): Testador {
       return r && existsSync(r) ? readFileSync(r, 'utf8') : null;
     })();
     const placar = await avaliar({
-      raiz: o.raiz, alvo: `proposta-${p.numero}`, hipotese: `proposta ${p.numero}: ${p.proposta.problema}`,
+      casa: o.casa?.(), raiz: o.raiz, alvo: `proposta-${p.numero}`, hipotese: `proposta ${p.numero}: ${p.proposta.problema}`,
       atual: { nome: 'atual', arquivos: {} }, nova: { nome: 'proposta', arquivos: { [arquivo]: depois } },
-      casos, motores: o.motores ?? ['claude', 'codex'], rubrica, juiz: o.juiz, executar: o.executar,
+      casos, motores: o.motores ?? ['codex'], ocupada: o.ocupada, rubrica, juiz: o.juiz, executar: o.executar,
       claudeBin: o.claudeBin, codexBin: o.codexBin, pastaResultados: o.pastaResultados,
     });
     return {

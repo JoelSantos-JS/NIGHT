@@ -13,6 +13,21 @@ describe('bots no PostgreSQL (migração 014)', () => {
   before(async () => { await resetTestDb(); store = await PgBotStore.open(TEST_URL); });
   after(async () => { await store.close(); });
 
+  test('rodada de quando o programa fechou no meio é encerrada ao abrir; a que ainda anda fica', async () => {
+    const chefe = carregarBots(join(RAIZ, 'bots')).bots.get('chefe')!;
+    await store.registrar(chefe);
+    const velha = await store.iniciarRodada({ bot: chefe, pedido: 'antiga' }), nova = await store.iniciarRodada({ bot: chefe, pedido: 'de agora' });
+    const c = clienteDeTeste(); await c.connect();
+    try { await c.query("UPDATE bots_rodadas SET inicio = now() - interval '49 hours' WHERE id = $1", [velha.id]); } finally { await c.end(); }
+    const outra = await PgBotStore.open(TEST_URL);
+    try {
+      assert.equal((await outra.rodada(velha.id))!.estado, 'falhou');
+      assert.equal((await outra.rodada(nova.id))!.estado, 'rodando');
+    } finally { await outra.close(); }
+    const limpar = clienteDeTeste(); await limpar.connect();
+    try { await limpar.query('DELETE FROM bots_rodadas'); } finally { await limpar.end(); }
+  });
+
   test('registra, grava a rodada inteira, lista e guarda a correção do dono', async () => {
     const bots = carregarBots(join(RAIZ, 'bots')).bots;
     const design = bots.get('design')!;
@@ -44,8 +59,24 @@ describe('bots no PostgreSQL (migração 014)', () => {
     const volta = await store.iniciarRodada({ bot: bots.get('chefe')!, pedido: 'organiza', tarefaId: 't1', volta: 2 });
     assert.equal(volta.volta, 2);
     assert.equal(volta.tarefaId, 't1');
+    await store.terminarRodada(volta.id, { estado: 'terminou', transcricao: lerStreamClaude(''), resultado: 'Rodada interrompida.',
+      veredito: null, conferencia: { veredito: null, por: 'interrompida', falta: [], semProva: false, skillIgnorada: null } });
+    const parada = await store.rodada(volta.id);
+    assert.equal(parada?.veredito, null);
+    assert.equal(parada?.conferencia?.por, 'interrompida');
     assert.equal((await store.rodadas()).length, 2);
     assert.deepEqual((await store.rodadas({ bot: 'design' })).map((x) => x.id), [r.id]);
+  });
+
+  test('o índice de usos só cobre as rodadas elegíveis, em ordem de consulta', async () => {
+    const c = clienteDeTeste();
+    try {
+      const { rows } = await c.query("SELECT indexdef FROM pg_indexes WHERE tablename='bots_rodadas' AND indexname='bots_rodadas_usos_skills'");
+      const sql = rows[0]?.indexdef ?? '';
+      assert.match(sql, /\(bot, inicio DESC\) WHERE/);
+      for (const filtro of ["estado = 'terminou'", "veredito = 'pronto'", 'origem IS NULL', 'correcao_do_dono IS NULL', 'cardinality(skills_lidas) > 0'])
+        assert.ok(sql.includes(filtro), sql);
+    } finally { await c.end(); }
   });
 
   test('quadro e caixa: id estável não duplica, done só pelo checker depois de review', async () => {

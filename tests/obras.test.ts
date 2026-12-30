@@ -33,10 +33,12 @@ function programa(naContraprova?: () => void) {
       ? (naContraprova?.(), { code: 1, saida: "not ok 1 - metade\n  failureType: 'testCodeFailure'\n# fail 1" }) : { code: 0, saida: '# pass 1' } });
   const cartoes: string[] = [], relatos: string[] = [], chamadas: string[] = [], pastas: string[] = [], pedidos: string[] = [];
   const estado = { agora: Date.now(), esperaCodex: 0, erros: 0, respostas: [] as string[], limite: false, travar: false, perigo: null as string | null, falhar: false, nucleo: false, aprovar: false, antigo: false, conflito: false, recusar: false };
+  const instrucoes: string[] = [];
   const abrir = () => new Obras({
     melhorias: m, agora: () => estado.agora,
     contas: async () => (['claude', 'codex'] as const).map((ia) => ({ ia, limiteAte: ia === 'codex' && estado.esperaCodex ? new Date(estado.agora + estado.esperaCodex).toISOString() : chamadas.length >= 2 && estado.limite ? new Date(estado.agora + (ia === 'claude' ? 5000 : 9000)).toISOString() : null })),
     rodar: async (_, _p, ia, revisao, { pasta, sinal }) => {
+      instrucoes.push(_p);
       chamadas.push(ia + (revisao ? ' revisa' : ' faz')); pastas.push(pasta); pedidos.push(ler(join(pasta, '.pedido-da-obra.txt')));
       if (estado.travar) await new Promise((ok) => sinal.addEventListener('abort', ok));
       if (estado.erros > 0) {
@@ -64,8 +66,49 @@ function programa(naContraprova?: () => void) {
   const obras = abrir();
   const comecar = (sim = true) => obras.comecar(origem, pedido, 'pequena', Promise.resolve(sim));
   const entrou = () => obras.ver()[0]?.etapa === 'reabrindo';
-  return { raiz, m, obras, abrir, comecar, estado, entrou, relatos, chamadas, pastas, pedidos, cartoes };
+  return { raiz, m, obras, abrir, comecar, estado, entrou, relatos, chamadas, pastas, pedidos, cartoes, instrucoes };
 }
+
+const testeCodex = 'node --experimental-transform-types --no-warnings --test --experimental-test-isolation=none';
+test('pedido da obra separa o teste do Codex e do Claude e avisa sobre processos e git', async () => {
+  for (const motor of ['codex', 'claude'] as const) {
+    const c = programa();
+    c.obras.comecar(origem, pedido, 'pequena', Promise.resolve(true), undefined, { motor });
+    await ate(c.entrou);
+    const texto = c.instrucoes[0]!;
+    assert.match(texto, /não há git.*diferença/i);
+    if (motor === 'codex') {
+      assert.ok(texto.includes(testeCodex));
+      assert.doesNotMatch(texto, /--import tsx/);
+      assert.match(texto, /outro processo.*fora/i);
+    } else assert.match(texto, /node --import tsx --test/);
+  }
+});
+
+test('andamento fica na mesma cópia entre tentativas e fora da diferença e da entrega', async () => {
+  const c = programa();
+  c.estado.travar = true;
+  c.estado.nucleo = c.estado.aprovar = true;
+  let retomado = '';
+  const rodar = c.obras['o'].rodar;
+  c.obras['o'].rodar = (...args) => {
+    if (args[2] === 'claude') retomado = ler(join(args[4].pasta, '.andamento-da-obra.md'));
+    return rodar(...args);
+  };
+  c.comecar();
+  await ate(() => !!c.pastas.length);
+  const arquivo = join(c.pastas[0]!, '.andamento-da-obra.md');
+  assert.match(ler(arquivo), /feito.*falhou.*motivo.*próximo passo/is);
+  writeFileSync(arquivo, 'Não repetir EPERM');
+  c.estado.travar = false;
+  c.obras.trocar(c.obras.ver()[0]!.id, 'claude');
+  await ate(c.entrou);
+  assert.equal(c.pastas[1], c.pastas[0]);
+  assert.equal(retomado, 'Não repetir EPERM');
+  for (const texto of c.instrucoes.slice(0, 2)) assert.match(texto, /leia .*\.andamento-da-obra\.md.*atualize/is);
+  assert.ok(!existsSync(join(c.raiz, '.andamento-da-obra.md')));
+  assert.doesNotMatch(c.cartoes[0]!, /andamento-da-obra|EPERM/);
+});
 
 test('só reaproveita sucessos da mesma obra com a cadeia intacta e sempre refaz a contraprova', async () => {
   const { raiz } = programa();
@@ -195,6 +238,23 @@ test('para tudo cancela a cópia ativa e limpa a fila em disco', async () => {
   assert.deepEqual(c.abrir().ver(), []); assert.equal(c.chamadas.length, 1);
 });
 
+test('reserva na revisão sobrevive ao reinício e libera só a obra escolhida sem refazer a implementação', async () => {
+  const c = programa();
+  const contas = async () => [{ ia: 'codex' as const, limiteAte: null, reservaAte: c.chamadas.length ? c.estado.agora + 3600000 : 0 }];
+  c.obras['o'].contas = contas;
+  const { id } = c.comecar();
+  await ate(() => !!c.obras.reservas().length);
+  await c.obras.fechar();
+  const outra = c.abrir();
+  outra['o'].contas = contas;
+  assert.equal(outra.reservas()[0]?.id, id);
+  assert.equal(outra.liberar('outra'), false);
+  assert.equal(outra.liberar(id), true);
+  await ate(() => outra.ver()[0]?.etapa === 'reabrindo');
+  assert.deepEqual(c.chamadas, ['codex faz', 'codex revisa']);
+  await outra.fechar();
+});
+
 test('limite aguarda o Codex e continua na cópia sem convocar Claude', async () => {
   const c = programa(); c.estado.limite = true; c.comecar();
   await ate(() => c.obras.ver()[0]?.etapa === 'esperando');
@@ -258,8 +318,11 @@ test('a obra não ocupa a voz nem a parte, e a revisão só lê', async () => {
   assert.equal(comando.env.NIGHT_MELHORIAS, 'off');
   assert.equal(comando.env.NIGHT_TEST_DATABASE_URL, 'pglite:./.tmp/obra_test');
   const regras = comando.args.slice(comando.args.indexOf('--allowedTools') + 1, comando.args.indexOf('--disallowedTools'));
-  assert.ok(regras.some(r => r.startsWith('Bash(node --import tsx --test tests/')));
-  assert.ok(regras.includes('Bash(node node_modules/typescript/bin/tsc --noEmit -p .)'));
+  assert.deepEqual(regras.filter(r => r.startsWith('Bash(')), [
+    'Bash(node --import tsx --test tests/obra-' + pasta.split(/[\\/]/).at(-1) + '.test.ts)',
+    'Bash(node node_modules/typescript/bin/tsc --noEmit -p .)',
+  ]);
+  assert.ok(regras.includes('Edit(./.andamento-da-obra.md)'));
   assert.ok(!regras.some(r => ['Bash', 'Bash(node:*)', 'Bash(python:*)', 'WebFetch'].includes(r)));
   assert.equal((await runner.rodar(origem.bot, 'revisão', { parteDe: 'codex', modo: 'opiniao', obra })).rodada.estado, 'terminou');
 });
@@ -557,4 +620,47 @@ test('juiz que responde depois de cinco segundos ainda dispensa cartão', async 
   juiz.resolve(true);
   await ate(() => c.entrou() || !!c.relatos.length);
   assert.deepEqual(c.cartoes, []); assert.ok(c.entrou());
+});
+
+test('na ligação o Olheiro também passa a palavra, traz e tira gente; fora dela não recebe a ferramenta', async () => {
+  let aberta = true; const feitos: any[] = [];
+  const porta = new PortaDeFerramentas({
+    base: () => 'http://localhost', origem: () => origem,
+    comando: { painel: {}, pedidoDele: () => 'chama o Dr. Lune', falando: () => true,
+      ligacao: () => aberta ? { aberta: () => ['dr-night', 'olheiro'], mexer: async (p: any) => { feitos.push(p); return 'A palavra está com Dr. Lune.'; } } : null },
+    conectores: { listar: () => [] },
+  } as unknown as ConstructorParameters<typeof PortaDeFerramentas>[0]);
+  const s = (await porta.abrir({ nome: 'olheiro', comanda: false, conectores: [] } as any, 'voz'))!;
+  const nomes = async (x: any) => JSON.stringify(await porta.atender(x.token, { id: 9, method: 'tools/list' }));
+  assert.match(await nomes(s), /"ligacao"/);
+  assert.match(s.ferramentas.join(), /ligacao: .*trazer, tirar/);
+  const r = JSON.stringify(await porta.atender(s.token, { id: 1, method: 'tools/call', params: { name: 'ligacao', arguments: { acao: 'passar', bots: ['dr-night'] } } }));
+  assert.match(r, /A palavra está com Dr\. Lune/);
+  assert.deepEqual([feitos[0].acao, feitos[0].bots], ['passar', ['dr-night']]);
+  s.fechar(); aberta = false;
+  const fora = (await porta.abrir({ nome: 'olheiro', comanda: false, conectores: [] } as any, 'texto'))!;
+  assert.doesNotMatch(await nomes(fora), /"ligacao"/); fora.fechar();
+});
+
+test('obra deixa o Codex da voz por último, salvo escolha manual', async t => {
+  for (const primeira of [false, true]) {
+    const c = programa();
+    t.after(() => c.obras.fechar());
+    const o = c.obras['o'];
+    o.contas = async () => [
+      { ia: 'codex', id: 'voz', daVoz: true, primeira, limiteAte: null, usado: 1 },
+      { ia: 'codex', id: 'outra', limiteAte: null, usado: 60 },
+    ];
+    const ids: string[] = [];
+    const rodar = o.rodar;
+    o.rodar = async (...args) => {
+      ids.push(args[4].contaId!);
+      if (ids.length === 1) return { ...resposta('rate limit', true), limite: true };
+      return rodar(...args);
+    };
+    c.estado.travar = true;
+    c.comecar();
+    await ate(() => !!c.pastas.length);
+    assert.deepEqual(ids, primeira ? ['voz', 'outra'] : ['outra', 'voz']);
+  }
 });

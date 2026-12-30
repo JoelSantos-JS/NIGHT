@@ -131,6 +131,21 @@ export class DrNight {
     }
     if (!r) return null;
     if (r.corpo.mudanca && this.o.conversar !== false && this.o.runner?.bot(c.bot)) r.corpo.conversaComBot = await this.conversa1a1(c, casos);
+    return this.guardar(r, c, casos);
+  }
+
+  async propostaDaConversa(bloco: string, rodada: Rodada): Promise<string> {
+    const r = lerRascunho(bloco, null);
+    if (!r) return '';
+    r.bot = /^bots\/([a-z][a-z0-9-]+)\/BOT\.md$/.exec(r.corpo.mudanca?.arquivo ?? '')?.[1] ?? null;
+    // Só a rodada que a casa viu conta como caso. As provas do texto não autorizam uma mudança.
+    const classe = 'conversa:' + rodada.id;
+    if (await this.jaTratada(classe)) return '';
+    const p = await this.guardar(r, { classe, casos: [rodada.id] }, [rodada]);
+    return p.estado === 'no_painel' ? `Proposta ${p.numero} no painel. ${p.proposta.problema}` : '';
+  }
+
+  private async guardar(r: Rascunho, c: Pick<Classe, 'classe' | 'casos'>, casos: Rodada[]) {
     // Travas antes do painel: o que não passaria no aplicador nem aparece (fica gravado como recusada).
     let simulado: { arquivo: string; depois: string } | null = null;
     if (TIPOS_QUE_APLICAM.has(r.tipo)) {
@@ -301,7 +316,7 @@ export class DrNight {
       .filter((p) => p.decididoEm && p.decididoEm < new Date(ate.getTime() - 7 * DIA).toISOString() && p.decididoEm > new Date(ate.getTime() - 28 * DIA).toISOString());
     const linhas: string[] = [];
     for (const p of aplicadas.slice(0, 4)) {
-      const depois = await this.o.bots.rodadas({ desde: p.decididoEm!, limite: 1000, ...(p.bot ? { bot: p.bot } : {}) });
+      const depois = (await this.o.bots.rodadas({ desde: p.decididoEm!, limite: 1000, ...(p.bot ? { bot: p.bot } : {}) })).filter(r => r.conferencia?.por !== 'interrompida');
       const voltou = depois.filter((r) => sinaisDaRodada(r).some((s) => s.classe === p.classe)).length;
       const veredito = depois.length < 3 ? 'incerto (poucas rodadas)' : voltou === 0 ? 'sim' : `não (${voltou} caso(s) depois)`;
       linhas.push(`Proposta ${p.numero} (${corta(p.proposta.problema, 70)}): funcionou? ${veredito}.`);

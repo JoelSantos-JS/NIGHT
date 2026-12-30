@@ -5,6 +5,7 @@ description: Use para escrever ou montar a página de vendas de uma oferta model
 
 # Modelar página de vendas
 
+Antes de criar a copy da página, consulte `especialistas_buscar` e cite o canal, o minuto e o link da ideia que usar.
 ## Antes
 - Leia o `original.md` e o `oferta.md` (habilidade modelar-oferta). Sem eles, desmonte a página original primeiro.
 - Junte de 10 a 20 frases do público, com link: dor, objeção, desejo, o que já tentou. Escreva com essas palavras.

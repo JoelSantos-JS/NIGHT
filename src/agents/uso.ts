@@ -3,6 +3,7 @@
 
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { AsyncLocalStorage } from 'node:async_hooks';
 
 export interface UsoDeTokens {
   /** chat, pesquisa, pesquisa-pc, bot:<nome>, juiz, transcricao, resumo-conversa... */
@@ -17,6 +18,13 @@ export interface UsoDeTokens {
 
 type Ouvinte = (u: UsoDeTokens) => void;
 const ouvintes = new Set<Ouvinte>();
+const medicao = new AsyncLocalStorage<{ tokens: number; chamadas: number }>();
+export async function medirUso<T>(f: () => Promise<T>) {
+  const uso = { tokens: 0, chamadas: 0 };
+  const inicio = performance.now();
+  const valor = await medicao.run(uso, f);
+  return { valor, medida: { ...uso, ms: Math.round(performance.now() - inicio) } };
+}
 
 export function aoUsar(fn: Ouvinte): () => void {
   ouvintes.add(fn);
@@ -24,6 +32,8 @@ export function aoUsar(fn: Ouvinte): () => void {
 }
 
 export function contarUso(u: UsoDeTokens): void {
+  const m = medicao.getStore();
+  if (m) { m.tokens += u.entrada - u.cache + u.saida; m.chamadas++; }
   // Uma consulta recusada por limite conta como tentativa, sem inventar tokens.
   if (!(u.entrada > 0 || u.saida > 0) && !u.origem.startsWith('Claude · ')) return;
   for (const fn of ouvintes) {

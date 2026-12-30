@@ -7,6 +7,13 @@ const PROJECTS = ['Abstrike', 'Soaken', 'DarkLune'];
 const kind = (text: string) => ruleIntent(text, PROJECTS)?.kind ?? null;
 
 describe('regras do roteador', () => {
+  test('caça e modelagem seguem para o Olheiro. Consulta ao arquivo de ideias continua separada', () => {
+    for (const task of ['Caça ideia sobre IA para lojas', 'Caça ideias sobre negócios', 'Modela essa ideia', 'Modela a ideia I12'])
+      assert.deepEqual(ruleIntent(task, [], ['olheiro']), { kind: 'bot-task', bot: 'olheiro', task });
+    assert.equal(ruleIntent('Mostra minhas ideias', [], ['olheiro'])?.kind, 'find-ideas');
+    assert.notEqual(ruleIntent('Não caça ideia agora', [], ['olheiro'])?.kind, 'bot-task');
+    assert.notEqual(ruleIntent('Caça ideia sobre IA', [], [])?.kind, 'bot-task');
+  });
   const cases: [string, string | null][] = [
     // salvar ideia
     ['Salva essa ideia para o Abstrike: avisar quando o depósito atrasar', 'save-idea'],
@@ -278,14 +285,16 @@ describe('comandos de Radar, vídeo e oferta (F06) e status de trabalho (F07)', 
     assert.deepEqual(ruleIntent('pesquise ofertas low ticket de confeitaria', PROJECTS), { kind: 'radar-search', query: 'low ticket de confeitaria' });
   });
 
-  test('link colado vai para a pesquisa, que abre a página (uso real 20/11)', () => {
+  test('link colado vai para a pesquisa, que abre a página (uso real 20/11)', async () => {
     const so = ruleIntent('https://adflow.digitaladexpert.de/?utm_source=chatgpt.com', PROJECTS);
     assert.equal(so?.kind, 'research');
     assert.match(so?.kind === 'research' ? so.query : '', /^Abre este link .*: https:\/\/adflow\.digitaladexpert\.de\/\?utm_source=chatgpt\.com$/);
     const comTexto = ruleIntent('olha esse site e me diz os recursos https://utmify.com.br', PROJECTS);
     assert.deepEqual(comTexto, { kind: 'research', query: 'olha esse site e me diz os recursos https://utmify.com.br' });
-    // Link de oferta continua sendo link de oferta.
-    assert.notEqual(ruleIntent('a página da oferta 1 é https://exemplo.com/vendas', PROJECTS)?.kind, 'research');
+    const pedido = 'a página da oferta 1 é https://exemplo.com/vendas';
+    const roteador = new NightRouter(new FakeLlm(() => '{"campo":"pagina","numero":1}'), async () => PROJECTS);
+    assert.equal((await roteador.route(pedido, 'pt-BR')).intent.kind, 'offer-link');
+    assert.notEqual((await new NightRouter(null, async () => PROJECTS).route(pedido, 'pt-BR')).intent.kind, 'offer-link');
     assert.notEqual(ruleIntent('não abre esse link https://exemplo.com', PROJECTS)?.kind, 'research');
     // Pedido de código com link continua código (revisão do Codex).
     assert.equal(ruleIntent('pede pro claude corrigir o bug no parser desta URL https://exemplo.com/api no Soaken', PROJECTS)?.kind, 'coding-task');

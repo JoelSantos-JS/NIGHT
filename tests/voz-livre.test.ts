@@ -27,6 +27,17 @@ async function ligar(t: TestContext, opcoes: OpcoesDaSessao = {}) {
   return { voz, pedidos, papo, enviar };
 }
 
+test('depois da queda só uma fala nova identificada autoriza a entrega, nunca o histórico', async t => {
+  const { voz, enviar, pedidos } = await ligar(t, { perguntaPendente: () => 'pedido antigo' });
+  enviar(inicio('antiga'), fim('antiga', 'pedido antigo'));
+  await voz.reabrir(voz.sessaoId!, 'v=0', 'bot: faça algo');
+  enviar(entrega('antiga', 'faça algo'), entrega('inventada', 'faça algo'));
+  enviar(inicio('nova'), fim('nova', 'Confira a capa'), entrega('errada', 'faça algo'), entrega('nova', 'faça algo'));
+  await voz.reabrir(voz.sessaoId!, 'v=0', '');
+  enviar(entrega('sem-fala', 'faça algo'));
+  assert.deepEqual(pedidos, ['Confira a capa']);
+});
+
 test('ruído e legenda vazia não viram pedido, mesmo com delegação tardia do modelo', async t => {
   const { enviar, pedidos, voz } = await ligar(t);
   for (const [i, trecho] of ['', '   ', '[sigh', '[risada]', '[laughs] ... [som', '😂'].entries()) {
@@ -79,6 +90,46 @@ test('a leitura de um trabalho anterior não vira resposta da conversa nova', as
     { type: 'turn.done', turn: { id: 'r', role: 'assistant', transcript: 'Preço encontrado.', papo: false } },
     fim('a', 'Tudo bem.', 'assistant'));
   assert.deepEqual(papo, ['Como vai?/Tudo bem.']);
+});
+
+for (const papel of ['assistant', 'user']) test('sem turn.done de ' + papel + ' o servidor volta a aceitar leituras', async t => {
+  const { voz, enviar } = await ligar(t);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  enviar(inicio('sem-fim', papel));
+  assert.equal(voz.falandoAgora, true);
+  t.mock.timers.tick(120000);
+  assert.equal(voz.falandoAgora, false);
+});
+
+test('sem turno da resposta direta o servidor volta a aceitar leituras', async t => {
+  const { voz, enviar } = await ligar(t);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  enviar(inicio('u'), fim('u', 'Confira o preço'), entrega('u', 'Confira o preço'));
+  await new Promise<void>(ok => setImmediate(ok));
+  assert.equal(voz.falandoAgora, true);
+  t.mock.timers.tick(120000);
+  assert.equal(voz.falandoAgora, false);
+});
+
+test('a queda depois da geração só confirma a entrega cujo som foi medido', async t => {
+  const { voz, enviar } = await ligar(t);
+  const fala = voz.dizer('Resultado', true, undefined, 8);
+  await pausa();
+  enviar(inicio('a', 'assistant'), { type: 'som.iniciou', entregaId: 7 });
+  await voz.reabrir(voz.sessaoId!, 'v=0');
+  assert.equal(await fala, false);
+});
+
+test('som da entrega antes da legenda impede reenvio mesmo sem turn.created', async t => {
+  const { voz, enviar } = await ligar(t);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const fala = voz.dizer('Resultado', true, undefined, 8);
+  await new Promise<void>(ok => setImmediate(ok));
+  enviar({ type: 'som.iniciou', entregaId: 8 });
+  t.mock.timers.tick(7000);
+  await new Promise<void>(ok => setImmediate(ok));
+  enviar(fim('a', 'Resultado', 'assistant'));
+  assert.equal(await fala, true);
 });
 
 test('papo não termina a leitura que ainda espera o resultado no painel', async (t) => {
@@ -134,18 +185,20 @@ function painel(t: TestContext) {
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
   const js = readFileSync('src/app/tela/voz.js', 'utf8');
   const enviados: string[] = [], eventos: any[] = [];
-  const fechar = js.slice(js.indexOf('function falando('), js.indexOf('function ajustarVozes('));
-  const { V, abrirCanal, porNoCanal, fecharFalante, porFala } = runInNewContext(js.slice(js.indexOf('const V ='), js.indexOf('function aoSom')) +
-    fechar + '\nfunction faixa() {}\n({ V, abrirCanal, porNoCanal, fecharFalante, porFala })', {
+  const fechar = js.slice(js.indexOf('const pararTudo ='), js.indexOf('function ajustarVozes('));
+  const api = runInNewContext(js.slice(js.indexOf('const V ='), js.indexOf('const esperarIce')) +
+    fechar + '\nfunction faixa() {}\n({ V, abrirCanal, porNoCanal, fecharFalante, porFala, aoSom, passarPalavra, falando, pararTudo })', {
+    escutarTom() {}, fazer: () => new Promise(() => {}),
     setTimeout, clearTimeout, setInterval, clearInterval, performance, console,
     postar: async (_: string, dados: any) => { eventos.push(...dados.eventos); },
   });
+  const { V, abrirCanal, aoSom, porNoCanal, porFala, fecharFalante, passarPalavra, falando, pararTudo } = api;
   function abrir(v: any, sessao: string) {
     const c = { readyState: 'open', send: (s: string) => enviados.push(JSON.parse(s).texto), onmessage: (_: { data: string }) => {} };
-    const pc = { close() {}, createDataChannel: () => c, getReceivers: () => [{ track: { kind: 'audio' }, getSynchronizationSources: () => [{ audioLevel: v.turno ? 1 : 0 }] }] };
-    Object.assign(v, { sessao, pc, audio: { muted: true, pause() {}, remove() {} } });
+    const pc = { close() {}, createDataChannel: () => c, getReceivers: () => [{ track: { kind: 'audio' }, getSynchronizationSources: () => [{ audioLevel: v.nivel ?? (v.turno ? 1 : 0) }] }] };
+    Object.assign(v, { sessao, pc, audio: { muted: false, volume: 1, play() {}, pause() {}, remove() {} } });
     abrirCanal(pc, v, () => sessao);
-    v.pronto();
+    aoSom(v, {});
     return (...eventos: object[]) => eventos.forEach(e => c.onmessage({ data: JSON.stringify(e) }));
   }
   Object.assign(V, { livre: true, direta: true, pelaTranscricao: true, tempos: [] });
@@ -153,8 +206,75 @@ function painel(t: TestContext) {
   const convidado = abrir(V.falantes.produto = {}, 'produto');
   const liberar = () => porNoCanal('lune', { type: 'escuta.fim', id: V.ouvindo });
   const resultado = (texto: string, voz = 'lune') => porNoCanal(voz, { channel: 'speakable', texto });
-  return { V, porFala, ouvir, convidado, liberar, resultado, enviados, eventos, porNoCanal, fecharFalante, passar: (ms: number) => t.mock.timers.tick(ms) };
+  return { V, porFala, ouvir, convidado, liberar, resultado, enviados, eventos, porNoCanal, fecharFalante,
+    passarPalavra, falando, aoSom, pararTudo, passar: (ms: number) => t.mock.timers.tick(ms) };
 }
+
+test('o som chega 900 ms antes do turno e o aham não mexe na saída nem corta a legenda', async t => {
+  const { V, ouvir, eventos, passar, porNoCanal } = painel(t);
+  assert.equal(V.audio.muted, false);
+  const audio = V.audio;
+  const escritas: string[] = [];
+  V.audio = new Proxy(audio, { set(a, k, v) { escritas.push(String(k)); return Reflect.set(a, k, v); } });
+  ouvir(inicio('u'));
+  V.nivel = 1;
+  passar(900);
+  assert.equal(V.soou, true);
+  ouvir(fim('u', 'Conta uma história'), { type: 'turn.created', turn: { id: 'a', role: 'assistant', transcript: 'Um' } },
+    { type: 'output_transcript.added', item: { text: ' dia' } },
+    { type: 'input_transcript.added', item: { text: 'Aham' } });
+  passar(60);
+  ouvir(fim('a', 'Um dia', 'assistant'), inicio('v'));
+  passar(960);
+  ouvir(fim('v', 'Aham'), inicio('b', 'assistant'));
+  porNoCanal('lune', { type: 'escuta.fim', id: V.ouvindo, calado: true });
+  ouvir(fim('b', 'um peixe pulou.', 'assistant'));
+  V.nivel = 0;
+  passar(500);
+  await V.conta;
+  assert.equal(V.som, null);
+  assert.deepEqual(escritas, []);
+  assert.equal(eventos.find(e => e.turn?.id === 'fala-2' && e.type === 'turn.created').turn.caixa, 'Um dia');
+  assert.deepEqual(eventos.filter(e => e.type === 'turn.done' && e.turn.role === 'assistant').map(e => e.turn.transcript), ['Um dia', 'um peixe pulou.']);
+  assert.ok(!eventos.some(e => e.type === 'som.iniciou'));
+});
+
+test('interrupção no meio da frase não vira silêncio pelo começo do que foi dito', async t => {
+  const { V, ouvir, passar, liberar, eventos } = painel(t);
+  ouvir(inicio('a', 'assistant'), { type: 'output_transcript.added', item: { text: 'Era um' } });
+  passar(100);
+  ouvir(inicio('u'), { type: 'input_transcript.added', item: { text: 'Pera aí' } });
+  passar(100);
+  assert.equal(V.audio.volume, 1);
+  ouvir(fim('a', '', 'assistant'), fim('u', 'Pera aí, mas que peixe era esse?'));
+  liberar();
+  passar(500);
+  assert.equal(V.audio.muted, false);
+  await V.conta;
+  assert.equal(eventos.find(e => e.turn?.id === 'a' && e.type === 'turn.done').turn.transcript, 'Era um');
+});
+
+test('o botão baixa em 80 ms sem esperar o servidor e o segundo corte preserva o trecho ouvido', async t => {
+  const { V, ouvir, passar, liberar, eventos, porNoCanal, pararTudo } = painel(t);
+  ouvir(inicio('a', 'assistant'), { type: 'output_transcript.added', item: { text: 'Era um' } });
+  passar(100);
+  pararTudo();
+  passar(40);
+  assert.ok(V.audio.volume > 0 && V.audio.volume < 1);
+  porNoCanal('lune', { type: 'som.cortar' });
+  passar(40);
+  assert.equal(V.audio.muted, true);
+  ouvir(inicio('u'), fim('u', 'E depois?'));
+  liberar();
+  passar(100);
+  assert.equal(V.audio.muted, true);
+  ouvir({ type: 'output_transcript.added', item: { text: ' robalo' } }, fim('a', 'Era um robalo', 'assistant'));
+  passar(40);
+  assert.equal(V.audio.volume, 1);
+  assert.equal(V.audio.muted, false);
+  await V.conta;
+  assert.equal(eventos.find(e => e.turn?.id === 'a' && e.type === 'turn.done').turn.transcript, 'Era um');
+});
 
 test('microfone removido não reabre o canal por evento atrasado nem recebe contexto', t => {
   const { V, fecharFalante, porNoCanal, enviados } = painel(t);
@@ -170,6 +290,22 @@ test('microfone removido não reabre o canal por evento atrasado nem recebe cont
   assert.deepEqual(enviados, []);
 });
 
+test('corte antes da legenda segura a voz antiga e solta a nova na confirmação', t => {
+  const { V, ouvir, passar, liberar, porNoCanal } = painel(t);
+  V.nivel = 1;
+  passar(100);
+  porNoCanal('lune', { type: 'som.cortar' });
+  passar(80);
+  assert.equal(V.audio.muted, true);
+  ouvir(inicio('a', 'assistant'), fim('a', 'Sobra', 'assistant'));
+  passar(500);
+  assert.equal(V.audio.muted, true);
+  ouvir(inicio('u'), fim('u', 'Pode continuar'), inicio('b', 'assistant'));
+  liberar();
+  passar(40);
+  assert.equal(V.audio.volume, 1);
+});
+
 test('o painel descarta delegação de turno encerrado sem transcrição', async t => {
   const { V, ouvir, eventos } = painel(t);
   ouvir(inicio('u'), fim('u', ''), entrega('u', 'Repita o pedido anterior'));
@@ -177,19 +313,22 @@ test('o painel descarta delegação de turno encerrado sem transcrição', async
   assert.ok(!eventos.some(e => e.type === 'delegation.created'));
 });
 
-test('entrega antes do fim real, frase de espera muda e só o resultado mede som', async (t) => {
+test('entrega antes do fim real permite um aviso e só o resultado mede som, mesmo antes do turno', async (t) => {
   const { V, ouvir, liberar, resultado, enviados, eventos, passar } = painel(t);
   V.chamados = ['produto'];
   ouvir(inicio('u'), entrega('u', 'Pesquise'), entrega('u', 'Pesquise'), fim('u', 'Pesquise'));
   liberar();
   ouvir(inicio('a', 'assistant'));
-  assert.equal(V.audio.muted, true);
+  assert.equal(V.audio.muted, false);
   resultado('Achei');
   passar(100);
   assert.deepEqual(enviados, []);
   ouvir(fim('a', 'Deixa eu ver.', 'assistant'));
   passar(400);
   assert.deepEqual(enviados, ['Achei']);
+  V.nivel = 1;
+  passar(300);
+  assert.equal(V.leitura.medida, true);
   ouvir(inicio('b', 'assistant'));
   passar(100);
   await V.conta;
@@ -197,6 +336,51 @@ test('entrega antes do fim real, frase de espera muda e só o resultado mede som
   assert.deepEqual(pedidos.map(e => e.type), ['turn.created', 'turn.done', 'delegation.created']);
   assert.deepEqual(pedidos.map(e => e.turn?.id ?? e.item.turn_id), ['fala-1', 'fala-1', 'fala-1']);
   assert.equal(eventos.filter(e => e.type === 'som.iniciou').length, 1);
+});
+
+test('tarefa explícita barra resposta sem resultado e reabre ao enviar a leitura', async t => {
+  const { V, ouvir, passar, liberar, resultado, enviados, eventos } = painel(t);
+  ouvir(inicio('u'), fim('u', 'Confira o preço'), entrega('u', JSON.stringify({ fala: 'Confira o preço', tarefa: true, silencio: false })));
+  liberar();
+  passar(80);
+  assert.equal(V.audio.muted, true);
+  ouvir(inicio('a', 'assistant'), fim('a', 'Custa dez.', 'assistant'));
+  resultado('Custa oito.');
+  passar(40);
+  assert.deepEqual(enviados, ['Custa oito.']);
+  assert.equal(V.audio.muted, false);
+  assert.equal(V.audio.volume, 1);
+  V.nivel = 1;
+  passar(300);
+  await V.conta;
+  assert.ok(!eventos.some(e => e.turn?.id === 'a'));
+  assert.equal(eventos.filter(e => e.type === 'som.iniciou').length, 1);
+});
+
+test('sem aviso da voz, o resultado de tarefa explícita não espera a reserva do papo', t => {
+  const { V, ouvir, passar, liberar, resultado, enviados } = painel(t);
+  ouvir(inicio('u'), fim('u', 'Confira'), entrega('u', JSON.stringify({ fala: 'Confira', tarefa: true, silencio: false })));
+  liberar();
+  passar(100);
+  resultado('Conferido');
+  assert.deepEqual(enviados, ['Conferido']);
+  passar(40);
+  assert.equal(V.audio.volume, 1);
+});
+
+test('o silêncio entre o áudio do resultado e sua legenda não repete o que já tocou', t => {
+  const { V, ouvir, passar, liberar, resultado, enviados } = painel(t);
+  resultado('Conferido');
+  V.nivel = 1;
+  passar(300);
+  V.nivel = 0;
+  ouvir(inicio('u'), fim('u', 'Silêncio!'));
+  liberar();
+  passar(80);
+  ouvir(inicio('a', 'assistant'), fim('a', 'Conferido', 'assistant'), inicio('v'), fim('v', 'Pode falar'));
+  liberar();
+  passar(7000);
+  assert.deepEqual(enviados, ['Conferido']);
 });
 
 test('o que saiu na caixa não vira pedido mesmo antes da transcrição final do bot', async (t) => {
@@ -231,11 +415,11 @@ for (const antes of [true, false]) test('8 - isso antes da geração mantém uma
   const { V, ouvir, liberar, resultado, enviados, eventos, passar } = painel(t);
   resultado('Pronto');
   ouvir(inicio('u'), fim('u', 'Isso'));
-  assert.equal(V.audio.muted, true);
+  assert.equal(V.audio.muted, false);
   if (!antes) liberar();
   ouvir(inicio('a', 'assistant'));
   if (antes) {
-    assert.equal(V.audio.muted, true);
+    assert.equal(V.audio.muted, false);
     liberar();
   }
   assert.equal(V.audio.muted, false);
@@ -248,17 +432,19 @@ for (const antes of [true, false]) test('8 - isso antes da geração mantém uma
   assert.equal(eventos.filter(e => e.type === 'som.iniciou').length, 1);
 });
 
-test('RF5 2 - a leitura que termina muda durante “isso” volta só uma vez', async t => {
+test('RF5 2 - sem energia no receptor a leitura volta só uma vez, mesmo com a saída aberta', async t => {
   const { V, ouvir, liberar, resultado, enviados, eventos, passar } = painel(t);
+  V.nivel = 0;
   resultado('Pronto');
   resultado('Seguinte');
   for (const id of ['1', '2']) {
     ouvir(inicio('u' + id), fim('u' + id, 'Isso'), inicio('a' + id, 'assistant'));
-    assert.equal(V.audio.muted, true);
+    assert.equal(V.audio.muted, false);
     ouvir(fim('a' + id, 'Pronto', 'assistant'));
     passar(400);
     assert.equal(enviados.length, Number(id));
     liberar();
+    passar(1500);
     assert.equal(enviados[Number(id)], id === '1' ? 'Pronto' : 'Seguinte');
   }
   await V.conta;
@@ -294,6 +480,7 @@ for (const iniciou of [true, false]) test('silêncio preserva o resultado ainda 
   ouvir(inicio('u'), fim('u', 'Silêncio!'));
   liberar();
   if (iniciou) {
+    passar(80);
     ouvir(inicio('a', 'assistant'));
     assert.equal(V.audio.muted, true);
     ouvir(fim('a', 'Vendas', 'assistant'));
@@ -321,6 +508,86 @@ test('retomar antes de a geração começar mantém a ordem original e libera a 
   ouvir(fim('a', 'Vendas', 'assistant'));
   passar(7000);
   assert.deepEqual(enviados, ['Vendas']);
+});
+
+test('sem turn.done do papo o painel libera a fila sem fechar a saída', t => {
+  const { V, ouvir, resultado, enviados, passar } = painel(t);
+  ouvir(inicio('a', 'assistant'));
+  resultado('Pronto');
+  assert.deepEqual(enviados, []);
+  passar(120000);
+  assert.deepEqual(enviados, ['Pronto']);
+  assert.equal(V.audio.muted, false);
+});
+
+test('um novo corte enquanto o turno está velho não perde o prazo da sobra', t => {
+  const { V, ouvir, passar, pararTudo, liberar } = painel(t);
+  ouvir(inicio('a', 'assistant'));
+  pararTudo();
+  passar(4000);
+  pararTudo();
+  ouvir(inicio('u'), fim('u', 'Pode falar'));
+  liberar();
+  ouvir(inicio('b', 'assistant'));
+  passar(4000);
+  passar(6000);
+  passar(100);
+  assert.equal(V.audio.muted, false);
+});
+
+test('o painel confirma o id ouvido e não repete a entrega se a confirmação se perder', async t => {
+  const { V, porNoCanal, eventos, enviados, passar } = painel(t);
+  const e = { channel: 'speakable', texto: 'Vendas', entregaId: 4 };
+  porNoCanal('lune', e);
+  V.nivel = 1;
+  passar(100);
+  V.nivel = 0;
+  passar(7000);
+  await V.conta;
+  assert.equal(eventos.find(x => x.type === 'som.iniciou')?.entregaId, 4);
+  porNoCanal('lune', e);
+  porNoCanal('lune', { ...e, entregaId: 5 });
+  assert.deepEqual(enviados, ['Vendas', 'Vendas']);
+  assert.equal(V.leitura.partes[0].entregaId, 5);
+});
+
+for (const fimReal of [true, false]) test('o prazo libera a fila sem ressuscitar o turno cortado, fim confirmado = ' + fimReal, t => {
+  const { V, ouvir, porNoCanal, passar, resultado, enviados } = painel(t);
+  ouvir(inicio('a', 'assistant'));
+  porNoCanal('lune', { type: 'som.cortar' });
+  resultado('Seguinte');
+  passar(4000);
+  assert.deepEqual(enviados, ['Seguinte']);
+  passar(4500);
+  passar(100);
+  assert.equal(V.audio.muted, true);
+  ouvir(inicio('a', 'assistant'));
+  passar(100);
+  assert.equal(V.audio.muted, true);
+  ouvir(fimReal ? fim('a', 'Sobra', 'assistant') : inicio('b', 'assistant'));
+  passar(40);
+  assert.equal(V.audio.muted, false);
+  assert.equal(V.audio.volume, 1);
+});
+
+for (const estado of ['corte', 'resultado', 'silêncio']) test('a voz sai de ' + estado + ' mesmo perdendo o evento final', t => {
+  const { V, ouvir, passar, liberar, pararTudo } = painel(t);
+  if (estado === 'resultado') {
+    ouvir(inicio('u'), fim('u', 'Confira'), entrega('u', JSON.stringify({ fala: 'Confira', tarefa: true, silencio: false })));
+    liberar();
+  } else if (estado === 'silêncio') {
+    ouvir(inicio('u'), fim('u', 'Silêncio!'));
+    liberar();
+    ouvir(inicio('v'), fim('v', 'Pode falar'));
+  } else pararTudo();
+  passar(100);
+  assert.equal(V.audio.muted, true);
+  passar(4000);
+  passar(6000);
+  passar(100);
+  assert.equal(V.audio.muted, false);
+  assert.equal(V.audio.volume, 1);
+  assert.ok(!V.ouvindo);
 });
 
 test('retransmissão do mesmo id antes do primeiro turno não duplica a leitura', t => {
@@ -382,7 +649,7 @@ test('uma leitura interrompida não volta e libera a próxima', (t) => {
   passar(100);
   resultado('Outro');
   ouvir(inicio('u'));
-  assert.equal(V.audio.muted, true);
+  assert.equal(V.audio.muted, false);
   ouvir(fim('a', 'Parte', 'assistant'), fim('u', 'Isso'));
   liberar();
   passar(1600);
@@ -392,8 +659,8 @@ test('uma leitura interrompida não volta e libera a próxima', (t) => {
   assert.equal(enviados.at(-1), 'Outro');
 });
 
-test('a leitura dita até o fim não se repete quando a pessoa fala logo em seguida', (t) => {
-  const { ouvir, liberar, resultado, enviados, passar } = painel(t);
+test('a leitura dita até o fim não se repete nem toma o lugar do papo seguinte', async t => {
+  const { V, ouvir, liberar, resultado, enviados, passar, eventos } = painel(t);
   resultado('Fale agora, em voz alta, exatamente isto e nada mais: Vou passar a montagem do sumário para o Chefe.');
   ouvir(inicio('a', 'assistant'));
   passar(100);
@@ -403,7 +670,10 @@ test('a leitura dita até o fim não se repete quando a pessoa fala logo em segu
   liberar();
   ouvir(inicio('b', 'assistant'), fim('b', 'Feijão.', 'assistant'));
   passar(5000);
+  await V.conta;
   assert.equal(enviados.length, 1);
+  assert.deepEqual(eventos.filter(e => e.turn?.role === 'assistant' && e.type === 'turn.done').map(e => e.turn.papo), [false, true]);
+  assert.deepEqual(eventos.filter(e => e.type === 'som.acabou').map(e => e.id), ['a', 'b']);
 });
 
 test('leitura em pedaços, sem a última palavra na legenda ou que começa como termina', (t) => {
@@ -496,7 +766,7 @@ test('o fim completa a legenda parcial só no trecho ainda não entregue', async
   assert.deepEqual(pedidos, ['Confira as vendas', 'Compare os preços e envie o resumo']);
 });
 
-test('a espera antiga não cala a resposta nova e a fala muda não entra em jaDisse', async t => {
+test('a espera antiga não cala a resposta nova e a fala antes da confirmação entra em jaDisse', async t => {
   const { enviar, pedidos } = await ligar(t);
   const { V, ouvir, liberar, eventos } = painel(t);
   ouvir(inicio('u'), fim('u', 'E ontem?'), inicio('v'), fim('v', 'E hoje?'), entrega('u', 'Resumo de ontem'));
@@ -507,7 +777,7 @@ test('a espera antiga não cala a resposta nova e a fala muda não entra em jaDi
   ouvir({ type: 'turn.created', turn: { role: 'assistant', id: 'b', transcript: 'Talvez' } },
     fim('b', 'Talvez três.', 'assistant'), entrega('w', 'E amanhã?'));
   await V.conta;
-  assert.deepEqual(eventos.filter(e => e.item).map(e => e.item.jaDisse), [undefined, 'Foram duas.', undefined]);
+  assert.deepEqual(eventos.filter(e => e.item).map(e => e.item.jaDisse), [undefined, 'Foram duas.', 'Talvez três.']);
   enviar(...eventos);
   assert.equal(pedidos[0], 'E ontem?');
 });
@@ -599,10 +869,41 @@ test('a saída do convidado não prende o resultado que vem depois', (t) => {
   assert.deepEqual(enviados, ['Lune']);
 });
 
+test('a palavra muda sem sobreposição, mesmo com troca rápida e aviso de outra voz', t => {
+  const { V, passar, passarPalavra, falando, aoSom } = painel(t);
+  V.lead = V.palavra = 'lune';
+  const a = V.audio, b = V.falantes.produto.audio;
+  const conferir = (n: number) => {
+    for (let i = 0; i < n; i++) {
+      passar(10);
+      assert.ok(a.muted || b.muted);
+    }
+  };
+  assert.deepEqual([a.muted, b.muted], [false, true]);
+  b.srcObject = null;
+  passarPalavra('produto');
+  aoSom(V.falantes.produto, {});
+  assert.equal(b.muted, true);
+  conferir(5);
+  passarPalavra('lune');
+  conferir(12);
+  assert.deepEqual([a.muted, b.muted], [false, true]);
+  passarPalavra('produto');
+  conferir(12);
+  assert.deepEqual([a.muted, b.muted], [true, false]);
+  falando('lune');
+  conferir(8);
+  assert.deepEqual([a.muted, b.muted], [true, true]);
+  falando('produto');
+  conferir(4);
+  assert.equal(b.volume, 1);
+});
+
 test('só a voz com a palavra pode falar e o cartão impede a resposta automática', (t) => {
-  const { V, ouvir, liberar, resultado, convidado, passar } = painel(t);
+  const { V, ouvir, liberar, resultado, convidado, passar, passarPalavra } = painel(t);
   V.chamados = ['produto'];
-  V.lead = 'lune'; V.palavra = 'produto';
+  V.lead = 'lune'; passarPalavra('produto');
+  passar(120);
   ouvir(inicio('a', 'assistant'));
   assert.equal(V.audio.muted, true);
   ouvir(fim('a', 'Oi', 'assistant'));
@@ -613,26 +914,35 @@ test('só a voz com a palavra pode falar e o cartão impede a resposta automáti
   assert.equal(V.audio.muted, true);
   convidado(fim('b', 'Olá', 'assistant'));
   passar(400);
-  V.chamados = []; V.palavra = 'lune';
+  V.chamados = []; passarPalavra('lune');
+  passar(120);
   V.pedidos = [{ id: 'cartao' }];
   ouvir(inicio('v'), fim('v', 'sim'));
   liberar();
+  passar(80);
+  assert.equal(V.audio.muted, true);
   ouvir(inicio('c', 'assistant'));
   assert.equal(V.audio.muted, true);
 });
 
-for (const ordem of ['Silêncio!', 'Para.']) test(`"${ordem}" corta já e a fala seguinte abre a voz`, (t) => {
-  const { V, ouvir, liberar } = painel(t);
+for (const ordem of ['Silêncio!', 'Para.']) test(`"${ordem}" cala até a escuta confirmar a fala seguinte`, (t) => {
+  const { V, ouvir, liberar, passar } = painel(t);
   ouvir(inicio('a', 'assistant'), inicio('u'), { type: 'input_transcript.added', item: { text: ordem } });
-  assert.equal(V.audio.muted, true);
   ouvir(fim('a', '', 'assistant'), fim('u', ordem));
   liberar();
+  passar(80);
+  assert.equal(V.audio.muted, true);
   ouvir(inicio('b', 'assistant'));
   assert.equal(V.audio.muted, true);
   ouvir(fim('b', '', 'assistant'), inicio('v'), fim('v', 'Oi'));
+  passar(100);
+  assert.equal(V.audio.muted, true);
   liberar();
-  ouvir(inicio('c', 'assistant'));
+  passar(20);
+  assert.ok(V.audio.volume > 0 && V.audio.volume < 1);
+  passar(20);
   assert.equal(V.audio.muted, false);
+  assert.equal(V.audio.volume, 1);
 });
 
 test('contar recebe a falha no fim da entrega longa, sem a marca interna', async t => {
@@ -675,6 +985,8 @@ test('silêncio vale sem cronômetro até Joel retomar a conversa', async t => {
   assert.equal(V.audio.muted, true);
   ouvir(fim('a', 'Ainda aqui', 'assistant'), inicio('v'), fim('v', 'Tudo bem?'));
   liberar();
+  passar(40);
+  assert.equal(V.audio.muted, false);
   ouvir(inicio('b', 'assistant'));
   assert.equal(V.audio.muted, false);
   await V.conta;
@@ -685,28 +997,34 @@ test('9 - a resposta que começa antes da confirmação sai assim que Joel retom
   const { V, ouvir, liberar, porNoCanal, passar } = painel(t);
   ouvir(inicio('u'), fim('u', 'Silêncio!'));
   liberar();
+  passar(80);
   ouvir(inicio('v'), fim('v', 'Tudo bem?'), inicio('a', 'assistant'));
   porNoCanal('lune', { type: 'escuta.fim', id: 'fala-1' });
   assert.equal(V.audio.muted, true);
   liberar();
+  passar(40);
   assert.equal(V.audio.muted, false);
   ouvir(fim('a', 'Tudo bem!', 'assistant'));
   passar(400);
   assert.equal(V.som, null);
 });
 
-test('a resposta adiantada a um eco continua muda e não prende a próxima', t => {
-  const { V, ouvir, liberar, porNoCanal } = painel(t);
+test('a resposta adiantada a um eco continua muda e não prende a próxima', async t => {
+  const { V, ouvir, liberar, porNoCanal, passar, eventos } = painel(t);
   ouvir(inicio('u'), fim('u', 'Silêncio!'));
   liberar();
-  ouvir(inicio('v'), fim('v', 'Eco da caixa'), inicio('a', 'assistant'));
+  passar(80);
+  ouvir(inicio('v'), fim('v', 'Eco da caixa'), { type: 'turn.created', turn: { id: 'a', role: 'assistant', transcript: 'Eco' } });
   porNoCanal('lune', { type: 'escuta.fim', id: V.ouvindo, calado: true });
   assert.equal(V.audio.muted, true);
   assert.equal(V.quieto, true);
   ouvir(fim('a', 'Eco', 'assistant'), inicio('w'), fim('w', 'Voltou?'));
   liberar();
+  passar(40);
   ouvir(inicio('b', 'assistant'));
   assert.equal(V.audio.muted, false);
+  await V.conta;
+  assert.ok(!eventos.some(e => e.turn?.transcript === 'Eco'));
 });
 
 test('10 - a fala de Joel libera o aviso em silêncio sem decidir o cartão nem pedir repetição', async t => {
@@ -743,6 +1061,7 @@ test('10 - a fala de Joel libera o aviso em silêncio sem decidir o cartão nem 
   assert.equal(V.quieto, false);
   assert.equal(enviados.length, 1);
   assert.match(enviados[0]!, /Posso abrir/);
+  passar(40);
   ouvir(inicio('a', 'assistant'));
   assert.equal(V.audio.muted, false);
   passar(100);

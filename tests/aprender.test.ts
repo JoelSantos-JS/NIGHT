@@ -24,8 +24,18 @@ describe('conferência de uma correção', () => {
 
 describe('o mesmo erro não volta', () => {
   let c: Awaited<ReturnType<typeof montarCasa>>; let roteiro: Roteiro = () => fim('oi');
-  before(async () => { c = await montarCasa((x) => roteiro(x), [ficha('dr-night', { comanda: true, criaBots: true }), ficha('escritor')]); mkdirSync(join(c.data, 'bots', 'escritor'), { recursive: true }); });
+  before(async () => { c = await montarCasa((x) => roteiro(x), [ficha('dr-night', { comanda: true, criaBots: true }), ficha('escritor')], {
+    perguntar: async p => p.includes('mensagem direta atual') ? '{"pediu":true}' : '{}',
+  }); mkdirSync(join(c.data, 'bots', 'escritor'), { recursive: true }); });
   after(() => c.fechar());
+
+  test('7 a consulta final lê prova e saída juntas, inclusive com saída em arquivo', async () => {
+    const db = c.casa.store;
+    const saida = await db.criarDoc({ titulo: 'Grupos', corpo: 'verde', autor: 'escritor' });
+    const prova = await db.criarDoc({ titulo: 'Prova', corpo: 'um grupo', autor: 'escritor' });
+    assert.deepEqual(await db.documentosDoEnsaio(prova.id, saida.id), [prova, saida]);
+    assert.deepEqual(await db.documentosDoEnsaio(prova.id), [prova, null]);
+  });
 
   test('corrigiu: vira regra e conferência provada no erro; da próxima vez o erro é pego antes de ele ver', async () => {
     roteiro = () => fim('Emagreça com resultado garantido em 7 dias.');
@@ -33,8 +43,8 @@ describe('o mesmo erro não volta', () => {
     let torta: any; let certa: any;
     roteiro = async ({ pedido, porta }) => {
       assert.match(pedido, /parece uma correção/);
-      torta = await porta.usar('aprender', { regra: 'Não prometer resultado certo no gancho.', correcao: 'não usa mais garantido', nao_pode_ter: ['promessa'] });
-      certa = await porta.usar('aprender', { regra: 'Não prometer resultado certo no gancho.', correcao: 'não usa mais garantido', nao_pode_ter: ['garantido', 'garantida'] });
+      torta = await porta.usar('guardar_correcao', { regra: 'Não prometer resultado certo no gancho.', correcao: 'não usa mais garantido', nao_pode_ter: ['promessa'] });
+      certa = await porta.usar('guardar_correcao', { regra: 'Não prometer resultado certo no gancho.', correcao: 'não usa mais garantido', nao_pode_ter: ['garantido', 'garantida'] });
       return fim('Sete dias para sentir a calça folgar.');
     };
     const [m] = await c.conversar('bot:escritor', 'não usa mais garantido');
@@ -53,9 +63,9 @@ describe('o mesmo erro não volta', () => {
     n = 0; roteiro = () => { n++; return fim('Venda garantida.'); }; await c.conversar('bot:escritor', 'mais um'); assert.equal(n, 1);
   });
   test('só quem comanda ensina outro bot, e o Dr. Lune vê a correção na leitura', async () => {
-    let r: any; roteiro = async ({ porta }) => { r = await porta.usar('aprender', { regra: 'Escrever sempre curto.', correcao: 'x', vale_para: 'dr-night' }); return fim('ok'); };
+    let r: any; roteiro = async ({ porta }) => { r = await porta.usar('guardar_correcao', { regra: 'Escrever sempre curto.', correcao: 'x', vale_para: 'dr-night' }); return fim('ok'); };
     await c.conversar('bot:escritor', 'vai'); assert.ok(r.erro);
-    roteiro = async ({ porta }) => { r = await porta.usar('aprender', { regra: 'Escrever sempre curto.', correcao: 'o escritor fala demais', vale_para: 'escritor' }); return fim('ok'); };
+    roteiro = async ({ porta }) => { r = await porta.usar('guardar_correcao', { regra: 'Escrever sempre curto.', correcao: 'o escritor fala demais', vale_para: 'escritor' }); return fim('ok'); };
     await c.conversar('bot:dr-night', 'o escritor fala demais'); assert.ok(!r.erro, r.texto);
     assert.equal((await c.ler('bot', { nome: 'escritor' })).regras.length, 1);
     assert.ok((await c.botStore.rodadas({ limite: 50 })).some((x) => x.correcaoDoDono === 'não usa mais garantido'));

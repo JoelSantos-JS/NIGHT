@@ -7,6 +7,7 @@
 
 import { respostaDoNao, type Decisao } from './aprovacoes.ts';
 import { existsSync, mkdirSync } from 'node:fs';
+import processos from 'node:child_process';
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import path from 'node:path';
@@ -24,7 +25,7 @@ const ALTURA = 800;
 const PARADO_MS = 20 * 60_000;
 export const PERIGO = /\b(compr(ar|e)|pag(ar|ue|amento)|finalizar|fechar pedido|public(ar|e)|post(ar|e)|envi(ar|e)|mandar|exclu(ir|a)|apag(ar|ue)|delet(ar|e)?|remov(er|a|e)|cancel(ar|e)?|assin(ar|e)|transferir|confirm(ar|e)?|aceit(ar|o|e)|concord(ar|o)|autoriz(ar|e)|permitir|criar conta|cadastr(ar|e)|inscrev|buy|pay|checkout|place order|publish|post|send|submit|subscribe|sign up|create account|register|agree|accept|allow|authorize|transfer|donate|unsubscribe)\b/i;
 
-export interface EstadoDoNavegador { bot: string; aberto: boolean; url: string; titulo: string; assumido: boolean; ensinando: string[] | null }
+export interface EstadoDoNavegador { bot: string; aberto: boolean; url: string; titulo: string; assumido: boolean; ensinando: string[] | null; loginManual?: boolean }
 interface Aba { ctx: BrowserContext; page: Page; assumido: boolean; usadoEm: number; grava?: Gravacao; mostrado?: { url: string; texto: string; els: string[]; linhas: string[]; sinal: AbortSignal | undefined } }
 interface Elemento { n: number; tipo: string; texto: string; envia: boolean; senha: boolean }
 
@@ -94,6 +95,7 @@ function trechoDaPagina(texto: string, inicio: number): string {
 }
 
 export class Navegadores {
+  private loginManual = false;
   private readonly abas = new Map<string, Aba>();
   private readonly abrindo = new Map<string, Promise<Aba>>();
   private readonly relogio: NodeJS.Timeout;
@@ -108,6 +110,7 @@ export class Navegadores {
   disponivel(): boolean { return this.bin() !== null; }
 
   private async aba(bot: string): Promise<Aba> {
+    if (bot === 'olheiro' && this.loginManual) throw new Error('O dono está entrando nas contas. Aguarde ele devolver o perfil.');
     const a = this.abas.get(bot);
     if (a && !a.page.isClosed()) { a.usadoEm = Date.now(); return a; }
     let p = this.abrindo.get(bot);
@@ -268,11 +271,34 @@ export class Navegadores {
 
   // ---------- O Joel ----------
 
+  /** Janela local, sem Playwright, depuração, captura de tela ou envio de teclas pelo painel. */
+  async contasDoOlheiro(): Promise<void> {
+    const bin = this.bin();
+    if (!bin) throw new Error('Não achei Edge nem Chrome neste computador.');
+    const bot = 'olheiro';
+    if (this.loginManual || this.abrindo.has(bot) || this.abas.has(bot)) throw new Error('Feche primeiro o navegador do Olheiro.');
+    this.loginManual = true;
+    try {
+      const perfil = path.resolve(this.o.pasta, bot);
+      mkdirSync(perfil, { recursive: true });
+      const filho = processos.spawn(bin, ['--user-data-dir=' + perfil, '--no-first-run', '--disable-background-mode',
+        'https://www.youtube.com/'], { stdio: 'ignore' });
+      await new Promise<void>((ok, falha) => {
+        filho.once('error', falha);
+        filho.once('spawn', ok);
+      });
+      filho.unref();
+    } catch (erro) { this.loginManual = false; throw erro; }
+    this.o.aoMudar?.(bot);
+  }
+  devolverOlheiro(): void { this.loginManual = false; this.o.aoMudar?.('olheiro'); }
+
   estado(bot: string): EstadoDoNavegador {
+    if (bot === 'olheiro' && this.loginManual) return { bot, aberto: false, url: '', titulo: '', assumido: false, ensinando: null, loginManual: true };
     const a = this.abas.get(bot);
     return { bot, aberto: Boolean(a), url: a && !a.page.isClosed() ? a.page.url() : '', titulo: '', assumido: a?.assumido ?? false, ensinando: a?.grava ? a.grava.passos.map((p) => p.faz) : null };
   }
-  estados(): EstadoDoNavegador[] { return [...this.abas.keys()].map((b) => this.estado(b)); }
+  estados(): EstadoDoNavegador[] { return [...this.abas.keys(), ...(this.loginManual ? ['olheiro'] : [])].map((b) => this.estado(b)); }
   /** A tela de agora (JPEG); null = fechado. */
   async tela(bot: string): Promise<Buffer | null> {
     const a = this.abas.get(bot);

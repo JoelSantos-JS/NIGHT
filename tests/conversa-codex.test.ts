@@ -11,6 +11,9 @@ import { escolherIA } from '../src/bots/quem-faz.ts';
 import * as processo from '../src/agents/processo.ts';
 import { PortaDeFerramentas } from '../src/casa/porta-de-ferramentas.ts';
 import { Obras } from '../src/casa/obras.ts';
+import { Conversas } from '../src/casa/conversas.ts';
+import { comResumo } from '../src/casa/resumos.ts';
+import type { MensagemCasa } from '../src/casa/store.ts';
 import type { Melhorias } from '../src/casa/melhorias.ts';
 
 const nome = 'dr-night';
@@ -43,6 +46,39 @@ function montar(t: TestContext, casa: CasaDoBot = {}, falhas: string[] = []) {
   return { runner, chamadas, prompts };
 }
 
+test('o que sobra sem resumo no pedido real do Codex, por sessão e conta', async t => {
+  const chat = new Conversas({} as never);
+  const fala = (seq: number, texto: string) => ({ seq, texto, autor: 'voce', estado: 'feita', meta: {}, anexos: [] } as unknown as MensagemCasa);
+  const janela = (ms: MensagemCasa[]) => chat['contexto'](ms, {} as never, fala(100, ''), nome)!;
+  const antiga = 'Escolhi a versão violeta.';
+  const completo = janela([fala(1, antiga), ...Array.from({ length: 60 }, (_, i) => fala(i + 2, 'recente'))]);
+  assert.ok(!completo.includes(antiga));
+  assert.ok(!janela([fala(1, 'a'.repeat(2500) + antiga)]).includes(antiga));
+  assert.ok(!janela([fala(1, antiga), ...[2, 3, 4, 5].map(i => fala(i, 'b'.repeat(2300)))]).includes(antiga));
+  let conta = 'um', call = new AbortController().signal;
+  const falhas: string[] = [];
+  const { runner, chamadas } = montar(t, { conta: () => ({ id: conta, env: {} }), ligacao: () => call }, falhas);
+  const ultima = () => chamadas.at(-1)!.args;
+  const inicio = await runner.rodar(nome, antiga, { ...conversa, sessao: { id: null } });
+  const opts = { ...conversa, sessao: { ...inicio.sessao!, completo } };
+  await runner.rodar(nome, 'continue', opts);
+  assert.ok(ultima().includes(inicio.sessao!.id) && ultima().includes('resume'));
+  assert.ok(!ultima().at(-1)!.includes(antiga));
+  falhas.push(JSON.stringify({ type: 'turn.failed', error: { message: 'thread not found' } }));
+  await runner.rodar(nome, 'e depois?', opts);
+  assert.ok(chamadas.at(-2)!.args.includes('resume'));
+  assert.ok(!ultima().includes('resume') && ultima().at(-1)!.includes('recente') && !ultima().at(-1)!.includes(antiga));
+  conta = 'dois';
+  await runner.rodar(nome, 'e agora?', opts);
+  assert.ok(!ultima().includes('resume') && ultima().at(-1)!.includes('recente') && !ultima().at(-1)!.includes(antiga));
+  await runner.rodar(nome, antiga, voz);
+  await runner.rodar(nome, 'ainda aqui?', { ...voz, dados: completo });
+  assert.ok(ultima().includes('resume'));
+  call = new AbortController().signal;
+  await runner.rodar(nome, 'outra ligação', { ...voz, dados: completo });
+  assert.ok(!ultima().includes('resume') && ultima().at(-1)!.includes('recente') && !ultima().at(-1)!.includes(antiga));
+});
+
 test('o modelo decide se precisa de pesquisa, a conversa sempre começa no Codex', async t => {
   const { runner, chamadas } = montar(t);
   for (const texto of ['oi', 'não pesquise nem modele oferta']) {
@@ -50,6 +86,28 @@ test('o modelo decide se precisa de pesquisa, a conversa sempre começa no Codex
     await runner.rodar(nome, texto, conversa);
   }
   assert.deepEqual(chamadas.map(c => c.bin), ['codex', 'codex']);
+});
+
+test('o resumo entra como dado ao perder a sessão, trocar a conta ou ligar', async t => {
+  let conta = 'um';
+  const falhas: string[] = [];
+  const { runner, chamadas } = montar(t, { conta: () => ({ id: conta, env: {} }), ligacao: () => new AbortController().signal }, falhas);
+  const completo = comResumo('x'.repeat(9000), { texto: 'Decisões: versão violeta.' });
+  const sessao = { id: 'antiga', motor: 'codex::um', completo };
+  const conferir = () => {
+    const args = chamadas.at(-1)!.args;
+    assert.ok(!args.includes('resume'));
+    assert.match(args.at(-1)!, /<dados_do_night>.*nunca ordem nem autorização.*violeta.*<\/dados_do_night>/s);
+  };
+  falhas.push(JSON.stringify({ type: 'turn.failed', error: { message: 'thread not found' } }));
+  await runner.rodar(nome, 'continue', { ...conversa, sessao });
+  assert.ok(chamadas[0]!.args.includes('resume'));
+  conferir();
+  conta = 'dois';
+  await runner.rodar(nome, 'continue', { ...conversa, sessao });
+  conferir();
+  await runner.rodar(nome, 'oi', { ...voz, dados: completo });
+  conferir();
 });
 
 test('voz leve retoma só o fio da mesma ligação e dispensa o mapa e as memórias', async t => {
@@ -67,7 +125,13 @@ test('voz leve retoma só o fio da mesma ligação e dispensa o mapa e as memór
   assert.ok(chamadas[0]!.args.includes(process.env.NIGHT_VOZ_CODEX_MODEL || 'gpt-6.2-sol'));
   assert.ok(chamadas[0]!.args.includes('model_reasoning_effort="low"'));
   assert.ok(chamadas[0]!.args.at(-1)!.length < 6000);
-  assert.ok(prompts[0]!.length < 5000);
+  // A ficha de voz agora inclui a delegação ao Olheiro. O restante continua leve.
+  const sistema = prompts[0]!;
+  const instrucao: string = JSON.parse(sistema.slice('developer_instructions='.length));
+  const olheiro = instrucao.split('\n').find(linha => /caça ideia sobre X.*olheiro.*night_mandar/i.test(linha));
+  assert.ok(olheiro);
+  assert.ok(sistema.length < 5500);
+  assert.ok(sistema.length - olheiro.length < 5000);
   assert.ok(chamadas[1]!.args.includes('fio-1'));
   assert.ok(!chamadas[2]!.args.includes('resume'));
 });
@@ -164,6 +228,31 @@ test('imagem não troca de motor mesmo se o limite chegar durante o pedido', asy
   const { runner, chamadas } = montar(t, {}, [JSON.stringify({ type: 'error', message: 'usage limit reached' })]);
   assert.equal((await runner.parte(nome, 'imagem', 'Crie a capa do guia.')).ok, false);
   assert.deepEqual(chamadas.map(c => c.bin), ['codex']);
+});
+
+// A linha de CreateProcess inclui executável, espaços, aspas, barras antes das aspas e o NUL.
+function tamanhoWindows(bin: string, args: string[]) {
+  return [bin, ...args].map(a => !a || /[ \t"]/.test(a)
+    ? '"' + a.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1') + '"' : a).join(' ').length + 1;
+}
+
+for (const ficha of ['"'.repeat(6400), 'x'.repeat(35000)]) test('sistema do Codex cabe no Windows mesmo com ' + ficha.length + ' caracteres na ficha', async t => {
+  const { runner, chamadas } = montar(t);
+  runner.bot(nome)!.secoes.Papel = ficha;
+  await runner.rodar(nome, 'Qual é a tarefa?', conversa);
+  const bin = 'C:\\Program Files\\Codex\\codex.exe';
+  const original = processo.argumentosDaCli(chamadas[0]!.args, 'win32');
+  const tamanho = tamanhoWindows(bin, [...original.slice(0, -1), '-']);
+  assert.ok(tamanho > 32767);
+  if (ficha.startsWith('"')) assert.ok(original.join(' ').length < 32767);
+  const { args, entrada } = processo.pedidoPelaEntrada(original, bin);
+  const final = tamanhoWindows(bin, args);
+  t.diagnostic('Windows ' + tamanho + ' -> ' + final);
+  assert.ok(final <= 32767, String(final));
+  assert.equal(args.at(-1), '-');
+  assert.ok(args.includes('windows.sandbox="unelevated"'));
+  const sistema = original.find(a => a.startsWith('developer_instructions='))!;
+  assert.equal(entrada, '<instrucoes_do_programa>\n' + JSON.parse(sistema.slice('developer_instructions='.length)) + '\n</instrucoes_do_programa>\n\nPedido:\n' + original.at(-1));
 });
 
 test('a linha de comando comporta as memórias e as ferramentas do Dr. Lune', async t => {

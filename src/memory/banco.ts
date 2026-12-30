@@ -10,6 +10,7 @@
 import { closeSync, mkdirSync, openSync, readFileSync, rmSync, writeSync } from 'node:fs';
 import path from 'node:path';
 import pg from 'pg';
+import { emFundo, INTERROMPIDO } from '../core/em-fundo.ts';
 
 const PREFIXO = 'pglite:';
 
@@ -27,29 +28,21 @@ type PGlite = import('@electric-sql/pglite').PGlite;
 
 /** Uma pasta aberta: o PGlite, a fila de quem consulta e as travas de sessão. */
 class BancoAberto {
-  readonly db: Promise<PGlite>;
+  db!: Promise<void>;
   usos = 0;
   private fila: Promise<void> = Promise.resolve();
   /** Travas pg_*advisory_lock por cliente: com uma sessão só, o PostgreSQL deixaria todo mundo passar. */
   readonly travas = new Map<string, object>();
 
+  /** Cada abertura tem o seu número: consulta atrasada de um banco fechado não pode cair no que abriu depois. */
+  private readonly id = ++aberturas;
+
   constructor(readonly pasta: string) {
-    this.db = this.abrir();
-    this.db.catch(() => abertos.delete(pasta));
+    this.abrir();
+    this.db.catch(() => { if (abertos.get(pasta) === this) abertos.delete(pasta); });
   }
 
-  private async abrir(): Promise<PGlite> {
-    mkdirSync(path.dirname(this.pasta), { recursive: true });
-    travarPasta(this.pasta);
-    try {
-      const { PGlite } = await import('@electric-sql/pglite');
-      // Mesmos tipos do pg: bigint como texto; o resto (json, datas, booleano) já volta igual.
-      return await PGlite.create({ dataDir: this.pasta, parsers: { 20: (v) => v } });
-    } catch (err) {
-      soltarPasta(this.pasta);
-      throw err;
-    }
-  }
+  private abrir() { this.db = fundo('abrir', this.id, this.pasta); this.db.catch(() => {}); }
 
   /** Pega a vez; devolve quem solta. */
   async vez(): Promise<() => void> {
@@ -61,26 +54,35 @@ class BancoAberto {
   }
 
   async rodar(texto: string, valores?: unknown[]): Promise<Resultado> {
-    const db = await this.db;
-    if (!valores?.length && /;\s*\S/.test(texto)) {
-      // Vários comandos juntos (arquivo de migração): o protocolo com parâmetros só aceita um.
-      const r = (await db.exec(texto)).at(-1);
-      return { rows: r?.rows ?? [], rowCount: r?.affectedRows || (r?.rows.length ?? 0) };
+    await this.db;
+    try { return await fundo('rodar', this.id, texto, valores); }
+    catch (e) {
+      // O worker morreu e levou o banco. Este pedido falha (não se repete uma escrita incerta), o próximo já encontra aberto.
+      if ([INTERROMPIDO, FECHADO].includes((e as Error).message) && abertos.get(this.pasta) === this) this.abrir();
+      throw e;
     }
-    const r = await db.query<Record<string, unknown>>(texto, valores?.map(comoTexto));
-    return { rows: r.rows, rowCount: r.affectedRows || r.rows.length };
   }
 
   async fechar(): Promise<void> {
-    abertos.delete(this.pasta);
-    const db = await this.db.catch(() => null);
-    if (db) { await db.close(); soltarPasta(this.pasta); }
+    // O que já foi aceito termina antes. Transação esquecida aberta não segura o desligamento.
+    const vez = this.vez();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([vez, new Promise<undefined>(ok => { timer = setTimeout(() => ok(undefined), 5000); })]);
+    clearTimeout(timer);
+    try {
+      // Outro pool abriu a mesma pasta enquanto isso: continua aberto.
+      if (this.usos || abertos.get(this.pasta) !== this) return;
+      abertos.delete(this.pasta);
+      await fundo('fechar', this.id, this.pasta);
+    } finally { void vez.then(soltar => soltar()); }
   }
 }
 
 /** undefined vira NULL, como no pg. */
 const comoTexto = (v: unknown): unknown => (v === undefined ? null : v);
 
+const FECHADO = 'O banco embutido não está aberto.';
+let aberturas = 0;
 const abertos = new Map<string, BancoAberto>();
 
 class ClienteEmbutido implements Consulta {
@@ -180,3 +182,39 @@ function travarPasta(pasta: string): void {
 function soltarPasta(pasta: string): void {
   rmSync(arquivoDaTrava(pasta), { force: true });
 }
+
+// O PGlite faz E/S síncrona mesmo em query(). Mantenha a conexão no worker até o último pool fechar.
+const bancos = new Map<number, PGlite>();
+const fundo = emFundo(import.meta.url, {
+  async abrir(id: number, pasta: string) {
+    if (bancos.has(id)) return;
+    mkdirSync(path.dirname(pasta), { recursive: true });
+    travarPasta(pasta);
+    try {
+      const { PGlite } = await import('@electric-sql/pglite');
+      // Mesmos tipos do pg: bigint como texto; o resto (json, datas, booleano) já volta igual.
+      bancos.set(id, await PGlite.create({ dataDir: pasta, parsers: { 20: (v) => v } }));
+    } catch (err) {
+      soltarPasta(pasta);
+      throw err;
+    }
+  },
+  async rodar(id: number, texto: string, valores?: unknown[]): Promise<Resultado> {
+    const db = bancos.get(id);
+    if (!db) throw Error(FECHADO);
+    if (!valores?.length && /;\s*\S/.test(texto)) {
+      // Vários comandos juntos (arquivo de migração): o protocolo com parâmetros só aceita um.
+      const r = (await db.exec(texto)).at(-1);
+      return { rows: r?.rows ?? [], rowCount: r?.affectedRows || (r?.rows.length ?? 0) };
+    }
+    const r = await db.query<Record<string, unknown>>(texto, valores?.map(comoTexto));
+    return { rows: r.rows, rowCount: r.affectedRows || r.rows.length };
+  },
+  async fechar(id: number, pasta: string) {
+    const db = bancos.get(id);
+    if (!db) return;
+    await db.close();
+    bancos.delete(id);
+    soltarPasta(pasta);
+  },
+}, () => abertos.size > 0);

@@ -5,12 +5,12 @@
 import { cpSync, existsSync, readFileSync, renameSync, rmSync, statSync, readdirSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { Guarda } from './guarda.ts';
-import { escreverZip } from './zip.ts';
+import { compactar } from './zip.ts';
 
 export interface Site { nome: string; bot: string; pasta: string; em: string; url: string | null; siteId: string | null; publicadoEm: string | null; mudou: boolean; /** O endereço da internet abriu e mostrou este app. */ abriu?: boolean }
 export const CHAVE = 'netlify:token';
 const API = 'https://api.netlify.com/api/v1'; const MAX_ARQUIVOS = 500; const MAX_BYTES = 40 * 1024 * 1024;
-const SERVE = /\.(html?|css|m?js|json|svg|png|jpe?g|gif|webp|avif|ico|woff2?|ttf|otf|mp3|wav|ogg|mp4|webm|txt|webmanifest|xml|pdf|wasm|csv|glb)$/i;
+export const SERVE = /\.(html?|css|m?js|json|svg|png|jpe?g|gif|webp|avif|ico|woff2?|ttf|otf|mp3|wav|ogg|mp4|webm|txt|webmanifest|xml|pdf|wasm|csv|glb)$/i;
 export interface OpcoesDosSites { pasta: string; token: () => string | null; api?: string; aoMudar?: () => void; agora?: () => Date; esperaMs?: number; /** Só nos testes: abre um endereço. */ abrir?: (url: string) => Promise<{ ok: boolean; texto: string }> }
 
 export class Sites {
@@ -56,18 +56,27 @@ export class Sites {
   temConta(): boolean { return this.o.token() !== null; }
   /** Na internet, para qualquer pessoa. Quem chama já tem o sim. */
   async publicar(nome: string): Promise<Site> {
-    const s = this.achar(nome); if (!s) throw new Error('esse app não existe'); let id = s.siteId;
-    if (!id) { const novo = await this.pedir('/sites', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: nome }) }); id = String(novo.id); this.mudar(nome, { siteId: id }); }
+    const s = this.achar(nome); if (!s) throw new Error('esse app não existe');
+    // Vai o que o dono aprovou, mesmo que a pasta mude enquanto a vez não chega.
     const raiz = this.onde(nome);
     const arquivos = this.conferir(raiz).map((f) => ({ nome: f.split(path.sep).join('/'), dados: readFileSync(path.join(raiz, f)) }));
+    // Uma de cada vez por app: a versão velha não pode terminar depois e ficar por cima da nova.
+    const vez = (this.publicando.get(nome) ?? Promise.resolve()).catch(() => {}).then(() => this.publicarAgora(nome, s.em, arquivos));
+    this.publicando.set(nome, vez);
+    return vez;
+  }
+  private readonly publicando = new Map<string, Promise<unknown>>();
+  private async publicarAgora(nome: string, em: string, arquivos: { nome: string; dados: Buffer }[]): Promise<Site> {
+    const s = this.achar(nome); if (!s) throw new Error('esse app não existe'); let id = s.siteId;
+    if (!id) { const novo = await this.pedir('/sites', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: nome }) }); id = String(novo.id); this.mudar(nome, { siteId: id }); }
     const indexPublicado = arquivos.find((f) => f.nome === 'index.html')!.dados.toString('utf8');
-    const zip = escreverZip(arquivos);
+    const zip = await compactar(arquivos);
     let d = await this.pedir(`/sites/${encodeURIComponent(id)}/deploys`, { method: 'POST', headers: { 'Content-Type': 'application/zip' }, body: new Uint8Array(zip) });
     for (let i = 0; i < 60 && d.state !== 'ready'; i++) { if (d.state === 'error') throw new Error('a Netlify não conseguiu pôr no ar'); await new Promise((ok) => setTimeout(ok, this.o.esperaMs ?? 2000)); d = await this.pedir(`/deploys/${encodeURIComponent(d.id)}`, { method: 'GET' }); }
     if (d.state !== 'ready') throw new Error('a Netlify ainda está preparando; olhe de novo em alguns minutos');
     const url = String(d.ssl_url ?? d.url ?? ''); if (!/^https:\/\//.test(url)) throw new Error('a Netlify não disse o endereço');
     const abriu = await this.conferirNoAr(url, indexPublicado);
-    const mudou = this.achar(nome)?.em !== s.em;
+    const mudou = this.achar(nome)?.em !== em;
     return this.mudar(nome, { url, abriu, publicadoEm: (this.o.agora?.() ?? new Date()).toISOString(), mudou });
   }
   /** Abre o endereço como qualquer pessoa e vê se é mesmo este app: a Netlify dizer que recebeu não basta. */

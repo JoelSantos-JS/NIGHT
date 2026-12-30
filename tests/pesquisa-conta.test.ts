@@ -3,8 +3,10 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { setImmediate as turno } from 'node:timers/promises';
 import { Contas, type Conta, type Ia } from '../src/agents/contas.ts';
 import { pesquisar } from '../src/agents/pesquisa.ts';
+import { capacidade, Capacidade } from '../src/bots/capacidade.ts';
 import { QuotaError } from '../src/agents/research.ts';
 // @ts-expect-error A extensão é JavaScript puro.
 import { Abas } from '../extensao/abas.js';
@@ -13,6 +15,7 @@ const conta = (id: string, nome: string, mais = {}) => ({ id, ia: id.split('-')[
 function lista(contas: Conta[]) {
   const limites: string[] = [];
   return { limites, contas: {
+    unica: (ia: Ia) => contas.filter(c => c.ia === ia && c.ligada).length === 1,
     escolher: (ia: Ia) => contas.find(c => c.ia === ia && !limites.includes(c.id) && !c.limiteAte) ?? null,
     ambiente: (id: string) => ({ CONTA: id }), limite: (id: string) => { limites.push(id); },
     lerLimite: () => null, listar: async () => contas,
@@ -28,6 +31,86 @@ test('a pesquisa usa a conta que o dono escolheu pelo nome', async () => {
   assert.equal((await pesquisar('x', { contas: c, criar })).ia, 'claude');
   assert.deepEqual(usadas, ['claude-b', 'codex-a', 'claude-a']);
   await assert.rejects(pesquisar('x', { contas: c, criar }, 'outra'), /Conectadas: Claude 1/);
+});
+
+test('a pesquisa usa a fila da conta e, cancelada na espera, não chama a IA', async t => {
+  const vagas = new Capacidade(() => 0);
+  t.mock.method(capacidade, 'usar', vagas.usar.bind(vagas));
+  const fim = new AbortController(), trava = Promise.withResolvers<void>();
+  const ocupado = vagas.usar({ tipo: 'fundo', sinal: fim.signal, conta: 'outra' }, () => trava.promise);
+  let chamadas = 0;
+  const p = pesquisar('x', { contas: lista(contas).contas, sinal: fim.signal, criar: () => ({
+    ask: async () => { chamadas++; return { answer: 'ok', ms: 1 }; },
+  }) });
+  const fila = vagas.esperas();
+  fim.abort(); trava.resolve();
+  await Promise.allSettled([ocupado]);
+  await assert.rejects(p, { name: 'AbortError' });
+  assert.equal(fila[0]?.quantidade, 1);
+  assert.equal(chamadas, 0);
+});
+
+test('a pesquisa automática respeita a reserva da conta escolhida', async () => {
+  const fim = new AbortController(), leituras: string[] = [];
+  let chamadas = 0;
+  const p = pesquisar('x', { contas: lista(contas).contas, sinal: fim.signal,
+    reserva: async (c: Conta) => { leituras.push(c.id); return { ate: Date.now() + 60_000, limite: 0 }; },
+    criar: () => ({ ask: async () => { chamadas++; return { answer: 'ok', ms: 1 }; } }),
+  }, 'Trabalho');
+  await turno();
+  fim.abort();
+  await assert.rejects(p, { name: 'AbortError' });
+  assert.deepEqual(leituras, ['codex-a']);
+  assert.equal(chamadas, 0);
+});
+
+test('na ferramenta de uma rotina, a pesquisa pula a reserva ou avisa sem prender o bot', async () => {
+  const fim = new AbortController(), sinal = fim.signal, usadas: Ia[] = [];
+  const pedir = (livre: boolean) => capacidade.usar({ conta: 'pai', tipo: 'fundo', sinal }, () =>
+    capacidade.ceder(() => pesquisar('x', { contas: lista([contas[0]!, contas[2]!]).contas, sinal,
+      reserva: async c => ({ ate: livre && c.ia === 'codex' ? 0 : Date.now() + 86_400_000, limite: 0 }),
+      criar: ia => ({ ask: async () => { usadas.push(ia); return { answer: 'ok', ms: 1 }; } }),
+    })));
+  try {
+    const resposta = pedir(true);
+    await turno();
+    if (capacidade.esperas().length) fim.abort();
+    assert.match((await resposta).texto, /Claude 1.*reserv/i);
+    const semSaldo = assert.rejects(pedir(false), /Claude 1.*reserv.*Trabalho.*reserv/i);
+    await turno();
+    if (capacidade.esperas().length) fim.abort();
+    await semSaldo;
+    assert.deepEqual(usadas, ['codex']);
+  } finally { fim.abort(); }
+});
+
+test('pesquisa não usa uma conta desligada durante a consulta de saldo', async () => {
+  const c = conta('codex-a', 'Trabalho');
+  let chamadas = 0;
+  const p = pesquisar('x', { contas: lista([c]).contas,
+    reserva: async () => { c.ligada = false; return { ate: 0, limite: 0 }; },
+    criar: () => ({ ask: async () => { chamadas++; return { answer: 'ok', ms: 1 }; } }),
+  }, 'codex');
+  await assert.rejects(p, /Trabalho indisponível/);
+  assert.equal(chamadas, 0);
+});
+
+test('a pesquisa do chat e da voz passa com a vaga de fundo da conta ocupada', async t => {
+  const v = new Capacidade(() => 0);
+  t.mock.method(capacidade, 'usar', v.usar.bind(v));
+  const sinal = new AbortController().signal, trava = Promise.withResolvers<void>();
+  const ocupado = v.usar({ tipo: 'fundo', sinal, conta: 'codex-a', unica: true }, () => trava.promise);
+  try {
+    for (const tipo of ['dono', 'voz'] as const) for (const ia of ['codex', 'claude'] as const) {
+      const filho = v.usar({ tipo, sinal, conta: 'codex-a' }, () => v.ceder(() => pesquisar('x', {
+        contas: lista(contas).contas, reserva: async () => assert.fail('usou a reserva do fundo'),
+        criar: () => ({ ask: async () => ({ answer: 'ok', ms: 1 }) }),
+      }, ia)));
+      await turno();
+      assert.deepEqual(v.esperas(), []);
+      assert.equal((await filho).ia, ia);
+    }
+  } finally { trava.resolve(); await ocupado; }
 });
 
 test('no limite passa para a próxima conta e depois para a outra IA, dizendo o que houve', async () => {

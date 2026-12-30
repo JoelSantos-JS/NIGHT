@@ -1,9 +1,26 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { escolherFonteRadar, nightPaths } from '../src/app/bootstrap.ts';
 
 // Só caminhos puros: não abre banco, não sobe rede e não chama createNight.
+test('leitores e juízes dos bots não caem no login padrão sem uma conta elegível', () => {
+  const fonte = readFileSync('src/app/bootstrap.ts', 'utf8');
+  const conta = fonte.slice(fonte.indexOf('const contaDo ='), fonte.indexOf('const bots = new BotRunner'));
+  assert.match(conta, /if \(!c\) throw new SemConta/);
+  assert.doesNotMatch(fonte, /juiz: \(\) => new JuizCodex\(\)/);
+});
+
+test('a Casa abre e liga o relógio mesmo se a leitura inicial de contas falhar', () => {
+  const fonte = readFileSync('src/app/bootstrap.ts', 'utf8');
+  const inicio = fonte.indexOf('agendaDosBots.iniciar()');
+  assert.ok(inicio > fonte.indexOf('casa.ligar(casaDosBots)'));
+  assert.ok(inicio > fonte.indexOf('await casa.abrir()'));
+  assert.match(fonte, /if \(process.env.NIGHT_ROTINAS !== 'off'\) agendaDosBots\.iniciar\(\)/);
+  assert.match(fonte.slice(fonte.indexOf('new AgendaDosBots('), inicio), /contas: \(\) => contasDeIA\.listar\(\)/);
+});
+
 test('nightPaths põe artefatos, vídeo e Flow sob a pasta de dados do DarkLune', () => {
   const raiz = join('D:', 'NIGHT-data');
   const paths = nightPaths(raiz);

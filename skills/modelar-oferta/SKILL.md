@@ -5,6 +5,7 @@ description: Use quando pedirem para modelar, adaptar ou criar uma oferta ou pro
 
 # Modelar oferta
 
+Antes de criar a oferta, consulte `especialistas_buscar` e cite o canal, o minuto e o link da ideia que usar.
 Modelar é fazer a nossa versão de uma oferta que já vende: a mesma estrutura, do começo ao fim, melhor que a original. Ficar parecido na estrutura é o objetivo, não um defeito. O que é nosso é o texto, a imagem, o vídeo, o nome e a marca.
 
 ## Precisa receber
@@ -24,6 +25,7 @@ Uma linha por item, com o trecho curto ou NÃO APARECE:
 - o que ela promete e não explica, e do que quem comprou reclama.
 
 ## 2. Monte a nossa (`oferta.md`)
+Se houver `raio-x-do-publico`, use as dores do `publico.md` para escolher a promessa e os extras.
 Mantenha a espinha: a ordem dos blocos, o tipo de promessa, o caminho do argumento, a escada de preço e o tipo de garantia. Só troque uma peça da espinha com motivo. Depois deixe mais forte onde ela é fraca. Os jeitos que mais rendem:
 - falar com um público mais específico (Excel em vez de "tecnologia");
 - entregar melhor: ferramenta, planilha ou áudio no lugar de só PDF; resultado mais rápido;

@@ -2,13 +2,21 @@
 // duas saídas viram o mesmo resumo: mensagens, ferramentas usadas, arquivos lidos e escritos, skills lidas e
 // tokens. É isso que vai para bots_rodadas e que o Dr. Lune lê depois.
 
+import { emFundo } from '../core/em-fundo.ts';
+import { createHash } from 'node:crypto';
 import { textoDoResultado } from './circulo.ts';
+import { registrarColeta } from './coleta-rotina.ts';
 import { ACOES_CHROME, consultaChrome, EFEITOS_CHROME, EXIGEM_EFEITO } from '../casa/chrome.ts';
 
 export interface UsoDeFerramenta {
+  fatos?: string;
+  clientes?: { arquivo: string; passou: boolean; achados: number; repetidos: number };
+  /** Só identificadores da habilidade e do documento, sem a entrada do teste. */
+  aprendizado?: { instalada?: string; criada?: string; mudou?: string; estudo?: string; versao?: string; prova?: string; rascunho?: boolean };
   nome: string;
   /** Arquivo, comando ou skill que a ferramenta usou (cortado em 300 letras). */
   alvo: string;
+  versaoDocumento?: string;
   /** Só quando a ferramenta devolveu erro. */
   erro?: true;
   /** Ferramenta de uso misto chamada apenas para consulta. */
@@ -50,11 +58,29 @@ export interface Transcricao {
   erro: boolean;
 }
 
+/** A IA parou porque a conta chegou no limite (ou está sobrecarregada): vale tentar a reserva. */
+export const CHEGOU_NO_LIMITE = /IA no limite de uso|(usage|rate|hit your|session|weekly|5-hour) limit|limit (reached|will reset)|too many requests|\b429\b|overloaded|quota|insufficient_quota|out of credits/i;
+
+export function limiteDaCli(stdout: string, stderr: string): boolean {
+  if (CHEGOU_NO_LIMITE.test(stderr)) return true;
+  for (const linha of stdout.split('\n')) {
+    try {
+      const e = JSON.parse(linha);
+      if (e.type === 'rate_limit_event' && e.rate_limit_info?.status === 'rejected') return true;
+      if (e.type === 'turn.failed' || e.type === 'error' || e.type === 'result' && e.is_error || e.type === 'item.completed' && e.item?.type === 'error') {
+        if (CHEGOU_NO_LIMITE.test(linha.replaceAll('_', ' '))) return true;
+      }
+    } catch { /* A CLI também escreve avisos fora do JSON. */ }
+  }
+  return false;
+}
+
 const LIMITE_MENSAGEM = 2000;
 const LIMITE_FERRAMENTAS = 300;
 const SKILL_NO_CAMINHO = /(?:\.claude|\.agents)[\\/]skills[\\/]([a-z0-9-]+)[\\/]SKILL\.md/gi;
 
-const corta = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 3)}...` : s);
+// No V8, uma fatia curta pode manter a saída inteira da CLI viva junto com a transcrição.
+const corta = (s: string, n: number) => s.length > n ? structuredClone(s.slice(0, n - 3)) + '...' : s;
 
 function nova(): Transcricao {
   return { mensagens: [], ferramentas: [], arquivosLidos: [], arquivosEscritos: [], skillsLidas: [], resultado: '', tokens: null, outros: [], erro: false };
@@ -69,15 +95,46 @@ function skillsEm(texto: string, t: Transcricao) {
 }
 
 function ferramenta(t: Transcricao, nome: string, alvo: string, args?: Record<string, unknown>): UsoDeFerramenta {
+  if (/^(?:mcp__night__|mcp:night\/)whatsapp_/.test(nome)) alvo = '';
   const uso: UsoDeFerramenta = { nome, alvo: corta(alvo, 300) };
+  const acao = /^(?:mcp__night__|mcp:night\/)(\w+)$/.exec(nome)?.[1];
+  if (acao === 'habilidade_criar' && typeof args?.nome === 'string') uso.aprendizado = {
+    criada: args.nome, estudo: typeof args.estudo === 'string' ? args.estudo : undefined,
+    prova: typeof args.prova === 'string' ? args.prova : undefined,
+  };
+  if (acao === 'habilidade_mudar' && typeof args?.nome === 'string') uso.aprendizado = { mudou: args.nome };
   if (args && (((nome === 'mcp:night/parte_com' || nome === 'mcp__night__parte_com') && args.tipo === 'pesquisa')
     || ((nome === 'mcp:night/chrome' || nome === 'mcp__night__chrome') && consultaChrome(args)))) uso.leitura = true;
   if (alvo.length > 300) {
+    if (acao === 'documento_escrever' && typeof args?.texto === 'string') {
+      const dados = [String(args.documento ?? '').trim().slice(0, 100), String(args.titulo ?? '').trim().slice(0, 200), args.texto.slice(0, 200_000)];
+      uso.versaoDocumento = createHash('sha256').update(JSON.stringify(dados)).digest('hex');
+    }
     const operacoes = operacoesDaPorta(nome, alvo);
     if (operacoes.length) uso.operacoes = operacoes;
   }
   if (t.ferramentas.length < LIMITE_FERRAMENTAS) t.ferramentas.push(uso);
   return uso;
+}
+
+function reciboDeProva(uso: UsoDeFerramenta, resultado: any) {
+  const x = uso.aprendizado;
+  if (!x && !['mcp:night/testar_clientes', 'mcp__night__testar_clientes'].includes(uso.nome)) return;
+  const c = resultado?.content;
+  try {
+    const r = resultado?.structuredContent ?? resultado?.structured_content ??
+      JSON.parse(Array.isArray(c) ? (c[1] ?? c[0])?.text : c);
+    if (!x) {
+      if (typeof r.arquivo === 'string' && typeof r.passou === 'boolean' && Number.isInteger(r.achados) && Number.isInteger(r.repetidos)) uso.clientes = r;
+      return;
+    }
+    if (r.nome !== (x.criada ?? x.mudou) || (x.criada && r.estudo !== x.estudo)) return;
+    if (r.decisao === 'rascunho') x.rascunho = true;
+    if (!/^[a-f0-9]{64}$/.test(r.versao)) return;
+    x.estudo = r.estudo;
+    if (x.rascunho) x.versao = r.versao;
+    if (r.decisao === 'aprovada' && r.prova && (x.mudou || r.prova === x.prova)) x.instalada = r.versao;
+  } catch { /* Só o JSON da porta confirma a instalação. */ }
 }
 
 export function operacoesDaPorta(nome: string, alvo: string): string[] {
@@ -168,7 +225,9 @@ function falhou(uso: UsoDeFerramenta | undefined, codigo: number | null, saida =
   else if (/\b(?:[1-9]\d* failed|fail(?:ed|ures)?:?\s+[1-9]|AssertionError|not ok \d+)\b/i.test(saida)) uso.diagnostico = 'testes';
 }
 
-function linhasJson(saida: string, t: Transcricao): Record<string, any>[] {
+type Saida = string | Record<string, any>;
+function linhasJson(saida: Saida, t: Transcricao): Record<string, any>[] {
+  if (typeof saida !== 'string') return [saida];
   const out: Record<string, any>[] = [];
   for (const linha of saida.split(/\r?\n/)) {
     const l = linha.trim();
@@ -185,7 +244,7 @@ function linhasJson(saida: string, t: Transcricao): Record<string, any>[] {
 }
 
 /** Saída do `claude -p --output-format stream-json --verbose`. */
-export function lerStreamClaude(saida: string): Transcricao {
+export function lerStreamClaude(saida: Saida): Transcricao {
   const t = nova();
   /** Uso de cada resposta: só serve se a rodada foi cortada antes do total do fim. */
   const parciais = new Map<string, Tokens>();
@@ -228,9 +287,11 @@ export function lerStreamClaude(saida: string): Transcricao {
         if (parte?.type !== 'tool_result') continue;
         const uso = porId.get(String(parte.tool_use_id));
         if (uso) delete uso.pendente;
+        if (uso) reciboDeProva(uso, ev.tool_use_result?.structuredContent ? ev.tool_use_result : parte);
         const chrome = chamadasChrome.get(String(parte.tool_use_id));
         if (uso && chrome) registrarChrome(uso, chrome, ev.tool_use_result ?? parte);
         if (parte.is_error !== true) {
+          if (uso && parte.tool_use_id) registrarColeta(uso, textoDoResultado(parte.content));
           if (uso?.nome.startsWith('mcp__night__navegador_')) registrarNavegacao(botoes, uso, textoDoResultado(parte.content));
           continue;
         }
@@ -257,7 +318,7 @@ export function lerStreamClaude(saida: string): Transcricao {
 }
 
 /** Saída do `codex exec --json` (um evento por linha: item.completed, turn.completed...). */
-export function lerJsonCodex(saida: string, limiteMensagem = LIMITE_MENSAGEM): Transcricao {
+export function lerJsonCodex(saida: Saida, limiteMensagem = LIMITE_MENSAGEM): Transcricao {
   const t = nova();
   const botoes = new Map<number, string>();
   const tokens: Tokens = { entrada: 0, saida: 0, cache: 0 };
@@ -287,6 +348,8 @@ export function lerJsonCodex(saida: string, limiteMensagem = LIMITE_MENSAGEM): T
         else for (const caminho of caminhos) addUnico(t.arquivosEscritos, caminho);
       } else if (tipo === 'mcp_tool_call') {
         const uso = ferramenta(t, `mcp:${item.server ?? '?'}/${item.tool ?? '?'}`, JSON.stringify(item.arguments ?? {}), item.arguments);
+        reciboDeProva(uso, item.result);
+        if (!erro) registrarColeta(uso, textoDoResultado(item.result?.content));
         if (uso.nome === 'mcp:night/chrome') registrarChrome(uso, item.arguments ?? {}, item.result);
         if (erro) falhou(uso, null, textoDoResultado(item.result?.content) || String(item.error?.message ?? item.error ?? ''));
         else if (uso.nome.startsWith('mcp:night/navegador_')) registrarNavegacao(botoes, uso, textoDoResultado(item.result?.content));
@@ -365,4 +428,13 @@ export function provaDaGravacao(t: Pick<Transcricao, 'ferramentas' | 'arquivosEs
   const lista = [...arquivos.slice(-nArquivos), ...comandos.slice(0, limite - nArquivos)];
   const resto = arquivos.length + comandos.length - lista.length;
   return resto > 0 ? [...lista, `e mais ${resto}`] : lista;
+}
+
+function transcrever(claude: boolean, stdout: string, completa: boolean, falhou: boolean, stderr: string) {
+  const t = claude ? lerStreamClaude(stdout) : lerJsonCodex(stdout, completa ? Infinity : undefined);
+  return { t, limite: (falhou || t.erro || !t.resultado) && limiteDaCli(stdout, stderr) };
+}
+const fundo = emFundo(import.meta.url, { transcrever });
+export function lerSaidaDaCli(...args: Parameters<typeof transcrever>) {
+  return args[1].length < 512_000 ? transcrever(...args) : fundo('transcrever', ...args);
 }

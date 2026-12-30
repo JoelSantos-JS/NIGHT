@@ -10,11 +10,15 @@ export function matarArvore(pid: number, esperaMs = 5000): Promise<boolean> {
   }
   return new Promise((ok) => {
     const so = (): boolean => { try { process.kill(pid, 'SIGKILL'); return true; } catch { return false; } };
-    // Demorou: derruba ao menos o processo principal. O taskkill segue atrás dos filhos.
-    const t = setTimeout(() => ok(so()), esperaMs);
-    t.unref();
-    spawn('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' })
-      .on('error', () => { clearTimeout(t); ok(so()); })
-      .on('exit', (c) => { clearTimeout(t); ok(c === 0); });
+    try {
+      const arvore = spawn('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+      const t = setTimeout(() => {
+        arvore.unref();
+        try { arvore.kill(); } catch { /* O prazo também vale para o taskkill. */ }
+        ok(so());
+      }, esperaMs);
+      arvore.once('error', () => { clearTimeout(t); ok(so()); });
+      arvore.once('exit', c => { clearTimeout(t); ok(c === 0); });
+    } catch { ok(so()); }
   });
 }

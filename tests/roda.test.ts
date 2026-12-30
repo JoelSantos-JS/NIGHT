@@ -405,6 +405,7 @@ for (const stats of [false, true]) test('cauda mede silêncio por ' + (stats ? '
     getStats: async () => [{ type: 'inbound-rtp', kind: 'audio', audioLevel }] };
   Object.assign(V, { pc, sessao: 's', audio: {}, livre: true, direta: true });
   abrirCanal(pc, V, () => lead);
+  V.pronto();
   const turno = (type: string) => c.onmessage({ data: JSON.stringify({ type, turn: { role: 'assistant', id: 'a' } }) });
   const medir = async (n: number) => { for (let i = 0; i < n; i++) { t.mock.timers.tick(60); await ciclo(); } };
   turno('turn.created');
@@ -415,7 +416,8 @@ for (const stats of [false, true]) test('cauda mede silêncio por ' + (stats ? '
   await medir(4);
   assert.equal(V.audio.muted, false);
   await medir(2);
-  assert.equal(V.audio.muted, true);
+  assert.equal(V.audio.muted, false);
+  assert.equal(V.som, null);
   assert.deepEqual(eventos.filter(e => e.type === 'som.acabou').map(e => e.id), ['a']);
   audioLevel = 1;
   turno('turn.created');
@@ -423,7 +425,8 @@ for (const stats of [false, true]) test('cauda mede silêncio por ' + (stats ? '
   await medir(41);
   assert.equal(V.audio.muted, false);
   await medir(1);
-  assert.equal(V.audio.muted, true);
+  assert.equal(V.audio.muted, false);
+  assert.equal(V.som, null);
   assert.equal(eventos.filter(e => e.type === 'som.acabou').length, 2);
 });
 

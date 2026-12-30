@@ -23,13 +23,13 @@ function entrada(bot: string, linhas: string[], falhou = false): EntradaDaConfer
 }
 
 describe('conferência por regras', () => {
-  test('pronto sem ferramenta não sai; skill não aberta e verificação que não rodou entram no que falta', () => {
+  test('pronto vazio volta por falta de prova, sem cobrar skill ou verificação de página', () => {
     const c = conferirPorRegras(entrada('design', [fim('Status: pronto\nResultado: feito\nProva: olhei')]));
     assert.equal(c.veredito, 'continuar');
     assert.equal(c.semProva, true);
-    assert.equal(c.skillIgnorada, 'frontend-design');
-    assert.equal(c.falta.length, 3);
-    assert.ok(c.falta.some((f) => /verificar-design/.test(f)));
+    assert.equal(c.skillIgnorada, 'desenhar-tela');
+    assert.equal(c.falta.length, 1);
+    assert.match(c.falta[0]!, /sem criar ou rodar nada/);
   });
 
   test('entrega completa do Design passa', () => {
@@ -156,11 +156,10 @@ describe('scripts das skills de verificação', () => {
   });
 });
 
-test('anotar uma decisão não gasta uma volta abrindo skill: ele diz por que nenhuma serve', () => {
-  const faz = (prova: string) => conferirPorRegras(entrada('marketing', [uso('Edit', { file_path: 'curso/briefing.md' }), uso('Bash', { command: 'node .claude/skills/verificar-marketing/scripts/verificar-anuncios.mjs curso' }), fim(`Status: pronto\nResultado: anotei a garantia.\nProva: ${prova}`)]));
-  assert.match(faz('reli o arquivo.').falta.join(), /Nenhuma skill serve/);
-  assert.equal(faz('reli o arquivo. Nenhuma skill serve: era só anotar a decisão.').veredito, 'pronto');
-  assert.equal(faz('Nenhuma skill serve:').veredito, 'continuar', 'sem o porquê não vale');
+test('anotar uma decisão não exige justificar a ausência de skill', () => {
+  const c = conferirPorRegras(entrada('marketing', [uso('Edit', { file_path: 'curso/briefing.md' }), fim('Status: pronto\nResultado: anotei a garantia.\nProva: reli o arquivo.')]));
+  assert.equal(c.veredito, 'pronto');
+  assert.equal(c.skillIgnorada, 'copywriting');
 });
 
 test('dizer que não deu para conferir é cobrado uma vez só, e depois vale como franqueza', () => {

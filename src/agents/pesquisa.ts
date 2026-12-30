@@ -1,10 +1,14 @@
-import type { Contas, Ia } from './contas.ts';
+import { capacidade, EmReserva } from '../bots/capacidade.ts';
+import type { Conta, Contas, Ia } from './contas.ts';
+import type { Consumo } from './consumo.ts';
 import { ClaudeResearch, CodexResearch, QuotaError, type ResearchAgent } from './research.ts';
 
-type Lista = Pick<Contas, 'escolher' | 'ambiente' | 'limite' | 'lerLimite' | 'listar'>;
+type Lista = Pick<Contas, 'escolher' | 'ambiente' | 'limite' | 'lerLimite' | 'listar' | 'unica'>;
 export interface OpcoesDaPesquisa {
   contas: Lista;
+  sinal?: AbortSignal;
   usado?: (id: string) => number | undefined;
+  reserva?: Consumo['reserva'];
   criar?: (ia: Ia, env: Record<string, string>) => Pick<ResearchAgent, 'ask'>;
 }
 
@@ -17,9 +21,10 @@ const criarPadrao = (ia: Ia, env: Record<string, string>) => ia === 'claude'
 /** Pesquisa na internet com as contas ligadas no painel. No limite ou na demora, passa para a próxima e diz qual usou. */
 export async function pesquisar(pedido: string, o: OpcoesDaPesquisa, escolha?: string): Promise<{ texto: string; ia: Ia }> {
   const criar = o.criar ?? criarPadrao;
+  const sinal = o.sinal ?? new AbortController().signal;
   const avisos: string[] = [];
   let ias: Ia[] = ['claude', 'codex'];
-  let dona: { id: string; nome: string } | undefined;
+  let dona: Conta | undefined;
   if (escolha) {
     const q = limpo(escolha);
     if (q === 'claude') ias = ['claude', 'codex'];
@@ -41,9 +46,24 @@ export async function pesquisar(pedido: string, o: OpcoesDaPesquisa, escolha?: s
       if (!c || usadas.has(c.id)) { if (!usadas.size) avisos.push(`${NOME[ia]} sem conta livre`); break; }
       usadas.add(c.id);
       try {
-        const { answer } = await criar(ia, o.contas.ambiente(c.id)).ask(pedido, 'pt-BR');
-        return { ia, texto: `${answer}\n(Pesquisa feita na conta ${c.nome}, ${NOME[ia]}.${avisos.length ? ` Antes: ${avisos.join('; ')}.` : ''})` };
+        const unica = o.contas.unica(ia);
+        const reserva = unica && o.reserva;
+        const modelo = ia === 'claude' ? process.env.NIGHT_RESEARCH_CLAUDE_MODEL : process.env.NIGHT_RESEARCH_CODEX_MODEL;
+        const r = await capacidade.usar({ conta: c.id, tipo: 'fundo', sinal, unica,
+          reserva: reserva ? () => reserva(c, modelo) : undefined }, async () => {
+          const atual = (await o.contas.listar('consumo')).find(x => x.id === c.id);
+          sinal.throwIfAborted();
+          if (!atual?.ligada || atual.estado !== 'pronto' || atual.limiteAte) return null;
+          return criar(ia, o.contas.ambiente(c.id)).ask(pedido, 'pt-BR');
+        });
+        if (!r) { avisos.push(`${c.nome} indisponível`); continue; }
+        return { ia, texto: `${r.answer}\n(Pesquisa feita na conta ${c.nome}, ${NOME[ia]}.${avisos.length ? ` Antes: ${avisos.join('; ')}.` : ''})` };
       } catch (e) {
+        sinal.throwIfAborted();
+        if (e instanceof EmReserva) {
+          avisos.push(`${c.nome}: ${e.message}`);
+          break;
+        }
         if (e instanceof QuotaError) {
           o.contas.limite(c.id, o.contas.lerLimite(e.message) ?? undefined);
           avisos.push(`${c.nome} no limite`);

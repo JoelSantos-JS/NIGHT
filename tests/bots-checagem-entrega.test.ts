@@ -18,6 +18,28 @@ function entrega(nome: string, pedido: string, texto: string, resultado: string,
   return { pedido, modo: 'entrega', bot: { ...bots.get(nome)!, motor: 'codex' }, skills: [], falhou: false, transcricao: lerJsonCodex(gravacao, Infinity) };
 }
 
+test('juiz avalia uma alteração em código sem exigir skill nem anúncio', async () => {
+  const e = entrega('marketing', 'Troque o preço no script', 'Preço atualizado.', 'script.ts', 'script.ts');
+  const c = await conferir(e, { id: 'juiz', motor: 'claude', perguntar: async () => '{"veredito":"pronto"}' });
+  assert.equal(c.por, 'juiz');
+  assert.equal(c.veredito, 'pronto');
+});
+
+test('uma resposta curta pode bastar e citar um arquivo de referência sem prometê-lo', async () => {
+  const e = entrega('design', 'Qual nome de arquivo você sugere?', 'capa.html', 'Sugiro capa.html.');
+  const c = await conferir(e, { id: 'juiz', motor: 'claude', perguntar: async () => '{"veredito":"pronto"}' });
+  assert.equal(c.por, 'juiz');
+  assert.equal(regrasDuras(e.bot, mkdtempSync(join(tmpdir(), 'referencia-')), e.transcricao, c, 0).veredito, 'pronto');
+});
+
+test('leitura com resposta passa pelo juiz sem exigir a página padrão do design', async () => {
+  const e = entrega('design', 'Qual é a cor definida?', 'O fundo da tela é azul escuro.', 'Azul escuro.');
+  e.transcricao.ferramentas.push({ nome: 'comando', alvo: 'cat cores.css' });
+  const c = await conferir(e, { id: 'juiz', motor: 'claude', perguntar: async () => '{"veredito":"pronto"}' });
+  assert.equal(c.por, 'juiz');
+  assert.equal(c.veredito, 'pronto');
+});
+
 test('três ganchos na resposta bastam e a skill fica registrada', async () => {
   const e = entrega('marketing', 'Escreve três ganchos curtos de anúncio para um livro de receitas',
     '1. Jantar pronto em quinze minutos?\n2. Três ingredientes, uma festa.\n3. Transforme as sobras em almoço.', 'Três ganchos acima.');
@@ -99,6 +121,7 @@ test('envio exige alteração correspondente concluída, mesmo sem juiz', async 
   }
   for (const f of [
     { nome: 'mcp:night/email_enviar', alvo: '{}' },
+    { nome: 'mcp:night/whatsapp_avisar', alvo: '{"voz":true}' },
     { nome: 'mcp__night__app_usar', alvo: '{"ferramenta":"send_message"}' },
     { nome: 'mcp:night/chrome', alvo: '{"acao":"clicar","efeito":"enviar"}' },
   ]) {
@@ -135,12 +158,13 @@ test('o nome da operação não se perde quando o corpo do envio ultrapassa o co
   assert.equal(conferirPorRegras(e).semProva, false);
 });
 
-test('anúncio, código e documento coberto pelo esquema continuam protegidos', () => {
+test('sem juiz, só o anúncio produzido exige verificar-marketing. Skill ausente fica registrada', () => {
   for (const nome of ['anuncios.json', 'script.ts', 'curso/briefing.md']) {
     const e = entrega('marketing', 'Prepare a entrega', 'O material está dividido em três seções.', nome, nome);
     const c = conferirPorRegras(e);
-    assert.equal(c.veredito, 'continuar');
-    assert.ok(c.falta.some(f => f.includes('SKILL.md')));
+    assert.equal(c.veredito, nome === 'anuncios.json' ? 'continuar' : 'pronto');
+    assert.equal(c.skillIgnorada, 'copywriting');
+    assert.ok(!c.falta.some(f => f.includes('SKILL.md')));
     if (nome === 'anuncios.json') assert.ok(c.falta.some(f => f.includes('verificar-marketing')));
   }
 });

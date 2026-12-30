@@ -22,7 +22,7 @@ export function pedacos(texto: string, max = MAX_BYTES): string[] {
   return out;
 }
 const conteudo = (text: string) => [{ type: 'input_text', text }];
-const recado = (texto: string, channel: 'commentary' | 'speakable'): EventoDoCanal[] => pedacos(texto).map((t) => ({ type: 'session.context.append', channel, content: conteudo(t) }));
+export const recado = (texto: string, channel: 'commentary' | 'speakable'): EventoDoCanal[] => pedacos(texto).map((t) => ({ type: 'session.context.append', channel, content: conteudo(t) }));
 
 /** O que o navegador pode contar da ligação. O resto do que passa no canal não vem para cá. */
 export const DO_NAVEGADOR = ['canal.aberto', 'som.iniciou', 'som.acabou', 'som.aguardando', 'delegation.created', 'turn.created', 'turn.done', 'session.closed', 'error'];
@@ -36,7 +36,6 @@ export class VozDireta extends EventEmitter implements RpcCliente {
   private readonly thread = randomUUID();
   private regra = '';
   private viva = true;
-  private recusada = false;
   private versaoDaConta?: number;
   private readonly vistos = new Set<string>();
   /** A voz com que abriu de verdade (a conta pode recusar a do bot). */
@@ -97,11 +96,11 @@ export class VozDireta extends EventEmitter implements RpcCliente {
   }
   responderErro(id: number | string, _code: number, message: string): void { this.responder(id, { contentItems: [{ text: message }] }); }
 
-  /** Refaz só o áudio recusado, preservando a ligação e os outros canais. */
+  /** Refaz só o áudio perdido ou recusado, preservando a ligação e os outros canais. */
   async reabrir(sdp: string): Promise<string> {
-    if (!this.recusada || !this.viva || this.versaoDaConta !== this.conta.versaoDaConta) throw new Error('não há ligação aberta');
-    this.recusada = false;
+    if (!this.viva || this.versaoDaConta !== this.conta.versaoDaConta) throw new Error('não há ligação aberta');
     const r = await this.conta.abrirVoz(sdp, this.regra, this.voz ?? VOZ_RESERVA);
+    if (!this.viva || this.versaoDaConta !== this.conta.versaoDaConta) throw new Error('não há ligação aberta');
     this.modelo = r.modelo ?? null;
     this.voz = r.voz;
     await this.pedir('thread/realtime/appendText', { text: this.regra });
@@ -144,7 +143,6 @@ export class VozDireta extends EventEmitter implements RpcCliente {
     else if (e.type === 'error' && e.antes === true && recusouModelo(String((e.error as { code?: unknown })?.code))) {
       if (!this.viva || this.versaoDaConta !== this.conta.versaoDaConta) return;
       this.conta.recusouNaAbertura?.(this.modelo);
-      this.recusada = true;
     } else if (e.type === 'error') console.error(`[voz] aviso do ChatGPT: ${String((e.error as { code?: unknown } | undefined)?.code ?? 'sem código').slice(0, 80)}`);
   }
 

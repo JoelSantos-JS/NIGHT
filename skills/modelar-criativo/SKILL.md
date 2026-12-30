@@ -5,6 +5,7 @@ description: Use para criar anúncio em vídeo ou imagem de uma oferta modelada,
 
 # Modelar criativo
 
+Antes de criar o anúncio ou criativo, consulte `especialistas_buscar` e cite o canal, o minuto e o link da ideia que usar.
 O criativo é a peça que mais pesa na venda. Comece pelos anúncios que estão há mais tempo no ar: quem paga meses pelo mesmo anúncio não paga à toa.
 
 ## 0. Já tem anúncio nosso no ar? Comece por ele
@@ -36,6 +37,7 @@ Leia o último `resultados.md` do Trafego (ou os números que o Joel mandar) ant
 Copie só trecho curto, para estudo. O que se repete entre os mais antigos é a pista do que segura a venda.
 
 ## 3. Faça os nossos
+- Se houver `raio-x-do-publico`, ligue cada gancho a uma dor do `publico.md`.
 - Mantenha o esqueleto do que está vendendo: tipo de gancho, ordem das cenas, ritmo, momento em que o produto aparece, chamada. Troque a fala, a pessoa, o lugar e a gravação: tudo nosso.
 - No começo, ângulos diferentes, com um gancho cada (as cinco pessoas, abaixo). Trocar só o gancho não ensina nada. Variação vem depois que um ganhar.
 - Deixe mais forte: gancho que se entende sem som, produto em uso mais cedo, cena mais específica, frase real do público.

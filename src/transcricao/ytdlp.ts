@@ -19,18 +19,30 @@ export interface Metadados {
 }
 
 export class FalhaDoYtDlp extends Error {
-  constructor(readonly tipo: 'sem-ytdlp' | 'login' | 'indisponivel' | 'outro', mensagem: string) {
+  constructor(readonly tipo: 'sem-ytdlp' | 'login' | 'indisponivel' | 'limite' | 'outro', mensagem: string) {
     super(mensagem);
   }
 }
 
 export const binYtDlp = () => process.env.NIGHT_YTDLP || 'yt-dlp';
 
+export function conferirLimite(mensagem: string) {
+  const recusa = /\b(?:403|429)\b/.exec(mensagem) ?? /too many requests|confirm you.re not a bot|captcha|verificação|limite de acesso/i.exec(mensagem);
+  if (!recusa) return;
+  const motivo = /tunnel connection failed|proxy/i.test(mensagem)
+    ? 'Este computador não deixa chegar no site do vídeo' : 'Limite de acesso ou verificação';
+  throw new FalhaDoYtDlp('limite', motivo + ' (' + recusa[0] + ')');
+}
+
 /** O YouTube passou a exigir um motor de JavaScript. O yt-dlp só usa o Deno sozinho; o DarkLune já roda num Node, então empresta o dele. */
 async function chamar(executar: Executar, args: string[], cwd: string, sinal: AbortSignal) {
+  args = ['--ignore-config', '--retries', '0', '--extractor-retries', '0', ...args.slice(1)];
   const s = await executar({ bin: binYtDlp(), args, cwd, env: process.env }, sinal);
+  conferirLimite(s.stderr);
   if (s.code === 0 || !/javascript runtime|js runtime|challenge solving|nsig|n challenge/i.test(s.stderr)) return s;
-  return executar({ bin: binYtDlp(), args: ['--ignore-config', '--js-runtimes', `node:${process.execPath}`, ...args.filter((a) => a !== '--ignore-config')], cwd, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } }, sinal);
+  const segunda = await executar({ bin: binYtDlp(), args: ['--ignore-config', '--js-runtimes', `node:${process.execPath}`, ...args.filter((a) => a !== '--ignore-config')], cwd, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } }, sinal);
+  conferirLimite(segunda.stderr);
+  return segunda;
 }
 
 /** Erro do yt-dlp em português, com o que o Joel pode fazer. */
@@ -53,42 +65,55 @@ export async function metadados(executar: Executar, url: string, cwd: string, si
   const s = await chamar(executar, ['--ignore-config', '-J', '--no-playlist', '--skip-download', '--no-warnings', '--', url], cwd, sinal);
   if (s.code !== 0) throw explicar(s.stderr, s.code);
   let m: Metadados;
-  try {
-    m = JSON.parse(s.stdout) as Metadados;
-  } catch {
-    throw new FalhaDoYtDlp('outro', 'O yt-dlp não devolveu os dados do vídeo.');
-  }
+  try { m = JSON.parse(s.stdout); }
+  catch { throw new FalhaDoYtDlp('outro', 'O yt-dlp não devolveu os dados do vídeo.'); }
   if (m._type === 'playlist') throw new FalhaDoYtDlp('outro', 'O link é de uma lista; mande o link de um vídeo só.');
   return m;
 }
 
-/** Baixa só a legenda escolhida para a pasta; devolve o caminho do arquivo. */
-export async function baixarLegenda(executar: Executar, url: string, e: Escolha, pasta: string, sinal: AbortSignal): Promise<string> {
-  const s = await chamar(executar, ['--ignore-config', '--skip-download', '--no-playlist', '--no-warnings', e.auto ? '--write-auto-subs' : '--write-subs',
-      '--sub-langs', e.idioma, '--sub-format', 'vtt/srt/best', '-o', path.join(pasta, 'legenda.%(ext)s'), '--', url], pasta, sinal);
-  if (s.code !== 0) throw explicar(s.stderr, s.code);
-  const arquivo = existsSync(pasta) ? readdirSync(pasta).find((f) => /^legenda\..+\.(vtt|srt)$/i.test(f)) : undefined;
-  if (!arquivo) throw new FalhaDoYtDlp('outro', 'O yt-dlp terminou mas não gravou a legenda.');
-  return path.join(pasta, arquivo);
+export function baixarLegenda(executar: Executar, url: string, e: Escolha, pasta: string, sinal: AbortSignal) {
+  return baixarMidia(executar, url, pasta, sinal, 'legenda', ['--skip-download', e.auto ? '--write-auto-subs' : '--write-subs',
+    '--sub-langs', e.idioma, '--sub-format', 'vtt/srt/best']);
 }
 
-/** Baixa só o áudio (quando não há legenda e ninguém pediu para ver o vídeo). */
-export async function baixarAudio(executar: Executar, url: string, pasta: string, sinal: AbortSignal): Promise<string> {
-  return baixarMidia(executar, url, pasta, sinal, 'audio', ['-f', 'ba/b']);
+type Faixa = { inicio: number; fim: number };
+const recorte = (f?: Faixa) => f ? ['--download-sections', `*${f.inicio}-${f.fim}`, '--force-keyframes-at-cuts'] : [];
+
+export function baixarAudio(executar: Executar, url: string, pasta: string, sinal: AbortSignal, faixa?: Faixa): Promise<string> {
+  return baixarMidia(executar, url, pasta, sinal, 'audio', ['-f', 'ba/b', ...recorte(faixa)]);
 }
 
-/** Baixa o vídeo em qualidade baixa (até 480p; basta para ver o que aparece e ler o texto da tela), com o áudio. */
-export async function baixarVideo(executar: Executar, url: string, pasta: string, sinal: AbortSignal): Promise<string> {
-  return baixarMidia(executar, url, pasta, sinal, 'video',
-    ['-f', 'bv*[height<=480]+ba/b[height<=480]/wv*+ba/w/b', '--merge-output-format', 'mp4']);
+// A transcrição tradicional também tira o áudio deste arquivo.
+export function baixarVideo(executar: Executar, url: string, pasta: string, sinal: AbortSignal) {
+  return baixarMidia(executar, url, pasta, sinal, 'video', ['-f', 'bv*[height<=480]+ba/b[height<=480]/wv*+ba/w/b', '--merge-output-format', 'mp4']);
+}
+
+class AcimaDoLimite extends Error {}
+
+export async function baixarImagem(executar: Executar, url: string, pasta: string, sinal: AbortSignal, faixa: Faixa, tela: boolean, duracao: number) {
+  const altura = tela ? 1080 : 480;
+  const formato = ['-f', 'bv*[height<=' + altura + ']/b[height<=' + altura + ']'];
+  const curto = duracao > 900 && faixa.fim - faixa.inicio <= 60;
+  const baixar = async (cortar: boolean) => ({
+    video: await baixarMidia(executar, url, pasta, sinal, cortar ? 'recorte' : 'video', cortar ? [...formato, ...recorte(faixa)] : formato),
+    inicio: cortar ? 0 : faixa.inicio,
+  });
+  try { return await baixar(curto); } catch (e) {
+    sinal.throwIfAborted();
+    if (!curto && !(e instanceof AcimaDoLimite)) throw e;
+    return baixar(!curto);
+  }
 }
 
 async function baixarMidia(executar: Executar, url: string, pasta: string, sinal: AbortSignal, nome: string, formato: string[]): Promise<string> {
-  const ja = existsSync(pasta) ? readdirSync(pasta).find((f) => new RegExp(`^${nome}\\.(?!part$|ytdl$)[a-z0-9]+$`, 'i').test(f)) : undefined;
+  const padrao = nome === 'legenda' ? /^legenda\..+\.(vtt|srt)$/i : new RegExp(`^${nome}\\.(?!part$|ytdl$)[a-z0-9]+$`, 'i');
+  const encontrar = () => existsSync(pasta) && readdirSync(pasta).find(f => padrao.test(f));
+  const ja = encontrar();
   if (ja) return path.join(pasta, ja);
   const s = await chamar(executar, ['--ignore-config', '--no-playlist', '--no-warnings', '--max-filesize', '400M', ...formato, '-o', path.join(pasta, `${nome}.%(ext)s`), '--', url], pasta, sinal);
+  if (/larger than max-filesize|exceeds? (?:the )?max(?:imum)? file ?size/i.test(s.stdout + '\n' + s.stderr)) throw new AcimaDoLimite('Arquivo acima de 400 MB.');
   if (s.code !== 0) throw explicar(s.stderr, s.code);
-  const arquivo = readdirSync(pasta).find((f) => new RegExp(`^${nome}\\.(?!part$|ytdl$)[a-z0-9]+$`, 'i').test(f));
-  if (!arquivo) throw new FalhaDoYtDlp('outro', `O yt-dlp terminou mas não gravou o ${nome === 'video' ? 'vídeo' : 'áudio'}.`);
+  const arquivo = encontrar();
+  if (!arquivo) throw new FalhaDoYtDlp('outro', 'O yt-dlp terminou sem gravar o arquivo de ' + (nome === 'audio' ? 'áudio' : nome) + '.');
   return path.join(pasta, arquivo);
 }

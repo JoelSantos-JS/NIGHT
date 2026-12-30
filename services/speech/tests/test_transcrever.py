@@ -17,6 +17,25 @@ def test_trecho_normalizado_marcado_e_silencio_fora():
     assert transcrever.segmento(0, 1, "obrigado", -1.5, 0.95) is None  # alucinação no silêncio
 
 
+def test_le_o_webm_que_o_navegador_grava():
+    import tempfile
+
+    import av
+    import numpy as np
+
+    arq = os.path.join(tempfile.mkdtemp(), "g.webm")
+    with av.open(arq, "w") as c:
+        faixa = c.add_stream("libopus", rate=48000, layout="mono")
+        tom = (np.sin(np.arange(48000) * 0.05) * 0.5).astype("float32").reshape(1, -1)
+        for i in range(0, 48000, 960):
+            q = av.AudioFrame.from_ndarray(tom[:, i:i + 960].copy(), format="flt", layout="mono")
+            q.sample_rate, q.pts = 48000, i
+            c.mux(faixa.encode(q))
+        c.mux(faixa.encode(None))
+    lido = transcrever.som(arq)
+    assert not isinstance(lido, str) and abs(len(lido) - 16000) < 800 and abs(lido).max() > 0.3
+
+
 def test_motor_local_com_whisper_falso():
     class Seg:
         def __init__(self, a, b, t, lp=-0.2, ns=0.0):
@@ -35,7 +54,11 @@ def test_motor_local_com_whisper_falso():
 
     import types
     sys.modules["faster_whisper"] = types.SimpleNamespace(WhisperModel=Modelo)
-    r = transcrever.local("x.wav", None, "small")
+    ler, transcrever.som = transcrever.som, lambda a: a
+    try:
+        r = transcrever.local("x.wav", None, "small")
+    finally:
+        transcrever.som = ler
     assert r["motor"] == "faster-whisper:small" and r["idioma"] == "pt"
     assert [s["texto"] for s in r["segmentos"]] == ["gancho forte", "compre agora"]
     assert r["segmentos"][1]["baixa_confianca"] is True
@@ -64,6 +87,7 @@ def test_linha_de_comando():
 
 if __name__ == "__main__":
     test_trecho_normalizado_marcado_e_silencio_fora()
+    test_le_o_webm_que_o_navegador_grava()
     test_motor_local_com_whisper_falso()
     test_linha_de_comando()
     print("ok")

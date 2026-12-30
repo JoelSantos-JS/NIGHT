@@ -11,13 +11,14 @@ import type { MensagemCasa } from '../casa/store.ts';
 export const MAX_NA_CALL = 6;
 
 export interface AcaoDaLigacao {
-  acao: 'ver' | 'trazer' | 'tirar' | 'encerrar' | 'passar' | 'roda' | 'roda_parar' | 'pedir_saida' | 'velocidade';
+  acao: 'ver' | 'trazer' | 'tirar' | 'encerrar' | 'passar' | 'roda' | 'roda_parar' | 'pedir_saida' | 'velocidade' | 'gravar_recado';
   /** Só em velocidade. */
   velocidade?: string;
   minutos?: number;
   posicoes?: Record<string, Lado>;
   continuar?: boolean;
   fala?: string;
+  resultado?: string;
   bots?: string[];
 }
 
@@ -80,6 +81,9 @@ export interface ControleDaLigacao {
   resultado?(texto: string): void;
   /** Esta resposta entregou a palavra a outro bot, que fala no lugar dela. */
   passouPalavra?: boolean;
+  /** Houve ferramenta além da própria ligação. */
+  trabalhouNaFala?: boolean;
+  resultadoAoPassar?: string;
 }
 
 interface ControleDaRodada extends ControleDaLigacao {
@@ -88,8 +92,8 @@ interface ControleDaRodada extends ControleDaLigacao {
 
 export interface DepsDaCall {
   aquecer?(vida: AbortSignal): void;
-  /** O que vale para toda voz desta ligação (a velocidade da fala). */
-  extraDaRegra?(): string;
+  /** Contexto comum para as vozes depois que o servidor voltou. */
+  historico?: string;
   /** Verdadeiro se alguma voz recebeu. */
   mudarRitmo?(velocidade: string): boolean | Promise<boolean>;
   /** O que este bot pensa do assunto antes de ouvir os outros. Sem isso todos seguem quem falou primeiro. */
@@ -170,7 +174,7 @@ function citados(texto: string, presentes: string[]): string[] {
 /** Quem foi chamado pelo nome, solto na frase: "Marketing, ..." ou "..., Marketing?". Falar de alguém no meio da frase não chama. */
 function chamadoPeloNome(texto: string, presentes: string[]): string[] {
   const nomes: string[] = [];
-  for (const parte of texto.split(/[,;:!?\n]+|\.+(?=\s|$)/)) {
+  for (const parte of texto.split(/[,;:!?\n.]+/)) {
     const [nome] = citados(parte, presentes);
     if (!nome || nomes.includes(nome)) continue;
     const dito = normalizar(parte);
@@ -197,11 +201,14 @@ export function gravarPapo(casa: Casa): NonNullable<DepsDaCall['gravar']> {
   };
 }
 
+const ENTREGAR = 'Escreva o resultado completo na resposta final. Ele fica na conversa sem interromper quem está falando.';
 const PASSAR = [
   'Quando Joel quiser que vocês conversem entre si, discutam, debatam ou façam reunião NA LIGAÇÃO, use ligacao com acao roda uma vez, fala com a proposta exata e bots com todos os participantes (vazio para todos os presentes).',
   'Se pedir lados, defina posicoes por id conforme o pedido. Se só deu quantidades, escolha quem fica a favor e contra, inclusive você se participar. Sem lados, omita posicoes.',
   'As vozes revezam sozinhas até o prazo ou até ele mandar parar. Nesse caso use roda_parar sem desligar. Se ele só corrigir ou complementar, a roda ativa já recebe a fala e segue sozinha. Para retomar a interrompida use roda com continuar=true.',
-  'Para ouvir outra pessoa use ligacao com acao passar, bots com um id presente e fala com a pergunta pendente. Quando ele mandar alguém sair, use ligacao com acao pedir_saida e cada um se despede e sai sozinho. Use tirar só se ele pediu que você tire. Ao trazer, pedir saída, iniciar roda ou passar, escreva só um traço.',
+  'Se Joel chama, procura ou cobra a resposta de outro presente, mesmo citando você, use ligacao com acao passar, bots com o id dele e fala com a pergunta pendente. Deixe o colega responder. Só mencionar alguém não é chamar.',
+  'Quando ele mandar alguém sair, use ligacao com acao pedir_saida e cada um se despede e sai sozinho. Use tirar só se ele pediu que você tire.',
+  'Se pesquisou ou usou outra ferramenta antes de passar, inclua sua resposta completa no campo resultado de ligacao. Só escreva um traço se já entregou o resultado ou se apenas mexeu na ligação.',
 ].join(' ');
 const REAGIR = 'Sua vez. Reaja de verdade ao que acabaram de dizer, do seu jeito e no tamanho que pedir: rir, zoar, duvidar, contar um caso, trazer ideia sua, mudar o rumo, cutucar um colega pelo nome ou admitir que ele te pegou. Diga o que você pensa, não o que o cargo diria. Defenda até te convencerem. Não repita, não resuma, não dê lista de sugestões nem narre seu nome antes da fala. Sem delegar. Se Joel falar, responda a ele.'
 const DESPEDIR = 'Joel pediu que você saia da ligação. Despeça-se agora em poucas palavras, do seu jeito, sem perguntar nada. Você sai por conta própria logo em seguida.';
@@ -275,6 +282,8 @@ interface Roda {
   timer?: NodeJS.Timeout;
 }
 
+const outraFerramenta = (nome: string): boolean => !['ligacao', 'mcp:night/ligacao', 'mcp__night__ligacao'].includes(nome);
+
 const fezAlgo = (meta?: Record<string, unknown>): boolean =>
   meta?.pediuSintese === true || [meta?.passos, meta?.arquivos, meta?.gravado, meta?.aprendeu, meta?.mostras, meta?.mudancas, meta?.guardou, meta?.ajuda, meta?.comprovantes, meta?.filhos, meta?.recusados]
     .some(itens => Array.isArray(itens) && itens.length > 0);
@@ -334,13 +343,14 @@ export function conversaDaEquipe(casa: Casa): DepsDaCall['responder'] {
           'Conserto do DarkLune começa com obra_comecar. Passe outros trabalhos demorados ao bot certo agora.',
           controle.jaDisse && `A sua voz já falou isto a Joel antes de te entregar a fala: ${JSON.stringify(controle.jaDisse)}. Se era só papo ou pergunta e isso já responde, escreva exatamente "${SO_CONCORDOU}". Se ele pediu qualquer coisa para fazer ou conferir, faça e conte só o resultado.`,
           controle.resumo && 'Reformulação interna da voz, sem nova ordem do Joel: ' + controle.resumo,
-          controle.complementoDe && `${MESMA_FALA} O trecho anterior já teve sua vez. Não repita o resultado. Se for só ajuste, escreva só um traço. Só para uma nova resposta ou resultado, comece o texto com ${MARCA_RESPOSTA} seguido da resposta. Trecho anterior de Joel: ${JSON.stringify(controle.complementoDe.texto)}`,
           controle.livre ? PASSAR + ' Presentes além de você: ' + outros.join(', ') :
           outros.length && i + 1 < limite
             ? `Presentes além de você: ${outros.join(', ')}. Só se Joel pediu uma discussão e ainda há algo a acrescentar, termine com @id de um colega para reagir. Pode voltar a quem falou. Não passe a palavra por rotina, ao convidar alguém ou ao responder uma pergunta individual.`
             : 'Encerre sem passar a palavra.',
           controle.contextoRoda,
           anterior && `Um colega te passou a palavra. Joel não fez outro pedido. Reaja diretamente ao último colega. Concorde com um motivo, discorde ou complete. Não repita ações. Se acabou, escreva só um traço. Fala anterior de ${anterior}`,
+          // A retomada de voz só leva o fim do contexto.
+          controle.complementoDe && `${MESMA_FALA} O trecho anterior já teve sua vez. Não repita o resultado. Se for só ajuste, escreva só um traço. Só para uma nova resposta ou resultado, comece o texto com ${MARCA_RESPOSTA} seguido da resposta. Trecho anterior de Joel: ${JSON.stringify(controle.complementoDe.texto)}`,
         ].filter(Boolean).join('\n');
         // Ao desligar, a réplica passada de um bot a outro perde o sentido. O pedido de Joel termina por escrito.
         controle.aoDesligar = async () => {
@@ -356,9 +366,21 @@ export function conversaDaEquipe(casa: Casa): DepsDaCall['responder'] {
             }
           }
         };
+        // Um complemento reutiliza o controle, mas tem sua própria resposta.
+        delete controle.resultadoAoPassar;
+        delete controle.trabalhouNaFala;
         let r = await casa.conversas.vez(bot, m, instrucao, i > 0, controle);
-        // Silêncio só vale para concordância, complemento ou depois de uma ação. Joel nunca fica sem resposta.
-        if (i === 0 && !controle.complementoDe && r.estado === 'feita' && calou(r.texto) && !fezAlgo(r.meta) && !controle.passouPalavra && controle.aberta()) {
+        const entrega = controle.resultadoAoPassar;
+        const mudo = calou(r.texto) || concordou(r.texto);
+        if (entrega && r.estado !== 'parada' && !r.texto.includes(entrega)) {
+          // Guarde o resultado na própria mensagem, sem tomar o microfone de volta.
+          await casa.store.mudarMensagem(r.id, { texto: mudo ? entrega : entrega + '\n\n' + r.texto });
+          casa.eventos.emitir({ tipo: 'mensagem', canal, id: r.id });
+        } else if (controle.passouPalavra && r.estado === 'feita' && mudo && controle.aberta() &&
+            (controle.trabalhouNaFala || (Array.isArray(r.meta?.passos) && r.meta.passos.some(p => outraFerramenta(p.nome))))) {
+          // Algumas ferramentas só aparecem na transcrição final.
+          r = await casa.conversas.vez(bot, m, 'Você já passou a palavra. Entregue agora por escrito o resultado do trabalho deste pedido, sem repetir ações nem mexer na ligação. Se faltarem dados, diga o que faltou.', false, controle);
+        } else if (i === 0 && !controle.complementoDe && r.estado === 'feita' && calou(r.texto) && !fezAlgo(r.meta) && !controle.passouPalavra && controle.aberta()) {
           if (r.id) await casa.store.mudarMensagem(r.id, { estado: 'parada', texto: '', meta: { seguiu: true } });
           r = await casa.conversas.vez(bot, m, instrucao + '\nVocê ficou em silêncio e Joel está esperando. Responda à fala dele em uma frase, com o estado real.', false, controle);
         }
@@ -631,7 +653,7 @@ export class CallComBots {
     const temPalavra = () => this.aberta && this.com === bot && this.entradas.get(bot) === entrada;
     const emCurso = new Map<string, FalaEmCurso>();
     return {
-      voz: ficha.voz, regra: regraDoBot(ficha, this.o.extraDaRegra?.() ?? '', true, true), quem: bot, livre: true,
+      voz: ficha.voz, regra: regraDoBot(ficha, '', true, true), quem: bot, livre: true,
       pelaTranscricao: true, pausaMs: 300, temPalavra,
       turno: (papel, id, terminou) => {
         if (!temPalavra()) return;
@@ -853,12 +875,16 @@ export class CallComBots {
 
   get convidados(): string[] { this.conferirEquipe(); return [...this.dentro]; }
   get emAndamento(): boolean { this.conferirEquipe(); return this.aberta; }
+  get paraRecorte() {
+    const bot = this.o.livre ? this.com : this.o.lead;
+    return { bot, dizer: (texto: string) => this.resultado(texto, undefined, bot) };
+  }
 
   private presentes(): string[] {
     return [this.o.lead, ...this.dentro];
   }
 
-  comecar(): void {
+  comecar(palavra?: string): void {
     if (!this.aberta) return;
     const desligar = this.o.responder.aoMudarEquipe?.(() => this.conferirEquipe());
     if (desligar) this.vida.signal.addEventListener('abort', desligar, { once: true });
@@ -866,7 +892,9 @@ export class CallComBots {
     if (this.aberta) this.o.aquecer?.(this.vida.signal);
     if (this.aberta && this.o.comecaCom?.length) {
       this.entrar(this.o.comecaCom, false);
+      if (this.o.livre && palavra && this.dentro.includes(palavra)) this.passar(palavra, '');
     }
+    if (this.aberta && !this.dentro.length) this.anunciar();
   }
 
   private anunciar(): void {
@@ -1062,6 +1090,11 @@ export class CallComBots {
 
     const { acao } = pedido;
     const bots = acao === 'roda' && !pedido.bots?.length ? this.presentes() : pedido.bots;
+    if (acao === 'gravar_recado') {
+      // A fala que abriu o gravador acompanha o anexo, inclusive o destinatário. Nunca use texto sugerido pela ferramenta.
+      this.o.principal.anunciar({ tipo: 'gravarRecado', em: Date.now(), pedido: pergunta?.texto ?? '' });
+      return 'Pedi ao painel para gravar. Aguarde em silêncio até chegar o anexo. Nada foi enviado.';
+    }
     if (acao === 'velocidade') {
       if (!ehRitmo(pedido.velocidade)) return 'Escolha calma, normal, rapida ou muito.';
       return await this.o.mudarRitmo?.(pedido.velocidade) ? 'Velocidade alterada para a próxima frase.' : 'Não consegui mudar a velocidade da fala.';
@@ -1231,7 +1264,10 @@ export class CallComBots {
       aguardarVez: () => this.falando || this.o.principal.direta ? this.fila : Promise.resolve(),
       prepararVoz: (bot) => { if (vale()) this.pedirVoz(bot); },
       silenciar: () => { clearTimeout(timer); avisar(); },
-      passo: () => { controle.trabalho = true; },
+      passo: (_, nome) => {
+        controle.trabalho = true;
+        if (outraFerramenta(nome)) controle.trabalhouNaFala = true;
+      },
       corrigir: (bot, texto) => {
         if (vida.aborted || !this.aberta || vez !== this.calado || palavra !== this.vezDaPalavra || !this.presentes().includes(bot)) return;
         void (bot === this.o.lead && !this.o.filaUnica ? this.o.principal.dizer(texto) : this.dizer(bot, texto, vez, this.entradas.get(bot)!)).catch(() => {});
@@ -1248,7 +1284,8 @@ export class CallComBots {
       },
       mexer: (pedido) => {
         controle.trabalho = true;
-        if (controle.passouPalavra && (pedido.acao === 'trazer' || pedido.acao === 'passar' || pedido.acao === 'roda')) return Promise.resolve(`A palavra já está com ${nomeDoBot(this.com)}. Não diga mais nada.`);
+        const precisaEscrever = () => controle.trabalhouNaFala && !controle.resultadoAoPassar;
+        if (controle.passouPalavra && (pedido.acao === 'trazer' || pedido.acao === 'passar' || pedido.acao === 'roda')) return Promise.resolve(`A palavra já está com ${nomeDoBot(this.com)}. ${precisaEscrever() ? ENTREGAR : 'Não diga mais nada.'}`);
         if (!vale() || palavra !== this.vezDaPalavra) return Promise.resolve('Esta fala já terminou ou foi interrompida.');
         const resposta = this.mexer(pedido, fala);
         // Quem passou a palavra se cala, mesmo se a pessoa pedida já estava com ela.
@@ -1257,7 +1294,12 @@ export class CallComBots {
           if ((pedido.acao === 'trazer' || pedido.acao === 'passar') && (palavra !== this.vezDaPalavra || (this.o.livre && this.com !== quem))) controle.passouPalavra = true;
         };
         passou();
-        return resposta.then(r => { passou(); return r; });
+        return resposta.then(r => {
+          passou();
+          if (!controle.passouPalavra) return r;
+          if (pedido.resultado && !calou(pedido.resultado) && !concordou(pedido.resultado)) controle.resultadoAoPassar = pedido.resultado;
+          return precisaEscrever() ? r + ' ' + ENTREGAR : r;
+        });
       },
       presentes: () => vale() ? this.presentes() : [],
       aberta: vale,
@@ -1313,7 +1355,7 @@ export class CallComBots {
       if (palavra !== this.vezDaPalavra) return { texto: '', calado: true };
       // Sem o nome solto na frase, quem tem a palavra entende o pedido e passa com ligacao.
       const pelos = resumo ? [] : chamadoPeloNome(texto, presentes);
-      const destino = pelos.includes(this.com) ? undefined : pelos[0];
+      const destino = pelos.find(nome => nome !== this.com);
       if (destino) {
         // A voz nova pode precisar entregar essa mesma pergunta ao agente dela.
         this.passar(destino, 'Responda agora à última fala de Joel, como se tivesse ouvido diretamente. Se for trabalho ou dado da casa, entregue ao seu agente.', { pergunta: fala });
@@ -1544,7 +1586,8 @@ export class CallComBots {
       await anterior?.pararTudo();
       if (!vale()) throw new Error(`o bot ${bot} saiu da ligação`);
       const sessao = await voz.iniciar(sdp, {
-        ...(this.o.livre ? this.opcoesLivres(bot) : { voz: b.voz, regra: [regraDoFalante(b), this.o.extraDaRegra?.()].filter(Boolean).join('\n'), quem: bot, ouvir: false }),
+        ...(this.o.livre ? this.opcoesLivres(bot) : { voz: b.voz, regra: regraDoFalante(b), quem: bot, ouvir: false }),
+        historico: this.o.historico,
         aoFechar: () => {
           if (!this.o.livre || !vale()) return;
           if (this.com === bot) this.voltar();
@@ -1555,9 +1598,11 @@ export class CallComBots {
       if (!vale()) throw new Error(`o bot ${bot} saiu da ligação`);
       // O SDP não garante que o navegador já possa mandar o texto para a voz.
       p.pronta = !voz.direta;
+      if (anterior && this.o.livre && this.com === bot) this.ordem ??= { texto: '' };
       if (p.pronta && this.esperando?.bot === bot) this.esperando.acordar();
       return sessao;
     } catch (erro) {
+      if (vale() && this.o.livre && this.com === bot) this.voltar();
       if (this.vozes.get(bot) === voz) this.vozes.delete(bot);
       await voz.pararTudo().catch(() => {});
       throw erro;

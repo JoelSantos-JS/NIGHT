@@ -1,7 +1,7 @@
 // O primeiro uso: quem nunca mexeu com isso escolhe o que quer fazer, responde poucas perguntas e o DarkLune monta o
 // grupo com os bots certos e um passo de cada vez. Cada passo é um pedido pronto; nada roda sem a pessoa apertar.
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { Guarda } from './guarda.ts';
 import path from 'node:path';
 import { definirDono, definirIdioma } from '../core/dono.ts';
 
@@ -78,11 +78,14 @@ interface Guardado { nome?: string; idioma?: string; pulou?: boolean; projetos: 
 const limpo = (v: unknown, n: number) => (typeof v === 'string' ? v.replace(/[\u0000-\u0008\u000b-\u001f]/g, ' ').trim().slice(0, n) : '');
 
 export class Comeco {
-  private readonly arquivo: string;
-  constructor(pasta: string, private readonly o: { bots: () => string[]; criarGrupo: (nome: string, bots: string[], topico: string) => Promise<{ id: string }>; enviar: (canal: string, bot: string, texto: string) => Promise<unknown> }) { this.arquivo = path.join(pasta, 'comeco.json'); definirDono(this.nome()); definirIdioma(this.idioma()); }
+  private readonly arquivo: Guarda<Partial<Guardado>>;
+  constructor(pasta: string, private readonly o: { bots: () => string[]; criarGrupo: (nome: string, bots: string[], topico: string) => Promise<{ id: string }>; enviar: (canal: string, bot: string, texto: string) => Promise<unknown> }) {
+    this.arquivo = new Guarda(path.join(pasta, 'comeco.json'), () => ({}));
+    definirDono(this.nome()); definirIdioma(this.idioma());
+  }
 
-  private ler(): Guardado { try { return { projetos: [], ...(JSON.parse(readFileSync(this.arquivo, 'utf8')) as object) }; } catch (e) { if (existsSync(this.arquivo)) throw e; return { projetos: [] }; } }
-  private gravar(g: Guardado): void { mkdirSync(path.dirname(this.arquivo), { recursive: true }); writeFileSync(this.arquivo, `${JSON.stringify(g, null, 2)}\n`); }
+  private ler(): Guardado { return { projetos: [], ...this.arquivo.ler() }; }
+  private gravar(g: Guardado): void { this.arquivo.gravar(g); }
 
   idioma(): string { return this.ler().idioma ?? 'pt'; }
   salvarIdioma(v: unknown): void { if (v !== 'pt' && v !== 'en') throw new Error('idioma que o DarkLune ainda não tem'); this.gravar({ ...this.ler(), idioma: v }); definirIdioma(v); }

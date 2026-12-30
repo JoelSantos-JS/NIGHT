@@ -1,7 +1,10 @@
+import { medirOperacao } from '../app/operacao.ts';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
+import { Guarda } from './guarda.ts';
 import { setTimeout as esperar } from 'node:timers/promises';
 import path from 'node:path';
+import { TESTE_OBRA_CODEX } from '../bots/prompt.ts';
 import type { Orquestra } from '../bots/orquestra.ts';
 import { pessoalDoCodex } from '../agents/contas.ts';
 import { noNucleo, type Conferida, type Melhorias } from './melhorias.ts';
@@ -12,7 +15,7 @@ type IA = 'claude' | 'codex';
 type Motor = IA | 'juntos';
 type Plano = { motor?: Motor; arquivos?: string[] };
 type Medida = 'copia' | 'implementacao' | 'revisao' | 'testes' | 'instalacao';
-type ContaObra = { ia: IA; limiteAte: string | null; id?: string; nome?: string; pasta?: string | null; usado?: number };
+type ContaObra = { ia: IA; limiteAte: string | null; id?: string; nome?: string; pasta?: string | null; usado?: number; daVoz?: boolean; primeira?: boolean; reservaAte?: number };
 type Tamanho = keyof typeof TEMPO;
 type Origem = { bot: string; canal: string; fio: string | null };
 type Etapa = 'fila' | 'achando a causa' | 'escrevendo' | 'testando' | 'revisando' | 'esperando' | 'aguardando seu sim' | 'reabrindo';
@@ -20,6 +23,7 @@ interface Obra extends Origem, Plano {
   conta?: string; contaId?: string; temposMs?: Partial<Record<Medida, number>>; aprovada?: string;
   id: string; pedido: string; tamanho: Tamanho; criada: number; inicio?: number; etapa: Etapa; dele: boolean;
   copia?: string; ia?: IA; voltas: number; revisoes: number; resumo: string; problemas: string;
+  reservaDesde?: number; liberada?: boolean;
   ate?: number; refeita?: boolean; voltou?: boolean; antiga?: string; falha?: string;
 }
 type Parada = Pick<Obra, 'id' | 'pedido' | 'tamanho' | 'antiga' | 'arquivos' | 'motor'> & { motivo: string };
@@ -58,11 +62,12 @@ interface Opcoes {
   agora?: () => number;
 }
 
-const TRABALHO = `Conserte ou amplie o DarkLune nesta cópia. Leia .pedido-da-obra.txt. Continue o que já estiver feito.
+const trabalho = (ia: IA) => `Conserte ou amplie o DarkLune nesta cópia. Leia .pedido-da-obra.txt e .andamento-da-obra.md antes de começar. Continue o que já foi feito sem repetir tentativas que falharam. Ao fim atualize o andamento em poucas linhas com o que fez, o que falhou e o motivo, e o próximo passo.
+Aqui não há git e o programa calcula a diferença.
 src/casa cuida das conversas e ferramentas, src/bots dos bots, src/app do servidor e src/app/tela da interface.
 Reproduza, ache a causa, escreva em tests/ um novo .test.ts que falhe antes. Faça a menor mudança em src/, tests/ e docs/.
 Não apague arquivos, não instale nada. Só ajuste teste antigo se o pedido mudou o comportamento. Traduza a tela em en.js.
-O ambiente já define NIGHT_MELHORIAS=off e NIGHT_TEST_DATABASE_URL=pglite:./.tmp/obra_test. Rode sem prefixo, um por vez: node --import tsx --test tests/<arquivo>.test.ts.
+O ambiente já define NIGHT_MELHORIAS=off e NIGHT_TEST_DATABASE_URL=pglite:./.tmp/obra_test. Rode sem prefixo, um por vez: ${ia === 'claude' ? 'node --import tsx --test tests/<arquivo>.test.ts.' : TESTE_OBRA_CODEX + '. Teste que abre outro processo não roda no cercado. O programa faz a conferência completa depois, fora dele.'}
 Termine resumindo a causa, o que mudou, as provas ou o que falta em duas frases.`;
 const REVISAO = `Revise só lendo. Leia .pedido-da-obra.txt e toda a diferença em .diferenca-da-obra.txt. Confira escopo, correção e testes.
 Só aceite alteração em teste existente se o comportamento pedido exigir exatamente essa mudança. Recuse enfraquecimento da prova.
@@ -73,7 +78,7 @@ Independentemente de defeitos, descreva em perigo se muda as próprias travas, r
 
 export class Obras {
   private readonly m: Melhorias;
-  private readonly arquivo: string;
+  private readonly arquivo: Guarda<ReturnType<Obras['estado']>>;
   private readonly agora: () => number;
   private readonly juizes = new WeakMap<Obra, Promise<void>>();
   private readonly historico: Parada[] = [];
@@ -82,24 +87,20 @@ export class Obras {
   private readonly medicoes: Pick<Obra, 'id' | 'tamanho' | 'temposMs'>[] = [];
   private timer?: NodeJS.Timeout;
   private readonly ativas = new Map<Obra, { controle: AbortController; fim: Promise<void> }>();
+  private readonly salvando = new Map<string, Promise<void>>();
   private fechada = false;
   private entregue = false;
 
   constructor(private o: Opcoes) {
     this.m = o.melhorias; this.agora = o.agora ?? Date.now;
-    this.arquivo = path.join(this.m.pasta, 'obras.json');
-    if (existsSync(this.arquivo)) {
-      const { fila, tempos, historico = [], medicoes = [] } = JSON.parse(readFileSync(this.arquivo, 'utf8'));
-      this.medicoes = medicoes;
-      this.historico = historico; this.fila = fila; Object.assign(this.tempos, tempos);
-    }
+    this.arquivo = new Guarda(path.join(this.m.pasta, 'obras.json'), () => this.estado());
+    const { fila = [], tempos, historico = [], medicoes = [] } = this.arquivo.ler();
+    this.medicoes = medicoes;
+    this.historico = historico; this.fila = fila; Object.assign(this.tempos, tempos);
   }
 
-  private salvar() {
-    mkdirSync(this.m.pasta, { recursive: true });
-    writeFileSync(this.arquivo + '.nova', JSON.stringify({ historico: this.historico, fila: this.fila, tempos: this.tempos, medicoes: this.medicoes }));
-    renameSync(this.arquivo + '.nova', this.arquivo);
-  }
+  private estado() { return { historico: this.historico, fila: this.fila, tempos: this.tempos, medicoes: this.medicoes }; }
+  private salvar() { medirOperacao('obra.salvar', () => this.arquivo.gravar(this.estado())); }
 
   ver() {
     const previstas = new Map<Obra, { inicio: number; fim: number }>();
@@ -126,19 +127,50 @@ export class Obras {
     });
   }
 
+  reservas() {
+    return this.fila.flatMap(x => x.reservaDesde != null && x.ate ? [{
+      motivo: 'Saldo reservado para conversa e voz', quantidade: 1, desde: x.reservaDesde, ate: x.ate, id: x.id, nome: x.pedido.slice(0, 80),
+    }] : []);
+  }
+
+  liberar(id: string) {
+    const x = this.fila.find(o => o.id === id && o.reservaDesde != null);
+    if (!x) return false;
+    x.liberada = true;
+    delete x.reservaDesde; delete x.ate;
+    this.salvar(); this.iniciar();
+    return true;
+  }
+
   paradas() {
     return this.historico.map(({ id, pedido, tamanho, motivo }) => ({ id, pedido, tamanho, motivo }));
   }
 
-  private guardar(x: Obra, motivo: string) {
-    const { id, pedido, tamanho } = x;
-    let antiga = x.antiga;
-    if (x.copia) {
-      try { if (existsSync(this.m.copia(x.copia))) antiga = juntar(antiga, this.m.diferencaDaObra(x.copia)); }
-      catch (e) { console.error('[obra] diferença', e); }
-    }
-    this.historico.unshift({ id, pedido, tamanho, motivo, antiga, arquivos: x.arquivos, motor: x.motor });
+  private guardar(x: Obra, motivo: string, fim?: Promise<void>) {
+    const { id, pedido, tamanho, antiga, arquivos, motor } = x;
+    const parada = { id, pedido, tamanho, motivo, antiga, arquivos, motor };
+    this.historico.unshift(parada);
     this.historico.splice(3);
+    if (!x.copia) {
+      // Parou de novo antes de a primeira parada terminar de guardar as alterações.
+      const antes = this.salvando.get(id);
+      if (antes) this.esperarSalvar(id, antes.then(() => { parada.antiga = x.antiga; this.salvar(); }));
+      return;
+    }
+    // Espere inclusive a restauração da contraprova antes de ler ou retirar a cópia.
+    const copia = x.copia;
+    const vez = Promise.resolve(fim).then(async () => {
+      if (existsSync(this.m.copia(copia))) parada.antiga = juntar(antiga, (await this.m.comparar(copia, true)).diferenca);
+      this.salvar();
+      this.m.largar(copia);
+    });
+    return this.esperarSalvar(id, vez);
+  }
+
+  private esperarSalvar(id: string, trabalho: Promise<void>) {
+    const vez: Promise<void> = trabalho.catch(e => console.error('[obra] diferença', e)).finally(() => { if (this.salvando.get(id) === vez) this.salvando.delete(id); });
+    this.salvando.set(id, vez);
+    return vez;
   }
 
   comecar(origem: Origem, pedido: string, tamanho: string, juiz: Promise<boolean>, continuar?: string, plano: Plano = {}) {
@@ -153,6 +185,8 @@ export class Obras {
     if (anterior) {
       x.problemas = 'Parada anterior: ' + anterior.motivo;
       x.antiga = anterior.antiga;
+      const pendente = this.salvando.get(anterior.id);
+      if (pendente) this.esperarSalvar(x.id, pendente.then(() => { x.antiga = anterior.antiga; this.salvar(); }));
     }
     this.fila.push(x); this.salvar();
     // Se fechar antes da resposta do juiz, a entrega ainda pede o cartão.
@@ -168,7 +202,7 @@ export class Obras {
     if (!x || x.etapa === 'reabrindo' || x.etapa === 'aguardando seu sim') throw new Error('Essa obra não está disponível para troca.');
     if (x.motor === motor) return;
     this.ativas.get(x)?.controle.abort();
-    x.motor = motor; x.etapa = 'fila'; delete x.ate; delete x.ia; delete x.conta; delete x.contaId;
+    x.motor = motor; x.etapa = 'fila'; delete x.reservaDesde; delete x.ate; delete x.ia; delete x.conta; delete x.contaId;
     // O próximo motor assume o que existe na mesma cópia, inclusive uma implementação parcial.
     if (x.resumo) { x.problemas += '\nÚltimo resumo: ' + x.resumo; x.resumo = ''; }
     this.salvar(); this.iniciar();
@@ -179,10 +213,9 @@ export class Obras {
     const x = this.fila[i]; if (!x || x.etapa === 'reabrindo') return false;
     const ativa = this.ativas.get(x);
     ativa?.controle.abort();
-    this.guardar(x, 'Parada pelo dono.');
+    this.guardar(x, 'Parada pelo dono.', ativa?.fim);
     this.fila.splice(i, 1); this.salvar();
     this.iniciar();
-    if (x.copia) void Promise.resolve(ativa?.fim).then(() => this.m.largar(x.copia!)).catch(console.error);
     return true;
   }
 
@@ -196,6 +229,7 @@ export class Obras {
     this.fechada = true; clearTimeout(this.timer);
     for (const a of this.ativas.values()) a.controle.abort();
     await Promise.all([...this.ativas.values()].map(a => a.fim));
+    await Promise.all(this.salvando.values());
     if (this.fila.length) this.salvar();
   }
 
@@ -237,11 +271,11 @@ export class Obras {
       this.medicoes.unshift({ id: x.id, tamanho: x.tamanho, temposMs: x.temposMs });
       this.medicoes.splice(33);
     }
-    if (x.falha) this.guardar(x, x.falha);
+    const guardando = x.falha && this.guardar(x, x.falha);
     const i = this.fila.findIndex(o => o.id === x.id);
     if (i >= 0) this.fila.splice(i, 1);
     this.salvar();
-    if (x.falha && x.copia) { try { this.m.largar(x.copia); } catch (e) { console.error('[obra]', e); } }
+    if (guardando) await guardando;
     try { await this.o.contar(x, x.falha ? `A obra parou. ${x.falha} ${x.resumo}` : `No ar em ${duracao} min. ${x.resumo}`, x.pedido); }
     catch (e) { console.error('[obra] aviso', e); }
   }
@@ -263,13 +297,22 @@ export class Obras {
     let contas = await listar();
     sinal.throwIfAborted();
     if (!contas.length) throw new Error(ia === 'codex' ? 'Nenhuma conta de trabalho do Codex disponível.' : 'Claude indisponível em Ajustes.');
+    const unica = contas.length === 1 && contas[0];
+    if (unica && !x.liberada && unica.reservaAte && unica.reservaAte > this.agora() && !unica.limiteAte) {
+      x.reservaDesde ??= this.agora();
+      x.ate = unica.reservaAte;
+      x.etapa = 'esperando'; this.salvar();
+      return null;
+    }
+    delete x.reservaDesde;
+    const ordem = (c: ContaObra) => ia !== 'codex' ? 0 : c.primeira ? -1 : c.daVoz ? 1 : 0;
     const livres = contas.filter(c => (!c.limiteAte || Date.parse(c.limiteAte) <= this.agora()) && (c.usado ?? 0) < 100)
-      .sort((a, b) => (a.usado ?? 100) - (b.usado ?? 100));
+      .sort((a, b) => ordem(a) - ordem(b) || (a.usado ?? 100) - (b.usado ?? 100));
     for (const conta of livres) {
       sinal.throwIfAborted();
       x.ia = ia; x.conta = conta.nome ?? conta.id ?? 'Padrão do computador'; x.contaId = conta.id; this.salvar();
       const foco = leve ? '\nMudança local. Confira só a diferença, os usos afetados e o teste novo. Os testes já rodam em paralelo.' : '';
-      const implementar = TRABALHO + (x.arquivos?.length ? '\nArquivos previstos: ' + x.arquivos.join(', ') : '')
+      const implementar = trabalho(ia) + (x.arquivos?.length ? '\nArquivos previstos: ' + x.arquivos.join(', ') : '')
         + (leve ? '\nRode só o teste novo. O sistema confere os tipos e os demais testes afetados.' : '');
       const executar = () => this.o.rodar(x.bot, revisao ? REVISAO + foco : implementar, ia, revisao, { pasta, sinal, contaId: conta.id, leve, escrevendo: () => {
         if (!sinal.aborted && x.etapa === 'achando a causa') { x.etapa = 'escrevendo'; this.salvar(); }
@@ -313,6 +356,8 @@ export class Obras {
   }
 
   private async fazer(x: Obra, sinal: AbortSignal) {
+    await this.salvando.get(x.id);
+    sinal.throwIfAborted();
     x.inicio ??= this.agora(); delete x.ate;
     if (x.falha) return this.contar(x, sinal);
     const m = x.copia && this.m.achar(x.copia);
@@ -390,12 +435,15 @@ export class Obras {
             x.aprovada = id + r.chave; this.salvar();
           }
           // A guarda suporta uma instalação por abertura. A outra cópia continua na fila.
+          await this.m.esperarLigacao(sinal);
           if (this.entregue) return;
           if (existsSync(path.join(this.m.pasta, 'pendente.json'))) { x.ate = this.agora() + 5000; this.salvar(); return; }
           const fim = this.medir(x, 'instalacao');
-          if (!this.m.mudancas(id, true).conflito) {
+          const entrou = await this.m.instalar(id, r.chave, x.resumo, true, sinal).finally(fim);
+          if (entrou === 'pendente' && this.entregue) return;
+          if (entrou === 'pendente') { x.ate = this.agora() + 5000; this.salvar(); return; }
+          if (entrou) {
             x.antiga = r.diferenca;
-            try { this.m.porNoLugar(id, r.chave, x.resumo, true); } finally { fim(); }
             x.etapa = 'reabrindo'; this.entregue = true; this.salvar();
             if (!this.o.reabrir(x.resumo)) await this.o.contar(x, 'Mudança pronta. Feche e abra o DarkLune para valer.', x.pedido);
             return;

@@ -24,7 +24,7 @@ test('modelos: 5.5 no simples e 5.6 no difícil; a escolha fica guardada e arqui
 
 test('o supervisor reabre quando o programa pede, e desiste se ficar caindo', () => {
   const agora = 1_000_000;
-  assert.equal(deNovo(75, [], agora), true); assert.equal(deNovo(0, [], agora), false); assert.equal(deNovo(1, [], agora), false);
+  assert.equal(deNovo(75, [], agora), true); assert.equal(deNovo(0, [], agora), false); assert.equal(deNovo(1, [], agora), true);
   assert.equal(deNovo(75, [agora - 1000, agora - 2000, agora - 3000, agora - 4000], agora), false, 'quatro vezes em 5 minutos: para');
 });
 

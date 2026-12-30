@@ -6,7 +6,8 @@ import { nomeDoBot } from '../src/core/nome.ts';
 import { regraDoFalante } from '../src/app/voz-bots.ts';
 import { PainelDoLider, CATALOGO, EXCECOES_DO_PAINEL } from '../src/casa/painel-do-lider.ts';
 import { rotasDoLider } from '../src/casa/http.ts';
-import { ficha, fim, montarCasa } from './casa-ajuda.ts';
+import { MemoriaBotStore } from '../src/bots/store.ts';
+import { ficha, fim, montarCasa, usou } from './casa-ajuda.ts';
 
 const montar = () => montarCasa(() => fim('Certo.'), [ficha('dr-night', { comanda: true }), ficha('chefe'), ficha('chefe-2')]);
 
@@ -87,6 +88,21 @@ test('exclusão com um sim, inclusive arquivado, preserva os outros e não herda
   } finally { await c.fechar(); }
 });
 
+test('o líder pode exigir a coluna atual, sem fechar uma tarefa reaberta', async () => {
+  const botStore = new MemoriaBotStore();
+  botStore.bots.set('arte', { nome: 'arte', hash: '' });
+  const { tarefa } = await botStore.criarTarefa({ titulo: 'Cartaz', dono: 'arte', estado: 'blocked' });
+  const rotas = rotasDoLider({ o: { botStore }, eventos: { emitir() {} } } as any);
+  const pedido = { acao: 'tarefa-mudar', dados: { id: tarefa.id, estadoEsperado: 'blocked', estado: 'done' } };
+  const painel = new PainelDoLider(rotas);
+  assert.deepEqual(painel.preparar(pedido).faltam, []);
+  await painel.fazer(pedido);
+  assert.equal((await botStore.tarefa(tarefa.id))?.estado, 'done');
+  await rotas.fazer('tarefa-mudar', { id: tarefa.id, estado: 'todo' });
+  await assert.rejects(rotas.fazer(pedido.acao, pedido.dados), { status: 409 });
+  assert.equal((await botStore.tarefa(tarefa.id))?.estado, 'todo');
+});
+
 test('limites vêm do catálogo e cobrem também as ações fora dos switches e os botões', async () => {
   const p = new PainelDoLider({ ler: async () => null, fazer: async () => null });
   const lista = await p.ver({ oque: 'limites' });
@@ -123,7 +139,8 @@ test('após leitura externa só a mudança de poderes pede cartão', async () =>
   const avisos: string[] = [];
   let id = '';
   const bot = 'auxiliar';
-  const c = await montarCasa(async ({ porta }) => {
+  const c = await montarCasa(async ({ porta, sair }) => {
+    sair(usou('WebSearch', { query: 'teste' }));
     await porta.usar('parar', { bots: [bot] });
     await porta.usar('retomar', { bots: [bot] });
     await porta.usar('painel_fazer', { acao: 'grupo-mudar', dados: { id, arquivado: true } });
@@ -135,7 +152,6 @@ test('após leitura externa só a mudança de poderes pede cartão', async () =>
   }, [ficha('dr-night', { comanda: true }), ficha(bot)]);
   try {
     id = (await c.fazer('grupo-novo', { nome: 'Arquivo', bots: [bot] })).id;
-    c.casa.porta.leuDeFora('dr-night');
     await c.casa.falarNaCall('bot:dr-night', 'Organize o grupo e a equipe', ['dr-night'], () => {}, {
       aberta: () => true, sinal: new AbortController().signal, presentes: () => ['dr-night'], mexer: async () => '',
       anunciar: a => { avisos.push(a.aviso); void c.casa.aprovacoes.decidir(a.id, false); },
@@ -151,14 +167,14 @@ test('após leitura externa só a mudança de poderes pede cartão', async () =>
 test('um único sim pela ligação depois de ler conteúdo de fora', async () => {
   const avisos: string[] = [];
   let resultado = '';
-  const c = await montarCasa(async ({ porta }) => {
+  const c = await montarCasa(async ({ porta, sair }) => {
+    sair(usou('WebSearch', { query: 'teste' }));
     resultado = (await porta.usar('painel_fazer', { acao: 'bot-apagar', dados: { bot: 'chefe' } })).texto;
     return fim('Pronto.');
   }, [ficha('dr-night', { comanda: true }), ficha('chefe')], {
     perguntar: async p => p.includes('"decisao"') ? '{"decisao":"sim"}' : '{}',
   });
   try {
-    c.casa.porta.leuDeFora('dr-night');
     await c.casa.falarNaCall('bot:dr-night', 'Apague o chefe de vez.', ['dr-night'], () => {}, {
       aberta: () => true, sinal: new AbortController().signal, presentes: () => ['dr-night'], mexer: async () => '',
       anunciar: a => {

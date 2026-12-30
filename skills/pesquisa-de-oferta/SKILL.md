@@ -5,6 +5,7 @@ description: Use quando pedirem para pesquisar, comparar ou avaliar ofertas e pr
 
 # Pesquisa de oferta
 
+Antes de criar uma proposta de oferta, consulte `especialistas_buscar` e cite o canal, o minuto e o link da ideia que usar.
 ## Quando usar
 Alguém quer saber o que já vende, comparar ofertas ou decidir se vale entrar num mercado. Para ler só uma "oferta N" que veio junto do pedido, use os passos 2 a 5 nela.
 

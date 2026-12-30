@@ -82,6 +82,31 @@ test('sem reserva na ficha, outra conta do Codex recebe o que já foi feito', as
   assert.deepEqual(chamadas, ['codex', 'codex']);
 });
 
+test('conta única espera o Codex mesmo com Claude disponível e retoma com os passos já feitos', async () => {
+  const { runner, limites, chamadas, casa } = montar();
+  runner.bot('um')!.motor = 'codex';
+  casa.unica = () => true;
+  casa.aoLimite = ia => { limites[ia] = Date.now() + 40; return false; };
+  const [r] = await Promise.all([runner.rodar('um', 'esgotar', { esperarLimite: true }), pausa(100)]);
+  assert.equal(r.rodada.estado, 'terminou');
+  assert.deepEqual(chamadas, ['codex', 'codex']);
+  limites.codex = Date.now() + 60_000;
+  const agendada = { vence: Date.now() + 40, async iniciar() { assert.fail('passou do prazo'); } };
+  await Promise.all([assert.rejects(runner.rodar('um', 'rotina', { esperarLimite: true, agendada }), /prazo/), pausa(100)]);
+  assert.equal(chamadas.length, 2);
+});
+
+test('pesquisa no limite informa qual conta parou e não gasta a outra', async () => {
+  const { runner, chamadas, casa } = montar();
+  casa.unica = () => true;
+  for (const pedido of ['esgotar', 'mais uma fonte']) {
+    const r = await runner.parte('um', 'pesquisa', pedido);
+    assert.equal(r.motor, 'codex');
+    assert.match(r.texto, /Codex está no limite/);
+  }
+  assert.deepEqual(chamadas, ['codex']);
+});
+
 test('rotina volta quando o limite libera e para tudo interrompe a espera', async () => {
   const { time, limites, chamadas } = montar();
   limites.codex = limites.claude = Date.now() + 80;
@@ -117,7 +142,7 @@ test('espera no banco, ordem entre bots, botão, voz, teto e parada', async (t) 
   let agora = Date.now();
   const volta = () => limites.codex || null;
   const abrir = async (simular = true) => {
-    const c = new Conversas({ store, time, eventos, agora: simular ? () => agora : Date.now, volta, juntarMs: 0, intervaloLimiteMs: 30 });
+    const c = new Conversas({ store, time, eventos, agora: simular ? () => agora : Date.now, volta, voltaClaude: () => limites.claude || null, juntarMs: 0, intervaloLimiteMs: 30 });
     await c.abrir(); await c.retomar();
     return c;
   };
@@ -140,6 +165,8 @@ test('espera no banco, ordem entre bots, botão, voz, teto e parada', async (t) 
   assert.equal((await c.vez('um', convidado)).meta.esperaAte, undefined);
   const primeira = await pedir('dois');
   assert.equal(primeira.meta.esperaAte, limites.codex);
+  assert.match(primeira.texto, /duas IAs.*Codex.*\d\d:\d\d.*Claude.*\d\d:\d\d/);
+  assert.equal(primeira.meta.ofertaClaudeAte, undefined);
   await pedir('um');
   assert.equal(chamadas.length, 0);
   assert.deepEqual((await store.esperas()).map((m) => m.autor), ['dois', 'um']);

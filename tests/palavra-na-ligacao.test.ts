@@ -33,7 +33,7 @@ async function ligar(t: TestContext, extra: Partial<DepsDaCall> = {}) {
     acabou() {}, ...extra,
   });
   t.after(async () => { await call.encerrar(); await principal.pararTudo(); });
-  const { sessionId } = await principal.iniciar('v=0', call.opcoesLivres(lead));
+  const { sessionId } = await principal.iniciar('v=0', { ...call.opcoesLivres(lead), historico: extra.historico });
   let n = 0;
   function canal(id: string) {
     const enviar = (...eventos: Record<string, unknown>[]) => id === sessionId ? principal.receberCanal(id, eventos) : call.receberCanal(id, eventos);
@@ -55,6 +55,18 @@ async function ligar(t: TestContext, extra: Partial<DepsDaCall> = {}) {
   };
   return { call, principal, lune: canal(sessionId), abrir, regras, rodadas };
 }
+
+test('após reinício o convidado recebe uma vez a pergunta nova passada pelo líder', async t => {
+  const { call, lune, abrir, rodadas } = await ligar(t, { historico: 'pedido antigo', comecaCom: ['produto'] });
+  call.comecar();
+  const produto = await abrir('produto');
+  const pergunta = 'Produto, confira o preço';
+  await lune.dizer(pergunta, true);
+  assert.match(produto.recados(), /confira o preço/);
+  for (const id of ['a', 'b']) produto.enviar({ type: 'delegation.created', item: { id, content: [{ text: 'pedido antigo' }] } });
+  await ciclo();
+  assert.deepEqual(rodadas, ['produto/' + pergunta]);
+});
 
 test('ligação do Joel com Marketing, da entrada à resposta sem repetir o nome', async t => {
   const { call, principal, lune, abrir, regras, rodadas } = await ligar(t);
@@ -325,6 +337,7 @@ test('painel libera só um microfone e um som, preserva o texto e respeita mudo 
   for (const texto of ['Pera aí!', 'Aguenta', 'Parar']) {
     marketing({ type: 'turn.created', turn: { id: texto, role: 'user' } });
     marketing({ type: 'input_transcript.added', item: { text: texto } });
+    marketing({ type: 'turn.done', turn: { id: texto, role: 'user', transcript: texto } });
     assert.equal(V.quieto, true);
     assert.equal(V.falantes.marketing.audio.muted, true);
   }

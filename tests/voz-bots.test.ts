@@ -54,6 +54,18 @@ function montar(o: { lead?: string; comecaCom?: string[] } = {}) {
   return { call, principal, criadas, linha, pedidos, fins };
 }
 
+test('recorte na ligação usa a fila de fala sem criar novo pedido para o bot', async () => {
+  const { call, pedidos, principal } = montar({ lead: 'design' });
+  call.comecar();
+  const destino = call.paraRecorte;
+  assert.equal(destino.bot, 'design');
+  destino.dizer('A reunião é terça.');
+  await new Promise(ok => setTimeout(ok, 350));
+  assert.deepEqual(principal.falas, ['A reunião é terça.']);
+  assert.deepEqual(pedidos, []);
+  await call.encerrar();
+});
+
 test('depois de falar com um convidado, "Doutor Lune" volta para quem comanda, escrito de qualquer jeito', async () => {
   const pedidos: string[][] = [];
   const principal = new VozFalsa([], 'principal'); principal.ativa = true;

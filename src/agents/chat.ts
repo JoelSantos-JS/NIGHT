@@ -3,7 +3,8 @@
 // Mesmo cuidado da pesquisa: CLIs oficiais, ambiente mínimo (env.ts), nunca API paga.
 
 import { comONome } from '../core/dono.ts';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync } from 'node:fs';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Language } from '../core/types.ts';
@@ -85,7 +86,7 @@ export class ClaudeChat implements ChatAgent {
   }
 
   async reply(history: ChatTurn[], text: string, language: Language, context: string, resumo = ''): Promise<string> {
-    const dir = mkdtempSync(path.join(tmpdir(), 'night-chat-'));
+    const dir = await mkdtemp(path.join(tmpdir(), 'night-chat-'));
     try {
       const r = await runCli(this.bin, [
         '-p', chatPrompt(history, text, language, context, resumo),
@@ -107,7 +108,7 @@ export class ClaudeChat implements ChatAgent {
       }
       return answer;
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      await rm(dir, { recursive: true, force: true });
     }
   }
 }
@@ -120,7 +121,7 @@ export class CodexChat implements ChatAgent {
 
   async reply(history: ChatTurn[], text: string, language: Language, context: string, resumo = ''): Promise<string> {
     if (!this.bin) throw new Error('Codex não encontrado');
-    const dir = mkdtempSync(path.join(tmpdir(), 'night-chat-'));
+    const dir = await mkdtemp(path.join(tmpdir(), 'night-chat-'));
     const out = path.join(dir, 'answer.txt');
     try {
       const r = await runCli(this.bin, [
@@ -130,7 +131,7 @@ export class CodexChat implements ChatAgent {
       ], dir, this.timeoutMs);
       const uso = usoDoCodex(r.stdout);
       if (uso) contarUso({ origem: 'chat', modelo: this.id, ...uso });
-      const answer = existsSync(out) ? readFileSync(out, 'utf8').trim() : '';
+      const answer = existsSync(out) ? (await readFile(out, 'utf8')).trim() : '';
       if (!answer) {
         const tail = (r.stderr || r.stdout).trim().split('\n').slice(-3).join(' ');
         if (LIMIT_RE.test(tail)) throw new QuotaError(`Codex no limite de uso: ${tail}`);
@@ -138,7 +139,7 @@ export class CodexChat implements ChatAgent {
       }
       return answer;
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      await rm(dir, { recursive: true, force: true });
     }
   }
 }

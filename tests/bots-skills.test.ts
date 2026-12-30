@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
@@ -54,6 +55,81 @@ describe('skills nas pastas das CLIs', () => {
     assert.equal(readFileSync(join(bot, '.claude/skills/copywriting/references/a.md'), 'utf8'), 'ref nova');
     // De novo: continua preservado (não vira "do DarkLune" só por ter sido visto uma vez).
     assert.deepEqual(sincronizarSkills(o, ['copywriting'], bot).preservados, ['.claude/skills/copywriting/SKILL.md']);
+  });
+
+  test('arquivo particular anterior ao manifesto sobrevive à seleção e à retirada', () => {
+    const o = origem(), bot = mkdtempSync(join(tmpdir(), 'bot-'));
+    const dir = join(bot, '.agents/skills/cro');
+    mkdirSync(dir, { recursive: true });
+    const arquivo = join(dir, 'SKILL.md');
+    writeFileSync(arquivo, 'particular');
+    for (const lista of [['cro'], ['cro'], []]) {
+      sincronizarSkills(o, lista, bot);
+      assert.equal(readFileSync(arquivo, 'utf8'), 'particular');
+    }
+  });
+
+  for (const lista of [[], ['cro']]) test('manifesto antigo guarda cópia incerta fora do motor ao ' + (lista.length ? 'atualizar' : 'retirar'), () => {
+    const o = origem(), bot = mkdtempSync(join(tmpdir(), 'bot-'));
+    const dir = join(bot, '.agents/skills'), arquivo = join(dir, 'cro/SKILL.md');
+    mkdirSync(join(dir, 'cro'), { recursive: true });
+    writeFileSync(arquivo, 'particular');
+    const hash = createHash('sha256').update('particular').digest('hex');
+    writeFileSync(join(dir, '.night-skills.json'), JSON.stringify({ cro: { 'SKILL.md': hash } }));
+    const copia = join(bot, '.agents/skills-antigas', hash, 'cro/SKILL.md');
+    sincronizarSkills(o, lista, bot);
+    sincronizarSkills(o, ['cro'], bot);
+    assert.equal(readFileSync(arquivo, 'utf8'), readFileSync(join(o, 'cro/SKILL.md'), 'utf8'));
+    writeFileSync(join(o, 'cro/SKILL.md'), 'outra versão');
+    sincronizarSkills(o, ['cro'], bot);
+    assert.equal(readFileSync(arquivo, 'utf8'), 'outra versão');
+    sincronizarSkills(o, [], bot);
+    assert.equal(readFileSync(copia, 'utf8'), 'particular');
+  });
+
+  test('manifesto antigo sem origem guarda e retira a cópia dos dois motores mesmo com cache do Python', t => {
+    const bot = mkdtempSync(join(tmpdir(), 'bot-'));
+    t.after(() => rmSync(bot, { recursive: true, force: true }));
+    const hash = createHash('sha256').update('antiga').digest('hex');
+    for (const motor of ['.agents', '.claude']) {
+      const dir = join(bot, motor, 'skills');
+      mkdirSync(join(dir, 'cro/scripts/__pycache__'), { recursive: true });
+      writeFileSync(join(dir, 'cro/scripts/__pycache__/x.pyc'), 'cache');
+      writeFileSync(join(dir, 'cro/SKILL.md'), 'antiga');
+      writeFileSync(join(dir, '.night-skills.json'), JSON.stringify({ cro: { 'SKILL.md': hash } }));
+    }
+    for (let i = 0; i < 2; i++) sincronizarSkills(join(bot, 'origem'), [], bot);
+    for (const motor of ['.agents', '.claude']) {
+      assert.ok(!existsSync(join(bot, motor, 'skills/cro')));
+      assert.equal(readFileSync(join(bot, motor, 'skills-antigas', hash, 'cro/SKILL.md'), 'utf8'), 'antiga');
+    }
+  });
+
+  test('edição posterior ao manifesto antigo continua no lugar', () => {
+    const o = origem(), bot = mkdtempSync(join(tmpdir(), 'bot-'));
+    const dir = join(bot, '.agents/skills'), arquivo = join(dir, 'cro/SKILL.md');
+    mkdirSync(join(dir, 'cro'), { recursive: true });
+    writeFileSync(arquivo, 'edição local');
+    const hash = createHash('sha256').update('antiga').digest('hex');
+    writeFileSync(join(dir, '.night-skills.json'), JSON.stringify({ cro: { 'SKILL.md': hash } }));
+    sincronizarSkills(o, ['cro'], bot);
+    assert.equal(readFileSync(arquivo, 'utf8'), 'edição local');
+  });
+
+  test('atualizar habilidade ativa retira só o auxiliar obsoleto intacto', t => {
+    const o = origem(), bot = mkdtempSync(join(tmpdir(), 'bot-'));
+    t.after(() => { for (const dir of [o, bot]) rmSync(dir, { recursive: true, force: true }); });
+    const arq = 'cro/references/a.md';
+    sincronizarSkills(o, ['cro'], bot);
+    const editado = join(bot, '.agents/skills', arq);
+    writeFileSync(editado, 'minha versão');
+    rmSync(join(o, arq));
+    for (let i = 0; i < 2; i++) {
+      const r = sincronizarSkills(o, ['cro'], bot);
+      assert.ok(!existsSync(join(bot, '.claude/skills', arq)));
+      assert.equal(readFileSync(editado, 'utf8'), 'minha versão');
+      assert.deepEqual(r.preservados, ['.agents/skills/' + arq]);
+    }
   });
 
   test('skill que saiu da lista é removida, a não ser que tenha edição', () => {

@@ -4,12 +4,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import { startNightServer, type ServerDeps } from '../src/app/server.ts';
-import { Orquestra } from '../src/bots/orquestra.ts';
+import { sinaisDaRodada } from '../src/bots/dr/sinais.ts';
+import { Orquestra, PARADO_PELO_JOEL } from '../src/bots/orquestra.ts';
 import { carregarBots } from '../src/bots/registry.ts';
 import { RegrasDoDono } from '../src/bots/regras-do-dono.ts';
 import { AgendaDosBots, MemoriaRotinaStore } from '../src/bots/rotinas.ts';
 import { BotRunner, type Comando, type Saida } from '../src/bots/runner.ts';
 import { MemoriaBotStore } from '../src/bots/store.ts';
+import { Conversas } from '../src/casa/conversas.ts';
 import { ruleIntent } from '../src/router/router.ts';
 
 const RAIZ = join(import.meta.dirname, '..');
@@ -38,6 +40,38 @@ function montar(roteiro: (n: number, pedido: string, sinal: AbortSignal) => stri
 }
 
 describe('problemas para resolver (item 10)', () => {
+  test('só uma ordem aceita libera o bot da tarefa pausada', async () => {
+    const m = montar(n => n === 1 ? PERGUNTA : PRONTO);
+    const conversas = new Conversas({ time: m.orquestra, store: { esperas: async () => [], emEstado: async () => [] } } as any);
+    m.orquestra.podeSeguir = conversas.podeSeguir.bind(conversas);
+    m.orquestra.liberarPeloDono = conversas.liberarPeloDono.bind(conversas);
+    const pausar = async () => {
+      await conversas.pararOutros('', ['chefe', 'radar']);
+      await new Promise(ok => setTimeout(ok, 5));
+    };
+    await m.store.registrar(m.orquestra.botsCompletos().find(b => b.nome === 'chefe')!);
+    const { tarefa } = await m.store.criarTarefa({ titulo: 'Rever o texto', dono: 'chefe' });
+    await pausar();
+    await (await m.orquestra.comecar(tarefa.id)).depois;
+    assert.equal(m.pedidos.length, 1);
+    await pausar();
+    assert.equal((await m.orquestra.tentarDeNovo(tarefa.id)).depois, undefined);
+    assert.ok(conversas.pausado('chefe'));
+    await (await m.orquestra.tentarDeNovo(tarefa.id, 'Versão curta')).depois;
+    assert.equal(m.pedidos.length, 2);
+    assert.ok(conversas.pausado('radar'));
+    const outra = await m.store.criarTarefa({ titulo: 'Resumo', dono: 'chefe' });
+    await m.store.moverTarefa(outra.tarefa.id, 'blocked', 'freio', PARADO_PELO_JOEL);
+    await pausar();
+    await (await m.orquestra.tentarDeNovo(outra.tarefa.id)).depois;
+    assert.equal(m.pedidos.length, 3);
+    assert.ok(conversas.pausado('radar'));
+    await pausar();
+    await (await m.orquestra.pedir('chefe', 'planeja a oferta 3')).depois;
+    assert.equal(m.pedidos.length, 4);
+    assert.ok(conversas.pausado('radar'));
+  });
+
   test('pergunta fica esperando; responder repete na mesma tarefa com a resposta e fecha', async () => {
     const m = montar((n) => (n === 1 ? PERGUNTA : PRONTO));
     await (await m.orquestra.pedir('chefe', 'planeja a oferta 2')).depois;
@@ -61,6 +95,30 @@ describe('problemas para resolver (item 10)', () => {
     await (await m.orquestra.tentarDeNovo(p!.id)).depois;
     await (await m.orquestra.tentarDeNovo(p!.id)).depois;
     assert.equal(m.pedidos.at(-1)!.match(/--- De novo ---/g)!.length, 1);
+  });
+
+  for (const acao of ['cancelar', 'pararTudo'] as const) test(`interrupção por ${acao} não é erro, bloqueio nem sinal para o Dr. Lune`, async () => {
+    const iniciou = Promise.withResolvers<void>();
+    const m = montar(async (_, __, sinal) => {
+      iniciou.resolve();
+      await new Promise(ok => sinal.addEventListener('abort', ok, { once: true }));
+      return PRONTO; // mesmo com resposta parcial
+    });
+    const fim = m.orquestra.executar('chefe', 'planeja');
+    await iniciou.promise;
+    if (acao === 'cancelar') m.orquestra.cancelar('chefe');
+    else m.orquestra.pararTudo();
+    const { raiz } = await fim;
+    const [r] = await m.store.rodadas();
+    assert.equal(r!.estado, 'terminou');
+    assert.equal(r!.veredito, null);
+    assert.equal(r!.conferencia?.por, 'interrompida');
+    assert.deepEqual(sinaisDaRodada(r!), []);
+    assert.equal(raiz.status, null);
+    assert.match(raiz.resultado, /interrompida/i);
+    assert.doesNotMatch(await m.orquestra.status('chefe'), /esperando/);
+    assert.match(await m.orquestra.tarefasTexto(), /interrompida/);
+    assert.deepEqual(await m.orquestra.problemas(), []);
   });
 
   test('dispensar tira da lista; parar pelo Joel não vira problema; tarefa largada no meio aparece', async () => {

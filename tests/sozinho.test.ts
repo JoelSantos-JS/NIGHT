@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, test } from 'node:test';
@@ -95,4 +95,25 @@ describe('na casa', () => {
     assert.ok(c.casa.ronda.sugerir(s)); const [x] = (await c.ler('inicio')).sugestoes; assert.match((await c.fazer('sugestao', { id: x.id, aceita: true })).texto, /ligada/);
     assert.ok((await c.ler('rotinas')).rotinas.some((y: any) => y.id === 'radar/anuncios' && y.situacao === 'ligada')); assert.equal(c.casa.ronda.sugerir(s), false); assert.equal((await c.ler('inicio')).sugestoes.length, 0);
   });
+});
+
+test('vigia: marcas antigas de RSS não repetem notícia, e bot ocupado não segura as vigias dos outros', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'night-vigia-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
+  let agora = Date.parse('2026-12-28T10:00:00Z'), itens = ['um'], solta = () => {}; const pedidos: string[] = [];
+  const feed = () => `<rss><channel>${itens.map(i => `<item><title>${i}</title><link>https://a.com/${i}</link></item>`).join('')}</channel></rss>`;
+  const arquivo = join(dir, 'vigias.json');
+  const v = new Vigias({ arquivo, agora: () => agora, impede: async () => null, buscar: async () => ({ corpo: feed(), tipo: 'text/xml' }),
+    pedir: async bot => { pedidos.push(bot); if (bot === 'lento') await new Promise<void>(ok => { solta = ok; }); } });
+  await v.criar({ bot: 'lento', nome: 'a', pedido: 'me conta o que há', url: 'https://a.com/rss', minutos: 30 });
+  await v.criar({ bot: 'rapido', nome: 'b', pedido: 'me conta o que há', url: 'https://b.com/rss', minutos: 30 });
+  const guardado = JSON.parse(readFileSync(arquivo, 'utf8'));
+  for (const x of guardado.vigias) { delete x.porPublicacao; guardado.vistos[x.id] = ['marca-antiga']; }
+  writeFileSync(arquivo, JSON.stringify(guardado));
+  const w = new Vigias({ ...(v as any).o });
+  agora += 3_600_000; await w.tick(); assert.deepEqual(pedidos, []);
+  itens = ['dois', 'um']; agora += 3_600_000; const presa = w.tick();
+  while (pedidos.length < 2) await new Promise(ok => setImmediate(ok));
+  itens = ['três', 'dois', 'um']; agora += 3_600_000; await w.tick();
+  assert.deepEqual(pedidos.filter(b => b === 'rapido').length, 2); assert.equal(pedidos.filter(b => b === 'lento').length, 1);
+  solta(); await presa;
 });

@@ -5,12 +5,14 @@ import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { atualizarQuandoLivre, conferirSaude } from './lib/atualizar.mjs';
 import { destino } from './lib/dono-do-link.mjs';
 import { abrirEntrar, INSTALAR } from './lib/entrar-cli.mjs';
 import { atualizarEquipe } from './lib/equipe.mjs';
 import { caminhos, copiarBanco, gravarAjustes, lerAjustes, pastaPronta, prepararPasta } from './lib/pasta.mjs';
 import { ambienteDoServidor, criarAtalhoDoNode, Servidor } from './lib/servidor.mjs';
 import { conferirServidor, lerEndereco } from './lib/servidores.mjs';
+import { apontar } from './lib/apontar.mjs';
 
 const AQUI = import.meta.dirname;
 const NOME = 'DarkLune';
@@ -19,7 +21,7 @@ const PROGRAMA = app.isPackaged ? path.join(process.resourcesPath, 'night') : pa
 const PASTA = process.env.NIGHT_PASTA ?? path.join(homedir(), 'Night');
 const ICONE = path.join(AQUI, 'recursos', 'icone.png');
 
-let janela = null; let bandeja = null; let servidor = null; let origem = null; let saindo = false;
+let janela = null; let bandeja = null; let servidor = null; let origem = null; let saindo = false; let recorte = null;
 
 app.setName(NOME);
 app.setPath('userData', path.join(app.getPath('appData'), 'Night'));
@@ -47,6 +49,10 @@ async function comecar() {
       .popup({ window: janela, callback: () => setTimeout(() => responder(escolhida ? { video: escolhida } : {}), 50) });
   }, { useSystemPicker: true });
   criarJanela();
+  if (process.platform === 'win32') recorte = apontar(janela, PASTA, menuDaBandeja, () => {
+    if (!origem || destino(janela.webContents.getURL(), origem) !== 'app') return null;
+    return servidor ? '' : origem;
+  });
   criarBandeja();
   const a = lerAjustes(PASTA);
   if (a.modo === 'servidor' && a.servidor) { origem = a.servidor; return abrirNight(`${origem}/painel`); }
@@ -83,6 +89,7 @@ function menuDaBandeja() {
   const liga = app.isPackaged ? app.getLoginItemSettings({ args: ['--escondido'] }).openAtLogin : false;
   bandeja?.setContextMenu(Menu.buildFromTemplate([
     { label: `Abrir o ${NOME}`, click: mostrar },
+    ...(recorte?.menu() ?? []),
     { label: 'Abrir junto com o computador', type: 'checkbox', checked: liga, enabled: app.isPackaged,
       click: (i) => app.setLoginItemSettings({ openAtLogin: i.checked, args: ['--escondido'] }) },
     { label: 'Abrir a pasta dos arquivos', enabled: existsSync(PASTA), click: () => void shell.openPath(PASTA) },
@@ -120,10 +127,14 @@ async function prepararAqui(avisar) {
   avisar('ligar', 'fazendo');
   servidor = new Servidor({
     programa: PROGRAMA, ambiente: ambienteDoServidor(c), execPath: process.execPath,
-    // Caiu e voltou: a página tem um token novo a cada início, então recarrega.
-    aoMudar: (m) => { if (m.ligado && janela?.webContents.getURL().startsWith(origem ?? '\0')) void janela.loadURL(m.painelUrl); },
+    // A ligação renova o token sem perder o microfone quando o servidor volta.
+    aoMudar: async (m) => {
+      if (m.motivo) dialog.showErrorBox(NOME, m.motivo);
+      if (m.ligado && janela?.webContents.getURL().startsWith(origem ?? '\0') && !await vozNaJanela()) void janela.loadURL(m.painelUrl);
+    },
   });
   const painelUrl = await servidor.iniciar();
+  if (!await conferirSaude(painelUrl)) dialog.showErrorBox(NOME, 'O DarkLune abriu, mas não consegui confirmar a saúde do servidor e do banco. Confira o diagnóstico em Ajustes.');
   pastaPronta(PASTA);
   gravarAjustes(PASTA, { modo: 'aqui' });
   avisar('ligar', 'feito');
@@ -163,9 +174,25 @@ daMontagem('servidor', async (texto) => {
 daMontagem('recomecar', async () => { await trocar(); return {}; });
 
 // ---------- Atualização ----------
+const vozNaJanela = () => janela?.webContents.executeJavaScript("!!document.getElementById('voz')").catch(() => false);
+async function emLigacao() {
+  if (await vozNaJanela()) return true;
+  if (!servidor?.painelUrl) return true;
+  try {
+    const url = new URL('/api/casa/saude', servidor.painelUrl);
+    if (!['127.0.0.1', 'localhost'].includes(url.hostname)) return true;
+    const r = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(6000) });
+    if (!r.ok) return true;
+    const s = await r.json();
+    return !s.vivo || !s.banco || s.ligacao || s.ocupada !== false;
+  } catch { return true; }
+}
 // Nada baixa sozinho. Só existe quando o instalador foi publicado com um lugar de versões (app-update.yml).
+let procurando = false;
 async function procurarVersao() {
   if (!app.isPackaged || !existsSync(path.join(process.resourcesPath, 'app-update.yml'))) return;
+  if (procurando) return;
+  procurando = true;
   const { default: { autoUpdater } } = await import('electron-updater');
   autoUpdater.autoDownload = false;
   autoUpdater.autoInstallOnAppQuit = false;
@@ -177,11 +204,14 @@ async function procurarVersao() {
     if (await perguntar(`Saiu a versão ${i.version} do ${NOME}`, 'O download acontece enquanto você usa.', 'Baixar')) void autoUpdater.downloadUpdate().catch(() => { avisada = null; });
   });
   autoUpdater.on('update-downloaded', async (i) => {
-    if (!(await perguntar(`A versão ${i.version} está pronta`, 'O DarkLune fecha, guarda uma cópia do banco e abre atualizado. Bots trabalhando agora param.', 'Atualizar agora'))) return;
-    await servidor?.parar();
-    copiarBanco(PASTA, { forcar: true });
-    saindo = true;
-    autoUpdater.quitAndInstall();
+    const atual = servidor;
+    if (!atual || !await perguntar(`A versão ${i.version} está pronta`, 'O DarkLune espera os trabalhos e as ligações terminarem, confere uma cópia do banco e abre atualizado.', 'Atualizar quando terminar')) return;
+    try {
+      await atualizarQuandoLivre(atual, PASTA, emLigacao, () => !saindo && atual === servidor, () => {
+        saindo = true;
+        autoUpdater.quitAndInstall();
+      });
+    } catch (e) { avisada = null; dialog.showErrorBox(NOME, e.message); }
   });
   autoUpdater.on('error', () => { /* sem internet: tenta na próxima volta */ });
   const ver = () => void autoUpdater.checkForUpdates().catch(() => {});

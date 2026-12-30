@@ -69,7 +69,7 @@ export function rascunhoFixo(c: Classe, casos: Rodada[]): Rascunho | null {
 
 /** Lê o bloco ```dr_proposta (ou o primeiro JSON) e valida. Fora do formato = null. */
 export function lerRascunho(texto: string, bot: string | null): Rascunho | null {
-  const json = /```dr_proposta\s*\n([\s\S]*?)```/.exec(texto)?.[1] ?? texto.match(/\{[\s\S]*\}/)?.[0];
+  const json = /```dr_proposta\b\s*([\s\S]*?)```/.exec(texto)?.[1] ?? texto.match(/\{[\s\S]*\}/)?.[0];
   if (!json) return null;
   let v: Record<string, unknown>;
   try {
@@ -77,6 +77,7 @@ export function lerRascunho(texto: string, bot: string | null): Rascunho | null 
   } catch {
     return null;
   }
+  if (!v || typeof v !== 'object') return null;
   const tipo = v.tipo as TipoProposta;
   if (!TIPOS_PROPOSTA.includes(tipo) || typeof v.problema !== 'string' || !v.problema.trim()) return null;
   let mudanca: Mudanca | null = null;

@@ -29,6 +29,15 @@ function casosDe(funcao: 'ler' | 'fazer'): string[] {
   return casos.sort();
 }
 
+test('comparação só pela tela e arquivamento só com o sim do dono', async () => {
+  const { painel, acoes } = ambiente();
+  await painel.fazer({ acao: 'habilidade-comparar', dados: { nome: 'guia' } }, async () => true);
+  await painel.fazer({ acao: 'habilidade-guardar', dados: { nome: 'guia' } }, async () => false);
+  assert.equal(acoes.length, 0);
+  await painel.fazer({ acao: 'habilidade-guardar', dados: { nome: 'guia' } }, async () => true);
+  assert.equal(acoes.length, 1);
+});
+
 function ambiente() {
   const leituras: { oque: string; q: URLSearchParams }[] = [];
   const acoes: { acao: string; dados: Record<string, unknown> }[] = [];

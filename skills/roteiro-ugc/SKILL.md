@@ -5,6 +5,7 @@ description: Use quando pedirem roteiro de vídeo UGC, isto é, vídeo com cara 
 
 # Roteiro UGC
 
+Antes de criar o roteiro, consulte `especialistas_buscar` e cite o canal, o minuto e o link da ideia que usar.
 ## Quando usar
 Vídeo vertical (9:16) em que uma pessoa fala ou mostra o produto pelo celular. Para vídeo só com narração, tela ou animação, use o formato de roteiro comum.
 

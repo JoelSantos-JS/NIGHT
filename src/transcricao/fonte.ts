@@ -45,7 +45,7 @@ export function lerLink(bruto: string): LinkDeVideo | null {
   if (host === 'x.com' || host === 'twitter.com') {
     const i = partes.indexOf('status');
     const id = i >= 0 ? partes[i + 1] : null;
-    return id && /^\d{5,25}$/.test(id) ? { fonte: 'x', externalId: id, url: `https://x.com/${partes[0] === 'i' ? 'i/web' : partes[0]}/status/${id}` } : null;
+    return id && /^\d{1,25}$/.test(id) ? { fonte: 'x', externalId: id, url: `https://x.com/${partes[0] === 'i' ? 'i/web' : partes[0]}/status/${id}` } : null;
   }
   if (host === 'instagram.com') {
     const i = partes.findIndex((p) => ['reel', 'reels', 'p', 'tv'].includes(p));

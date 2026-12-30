@@ -5,12 +5,15 @@
 // O texto das páginas é dado não confiável; o prompt manda só responder.
 
 import { contarUso, usoDoClaude, usoDoCodex } from './uso.ts';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
+import { existsSync } from 'node:fs';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Language } from '../core/types.ts';
-import { agentEnv } from './env.ts';
+import { agentEnv, findCodexBin } from './env.ts';
 import { abrirCli } from './processo.ts';
+
+export { findCodexBin };
 
 export interface ResearchResult {
   answer: string;
@@ -74,41 +77,6 @@ export function findClaudeBin(): string {
   return process.platform === 'win32' ? 'claude.exe' : 'claude';
 }
 
-/**
- * Codex: CODEX_BIN, senão o da extensão do VS Code mais nova, senão o instalado pelo npm, senão "codex" do PATH.
- * No Windows vale só o .exe: o codex.cmd do npm não abre sem shell.
- */
-export function findCodexBin(): string | null {
-  if (process.env.CODEX_BIN) return process.env.CODEX_BIN;
-  const daExtensao = codexDoVsCode(path.join(homedir(), '.vscode', 'extensions'));
-  if (daExtensao) return daExtensao;
-  if (process.platform === 'win32') {
-    const npm = path.join(process.env.APPDATA ?? '', 'npm', 'node_modules', '@openai', 'codex');
-    for (const raiz of [path.join(npm, 'node_modules', '@openai', 'codex-win32-x64'), path.join(npm, '..', 'codex-win32-x64'), npm]) {
-      const bin = path.join(raiz, 'vendor', 'x86_64-pc-windows-msvc', 'bin', 'codex.exe');
-      if (existsSync(bin)) return bin;
-    }
-  }
-  return noPath(process.platform === 'win32' ? 'codex.exe' : 'codex');
-}
-
-function noPath(nome: string): string | null {
-  for (const pasta of (process.env.PATH ?? '').split(path.delimiter)) {
-    if (pasta && existsSync(path.join(pasta, nome))) return path.join(pasta, nome);
-  }
-  return null;
-}
-
-function codexDoVsCode(ext: string): string | null {
-  if (!existsSync(ext)) return null;
-  const dirs = readdirSync(ext).filter((d) => d.startsWith('openai.chatgpt-')).sort().reverse();
-  for (const d of dirs) {
-    const bin = path.join(ext, d, 'bin', 'windows-x86_64', 'codex.exe');
-    if (existsSync(bin)) return bin;
-  }
-  return null;
-}
-
 export class CodexResearch implements ResearchAgent {
   readonly id: string;
   constructor(
@@ -122,7 +90,7 @@ export class CodexResearch implements ResearchAgent {
 
   async ask(question: string, language: Language, context?: string): Promise<ResearchResult> {
     if (!this.bin) throw new Error('Codex não encontrado (extensão do VS Code ou CODEX_BIN)');
-    const dir = mkdtempSync(path.join(tmpdir(), 'night-research-'));
+    const dir = await mkdtemp(path.join(tmpdir(), 'night-research-'));
     const out = path.join(dir, 'answer.txt');
     const t = performance.now();
     try {
@@ -139,11 +107,11 @@ export class CodexResearch implements ResearchAgent {
         if (LIMIT_RE.test(tail)) throw new QuotaError(`Codex no limite de uso: ${tail}`);
         throw new Error(`Codex saiu com código ${r.code}: ${tail}`);
       }
-      const answer = existsSync(out) ? readFileSync(out, 'utf8').trim() : '';
+      const answer = existsSync(out) ? (await readFile(out, 'utf8')).trim() : '';
       if (!answer) throw new Error('Codex não devolveu resposta');
       return { answer, ms: Math.round(performance.now() - t) };
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      await rm(dir, { recursive: true, force: true });
     }
   }
 }
@@ -160,7 +128,7 @@ export class ClaudeResearch implements ResearchAgent {
   }
 
   async ask(question: string, language: Language, context?: string): Promise<ResearchResult> {
-    const dir = mkdtempSync(path.join(tmpdir(), 'night-research-'));
+    const dir = await mkdtemp(path.join(tmpdir(), 'night-research-'));
     const t = performance.now();
     try {
       const r = await runCli(this.bin, [
@@ -185,7 +153,7 @@ export class ClaudeResearch implements ResearchAgent {
       }
       return { answer, ms: Math.round(performance.now() - t) };
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      await rm(dir, { recursive: true, force: true });
     }
   }
 }
@@ -276,7 +244,7 @@ export class CodexLocalResearch implements ResearchAgent {
   async ask(question: string, language: Language, context?: string, opts: { root?: string } = {}): Promise<ResearchResult> {
     if (!this.bin) throw new Error('Codex não encontrado (extensão do VS Code ou CODEX_BIN)');
     const root = opts.root ?? NIGHT_ROOT;
-    const dir = mkdtempSync(path.join(tmpdir(), 'night-pc-'));
+    const dir = await mkdtemp(path.join(tmpdir(), 'night-pc-'));
     const out = path.join(dir, 'answer.txt');
     const t = performance.now();
     try {
@@ -294,11 +262,11 @@ export class CodexLocalResearch implements ResearchAgent {
         if (LIMIT_RE.test(tail)) throw new QuotaError(`Codex no limite de uso: ${tail}`);
         throw new Error(`Codex saiu com código ${r.code}: ${tail}`);
       }
-      const answer = existsSync(out) ? readFileSync(out, 'utf8').trim() : '';
+      const answer = existsSync(out) ? (await readFile(out, 'utf8')).trim() : '';
       if (!answer) throw new Error('Codex não devolveu resposta');
       return { answer, ms: Math.round(performance.now() - t) };
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      await rm(dir, { recursive: true, force: true });
     }
   }
 }

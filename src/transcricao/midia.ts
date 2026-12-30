@@ -52,20 +52,55 @@ export function instantesDosQuadros(duracao: number, cortesS: number[], max = 24
   return escolhidos.sort((a, b) => a - b).slice(0, max);
 }
 
-/** Extrai os quadros em JPEG de 512 px de largura (leve para o modelo de visão). */
+/** Extrai JPEGs. Depois de um salto, o primeiro quadro real pode vir um pouco mais tarde. */
 export async function extrairQuadros(executar: Executar, video: string, instantes: number[], pasta: string, sinal: AbortSignal): Promise<{ arquivo: string; t: number }[]> {
   mkdirSync(pasta, { recursive: true });
   const out: { arquivo: string; t: number }[] = [];
   for (const [i, t] of instantes.entries()) {
-    const arquivo = path.join(pasta, `quadro-${String(i + 1).padStart(2, '0')}-${t.toFixed(1)}s.jpg`);
+    sinal.throwIfAborted();
+    const arquivo = path.join(pasta, `quadro-${String(i + 1).padStart(2, '0')}-${t.toFixed(3)}s.jpg`);
+    let instante = t;
     if (!existsSync(arquivo)) {
-      const s = await rodar(executar, binFfmpeg(), ['-hide_banner', '-loglevel', 'error', '-y', '-ss', t.toFixed(2), '-i', video,
-        '-frames:v', '1', '-vf', 'scale=512:-2', '-q:v', '4', arquivo], pasta, sinal);
+      const s = await rodar(executar, binFfmpeg(), ['-hide_banner', '-loglevel', 'info', '-y', '-ss', t.toFixed(3), '-i', video,
+        '-frames:v', '1', '-vf', `scale=512:-2,showinfo`, '-q:v', '4', arquivo], pasta, sinal);
       if (s.code !== 0) continue;
+      const atraso = Number(/\bn:\s*0\s+pts:\s*-?\d+\s+pts_time:([\d.e+-]+)/.exec(s.stderr)?.[1]);
+      if (Number.isFinite(atraso)) instante = Number(t.toFixed(3)) + atraso;
     }
-    if (existsSync(arquivo)) out.push({ arquivo, t });
+    if (existsSync(arquivo)) out.push({ arquivo, t: instante });
   }
   return out;
+}
+
+/** O nome vem do relógio do ffmpeg em milissegundos. Distribui o limite pelo trecho inteiro. */
+export async function amostrar(executar: Executar, video: string, pasta: string, segundos: number, tela: boolean, sinal: AbortSignal, inicio = 0) {
+  mkdirSync(pasta, { recursive: true });
+  const limite = tela ? 10 : 14;
+  const colher = async (chaves: boolean) => {
+    sinal.throwIfAborted();
+    const prefixo = chaves ? 'chave' : 'cena';
+    const intervalo = Math.max(0.5, segundos / (limite * 4));
+    const distancia = 't-prev_selected_t';
+    const escolha = chaves ? '1' : `gt(scene,0.18)+gte(${distancia},${segundos / limite})`;
+    const filtro = `select='isnan(prev_selected_t)+gte(${distancia},${intervalo})*(${escolha})',`
+      + `scale=${tela ? 1024 : 512}:-2,mpdecimate${tela ? '=hi=128:lo=64' : ''}`;
+    const r = await rodar(executar, binFfmpeg(), ['-loglevel', 'error', ...(chaves ? ['-skip_frame', 'nokey'] : []),
+      ...(inicio ? ['-ss', String(inicio)] : []), '-i', video, '-an', '-t', String(segundos), '-vf', filtro, '-fps_mode', 'passthrough', '-enc_time_base', '1:1000',
+      '-frame_pts', '1', '-q:v', '3', prefixo + '-%09d.jpg'], pasta, sinal);
+    if (r.code !== 0) {
+      if (chaves) return [];
+      throw new Error('ffmpeg ' + (r.stderr.trim().slice(-200) || 'código ' + r.code));
+    }
+    return readdirSync(pasta).filter(f => f.startsWith(prefixo + '-') && /-\d+\.jpg$/.test(f)).sort()
+      .map(f => ({ arquivo: path.join(pasta, f), t: Number(f.slice(prefixo.length + 1, -4)) / 1000 }))
+      .filter(q => q.t >= 0 && q.t < segundos);
+  };
+  let qs = tela ? [] : await colher(true);
+  if (qs.length < 3) {
+    const cenas = await colher(false);
+    if (cenas.length) qs = cenas;
+  }
+  return qs.length <= limite ? qs : Array.from({ length: limite }, (_, i) => qs[Math.round(i * (qs.length - 1) / (limite - 1))]!);
 }
 
 /** Áudio em WAV 16 kHz mono (o que o Whisper quer). */
@@ -74,5 +109,3 @@ export async function paraWav(executar: Executar, entrada: string, saida: string
   if (s.code !== 0 || !existsSync(saida)) throw new Error(`o ffmpeg não tirou o áudio: ${s.stderr.trim().slice(-200)}`);
   return saida;
 }
-
-export const acharNaPasta = (pasta: string, re: RegExp) => (existsSync(pasta) ? readdirSync(pasta).find((f) => re.test(f)) : undefined);

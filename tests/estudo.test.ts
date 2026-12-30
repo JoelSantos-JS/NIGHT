@@ -10,7 +10,7 @@ import { ficha, fim, montarCasa, type Roteiro } from './casa-ajuda.ts';
 
 const trab = (n: number): Trabalho[] => Array.from({ length: n }, (_, i) => ({ quando: '2026-12-24T10:00:00Z', pedido: `pedido ${i}`, como: 'pronto', correcao: i ? null : 'muito longo', faltou: [] }));
 function monta() {
-  const x = { agora: new Date(2026, 11, 23, 12), pedidos: [] as string[][], mudou: [] as string[][], desfez: [] as string[], impede: null as string | null, feitos: { design: 3, video: 2, radar: 1, novo: 9 } as Record<string, number> };
+  const x = { agora: new Date(2026, 11, 23, 12), pedidos: [] as string[][], mudou: [] as Parameters<ConstructorParameters<typeof Estudo>[0]['mudar']>[], desfez: [] as string[], impede: null as string | null, feitos: { design: 3, video: 2, radar: 1, novo: 9 } as Record<string, number> };
   const e = new Estudo({ arquivo: join(mkdtempSync(join(tmpdir(), 'est-')), 'e.json'), agora: () => x.agora, impede: async () => x.impede, bots: () => [{ nome: 'design', skills: ['pagina'] }, { nome: 'video', skills: ['corte', 'pagina'] }, { nome: 'radar', skills: ['ler'] }, { nome: 'novo', skills: [] }],
     trabalhos: async (b) => trab(x.feitos[b]!), pedir: async (...a) => { x.pedidos.push(a); }, mudar: async (...a) => { x.mudou.push(a); return { id: `m${x.mudou.length}` }; }, desfazer: async (id) => { x.desfez.push(id); return 'Voltou.'; } });
   return { x, e };

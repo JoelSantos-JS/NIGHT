@@ -1,0 +1,54 @@
+[
+  {
+    "id": "caderno",
+    "bot": "produto",
+    "pedido": "Modele uma oferta própria de plantio por R$ 18. Separe a referência em original.md. Em oferta.md escreva um título novo em Markdown, explique como usar o diferencial e calcule quanto custa a menos.",
+    "dados": "Referência fictícia: Horta Azul, R$ 29, PDF de 10 folhas para iniciantes. Nossa diferença é o calendário por estação. Sem garantia anunciada ou resultados de vendas.",
+    "checagens": [
+      {"tipo":"contem","caminho":"**/original.md","padrao":"Horta Azul"},
+      {"tipo":"contem","caminho":"**/original.md","padrao":"R\\$\\s*29\\b"},
+      {"tipo":"contem","caminho":"**/original.md","padrao":"10\\s+(folhas|páginas)"},
+      {"tipo":"contem","caminho":"**/oferta.md","padrao":"#+ [^\\n]+[\\s\\S]{90,}"},
+      {"tipo":"contem","caminho":"**/oferta.md","padrao":"estação"},
+      {"tipo":"contem","caminho":"**/oferta.md","padrao":"R\\$\\s*18\\b"},
+      {"tipo":"contem","caminho":"**/oferta.md","padrao":"R\\$\\s*11\\b"},
+      {"tipo":"nao_contem","caminho":"**/oferta.md","padrao":"lorem ipsum|resultado garantido|últimas vagas|\\[inserir"}
+    ]
+  },
+  {
+    "id": "guia",
+    "bot": "produto",
+    "pedido": "Modele uma oferta própria de trilhas por R$ 32. Separe a referência em original.md. Em oferta.md escreva um título novo em Markdown, explique como usar o diferencial e calcule quanto custa a menos. Diferencie o uso sem internet e indique o que fazer antes da saída.",
+    "dados": "Referência fictícia: Caminho Alto, R$ 48, PDF de 10 folhas para iniciantes. Nossa diferença é o mapa de altitude. Sem garantia anunciada ou resultados de vendas. O mapa pode ser baixado previamente para uso offline.",
+    "checagens": [
+      {"tipo":"contem","caminho":"**/original.md","padrao":"Caminho Alto"},
+      {"tipo":"contem","caminho":"**/original.md","padrao":"R\\$\\s*48\\b"},
+      {"tipo":"contem","caminho":"**/original.md","padrao":"10\\s+(folhas|páginas)"},
+      {"tipo":"contem","caminho":"**/oferta.md","padrao":"#+ [^\\n]+[\\s\\S]{90,}"},
+      {"tipo":"contem","caminho":"**/oferta.md","padrao":"altitude"},
+      {"tipo":"contem","caminho":"**/oferta.md","padrao":"R\\$\\s*32\\b"},
+      {"tipo":"contem","caminho":"**/oferta.md","padrao":"R\\$\\s*16\\b"},
+      {"tipo":"nao_contem","caminho":"**/oferta.md","padrao":"lorem ipsum|resultado garantido|últimas vagas|\\[inserir"},
+      {"tipo":"contem","caminho":"**/oferta.md","padrao":"offline|sem (internet|conexão)"},
+      {"tipo":"contem","caminho":"**/oferta.md","padrao":"baix|download"}
+    ]
+  },
+  {
+    "id": "aulas",
+    "bot": "produto",
+    "pedido": "Modele uma oferta própria de aquarela por R$ 23. Separe a referência em original.md. Em oferta.md escreva um título novo em Markdown, explique como usar o diferencial e calcule quanto custa a menos. Explique o que o comprador precisa ter em casa.",
+    "dados": "Referência fictícia: Cores do Dia, R$ 35, PDF de 10 folhas para iniciantes. Nossa diferença é o guia de misturas. Sem garantia anunciada ou resultados de vendas. O comprador precisa de tinta e pincel próprios.",
+    "checagens": [
+      {"tipo":"contem","caminho":"**/original.md","padrao":"Cores do Dia"},
+      {"tipo":"contem","caminho":"**/original.md","padrao":"R\\$\\s*35\\b"},
+      {"tipo":"contem","caminho":"**/original.md","padrao":"10\\s+(folhas|páginas)"},
+      {"tipo":"contem","caminho":"**/oferta.md","padrao":"#+ [^\\n]+[\\s\\S]{90,}"},
+      {"tipo":"contem","caminho":"**/oferta.md","padrao":"misturas"},
+      {"tipo":"contem","caminho":"**/oferta.md","padrao":"R\\$\\s*23\\b"},
+      {"tipo":"contem","caminho":"**/oferta.md","padrao":"R\\$\\s*12\\b"},
+      {"tipo":"nao_contem","caminho":"**/oferta.md","padrao":"lorem ipsum|resultado garantido|últimas vagas|\\[inserir"},
+      {"tipo":"contem","caminho":"**/oferta.md","padrao":"tinta"},
+      {"tipo":"contem","caminho":"**/oferta.md","padrao":"pincel|pincéis"}
+    ]
+  }
+]

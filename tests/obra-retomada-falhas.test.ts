@@ -45,7 +45,7 @@ test('ao reabrir antes de gravar a fila, a parada ainda está disponível', asyn
 test('falha de escrita desfaz a inclusão em memória e permite tentar de novo uma só vez', async t => {
   const { obras, pasta, abrir, id, paradasDaObra, retomarObra } = await preparar(t);
   const ativa = obras.comecar(origem, 'Em curso', 'media', sim());
-  const temporario = join(pasta, 'obras.json.nova');
+  const temporario = join(pasta, 'obras.json.novo');
   mkdirSync(temporario);
   assert.throws(() => retomarObra(obras, pasta, id, origem, sim), /EISDIR|EPERM|EACCES/);
   renameSync(temporario, join(pasta, 'desbloqueado'));

@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; media-src blob:">
+  <title>DarkLune</title>
+  <link rel="stylesheet" href="recorte.css">
+  <script type="module" src="recorte.js"></script>
+</head>
+<body>
+  <main id="marcar">
+    <canvas id="foto"></canvas>
+    <div id="area"></div>
+    <div id="dica" role="status"></div>
+  </main>
+  <form hidden>
+    <header>
+      <canvas id="parte"></canvas>
+      <div><strong id="titulo"></strong><small id="medida"></small></div>
+      <button id="fechar" type="button">×</button>
+    </header>
+    <small id="servidor" hidden></small>
+    <input id="pergunta" maxlength="2000" required autocomplete="off" spellcheck="false">
+    <footer>
+      <select id="bot"></select>
+      <button id="mandar" type="submit"></button>
+    </footer>
+    <div id="aviso" role="status"></div>
+    <article hidden tabindex="0" aria-live="polite"></article>
+  </form>
+</body>
+</html>

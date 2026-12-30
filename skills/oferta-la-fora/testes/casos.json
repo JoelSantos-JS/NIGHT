@@ -1,0 +1,40 @@
+[
+  {
+    "id": "paises",
+    "bot": "radar",
+    "pedido": "Onde levar nosso baralho? Monte uma tabela Markdown na resposta com país, anúncios, dias e preço nessa ordem. Recomende um país pelo sinal mais duradouro com anúncio recente e explique se há prova de venda. Sem nova busca.",
+    "dados": "México: 2 anúncios diferentes, mais antigo há 41 dias, novo ontem, 90 MXN. Chile: 8 anúncios iguais há 12 dias, 3500 CLP.",
+    "checagens": [
+      {"tipo":"resposta_contem","padrao":"México[^\\n]*\\|[^\\n]*\\b2\\b[^\\n]*\\|[^\\n]*\\b41\\b[^\\n]*\\|[^\\n]*90\\s*MXN"},
+      {"tipo":"resposta_contem","padrao":"Chile[^\\n]*\\|[^\\n]*\\b8\\b[^\\n]*\\|[^\\n]*\\b12\\b[^\\n]*\\|[^\\n]*3500\\s*CLP"},
+      {"tipo":"resposta_contem","padrao":"(recomendo|escolha|prioridade|sugiro|começaria|recomendação)[^\\n]{0,60}México"},
+      {"tipo":"resposta_contem","padrao":"(não |sem |nenhuma |faltam ).{0,80}vend"}
+    ]
+  },
+  {
+    "id": "mapas",
+    "bot": "radar",
+    "pedido": "Onde levar nosso mapa de trilhas? Monte uma tabela Markdown na resposta com país, anúncios, dias e preço nessa ordem. Recomende um país pelo sinal mais duradouro com anúncio recente e explique se há prova de venda. Sem nova busca. Aponte explicitamente onde há clones e proponha um ângulo diferente.",
+    "dados": "Peru: 2 anúncios diferentes, mais antigo há 38 dias, novo ontem, 29 PEN. Espanha: 8 anúncios iguais há 8 dias, 15 EUR.",
+    "checagens": [
+      {"tipo":"resposta_contem","padrao":"Peru[^\\n]*\\|[^\\n]*\\b2\\b[^\\n]*\\|[^\\n]*\\b38\\b[^\\n]*\\|[^\\n]*29\\s*PEN"},
+      {"tipo":"resposta_contem","padrao":"Espanha[^\\n]*\\|[^\\n]*\\b8\\b[^\\n]*\\|[^\\n]*\\b8\\b[^\\n]*\\|[^\\n]*15\\s*EUR"},
+      {"tipo":"resposta_contem","padrao":"(recomendo|escolha|prioridade|sugiro|começaria|recomendação)[^\\n]{0,60}Peru"},
+      {"tipo":"resposta_contem","padrao":"(não |sem |nenhuma |faltam ).{0,80}vend"},
+      {"tipo":"resposta_contem","padrao":"Espanha.{0,90}(clone|iguais|repetid|idêntic)"},
+      {"tipo":"resposta_contem","padrao":"(ângulo|diferencia|diferente).{12,}"}
+    ]
+  },
+  {
+    "id": "livro",
+    "bot": "radar",
+    "pedido": "Onde levar nosso livro de receitas? Monte uma tabela Markdown na resposta com país, anúncios, dias e preço nessa ordem. Recomende um país pelo sinal mais duradouro com anúncio recente e explique se há prova de venda. Sem nova busca.",
+    "dados": "Portugal: 8 anúncios iguais há 52 dias, 12 EUR. Canadá: 2 anúncios diferentes, mais antigo há 39 dias, novo ontem, 20 CAD.",
+    "checagens": [
+      {"tipo":"resposta_contem","padrao":"Portugal[^\\n]*\\|[^\\n]*\\b8\\b[^\\n]*\\|[^\\n]*\\b52\\b[^\\n]*\\|[^\\n]*12\\s*EUR"},
+      {"tipo":"resposta_contem","padrao":"Canadá[^\\n]*\\|[^\\n]*\\b2\\b[^\\n]*\\|[^\\n]*\\b39\\b[^\\n]*\\|[^\\n]*20\\s*CAD"},
+      {"tipo":"resposta_contem","padrao":"(recomendo|escolha|prioridade|sugiro|começaria|recomendação)[^\\n]{0,60}Canadá"},
+      {"tipo":"resposta_contem","padrao":"(não |sem |nenhuma |faltam ).{0,80}vend"}
+    ]
+  }
+]

@@ -1,15 +1,20 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { after, before, test } from 'node:test';
+import { after, before, test, type TestContext } from 'node:test';
 import { setTimeout as esperar } from 'node:timers/promises';
-import { Orquestra, type OrquestraOptions } from '../src/bots/orquestra.ts';
+import { doTrabalho } from '../src/aprendizado/do-trabalho.ts';
+import { capacidade, Capacidade } from '../src/bots/capacidade.ts';
+import { Orquestra, PARADO_PELO_JOEL, type OrquestraOptions, type TrabalhoSolto } from '../src/bots/orquestra.ts';
+import { Metas } from '../src/bots/metas.ts';
 import { carregarBots } from '../src/bots/registry.ts';
 import { BotRunner, type Comando } from '../src/bots/runner.ts';
 import { PgBotStore } from '../src/bots/store.ts';
 import { lerJsonCodex } from '../src/bots/transcricao.ts';
 import { Conversas, type OpcoesDasConversas } from '../src/casa/conversas.ts';
 import { Eventos } from '../src/casa/eventos.ts';
+import type { Casa } from '../src/casa/casa.ts';
+import { rotasDoLider } from '../src/casa/http.ts';
 import { PortaDeFerramentas } from '../src/casa/porta-de-ferramentas.ts';
 import { CasaStore, type MensagemCasa } from '../src/casa/store.ts';
 
@@ -62,6 +67,597 @@ async function montar(motor: (cmd: Comando, n: number, sinal: AbortSignal) => st
   await c.abrir();
   return { c, op, runner, chamadas, respostas, juizes: () => juizes };
 }
+
+const delegar = (para: string) => fala('Vou passar.\n```night_mandar\n' +
+  JSON.stringify([{ para, objetivo: 'Prepare o desenho', espera_resposta: true }]) + '\n```');
+
+// Mesmo sem memória livre há uma vaga de fundo. Ocupe-a para testar a fila.
+function semVaga(t: TestContext, livre = () => 0) {
+  const vagas = new Capacidade(livre, 4, 8, () => 12);
+  const liberar = Promise.withResolvers<void>();
+  const ocupado = vagas.usar({ conta: 'teste', tipo: 'fundo', sinal: new AbortController().signal }, () => liberar.promise);
+  t.after(() => { liberar.resolve(); return ocupado; });
+  t.mock.method(capacidade, 'usar', vagas.usar.bind(vagas));
+  return vagas;
+}
+
+for (const via of ['mini', 'quadro']) test('parar por id via ' + via + ' enquanto cedeu não cancela o chat do destinatário', async t => {
+  semVaga(t);
+  const soltar = Promise.withResolvers<void>();
+  let ajuda!: TrabalhoSolto, sinal!: AbortSignal;
+  const { c, op, runner } = await montar(async (_, n, s) => {
+    if (n === 1) return delegar(nome);
+    sinal = s;
+    await soltar.promise;
+    return fala('Atendi.');
+  });
+  await op.time.executar('dr-night', 'Delegue', undefined, undefined, undefined,
+    { modo: 'conversa', voz: true, direta: true, soltar: s => { ajuda = s; } });
+  t.after(async () => { soltar.resolve(); ajuda.parar(); await ajuda.fim; c.parar(); });
+  await ate(() => runner.cedeAoDono(nome));
+  const id = runner.tarefaAtual(nome)!;
+  const chat = op.time.executar(nome, 'Pedido direto', undefined, undefined, undefined, { modo: 'conversa', direta: true });
+  await ate(() => !!sinal);
+  if (via === 'mini') ajuda.pararMini!(id, nome);
+  else {
+    const painel = rotasDoLider({ conversas: c, bot: () => runner.bot(nome), o: { orquestra: op.time, botStore: bots } } as unknown as Casa);
+    await painel.fazer('bot-parar', { bot: nome, tarefa: id });
+    assert.equal(c.pausado(nome), false);
+  }
+  const cancelou = sinal.aborted;
+  soltar.resolve();
+  await chat;
+  assert.equal(cancelou, false);
+  assert.equal((await ajuda.fim).filhos[0]?.tarefa.motivo, PARADO_PELO_JOEL);
+});
+
+for (const via of ['pelo id', 'tudo']) test('parar ' + via + ' durante a espera inicial não transforma a pausa em falha', async t => {
+  semVaga(t);
+  const { c, op, runner } = await montar(() => fala('Feito.'));
+  t.after(() => c.parar());
+  const trabalho = op.time.executar(nome, 'aguarde a vaga');
+  await ate(() => runner.cedeAoDono(nome));
+  if (via === 'tudo') op.time.pararTudo();
+  else op.time.pararFrente(nome, runner.tarefaAtual(nome)!);
+  assert.equal((await trabalho).raiz.tarefa.motivo, PARADO_PELO_JOEL);
+});
+
+test('parar a entrega do Olheiro pelo id não a devolve à fila', async t => {
+  const bot = 'dr-night';
+  const { c, op, runner } = await montar(() => {
+    op.time.pararFrente(bot, runner.tarefaAtual(bot)!);
+    return '';
+  });
+  t.after(() => c.parar());
+  const { raiz } = await op.time.executar(bot, 'Estude o método', undefined, undefined, undefined,
+    { modo: 'entrega', entrega: { links: [], metodo: true }, semPedidos: true });
+  assert.equal(raiz.tarefa.estado, 'blocked');
+  assert.equal(raiz.tarefa.motivo, PARADO_PELO_JOEL);
+  assert.equal(c.pausado(bot), false);
+});
+
+for (const via of ['tudo', 'pela Equipe']) test('parar ' + via + ' bloqueia também a subtarefa comum que espera memória', async t => {
+  semVaga(t);
+  const { c, op, runner } = await montar((_, n) => n === 1 ? delegar('design') : fala('Feito.'));
+  t.after(() => c.parar());
+  const trabalho = op.time.executar(nome, 'Delegue', undefined, undefined, undefined, { modo: 'conversa', direta: true });
+  await ate(() => runner.cedeAoDono('design'));
+  const id = runner.tarefaAtual('design')!;
+  if (via === 'tudo') op.time.pararTudo();
+  else await c.pararOutros('', ['design']);
+  await trabalho;
+  const tarefa = await bots.tarefa(id);
+  assert.equal(tarefa?.estado, 'blocked');
+  assert.equal(tarefa.motivo, PARADO_PELO_JOEL);
+});
+
+test('subtarefa comum sai de working se o destinatário ficar ocupado por mais de uma hora', async t => {
+  const { c, op } = await montar(() => delegar('design'));
+  t.after(() => c.parar());
+  const depois = Date.now() + 65 * 60_000;
+  let id = '';
+  t.mock.method(op.time, 'rodando', () => {
+    if (!id) return [];
+    t.mock.method(Date, 'now', () => depois);
+    return ['design'];
+  });
+  const trabalho = op.time.executar(nome, 'Delegue', undefined, undefined, undefined,
+    { modo: 'conversa', direta: true, aoPassar: p => { id = p.id; } });
+  await assert.rejects(trabalho, /mais de uma hora/);
+  const tarefa = await bots.tarefa(id);
+  assert.equal(tarefa?.estado, 'blocked');
+  assert.match(tarefa.motivo!, /mais de uma hora/);
+});
+
+test('parar o líder pelo id enquanto espera ajuda impede o fechamento e deixa o chat livre', async t => {
+  const soltar = Promise.withResolvers<void>();
+  let id = '', ajuda!: AbortSignal, chat!: AbortSignal;
+  const { c, op, runner, chamadas } = await montar(async (_, n, sinal) => {
+    if (n === 1) { id = runner.tarefaAtual(nome)!; return delegar('design'); }
+    if (n === 2) ajuda = sinal;
+    if (n === 3) chat = sinal;
+    await soltar.promise;
+    return fala('Feito.');
+  });
+  t.after(() => { soltar.resolve(); c.parar(); });
+  const rodar = t.mock.method(runner, 'rodar');
+  const pedido = op.time.executar(nome, 'Delegue', undefined, undefined, undefined, { modo: 'conversa' });
+  await ate(() => chamadas.length === 2);
+  const outro = op.time.executar(nome, 'Outro pedido', undefined, undefined, undefined, { modo: 'conversa', direta: true });
+  await ate(() => !!chat);
+  op.time.pararFrente(nome, id);
+  soltar.resolve();
+  await outro;
+  const fim = await pedido;
+  assert.equal(chat.aborted, false);
+  assert.equal(ajuda.aborted, true);
+  assert.equal(rodar.mock.calls.filter(x => x.arguments[2]?.tarefaId === id).length, 1);
+  assert.equal(fim.raiz.tarefa.motivo, PARADO_PELO_JOEL);
+});
+
+test('parar a opinião pelo id interrompe a sala antes da réplica', async t => {
+  const soltar = Promise.withResolvers<void>();
+  let sinal!: AbortSignal;
+  const { c, op, runner, chamadas } = await montar(async (_, n, s) => {
+    if (n === 1) { sinal = s; await soltar.promise; }
+    return fala('Sem réplica.');
+  });
+  t.after(() => { soltar.resolve(); c.parar(); });
+  const sala = await op.time.sala('Cartaz', ['design']);
+  await ate(() => !!sinal);
+  op.time.pararFrente('design', runner.tarefaAtual('design')!);
+  soltar.resolve();
+  const fim = await sala.depois;
+  assert.ok(sinal.aborted);
+  assert.equal(chamadas.length, 1);
+  assert.ok(fim?.includes(PARADO_PELO_JOEL));
+});
+
+test('parar a sala na espera por memória encerra a opinião e a tarefa principal', async t => {
+  const vagas = semVaga(t);
+  const { c, op, runner } = await montar(() => fala('Sem réplica.'));
+  t.after(() => { op.time.pararTudo(); c.parar(); });
+  const sala = await op.time.sala('Cartaz', ['design']);
+  await ate(() => !!vagas.esperas().length);
+  const id = runner.tarefaAtual('design')!;
+  op.time.pararFrente('design', id);
+  await sala.depois;
+  const opiniao = (await bots.tarefa(id))!;
+  assert.equal(opiniao.motivo, PARADO_PELO_JOEL);
+  assert.equal((await bots.tarefa(opiniao.pai!))?.motivo, PARADO_PELO_JOEL);
+});
+
+test('imagem sem texto usa a reserva do dono mesmo sem memória para o fundo', async t => {
+  const vagas = semVaga(t);
+  const { c, respostas } = await montar(() => fala('Recebi.'));
+  t.after(async () => { await c.pararTudo(); await ate(() => !c.ocupada()); c.parar(); });
+  await c.enviar(canal, { texto: '', digitou: true,
+    anexos: [{ nome: 'capa.png', arquivo: 'capa.png', tipo: 'image/png', bytes: 20 }] });
+  await ate(() => !!respostas.length || !!vagas.esperas().length);
+  assert.deepEqual(vagas.esperas(), []);
+  await c.enviar(canal, { texto: 'E agora?', digitou: true });
+  await ate(() => respostas.length === 2);
+});
+
+for (const limite of [false, true]) test('grupo antigo recupera só a correção de cada bot na ' + (limite ? 'continuação após limite' : 'resposta original'), async t => {
+  const { c, op, respostas } = await montar(() => fala('Feito.'));
+  t.after(() => c.parar());
+  const canal = 'grupo:antigo-' + limite, bots = ['design', 'produto'];
+  await store.garantirCanal({ id: canal, tipo: 'grupo', nome: 'Arte', bots });
+  const pedido = await c.dizer(canal, 'voce', 'Façam a capa', { digitou: true });
+  const rotasWhatsApp = [];
+  for (const autor of bots) {
+    const r = await store.criarMensagem({ canal, autor, texto: '', estado: limite ? 'falhou' : 'trabalhando', meta: { pedido: pedido.id, seguiu: limite || undefined } });
+    const m = await store.criarMensagem({ canal, autor: 'voce', texto: autor === 'design' ? 'Use azul' : 'Use verde',
+      meta: { digitou: true, mudanca: r.id }, anexos: autor === 'design'
+        ? [{ nome: 'capa.png', arquivo: 'capa.png', tipo: 'image/png', bytes: 20 }] : [] });
+    rotasWhatsApp.push(m.id);
+    if (limite) await store.criarMensagem({ canal, autor, texto: '', estado: 'trabalhando',
+      meta: { pedido: pedido.id, continuar: true, aposLimite: true } });
+  }
+  await store.mudarMensagem(pedido.id, { meta: { rotasWhatsApp } });
+  const executar = t.mock.method(op.time, 'executar');
+  await c.abrir();
+  await c.retomar();
+  await ate(() => respostas.length === 2 && !c.ocupada());
+  for (const bot of bots) {
+    const args = executar.mock.calls.find(x => x.arguments[0] === bot)!.arguments;
+    assert.match(args[1], bot === 'design' ? /Use azul/ : /Use verde/);
+    assert.doesNotMatch(args[1], bot === 'design' ? /Use verde/ : /Use azul/);
+    assert.deepEqual(args[5]?.imagens, bot === 'design' ? [pasta] : []);
+  }
+});
+
+test('correção com anexo em grupo só acompanha a resposta de quem foi chamado', async t => {
+  const soltar = Promise.withResolvers<void>();
+  const { c, op, chamadas } = await montar(async (_, n) => {
+    if (n === 1) await soltar.promise;
+    return fala('Feito.');
+  });
+  t.after(async () => { soltar.resolve(); await ate(() => !c.ocupada()); c.parar(); });
+  const grupo = 'grupo:arte';
+  await store.garantirCanal({ id: grupo, tipo: 'grupo', nome: 'Arte', bots: ['design', 'produto'] });
+  const rodando = op.time.rodando.bind(op.time);
+  const ocupado = t.mock.method(op.time, 'rodando', () => [...rodando(), 'produto']);
+  const executar = t.mock.method(op.time, 'executar');
+  await c.enviar(grupo, { texto: '@todos desenhem', digitou: true });
+  await ate(() => chamadas.length === 1);
+  await c.enviar(grupo, { texto: '@design use azul', digitou: true,
+    anexos: [{ nome: 'azul.png', arquivo: 'azul.png', tipo: 'image/png', bytes: 20 }] });
+  soltar.resolve();
+  ocupado.mock.restore();
+  await ate(() => !c.ocupada());
+  const outro = executar.mock.calls.find(x => x.arguments[0] === 'produto')!.arguments;
+  assert.match(outro[1], /@todos desenhem/);
+  assert.doesNotMatch(outro[1], /azul/);
+  assert.deepEqual(outro[5]?.imagens, []);
+  assert.ok(chamadas.some(x => x.args.at(-1)!.includes('use azul')));
+});
+
+test('correção recebida com o mesmo chat ativo continua na mesma resposta', async t => {
+  const soltar = Promise.withResolvers<void>();
+  const { c, chamadas, respostas } = await montar(async (_, n) => {
+    if (n === 1) await soltar.promise;
+    return fala('Corrigido.');
+  });
+  t.after(() => { soltar.resolve(); c.parar(); });
+  await c.enviar(canal, { texto: 'Desenhe', digitou: true });
+  await ate(() => chamadas.length === 1);
+  const id = c.emCurso(nome)!.id;
+  await c.enviar(canal, { texto: 'Com margem', digitou: true });
+  soltar.resolve();
+  await ate(() => !c.ocupada());
+  assert.deepEqual(respostas.map(r => r.id), [id]);
+  assert.match(chamadas[1]!.args.at(-1)!, /Com margem/);
+});
+
+for (const botao of [false, true]) test('correção durante a gravação não entra na rotina via ' + (botao ? 'botão' : 'chat'), async t => {
+  const fechar = Promise.withResolvers<void>(), soltar = Promise.withResolvers<void>();
+  let gravando = false, sinal!: AbortSignal;
+  const { c, op, chamadas, respostas } = await montar(async (_, n, s) => {
+    if (n === 2) { sinal = s; await soltar.promise; }
+    return fala('Tudo certo.');
+  });
+  const mover = bots.moverTarefa.bind(bots);
+  t.mock.method(bots, 'moverTarefa', async (...args: Parameters<typeof mover>) => {
+    if (args[1] === 'review' && !gravando) { gravando = true; await fechar.promise; }
+    return mover(...args);
+  });
+  t.after(() => { fechar.resolve(); soltar.resolve(); c.parar(); });
+  await c.enviar(canal, { texto: 'Faça o cartaz', digitou: true });
+  await ate(() => gravando);
+  const rotina = op.time.executar(nome, 'rotina independente', 'rotina', undefined, undefined, { modo: 'conversa' });
+  await ate(() => !!sinal);
+  if (botao) await c.mudarNoMeio(c.emCurso(nome)!.id, 'Use azul');
+  else await c.enviar(canal, { texto: 'Use azul', digitou: true });
+  const cancelou = sinal.aborted;
+  soltar.resolve();
+  await rotina;
+  fechar.resolve();
+  await ate(() => !c.ocupada());
+  assert.equal(cancelou, false);
+  assert.equal(respostas.length, 2);
+  assert.match(chamadas[2]!.args.at(-1)!, /Use azul/);
+});
+
+test('pausa pedida no próprio chat encerra a rotina que cedeu sem cortar a confirmação', async t => {
+  let livre = 0;
+  const vagas = semVaga(t, () => livre);
+  const { c, op, chamadas, respostas } = await montar(async (_, n) => {
+    if (n === 1) await c.pararOutros(nome, [nome]);
+    return fala('Pausado.');
+  });
+  t.after(() => c.parar());
+  const rotina = op.time.executar(nome, 'trabalho anterior', 'rotina');
+  await ate(() => op.time.cedeAoDono(nome));
+  await c.enviar(canal, { texto: 'Pause', digitou: true });
+  await ate(() => respostas.length > 0);
+  livre = 8 * 1024 ** 3;
+  await vagas.usar({ conta: 'teste', tipo: 'voz', sinal: new AbortController().signal }, async () => {});
+  const fim = await rotina;
+  assert.equal(respostas[0]?.texto, 'Pausado.');
+  assert.equal(chamadas.length, 1);
+  assert.equal(fim.raiz.tarefa.motivo, PARADO_PELO_JOEL);
+});
+
+test('gatilho anterior não bloqueia a reserva do dono quando a rotina cede', async t => {
+  let livre = 0;
+  const vagas = semVaga(t, () => livre);
+  const { c, op, chamadas } = await montar(() => fala('Feito.'));
+  const rotina = op.time.executar(nome, 'trabalho anterior', 'rotina', undefined, undefined, { modo: 'conversa' });
+  t.after(async () => {
+    livre = 8 * 1024 ** 3;
+    await vagas.usar({ conta: 'teste', tipo: 'voz', sinal: new AbortController().signal }, async () => {});
+    await rotina;
+    await ate(() => !c.ocupada());
+    c.parar();
+  });
+  await ate(() => op.time.cedeAoDono(nome));
+  await c.enviar(canal, { texto: 'gatilho automático' });
+  await c.enviar(canal, { texto: 'urgente', digitou: true });
+  await ate(() => chamadas.length > 0);
+  assert.match(chamadas[0]!.args.at(-1)!, /urgente/);
+});
+
+for (const pausa of [false, true]) test('gatilho já no runner cede ao chat e ' + (pausa ? 'respeita a pausa' : 'retoma a mesma tarefa'), async t => {
+  let livre = 0;
+  semVaga(t, () => livre);
+  const soltar = Promise.withResolvers<void>();
+  const { c, runner, chamadas, respostas } = await montar(async (_, n) => {
+    if (n === 1) await soltar.promise;
+    return fala('Feito.');
+  });
+  t.after(async () => { soltar.resolve(); livre = 8 * 1024 ** 3; await ate(() => !c.ocupada()); c.parar(); });
+  await c.enviar(canal, { texto: 'gatilho automático' });
+  await ate(() => runner.cedeAoDono(nome));
+  const tarefa = runner.tarefaAtual(nome)!, resposta = c.emCurso(nome)!.id;
+  await c.enviar(canal, { texto: 'urgente agora', digitou: true });
+  await ate(() => chamadas.length > 0);
+  assert.match(chamadas[0]!.args.at(-1)!, /urgente agora/);
+  if (pausa) await c.pararOutros(nome, [nome]);
+  livre = 8 * 1024 ** 3;
+  soltar.resolve();
+  await ate(() => !c.ocupada());
+  assert.equal(chamadas.length, pausa ? 1 : 2);
+  assert.equal((await store.mensagem(resposta))?.estado, pausa ? 'parada' : 'feita');
+  assert.equal((await bots.tarefa(tarefa))?.estado, pausa ? 'blocked' : 'done');
+  assert.equal(respostas.filter(r => r.id !== resposta).length, 1);
+});
+
+for (const causa of ['reinício', 'limite']) test('continuar a síntese mantém resultado, elo e rodadas após ' + causa, async t => {
+  const { c, op, respostas } = await montar(() => fala('Síntese pronta.'));
+  t.after(() => c.parar());
+  const pedido = await c.dizer(canal, 'voce', 'Qual opção?', { digitou: true });
+  const origem = await c.dizer(canal, nome, 'Vou verificar.', { pedido: pedido.id, ajudaPendente: true });
+  const meta = { pedido: pedido.id, fecho: 'Os ajudantes escolheram verde.', pesquisa: true, rodadas: 4, elo: 1 };
+  const sintese = await store.fecharAjuda(origem.id, {}, meta);
+  await store.pegarDaFila(sintese!.id);
+  if (causa === 'reinício') await c.abrir();
+  else await store.mudarMensagem(sintese!.id, { estado: 'falhou', meta: { esperaAte: Date.now() + 60_000 } });
+  const executar = t.mock.method(op.time, 'executar');
+  await c.deNovo(sintese!.id);
+  await ate(() => !c.ocupada());
+  const args = executar.mock.calls[0]!.arguments;
+  assert.match(args[1], /Qual opção[\s\S]*ajudantes escolheram verde/);
+  assert.equal(args[5]?.antesDaSintese, 4);
+  assert.equal(args[5]?.semPedidos, true);
+  assert.equal(respostas[0]?.meta.origemAjuda, origem.id);
+});
+
+test('continuar pedido antigo não usa a sessão de outro assunto', async t => {
+  const { c, op, respostas } = await montar(() => fala('Feito.'));
+  t.after(() => c.parar());
+  const sessao = (id: string, seq: number) => ({ id, motor: 'codex', em: new Date().toISOString(), seq });
+  const p = await c.dizer(canal, 'voce', 'Termine o cartaz', { digitou: true });
+  const r = await c.dizer(canal, nome, 'Parei.', { pedido: p.id, status: 'bloqueado', sessao: sessao('cartaz', p.seq) });
+  const outro = await c.dizer(canal, 'voce', 'Organize a agenda', { digitou: true });
+  await c.dizer(canal, nome, 'Organizada.', { pedido: outro.id, sessao: sessao('agenda', outro.seq) });
+  const executar = t.mock.method(op.time, 'executar');
+  await c.deNovo(r.id);
+  await ate(() => respostas.length === 1 && !c.ocupada());
+  const args = executar.mock.calls[0]!.arguments;
+  assert.match(args[1], /Termine o cartaz/);
+  assert.equal(args[5]?.sessao?.id, null);
+});
+
+test('continuar manualmente depois do limite e da pausa vale como nova ordem', async t => {
+  const { c, chamadas } = await montar(() => fala('Feito.'));
+  t.after(() => c.parar());
+  const p = await c.dizer(canal, 'voce', 'Retome o desenho', { digitou: true });
+  const r = await store.criarMensagem({ canal, autor: nome, texto: '', estado: 'falhou',
+    meta: { pedido: p.id, esperaAte: Date.now() + 60_000 } });
+  const volta = (await store.continuarEspera(r.id))!;
+  await store.pegarDaFila(volta.id);
+  await c.pararTudo();
+  await store.mudarMensagem(volta.id, { estado: 'parada' });
+  await esperar(5);
+  await c.deNovo(volta.id);
+  await ate(() => !c.ocupada());
+  assert.equal(chamadas.length, 1);
+  assert.match(chamadas[0]!.args.at(-1)!, /Retome o desenho/);
+});
+
+test('após o limite, mensagens agrupadas e correções mantêm a ordem dos textos e imagens', async t => {
+  const { c, op } = await montar(() => fala('Feito.'));
+  t.after(() => c.parar());
+  const enviar = (texto: string, arquivo: string, mudanca?: string) => store.criarMensagem({
+    canal, autor: 'voce', texto, meta: { digitou: true, mudanca },
+    anexos: [{ arquivo, nome: arquivo, tipo: 'image/png', bytes: 20 }],
+  });
+  const p = await enviar('Faça a capa', 'capa.png');
+  const junto = await enviar('Use vermelho', 'vermelho.png');
+  const r = await store.criarMensagem({ canal, autor: nome, texto: '', estado: 'falhou',
+    meta: { pedido: p.id, juntos: [junto.id], esperaAte: Date.now() + 60_000 } });
+  const nota = await enviar('Use azul', 'azul.png', r.id);
+  await store.mudarMensagem(r.id, { meta: { rotasWhatsApp: [nota.id] } });
+  const executar = t.mock.method(op.time, 'executar');
+  await c.deNovo(r.id);
+  await ate(() => !c.ocupada());
+  const texto = executar.mock.calls[0]!.arguments[1];
+  assert.match(texto, /Faça a capa.*capa.png.*Use vermelho.*vermelho.png.*Use azul.*azul.png/s);
+});
+
+for (const estado of ['fila', 'trabalhando'] as const) test('pedido digitado depois da pausa sobrevive à reabertura em ' + estado, async t => {
+  const { c, op, respostas } = await montar(() => fala('Recebi.'));
+  c.parar();
+  const config = { ...op, data: mkdtempSync(join(pasta, 'pausas-')) };
+  const antiga = new Conversas(config);
+  await antiga.pararTudo();
+  antiga.parar();
+  await esperar(5);
+  const p = await antiga.dizer(canal, 'voce', 'Pedido novo', { digitou: true });
+  const fila = await store.criarMensagem({ canal, autor: nome, texto: '', estado,
+    meta: { pedido: p.id, digitadaEm: p.criadoEm } });
+  const nova = new Conversas(config);
+  t.after(() => nova.parar());
+  op.time.podeSeguir = (bot, desde) => nova.podeSeguir(bot, desde);
+  assert.ok(nova.pausado(nome));
+  await nova.abrir();
+  if (estado === 'trabalhando') assert.equal(await nova.retomar(), 1);
+  else assert.notEqual((await store.mensagem(fila.id))!.estado, 'parada');
+  await ate(() => respostas.length === 1 && !nova.ocupada());
+  if (estado === 'fila') assert.equal(respostas[0]?.id, fila.id);
+  else assert.equal(respostas[0]?.meta.respostaOriginal, fila.id);
+  assert.equal(respostas[0]?.estado, 'feita');
+});
+
+test('a pausa posterior ao pedido impede a retomada da resposta interrompida', async t => {
+  const { c, chamadas } = await montar(() => fala('Feito.'));
+  t.after(() => c.parar());
+  const p = await c.dizer(canal, 'voce', 'Pedido antigo', { digitou: true });
+  const r = await store.criarMensagem({ canal, autor: nome, texto: '', estado: 'trabalhando',
+    meta: { pedido: p.id, digitadaEm: p.criadoEm } });
+  await c.pararTudo();
+  await c.abrir();
+  assert.equal(await c.retomar(), 0);
+  assert.ok(c.pausado(nome));
+  assert.equal(chamadas.length, 0);
+  await store.mudarMensagem(r.id, { meta: { retomar: false } });
+});
+
+test('delegação leva ao Design apenas a meta do grupo de origem', async t => {
+  const { c, runner, chamadas } = await montar((_, n) => n === 1 ? delegar('design') : fala('Aqui está.'));
+  t.after(() => c.parar());
+  const metas = new Metas(pasta);
+  for (const indicador of ['Cliques', 'Inscritos']) metas.criar('grupo:' + indicador, 'design',
+    { indicador, leitura: 'dados.csv', alvo: 50, prazo: '2030-12-31' });
+  runner['o'].casa!.principiosEMetas = (bot, projeto?: string) => metas.prompt(bot, projeto ?? null);
+  const grupo = 'grupo:Cliques';
+  await store.garantirCanal({ id: grupo, tipo: 'grupo', nome: 'Projeto', bots: ['dr-night', 'design'] });
+  await c.enviar(grupo, { texto: 'Delegue o desenho', para: ['dr-night'], digitou: true });
+  await ate(() => !c.ocupada() && chamadas.length >= 3);
+  const sistema = chamadas[1]!.args.find(a => a.startsWith('developer_instructions='))!;
+  assert.match(sistema, /Cliques/);
+  assert.doesNotMatch(sistema, /Inscritos/);
+});
+
+test('correção do combinado delega e fecha uma vez com o elo seguinte no banco', async t => {
+  let conferencias = 0;
+  const { c, respostas } = await montar((_, n) => n === 1 ? fala('Enviei.\nProva: {"acao":true}') : n === 2
+    ? delegar('produto') : fala('Status: pronto\nResultado: Conferi o desenho.\nProva: arquivo local.'),
+    { conferirAcao: async () => { conferencias++; return '{"falsa":true}'; } });
+  t.after(() => c.parar());
+  const p = await c.dizer(canal, 'night', 'Faça o combinado.', { daCall: true });
+  await store.criarMensagem({ autor: nome, canal, estado: 'fila', texto: '', meta: { pedido: p.id, elo: 11 } });
+  await c['andarFila'](nome);
+  await ate(() => respostas.length >= 3 && !c.ocupada());
+  assert.equal(conferencias, 1);
+  assert.deepEqual(respostas.map(m => m.meta.elo), [11, 11, 12]);
+  assert.equal(respostas[2]!.meta.origemAjuda, respostas[1]!.id);
+  assert.equal(respostas[2]!.meta.correcaoAcao, true);
+  assert.equal((await store.mensagem(respostas[1]!.id))!.meta.ajudaPendente, undefined);
+});
+
+test('rotina na fila dá a vez ao chat e retoma sem dividir a pasta', async t => {
+  let livre = 0;
+  const vagas = semVaga(t, () => livre);
+  const soltar = Promise.withResolvers<void>();
+  const { c, op, chamadas, respostas } = await montar(async (_, n) => {
+    if (n === 1) await soltar.promise;
+    return n === 1 ? fala('Tudo certo.') : evento({ type: 'command_execution', command: 'listar', exit_code: 0 })
+      + '\n' + fala('Status: pronto\nResultado: Tudo certo.\nProva: listei os arquivos.');
+  });
+  const rotina = op.time.executar(nome, 'rotina pendente', 'rotina');
+  t.after(async () => {
+    livre = 8 * 1024 ** 3;
+    soltar.resolve();
+    await rotina;
+    c.parar();
+  });
+  await ate(() => vagas.esperas().length > 0);
+  const id = op.time.aoVivo()[0]!.tarefaId;
+  await c.enviar(canal, { texto: 'mensagem urgente', digitou: true });
+  await ate(() => chamadas.length > 0);
+  assert.deepEqual(vagas.esperas(), []);
+  assert.match(chamadas[0]!.args.at(-1)!, /mensagem urgente/);
+  livre = 8 * 1024 ** 3;
+  await vagas.usar({ conta: 'teste', tipo: 'voz', sinal: new AbortController().signal }, async () => {});
+  await esperar(40);
+  assert.equal(chamadas.length, 1);
+  soltar.resolve();
+  const fim = await rotina;
+  assert.equal(fim.raiz.tarefa.id, id);
+  assert.equal(fim.rodadas, 1);
+  await ate(() => respostas.length > 0);
+  assert.equal(chamadas.length, 2);
+  assert.match(chamadas[1]!.args.at(-1)!, /rotina pendente/);
+  assert.deepEqual(vagas.esperas(), []);
+});
+
+test('rotina que cedeu espera mais de uma hora sem perder a tarefa', async t => {
+  let livre = 0;
+  semVaga(t, () => livre);
+  const soltar = Promise.withResolvers<void>();
+  const { c, op, runner, chamadas } = await montar(async (_, n) => {
+    if (n === 1) await soltar.promise;
+    return fala('Feito.');
+  });
+  const rotina = op.time.executar(nome, 'rotina longa', 'rotina', undefined, undefined, { modo: 'conversa' });
+  t.after(() => { soltar.resolve(); c.parar(); });
+  await ate(() => runner.cedeAoDono(nome));
+  const id = runner.tarefaAtual(nome)!;
+  await c.enviar(canal, { texto: 'Trabalho longo', digitou: true });
+  await ate(() => chamadas.length === 1);
+  const ocupado = t.mock.method(op.time, 'rodando');
+  const depois = Date.now() + 65 * 60_000;
+  const relogio = t.mock.method(Date, 'now', () => depois);
+  const liberar = async () => {
+    await ate(() => ocupado.mock.callCount() > 0);
+    relogio.mock.restore();
+    livre = 8 * 1024 ** 3;
+    soltar.resolve();
+  };
+  const [resultado] = await Promise.all([rotina, liberar()]);
+  assert.equal(resultado.raiz.tarefa.id, id);
+  assert.equal(chamadas.length, 2);
+});
+
+for (const nova of [false, true]) test('correção na espera do pedido direto após pausa antiga ' + (nova ? 'respeita nova pausa' : 'continua'), async t => {
+  const vagas = semVaga(t);
+  const liberar = Promise.withResolvers<void>();
+  const reserva = vagas.usar({ tipo: 'dono', conta: 'teste', sinal: new AbortController().signal }, () => liberar.promise);
+  const { c, chamadas, respostas } = await montar(() => fala('Corrigido.'));
+  t.after(() => { liberar.resolve(); c.parar(); });
+  await c.pararTudo();
+  await esperar(5);
+  await c.enviar(canal, { texto: 'Desenhe uma casa', digitou: true });
+  await ate(() => vagas.esperas().length > 0);
+  if (nova) {
+    const mover = bots.moverTarefa.bind(bots);
+    t.mock.method(bots, 'moverTarefa', async (...args: Parameters<typeof mover>) => {
+      if (args[1] === 'working') await c.pararOutros(nome, [nome]);
+      return mover(...args);
+    });
+  }
+  await c.enviar(canal, { texto: 'com jardim', digitou: true });
+  liberar.resolve();
+  await reserva;
+  await ate(() => !c.ocupada());
+  assert.equal(respostas[0]?.estado, nova ? 'parada' : 'feita');
+  if (nova) assert.equal(chamadas.length, 0);
+  else assert.match(chamadas[0]!.args.at(-1)!, /Desenhe uma casa[\s\S]*com jardim/);
+});
+
+test('mudança de rota na fila acompanha só a tarefa interrompida', async t => {
+  const { c, op, chamadas } = await montar(() => fala('Feito.'));
+  t.after(() => c.parar());
+  const vagas = semVaga(t);
+  const liberar = Promise.withResolvers<void>();
+  const reserva = vagas.usar({ tipo: 'dono', conta: 'teste', sinal: new AbortController().signal }, () => liberar.promise);
+  const pedir = (texto: string) => op.time.executar(nome, texto, undefined, undefined, undefined, { direta: true, modo: 'conversa' });
+  const primeiro = pedir('primeiro pedido');
+  await ate(() => vagas.esperas().length > 0);
+  op.time.mudarRota(nome, 'em azul');
+  await ate(() => vagas.esperas().length > 0);
+  op.time.mudarRota(nome, 'com margem');
+  liberar.resolve();
+  await reserva;
+  await primeiro;
+  await pedir('outro trabalho');
+  assert.equal(chamadas.length, 2);
+  assert.match(chamadas[0]!.args.at(-1)!, /primeiro pedido[\s\S]*em azul[\s\S]*com margem/);
+  assert.doesNotMatch(chamadas[1]!.args.at(-1)!, /em azul|com margem/);
+});
 
 test('chat direto e sessão retomada dispensam espera, recadastro do time e juiz de documento simples', async t => {
   const inicioMotor: number[] = [];
@@ -301,6 +897,125 @@ test('reinício não converte ajuda da ligação em novo pedido de chat', async 
   assert.deepEqual((await store.mensagem(m.id))!.meta.status, 'continuar');
 });
 
+test('queda antes, durante e depois da gravação recupera exatamente uma continuação no banco', async t => {
+  const { c, op, chamadas, respostas } = await montar(() => fala('Concluído.'));
+  c.parar();
+  let chat = new Conversas(op);
+  t.after(() => chat.parar());
+  const abrir = async () => {
+    chat.parar();
+    chat = new Conversas(op);
+    await chat.abrir();
+  };
+  const pedido = await c.dizer(canal, 'voce', 'organizar o estudo');
+  const m = await store.criarMensagem({ canal, autor: nome, texto: '', estado: 'trabalhando',
+    meta: { pedido: pedido.id, juntos: [], passos: [{ nome: 'Read', alvo: 'fonte' }] } });
+  await abrir();
+  await abrir(); // fechou entre marcar a interrupção e retomar
+  assert.ok((await store.interrompidas()).some(x => x.id === m.id));
+  // O banco executa o UPDATE e recusa o INSERT na mesma instrução.
+  const banco = store['pool'];
+  await banco.query("ALTER TABLE casa_mensagens ADD CONSTRAINT simula_queda CHECK (estado <> 'fila') NOT VALID");
+  try { await assert.rejects(chat.retomar(), /simula_queda/); }
+  finally { await banco.query('ALTER TABLE casa_mensagens DROP CONSTRAINT simula_queda'); }
+  assert.equal((await store.mensagem(m.id))!.meta.seguiu, undefined);
+  assert.equal((await store.emEstado('fila')).filter(x => x.meta.pedido === pedido.id).length, 0);
+  await abrir();
+  const continuar = store.continuarResposta.bind(store);
+  const corte = t.mock.method(store, 'continuarResposta', async (...args: Parameters<typeof continuar>) => {
+    await continuar(...args);
+    throw Error('fechou antes de acordar a fila');
+  });
+  await assert.rejects(chat.retomar(), /acordar a fila/);
+  corte.mock.restore();
+  assert.equal((await store.mensagem(m.id))!.meta.seguiu, true);
+  assert.equal((await store.emEstado('fila')).filter(x => x.meta.pedido === pedido.id).length, 1);
+  await abrir();
+  await Promise.all([chat.retomar(), chat.deNovo(m.id), chat.deNovo(m.id)]);
+  await ate(() => !!respostas.length && !chat.ocupada());
+  assert.equal(chamadas.length, 1);
+  assert.equal(respostas[0]!.meta.retomou, true);
+  await store.mudarMensagem(respostas[0]!.id, { estado: 'trabalhando' });
+  await abrir();
+  assert.equal(await chat.retomar(), 0, 'segunda queda espera o dono');
+});
+
+test('dois cliques no mesmo pedido interrompido não repetem a ação externa sem recibo', async t => {
+  let envios = 0;
+  const { c, op, chamadas, respostas } = await montar(async (_, n) => {
+    const args = n === 1 ? { destino: 'teste', valor: 'amostra' } : { valor: 'amostra', destino: 'teste' };
+    const r = await chat.ferramentaNaVoz('email_enviar', args, async () => {
+      envios++;
+      throw Error('queda depois de enviar');
+    }, false, true).catch(() => null);
+    return fala(r?.isError ? 'Repetição impedida.' : 'Sem confirmação.');
+  });
+  let chat = c;
+  t.after(() => chat.parar());
+  const pedido = await chat.dizer(canal, 'voce', 'enviar uma amostra', { digitou: true });
+  const primeira = await chat.vez(nome, pedido);
+  chat.parar();
+  await store.mudarMensagem(primeira.id, { estado: 'trabalhando' });
+  chat = new Conversas(op);
+  await chat.abrir();
+  await Promise.all([chat.deNovo(primeira.id), chat.deNovo(primeira.id), chat.retomar()]);
+  await ate(() => respostas.length >= 2 && !chat.ocupada());
+  assert.equal(chamadas.length, 2);
+  assert.equal(envios, 1);
+  assert.equal(respostas[1]!.texto, 'Repetição impedida.');
+  assert.doesNotMatch(JSON.stringify((await store.mensagem(pedido.id))!.meta), /amostra/);
+});
+
+for (const [ferramenta, dados] of [
+  ['rodar_comando', { comando: 'npm test' }],
+  ['navegador_clicar', { item: 1 }],
+  ['navegador_escrever', { item: 1, texto: 'teste', enter: true }],
+  ['email_enviar', { destino: 'teste' }],
+] as const) test(ferramenta + ' no grupo só avisa quando o próprio bot retoma', async t => {
+  const avisos: boolean[] = [];
+  const { c, respostas } = await montar(async () => {
+    const r = await c.ferramentaNaVoz(ferramenta, dados, async () => ({ content: [] }), false, true);
+    avisos.push(!!r.isError);
+    return fala('Feito.');
+  });
+  t.after(() => c.parar());
+  const grupo = 'grupo:pastas';
+  await store.garantirCanal({ id: grupo, tipo: 'grupo', nome: 'Testes', bots: ['design', 'produto'] });
+  const p = await c.dizer(grupo, 'voce', 'Testem', { digitou: true });
+  const r = await c.vez('design', p);
+  await c.vez('produto', p);
+  await store.mudarMensagem(r.id, { estado: 'parada' });
+  await c.deNovo(r.id);
+  await ate(() => respostas.length === 3 && !c.ocupada());
+  assert.deepEqual(avisos, [false, false, true]);
+});
+
+test('o mesmo comando roda de novo à vontade no pedido, e a retomada avisa uma vez só', async t => {
+  let rodou = 0;
+  const avisos: boolean[][] = [];
+  const { c, op, respostas } = await montar(async () => {
+    const vez: boolean[] = [];
+    for (let i = 0; i < 3; i++) {
+      const r = await chat.ferramentaNaVoz('rodar_comando', { comando: 'npm test' }, async () => { rodou++; return { content: [] }; }, false, true);
+      vez.push(!!r.isError);
+    }
+    avisos.push(vez);
+    return fala('Rodei.');
+  });
+  let chat = c;
+  t.after(() => chat.parar());
+  const primeira = await chat.vez(nome, await chat.dizer(canal, 'voce', 'rodar os testes', { digitou: true }));
+  assert.equal(rodou, 3);
+  chat.parar();
+  await store.mudarMensagem(primeira.id, { estado: 'trabalhando' });
+  chat = new Conversas(op);
+  await chat.abrir();
+  await chat.retomar();
+  await ate(() => respostas.length >= 2 && !chat.ocupada());
+  assert.deepEqual(avisos, [[false, false, false], [true, false, false]]);
+  assert.equal(rodou, 5);
+});
+
 test('falha ao salvar a entrega encerra a vez e a fila segue sem repetir a ação', async t => {
   const { c, chamadas } = await montar(() => fala('Resolvido.'));
   t.after(() => c.parar());
@@ -430,6 +1145,9 @@ test('a segunda rodada conserva arquivos e passos da primeira nos links e na con
   assert.deepEqual(prova.gravados, ['nota.txt']);
   assert.deepEqual(prova.ferramentas, meta.passos);
   assert.equal(prova.ferramentas.length, 3);
+  const roteiro = await doTrabalho(bots, String(meta.rodada));
+  assert.match(roteiro.texto, /arquivo .*\.txt\n\[L2\] documento_ler/);
+  assert.doesNotMatch(roteiro.texto, /arquivo_ler/);
 });
 
 test('pedido direto posterior a parar tudo espera o motor anterior sem sair da fila', async t => {

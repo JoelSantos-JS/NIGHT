@@ -20,11 +20,21 @@ describe('conferência na conversa', () => {
   it('pedido de trabalho continua com a conferência de sempre', () => {
     assert.equal(conferirPorRegras(entrada('faz uma página', 'Pronta.\nStatus: pronto\nProva: abri.')).veredito, 'continuar');
   });
+  it('trabalho que ficou rodando ao fundo não é cobrado: o resultado chega sozinho; sem ele, ou se não começou, segue cobrando', () => {
+    const fala = 'O garimpo começou com 12 buscas. Quando terminar, vou classificar as ofertas.\nStatus: continuar\nProva: 12 buscas iniciadas.';
+    const com = (nome: string, erro = false, mais = {}) => conferirPorRegras(entrada('procura ofertas', fala, mais, [{ nome, alvo: '', erro }])).veredito;
+    assert.equal(com('mcp:night/garimpo_comecar'), 'pronto');
+    assert.equal(com('mcp__night__aprender_turma'), 'pronto');
+    assert.equal(com('mcp:night/garimpo_ver'), 'continuar');
+    assert.notEqual(com('mcp:night/garimpo_comecar', true), 'pronto');
+    assert.notEqual(com('mcp:night/garimpo_comecar', false, { modo: 'entrega' }), 'pronto');
+  });
   it('numa ligação é sempre uma rodada', () => {
     assert.equal(conferirPorRegras(entrada('faz uma página', 'Beleza, faço quando você desligar.\nStatus: continuar', { voz: true })).veredito, 'pronto');
   });
-  it('fora da conversa nada muda', () => {
-    assert.equal(conferirPorRegras(entrada('Hello', 'Oi.\nStatus: pronto\nProva: ok', { modo: 'entrega' })).veredito, 'continuar');
+  it('numa entrega, texto na resposta vale; dizer que salvou sem ferramenta volta', () => {
+    assert.equal(conferirPorRegras(entrada('Hello', 'Oi.\nStatus: pronto\nProva: ok', { modo: 'entrega' })).veredito, 'pronto');
+    assert.equal(conferirPorRegras(entrada('faz uma página', 'Salvei a página em pagina.html.\nStatus: pronto\nProva: abri o arquivo.', { modo: 'entrega' })).veredito, 'continuar');
   });
 });
 

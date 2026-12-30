@@ -7,7 +7,7 @@ import { Eventos } from '../src/casa/eventos.ts';
 import type { Casa } from '../src/casa/casa.ts';
 import { montarCasa, fim, ficha } from './casa-ajuda.ts';
 
-async function ligar(t: TestContext) {
+async function ligar(t: TestContext, comecaCom = ['produto', 'radar']) {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 100_000 });
   const eventos = new Eventos();
   const bots = ['chefe', 'produto', 'radar'].map(nome => ({ nome, titulo: nome, voz: 'marin', personalidade: nome }));
@@ -31,7 +31,7 @@ async function ligar(t: TestContext) {
   } as unknown as Casa;
   let fim: string[] = [];
   const call = new CallComBots({
-    principal, lead: 'chefe', livre: true, filaUnica: true, comecaCom: ['produto', 'radar'], novaVoz: criar,
+    principal, lead: 'chefe', livre: true, filaUnica: true, comecaCom, novaVoz: criar,
     bot: nome => bots.find(b => b.nome === nome) ?? null, bots: () => bots,
     abrir: async () => ({ canal: 'teste', desde: 1 }), acabou(_, nomes) { fim = nomes; },
     responder: conversaDaEquipe(casa),
@@ -51,6 +51,19 @@ async function ligar(t: TestContext) {
   }
   return { call, principal, tirar, ids, iniciado, terminar, fim: () => fim };
 }
+
+test('avisa até quando nenhum convidado da ligação anterior existe mais', async t => {
+  const { principal } = await ligar(t, ['ausente']);
+  assert.deepEqual(principal.eventosDesde(0).find(e => e.tipo === 'chamar')?.bots, []);
+});
+
+test('falha ao recriar a voz de quem tinha a palavra devolve o microfone ao líder', async t => {
+  const { call, principal } = await ligar(t);
+  await call.mexer({ acao: 'passar', bots: ['produto'] });
+  t.mock.method(VozAoVivo.prototype, 'iniciar', async () => { throw Error('sem cliente'); });
+  await assert.rejects(call.abrirFalante('produto', 'v=0'), /sem cliente/);
+  assert.equal(principal.eventosDesde(0).filter(e => e.tipo === 'palavra').at(-1)?.bot, 'chefe');
+});
 
 test('arquivar quem fala corta a sessão no evento, atualiza a tela e cancela a resposta pendente', async t => {
   const { call, principal, tirar, ids, iniciado, terminar, fim } = await ligar(t);

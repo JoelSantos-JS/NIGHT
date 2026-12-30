@@ -228,3 +228,10 @@ describe('transcrição no PostgreSQL (migração 018)', () => {
     assert.equal((await store.buscar('criativos')).length, 0, 'só as prontas entram na busca');
   });
 });
+
+test('vídeo dublado usa a legenda do idioma falado, nunca a primeira -orig', () => {
+  const faixa = [{ ext: 'vtt' }];
+  const automatic_captions = { 'bn-orig': faixa, 'en-orig': faixa, 'pt-orig': faixa, pt: faixa };
+  assert.deepEqual(escolherLegenda({ language: 'en-US', automatic_captions }), { idioma: 'en-orig', auto: true });
+  assert.deepEqual(escolherLegenda({ language: null, automatic_captions: { 'pt-orig': faixa } }), { idioma: 'pt-orig', auto: true });
+});

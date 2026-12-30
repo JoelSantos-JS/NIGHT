@@ -9,7 +9,14 @@ import {
 } from '../src/bots/avaliar.ts';
 import type { Juiz } from '../src/bots/checagem.ts';
 import type { Comando, Saida } from '../src/bots/runner.ts';
-import type { Rodada } from '../src/bots/store.ts';
+import { observarHabilidades, relatoDeUso } from '../src/bots/uso-habilidades.ts';
+import { Habilidades } from '../src/casa/habilidades.ts';
+import { carregarBots } from '../src/bots/registry.ts';
+import { MemoriaBotStore, PgBotStore, type Rodada } from '../src/bots/store.ts';
+import { lerStreamClaude } from '../src/bots/transcricao.ts';
+import { Principal, type OpcoesDoPrincipal } from '../src/casa/principal.ts';
+import { rotasDoLider } from '../src/casa/http.ts';
+import { Casa } from '../src/casa/casa.ts';
 
 const RAIZ = join(import.meta.dirname, '..');
 const linha = (o: object) => JSON.stringify(o);
@@ -62,10 +69,24 @@ describe('teste de skill (fase 5)', () => {
     for (const s of ['verificar-design', 'verificar-marketing']) assert.equal(lerCasos(join(RAIZ, 'skills', s, 'testes', 'casos.json')).length, 3);
   });
 
+  test('as sete habilidades de oferta e página têm provas de entrega e estão ligadas nos bots dos casos', () => {
+    const { bots } = carregarBots(join(RAIZ, 'bots'));
+    for (const nome of ['oferta-do-zero', 'oferta-la-fora', 'modelar-oferta', 'pesquisa-de-oferta', 'modelar-pagina', 'montar-pagina', 'desenhar-tela']) {
+      const casos = lerCasos(join(RAIZ, 'skills', nome, 'testes', 'casos.json'));
+      assert.equal(new Set(casos.map(c => c.id)).size, 3, nome);
+      for (const c of casos) {
+        const ruim = '<meta name="viewport">16 por mês<button>Assinar biblioteca</button> ' + c.dados;
+        assert.ok(c.checagens.some(x => 'padrao' in x && new RegExp(x.padrao, 'i').test(ruim) === (x.tipo === 'nao_contem')), c.id);
+        assert.ok(bots.get(c.bot)?.skills.includes(nome), nome);
+        assert.ok(c.checagens.some(x => 'padrao' in x && new RegExp(x.padrao)));
+      }
+    }
+  });
+
   test('sem a skill: só o nome some da lista do BOT.md', () => {
     const md = readFileSync(join(RAIZ, 'bots', 'design', 'BOT.md'), 'utf8');
     const sem = botSemSkill(md, 'verificar-design');
-    assert.match(sem, /^skills: \[frontend-design, ui-ux-pro-max, modelar-pagina, montar-pagina\]$/m);
+    assert.match(sem, /^skills: \[desenhar-tela, frontend-design, ui-ux-pro-max, modelar-pagina, montar-pagina\]$/m);
     assert.equal(sem.replace(/^skills:.*$/m, ''), md.replace(/^skills:.*$/m, ''));
   });
 
@@ -108,7 +129,7 @@ describe('teste de skill (fase 5)', () => {
     assert.ok(semSkill.falhas.includes('não abriu a skill verificar-design'));
     assert.ok(semSkill.falhas.some((f) => /lorem ipsum/.test(f)));
     assert.equal(pastas.length, 4);
-    for (const p of pastas) assert.doesNotMatch(p, /teste|avalia|juiz|compara|eval/i, 'nome neutro');
+    for (const p of pastas) assert.doesNotMatch(p.split(/[\\/]/).slice(-3).join('/'), /teste|avalia|juiz|compara|eval/i, 'nome neutro');
     assert.equal(new Set(pastas).size, 4, 'uma pasta nova por rodada');
     const registro = JSON.parse(readFileSync(placar.registro, 'utf8'));
     assert.equal(registro.casos.length, 2);
@@ -116,6 +137,97 @@ describe('teste de skill (fase 5)', () => {
     const tsv = readFileSync(join(resultados, 'decisoes.tsv'), 'utf8').trim().split('\n');
     assert.equal(tsv[0], 'data\thipotese\tantes\tdepois\tdiferenca\tjuiz\tveredito');
     assert.equal(tsv[1], '2026-12-19T12:00:00.000Z\tverificar-design melhora a entrega\t0\t2\t2\t\tpromover');
+  });
+
+  test('três colunas: a boa ganha, a que não altera a entrega empata mesmo sem abrir, e fica na leitura', async () => {
+    const pastaResultados = mkdtempSync(join(tmpdir(), 'night-notas-'));
+    const { executar } = designFalso();
+    const base = { raiz: RAIZ, pastaResultados, alvo: 'verificar-design', sem: true, hipotese: 'melhora',
+      atual: { nome: 'atual', arquivos: {} }, nova: { nome: 'nova', arquivos: {} }, casos: [CASO],
+      motores: ['claude'] as ['claude'], claudeBin: 'falso', executar };
+    const bot = { nome: 'design', hash: '1', skills: [base.alvo] };
+    const boa = await avaliar(base);
+    assert.deepEqual(boa.notas.map(n => [n.variante, n.passou]), [['A', 1], ['B', 1], ['sem', 0]]);
+    assert.deepEqual(observarHabilidades([bot], [], pastaResultados), []);
+    const inutil = await avaliar({ ...base, executar: async cmd => {
+      const r = await executar(cmd);
+      r.stdout = linha({ type: 'result', subtype: 'success', result: 'Status: pronto\\nResultado: ok', usage: { input_tokens: 7, output_tokens: 4 } });
+      return r;
+    }, casos: [{ ...CASO, checagens: [CASO.checagens[1]!, { tipo: 'resposta_contem', padrao: 'ok' }] }] });
+    assert.deepEqual(inutil.notas.map(n => [n.passou, n.tokens, n.ms >= 0]), Array(3).fill([1, 11, true]));
+    const rodada = { bot: bot.nome, botHash: '1', inicio: '2026-01-01', rodadas: 1, motor: 'codex', skillsLidas: [base.alvo] };
+    assert.deepEqual(observarHabilidades([bot], [rodada], pastaResultados), []);
+    const caso = { ...CASO, checagens: [{ tipo: 'resposta_contem' as const, padrao: 'pronto' }] };
+    await avaliar({ ...base, casos: [caso], repeticoes: 3 });
+    assert.deepEqual(observarHabilidades([bot], [rodada], pastaResultados), []);
+    await avaliar({ ...base, casos: ['um', 'dois', 'tres'].map(id => ({ ...caso, id, pedido: 'Página ' + id })) });
+    assert.match(relatoDeUso(observarHabilidades([bot], [rodada], pastaResultados)), /verificar-design.*empate.*3\/3/);
+    const lista = observarHabilidades([{ ...bot, skills: ['outra', 'desenhar-tela'] }], [rodada, { ...rodada, botHash: 'antiga' }]);
+    assert.deepEqual(lista, [{ nome: 'outra', desde: rodada.inicio, rodadas: 1 }]);
+    await assert.rejects(avaliar({ ...base, ocupada: () => true, executar: async () => assert.fail() }), /interrompida/);
+    let ocupado = false;
+    await assert.rejects(avaliar({ ...base, ocupada: () => ocupado, executar: async (cmd, sinal) => {
+      await assert.rejects(avaliar(base), /andamento/);
+      ocupado = true;
+      await new Promise(ok => sinal.addEventListener('abort', ok, { once: true }));
+      return executar(cmd);
+    } }), /interrompida/);
+  });
+
+  test('Design no Codex mantém modelo e esforço quando tira a instrução embutida', async () => {
+    const pastaResultados = mkdtempSync(join(tmpdir(), 'night-tela-'));
+    const parametros: string[][] = [];
+    const p = await avaliar({ raiz: RAIZ, alvo: 'desenhar-tela', hipotese: 'ajuda', pastaResultados,
+      atual: { nome: 'atual', arquivos: {} }, sem: true, motores: ['codex'], codexBin: 'falso',
+      casos: lerCasos(join(RAIZ, 'skills', 'desenhar-tela', 'testes', 'casos.json')),
+      executar: async ({ args, cwd }) => {
+        const tem = existsSync(join(cwd, '.agents', 'skills', 'desenhar-tela', 'SKILL.md'));
+        parametros.push([args[args.indexOf('--model') + 1]!, args.find(a => a.startsWith('model_reasoning_effort'))!]);
+        assert.equal(args.some(a => a.includes('# Desenhar a primeira tela')), tem);
+        writeFileSync(join(cwd, 'index.html'), tem
+          ? '<meta name="viewport" content="width=device-width"><style>main{display:grid;gap:16px}</style><main><h1>Biblioteca</h1>80 livros por R$ 16 por mês<button>Assinar biblioteca</button></main>'
+          : '<meta name="viewport">16 por mês<button>Assinar biblioteca</button>');
+        writeFileSync(args[args.indexOf('-o') + 1]!, 'Status: pronto\\nResultado: pronto');
+        return { code: 0, morto: false, stderr: '', stdout: linha({ type: 'turn.completed', usage: { input_tokens: 14, cached_input_tokens: 4, output_tokens: 3 } }) };
+      } });
+    assert.deepEqual(p.notas.map(n => [n.passou, n.tokens]), [[1, 51], [0, 51]]);
+    assert.deepEqual(parametros.slice(0, 3), parametros.slice(3));
+  });
+
+  test('time_ver e Habilidades leem as mesmas aberturas, incluindo uma anterior às 600 mais recentes', async () => {
+    const botStore = new MemoriaBotStore();
+    const bot = carregarBots(join(RAIZ, 'bots')).bots.get('produto')!;
+    const pastaBots = join(RAIZ, 'bots');
+    const habilidades = new Habilidades(mkdtempSync(join(tmpdir(), 'night-uso-')), [join(RAIZ, 'skills')]);
+    const bots = () => [bot];
+    const principal = new Principal({ botStore, bots, habilidades, pastaBots, rodando: () => [], store: { mudancas: async () => [] } } as unknown as OpcoesDoPrincipal);
+    await botStore.registrar(bot);
+    for (let i = 0; i <= 600; i++) {
+      const rodada = await botStore.iniciarRodada({ bot, pedido: 'exemplo' });
+      const transcricao = lerStreamClaude('');
+      if (!i) transcricao.skillsLidas = ['modelar-oferta'];
+      await botStore.terminarRodada(rodada.id, { transcricao, estado: 'terminou', resultado: 'ok', veredito: 'pronto' });
+    }
+    const rotas = rotasDoLider({ principal, habilidades, o: { pastaBots, orquestra: { botsCompletos: bots } } } as unknown as Casa);
+    const d = await rotas.ler('habilidades', new URLSearchParams()) as any;
+    assert.equal(d.observacoes.find((x: any) => x.nome === 'pesquisa-de-oferta').rodadas, 601);
+    assert.ok(!d.observacoes.some((x: any) => x.nome === 'modelar-oferta'));
+    assert.ok(d.habilidades.find((x: any) => x.nome === 'modelar-oferta').casos);
+    assert.match(await principal.verTime(), /pesquisa-de-oferta · 0 aberturas registradas em 601/);
+  });
+
+  test('desfazer o arquivo recupera a pasta inteira e preserva uma versão posterior', () => {
+    const pasta = mkdtempSync(join(tmpdir(), 'night-hab-'));
+    const h = new Habilidades(pasta, []);
+    mkdirSync(join(pasta, 'folha'));
+    writeFileSync(join(pasta, 'folha', 'SKILL.md'), 'folha');
+    writeFileSync(join(pasta, 'folha', 'extra'), 'extra');
+    const versao = h.guardar('folha');
+    assert.equal(h.ler('folha'), null);
+    assert.throws(() => h.restaurar('folha', '../fora'));
+    h.restaurar('folha', versao);
+    assert.equal(readFileSync(join(pasta, 'folha', 'extra'), 'utf8'), 'extra');
+    assert.throws(() => h.restaurar('folha', versao), /já existe/);
   });
 
   test('juiz às cegas de outro fornecedor, com a ordem trocada; empate no código e juiz contra = aparar', async () => {
@@ -208,4 +320,64 @@ describe('teste de skill (fase 5)', () => {
     assert.match(readFileSync(join(raiz, 'res', 'decisoes.tsv'), 'utf8'), /proposta 7: esquece de verificar\t0\t1\t1\t\tpromover/);
     assert.equal(await testar({ ...(proposta as object), bot: null } as never, 'bots/agenda.json', '{}', []), null, 'sem caso nenhum, não testa');
   });
+});
+
+const comparacao = () => ({ raiz: RAIZ, alvo: 'verificar-design', sem: true, hipotese: 'melhora',
+  atual: { nome: 'atual', arquivos: {} }, casos: [CASO], motores: ['claude' as const], claudeBin: 'falso',
+  pastaResultados: mkdtempSync(join(tmpdir(), 'night-contas-')) });
+
+test('comparação usa a conta do time, respeita o limite e não cai no login padrão', async () => {
+  const { executar, pastas } = designFalso();
+  let teto: string | null = null, ligada = false;
+  const casa = Object.assign(Object.create(Casa.prototype), { excluindo: new Set(), o: {
+    teto: async () => teto, contas: async () => ({ claude: ligada, codex: false }),
+    contasDeIA: { escolher: () => ligada ? { id: 'local' } : null, ambiente: (id: string) => ({ CONTA_ESCOLHIDA: id }) },
+  } }) as Casa;
+  casa.ligar({});
+  assert.equal(casa.contasDaComparacao.porta, undefined);
+  const o = { ...comparacao(), executar, casa: casa.contasDaComparacao };
+  await assert.rejects(avaliar(o), /Conta indisponível/);
+  ligada = true;
+  teto = 'no teto';
+  await assert.rejects(avaliar(o), /no teto/);
+  assert.equal(pastas.length, 0);
+  teto = null;
+  await avaliar({ ...o, executar: async cmd => { assert.equal(cmd.env.CONTA_ESCOLHIDA, 'local'); return executar(cmd); } });
+  assert.equal(pastas.length, 2);
+});
+
+test('sem não expõe o alvo pela raiz e leitura por fora invalida a comparação', async () => {
+  const o = comparacao();
+  const { executar } = designFalso();
+  let isolada = false;
+  await assert.rejects(avaliar({ ...o, executar: async cmd => {
+    const r = await executar(cmd);
+    if (!existsSync(join(cmd.cwd, '.claude', 'skills', o.alvo))) {
+      isolada = !!cmd.env.NIGHT_ROOT && !existsSync(join(cmd.env.NIGHT_ROOT, 'skills', o.alvo));
+      r.stdout = uso('Read', { file_path: join(RAIZ, 'skills', o.alvo, 'SKILL.md') }) + '\n' + r.stdout;
+    }
+    return r;
+  } }), /habilidade foi aberta/);
+  assert.equal(isolada, true);
+  assert.equal(existsSync(join(o.pastaResultados, 'comparacoes.jsonl')), false);
+});
+
+test('o histórico em memória conta novas conclusões sem repetir o agrupamento SQL', async () => {
+  let consultas = 0;
+  const store: PgBotStore = Reflect.construct(PgBotStore, [{ query: async (sql: string) => {
+    if (sql.includes('UPDATE')) return { rows: [{ bot: 'design', bot_hash: 'v', motor: 'codex', inicio: new Date(), estado: 'terminou', skills_lidas: [] }] };
+    consultas++;
+    return { rows: [{ bot: 'design', botHash: 'v', motor: 'codex', inicio: new Date(0), rodadas: 8, skillsLidas: ['aberta'] }] };
+  } }]);
+  await store['carregarHistorico']();
+  await store.historicoDeHabilidades();
+  await store.historicoDeHabilidades();
+  await store.terminarRodada('nova', { transcricao: lerStreamClaude(''), estado: 'terminou', resultado: 'ok', veredito: 'pronto' });
+  const [uso] = await store.historicoDeHabilidades();
+  assert.equal(uso?.rodadas, 9);
+  assert.deepEqual(uso?.skillsLidas, ['aberta']);
+  assert.equal(uso?.inicio, new Date(0).toISOString());
+  assert.equal(consultas, 1);
+  store.esquecerUso('design');
+  assert.deepEqual(await store.historicoDeHabilidades(), []);
 });
