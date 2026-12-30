@@ -236,7 +236,7 @@ function casa(porta: PortaDeFerramentas, pausadaTudo = async () => false): Casa 
   return Object.assign(Object.create(Casa.prototype), {
     porta, o: { orquestra: { rodando: () => [] }, agenda: { pausadaTudo } },
     conversas: { ocupada: () => false, retomar: async () => 0, podeSeguir: () => true }, entregas: { retomar() {} },
-    garimpo: {}, meet: { andando: false }, vigias: rotina, prazos: rotina, paineis: rotina, ronda: rotina, estudo: rotina,
+    garimpo: {}, meet: { andando: false }, vigias: rotina, prazos: rotina, paineis: rotina, ronda: rotina, estudo: rotina, revisao: rotina,
   });
 }
 

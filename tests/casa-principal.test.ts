@@ -100,6 +100,31 @@ describe('o principal no comando', () => {
     assert.doesNotMatch(perguntas.at(-1)!, /digitada|outra chamada|depois do fim/);
   });
 
+  test('depois da ligação ele leva lembranças e muda o próprio jeito só com o que o Joel falou', async () => {
+    const { canal, desde } = await c.casa.abrirCall(['dr-night'], null);
+    const falas = { fala: true, desdeCall: desde };
+    await c.casa.conversas.dizer(canal, 'voce', 'Quero você mais ousado e do meu lado, com positividade', { voz: true, desdeCall: desde });
+    for (const t of ['uma', 'duas', 'três']) await c.casa.conversas.dizer(canal, 'dr-night', t, { ...falas });
+    const jeito = 'Inventor teatral que pega a ideia do Joel e volta com uma dez vezes maior. Ri alto, faz suspense e acha saída onde os outros veem parede.';
+    const ficha = () => c.casa.equipe.ficha('dr-night')!.secoes.Personalidade;
+    const antes = ficha();
+    const responder = (pedido: string) => { juizo = JSON.stringify({ 'dr-night': { lembrancas: ['Joel vibra quando a ideia dele cresce', 'Ele quer um segundo no comando'], jeito: { pedido, personalidade: jeito, resumo: 'ficou mais ousado' } } }); };
+    try {
+      responder('nunca foi dito por ele');
+      await c.casa.lembrarDaCall(canal, ['dr-night'], desde);
+      assert.equal(ficha(), antes, 'sem a frase do Joel a ficha fica como estava');
+      responder('mais ousado e do meu lado');
+      await c.casa.lembrarDaCall(canal, ['dr-night'], desde);
+      assert.equal(ficha(), jeito);
+      await c.casa.lembrarParaVoz();
+      assert.match(c.casa.vividoNaVoz.get('dr-night')!, /vibra quando a ideia dele cresce/);
+      const [m] = await c.casa.store.mudancas(1);
+      assert.equal(m!.resumo, 'ficou mais ousado');
+      await c.casa.principal.desfazer(m!.id);
+      assert.equal(ficha(), antes, 'dá para desfazer');
+    } finally { juizo = '{"assunto": null}'; }
+  });
+
   test('a ponte recebe a velocidade ao abrir e só confirma se aceitar a mudança', async () => {
     const { corpo: { sessionId } } = await voz('iniciar', { sdp: 'v=0 o', ritmo: 'calma' });
     const rpc = rpcs.at(-1)!;

@@ -56,6 +56,7 @@ export interface Transcricao {
   skillsLidas: string[];
   /** A resposta final do bot. */
   resultado: string;
+  motivoFalha?: string;
   tokens: Tokens | null;
   /** Linhas que não eram JSON (aviso da CLI, erro): só as últimas. */
   outros: string[];
@@ -329,6 +330,10 @@ export function lerStreamClaude(saida: Saida): Transcricao {
     } else if (ev.type === 'result') {
       if (typeof ev.result === 'string') t.resultado = ev.result.trim();
       t.erro = ev.is_error === true || (typeof ev.subtype === 'string' && ev.subtype !== 'success');
+      if (t.erro && t.resultado) {
+        t.outros.push(t.resultado);
+        t.resultado = '';
+      }
       if (t.erro && Array.isArray(ev.errors)) for (const e of ev.errors.slice(0, 3)) t.outros.push(corta(String(e), 300));
       const u = ev.usage ?? {};
       t.tokens = {
@@ -356,7 +361,10 @@ export function lerJsonCodex(saida: Saida, limiteMensagem = LIMITE_MENSAGEM): Tr
       const tipo = String(item.type ?? item.item_type ?? '');
       const erro = item.status === 'failed' || !!item.error || item.result?.isError === true || item.result?.is_error === true;
       if (tipo === 'agent_message' || tipo === 'assistant_message') {
-        if (typeof item.text === 'string' && item.text.trim()) t.mensagens.push(corta(item.text.trim(), limiteMensagem));
+        if (typeof item.text === 'string' && item.text.trim()) {
+          t.mensagens.push(corta(item.text.trim(), limiteMensagem));
+          if (item.phase !== 'commentary') t.resultado = t.mensagens.at(-1)!;
+        }
       } else if (tipo === 'web_search') {
         const site = URL.parse(String(item.action?.url ?? item.url))?.hostname;
         const uso = ferramenta(t, 'web_search', site || String(item.query ?? item.action?.query ?? item.action?.queries?.[0] ?? ''));
@@ -397,7 +405,6 @@ export function lerJsonCodex(saida: Saida, limiteMensagem = LIMITE_MENSAGEM): Tr
     }
   }
   if (temTokens) t.tokens = { ...tokens, entrada: Math.max(0, tokens.entrada) };
-  t.resultado = t.mensagens[t.mensagens.length - 1] ?? '';
   return t;
 }
 

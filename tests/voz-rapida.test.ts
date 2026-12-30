@@ -214,6 +214,43 @@ test('desligar espera a última rodada, recusa outra no servidor e mantém o exe
   assert.equal(exec.length, 1);
 });
 
+for (const falha of [false, true]) test('ligacao sem texto só vale com sucesso da ferramenta e da rodada, falhou = ' + falha, async t => {
+  const c = montar(t);
+  const rpc = c.servidores[0]!;
+  const resultado = c.falar('demora');
+  await rpc.iniciou.promise;
+  const ids = { threadId: 'fio1', turnId: 'vez1' };
+  rpc.emit('pedido', { method: 'item/tool/call', id: 9, params: { ...ids, tool: 'ligacao', arguments: { acao: 'roda' }, callId: '1' } });
+  await new Promise(ok => rpc.once('respondeu', ok));
+  rpc.emit('notificacao', { method: 'turn/completed', params: { ...ids, turn: { id: ids.turnId, status: falha ? 'failed' : 'completed' } } });
+  const r = await resultado;
+  assert.equal(r.rodada.estado, falha ? 'falhou' : 'terminou');
+  if (!falha) assert.equal(r.resultado, '');
+  assert.doesNotMatch(r.resultado, /código 0/);
+  assert.deepEqual(c.exec, []);
+});
+
+for (const completa of [true, false]) test('queda depois do texto não reinicia pelo exec, resposta completa = ' + completa, async t => {
+  const c = montar(t);
+  const rpc = c.servidores[0]!;
+  const resultado = c.falar('demora');
+  await rpc.iniciou.promise;
+  const ids = { threadId: 'fio1', turnId: 'vez1' };
+  const item = { type: 'agentMessage', phase: 'final_answer', id: 'r1' };
+  const text = 'O pacote custa R$ 1.234.';
+  if (completa) rpc.emit('notificacao', { method: 'item/completed', params: { ...ids, item: { ...item, text } } });
+  else {
+    rpc.emit('notificacao', { method: 'item/started', params: { ...ids, item } });
+    rpc.emit('notificacao', { method: 'item/agentMessage/delta', params: { ...ids, itemId: item.id, delta: text } });
+  }
+  rpc.emit('saiu');
+  const r = await resultado;
+  assert.equal(r.rodada.estado, 'falhou');
+  assert.equal(r.transcricao.motivoFalha, 'O Codex saiu.');
+  assert.equal(r.resultado, 'O pacote custa R$ 1.234.');
+  assert.deepEqual(c.exec, []);
+});
+
 test('erro antes da ferramenta usa exec, depois dela não repete', async t => {
   const c = montar(t);
   assert.equal((await c.falar('falha antes')).resultado, 'Pelo exec.');

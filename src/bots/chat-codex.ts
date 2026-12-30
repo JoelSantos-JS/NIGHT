@@ -4,6 +4,8 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { setTimeout as esperar } from 'node:timers/promises';
 import { marca } from './preparo-chat.ts';
+import { AjudantesCodex } from './ajudantes-codex.ts';
+import type { DaConversa } from './orquestra.ts';
 import { matarArvore } from '../agents/matar.ts';
 import { CodexRpc, type RpcCliente, type RpcMensagem } from '../app/voz-ao-vivo.ts';
 import type { Bot } from './registry.ts';
@@ -17,6 +19,7 @@ export interface PortaChat {
 }
 
 interface Rodada {
+  aoPassar?: DaConversa['aoPassar'];
   parcial?(texto: string): void;
   versaoSkills?: string;
   bin: string; env: NodeJS.ProcessEnv; conta?: string; bot: Bot; pasta: string;
@@ -60,10 +63,7 @@ class Eventos {
     try { this.r.parcial?.(texto); } catch { /* A tela não interrompe a rodada. */ }
   }
 
-  private publicar = () => {
-    this.timer = undefined;
-    if (this.r.sinal.aborted) return;
-    this.proxima = performance.now() + 125;
+  private semChave() {
     let texto = this.texto;
     const token = this.r.porta?.token;
     if (token) {
@@ -73,6 +73,14 @@ class Eventos {
         if (texto.endsWith(token.slice(0, n))) { texto = texto.slice(0, -n); break; }
       }
     }
+    return texto;
+  }
+
+  private publicar = () => {
+    this.timer = undefined;
+    if (this.r.sinal.aborted) return;
+    this.proxima = performance.now() + 125;
+    const texto = this.semChave();
     if (texto) this.mostrar(texto);
   };
 
@@ -115,8 +123,8 @@ class Eventos {
       // O total é cumulativo. TotaisDoCodex desconta as mensagens anteriores, inclusive as do exec.
       this.uso = (p.tokenUsage as { total?: Uso })?.total ?? this.uso;
     } else if (method === 'error') {
-      this.limpar();
-      if (!p.willRetry) this.erro = mensagem(p.error as Erro);
+      if (p.willRetry) this.limpar();
+      else this.erro = mensagem(p.error as Erro);
     } else if (method === 'item/completed') {
       const i = p.item as Record<string, unknown>;
       const tipo = { agentMessage: 'agent_message', webSearch: 'web_search', fileChange: 'file_change',
@@ -142,7 +150,7 @@ class Eventos {
     const erro = turno?.error ? mensagem(turno.error) : this.erro ||
       (!turno ? 'O processo do Codex saiu durante a rodada.' : turno.status !== 'completed' ? 'Rodada interrompida.' : '');
     // O rascunho sai da tela, mas uma resposta já entregue conta mesmo que o processo caia depois.
-    const ultima = this.ultima;
+    const ultima = this.ultima || ((erro || morto) && !this.r.sinal.aborted ? this.semChave().trim() : '');
     if (erro || morto) this.limpar();
     if (erro) this.escrever({ type: 'turn.failed', error: { message: erro } });
     const limpar = (s: string) => this.r.porta ? s.replaceAll(this.r.porta.token, '[oculto]') : s;
@@ -366,6 +374,7 @@ class Servidor {
 }
 
 class TurnoVivo {
+  private ajudantes?: AjudantesCodex;
   private id?: string;
   private readonly eventos: Eventos;
   private readonly fim = Promise.withResolvers<Turno | undefined>();
@@ -394,6 +403,7 @@ class TurnoVivo {
   private iniciar(id: string) {
     if (this.id || !id || this.terminado) return;
     this.id = id;
+    if (this.r.aoPassar) this.ajudantes = new AjudantesCodex(this.rpc, this.threadId, id, this.r.bot.nome, this.r.aoPassar, this.r.porta?.token);
     if (!this.aberto) this.eventos.escrever({ type: 'thread.started', thread_id: this.threadId });
     this.aberto = true;
     if (this.retomadas) this.largarEm(this.paciencia);
@@ -405,18 +415,25 @@ class TurnoVivo {
     if (this.terminado) return;
     if (!m) {
       this.terminado = true;
+      this.ajudantes?.encerrar();
       this.r.porta?.desvincular?.(!!this.id && !this.mudo);
       this.fim.resolve(undefined);
       return;
     }
     const p = m.params;
-    if (!p || p.threadId !== this.threadId) return;
+    if (!p) return;
+    // Nunca encaminhar os eventos de outro fio para os relógios, recibos ou texto do pai.
+    if (p.threadId !== this.threadId || m.method === 'thread/started') {
+      if (this.id && !this.cortado) this.ajudantes?.doFilho(m);
+      return;
+    }
     if (m.method === 'thread/closed') return this.matar();
     const turno = p.turn as Turno | undefined;
     if (m.method === 'turn/started' && turno) this.iniciar(turno.id);
     // O readline pode entregar o recibo e os itens no mesmo bloco, antes do .then de turn/start.
     if (!this.id && (p.turnId || turno?.id)) this.adiantadas.push(m);
     if (!this.id || (turno?.id ?? p.turnId) !== this.id) return;
+    if (!this.cortado) this.ajudantes?.doPai(m);
     const item = p.item as { type: string; clientId?: string } | undefined;
     if (m.method === 'error' && p.willRetry) this.vigiarTropeco(avisoDeLotacao(p.error));
     else if (m.method === 'turn/completed' || (m.method!.startsWith('item/') && item?.type !== 'userMessage')) {
@@ -431,6 +448,7 @@ class TurnoVivo {
     }
     if (m.method === 'turn/completed' && turno) {
       this.terminado = true;
+      this.ajudantes?.encerrar();
       this.r.porta?.desvincular?.(true);
       this.fim.resolve(turno);
     } else if (!this.cortado || m.method !== 'item/agentMessage/delta') this.eventos.receber(m.method!, p);
@@ -497,6 +515,7 @@ class TurnoVivo {
 
   /** Mesma conversa, turno novo: o que ele já leu e fez continua lá. */
   private continuar() {
+    this.ajudantes?.encerrar();
     this.r.aoRetomar?.();
     this.id = undefined;
     void this.rpc.pedir('turn/start', { threadId: this.threadId, model: this.escolher(), effort: this.r.codexEsforco, input: entrada(CONTINUA + (this.r.recadoDaParte?.() ?? '')) }, 10000).then(res => {
@@ -516,8 +535,9 @@ class TurnoVivo {
   private cortar = () => {
     if (this.cortado || this.terminado) return;
     this.cortado = true;
+    this.ajudantes?.encerrar();
     this.r.porta?.desvincular?.(true);
-    this.eventos.limpar();
+    if (this.r.sinal.aborted) this.eventos.limpar();
     clearTimeout(this.prazo);
     this.prazo = setTimeout(this.matar, 3000);
     if (this.id && !this.retomando) this.interromper();
@@ -564,6 +584,7 @@ class TurnoVivo {
       }
       return this.eventos.terminar(turno, this.cortado || turno?.status === 'interrupted');
     } finally {
+      this.ajudantes?.encerrar();
       clearInterval(timer);
       clearTimeout(this.prazo);
       clearTimeout(this.espera);

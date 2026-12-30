@@ -14,6 +14,7 @@ import { capacidade } from './capacidade.ts';
 import type { Agendada } from './rotinas.ts';
 import { marca } from './preparo-chat.ts';
 import { ChatCodex, type PortaChat } from './chat-codex.ts';
+import type { DaConversa } from './orquestra.ts';
 import { VozRapida, type CriarRpc, type PortaVoz } from './voz-rapida.ts';
 import { setTimeout as esperar } from 'node:timers/promises';
 import { randomUUID } from 'node:crypto';
@@ -28,6 +29,7 @@ import { escolherIA, outra, PartesDaTarefa, type Contas, type ResultadoDaParte, 
 import { abrirCli } from '../agents/processo.ts';
 import { contarUso, TotaisDoCodex } from '../agents/uso.ts';
 import { findClaudeBin, findCodexBin, LEITURA_WEB } from '../agents/research.ts';
+import { instrucoes } from './papeis.ts';
 import { conferirArquivos, conferirLinks, regrasDuras } from './conferir-arquivos.ts';
 export { arquivosQueFaltam, regrasDuras } from './conferir-arquivos.ts';
 import { DetectorDeCirculo } from './circulo.ts';
@@ -178,6 +180,7 @@ export interface BotRunnerOptions {
 }
 
 export interface OpcoesDaRodada {
+  aoPassar?: DaConversa['aoPassar'];
   pedidoOriginal?: PedidoOriginal;
   resumoId?: string;
   rotina?: string;
@@ -361,7 +364,7 @@ function ferramentasDaAutonomia(bot: Bot): { tools: string; permitidas: string[]
 
 /** Argumentos de cada CLI (função pura: os testes conferem as flags). */
 export function comandoDoBot(bot: Bot, o: {
-  entrega?: boolean; testeObra?: string; pedido: string; arquivoPrompt: string; prompt: string; pasta: string; arquivoSaida: string;
+  opiniao?: boolean; entrega?: boolean; testeObra?: string; pedido: string; arquivoPrompt: string; prompt: string; pasta: string; arquivoSaida: string;
   claudeBin: string; codexBin: string | null; claudeModelo?: string; codexModelo?: string; codexEsforco?: string; unica?: boolean; voz?: boolean; obra?: OpcoesDaRodada['obra']; consulta?: OpcoesDaRodada['consulta']; frente?: boolean; mcpConfig?: string | null;
   /** Porta de ferramentas do DarkLune: no Claude o endereço vai no mcpConfig; no Codex, aqui (o token vai no ambiente). */
   porta?: { url: string } | null; imagens?: string[]; pastas?: string[];
@@ -395,7 +398,7 @@ export function comandoDoBot(bot: Bot, o: {
         '--strict-mcp-config', ...(o.mcpConfig ? ['--mcp-config', o.mcpConfig] : []),
         '--tools', f.tools,
         ...(o.pastas?.length ? ['--add-dir', ...o.pastas] : []),
-        '--permission-mode', o.testeObra ? 'dontAsk' : bot.autonomia === 'investigar' ? 'default' : 'acceptEdits',
+        '--permission-mode', o.testeObra || o.opiniao ? 'dontAsk' : bot.autonomia === 'investigar' ? 'default' : 'acceptEdits',
         ...(f.permitidas.length ? ['--allowedTools', ...f.permitidas] : []),
         ...(f.proibidas.length ? ['--disallowedTools', ...f.proibidas] : []),
         '--output-format', 'stream-json', '--verbose',
@@ -409,9 +412,10 @@ export function comandoDoBot(bot: Bot, o: {
     args: [
       'exec', '--json',
       // Os MCP pessoais de quem usa o computador atrasam a abertura, e um deles abria um navegador que quebra na tela do dono. A porta da casa vem abaixo.
-      ...(o.entrega || o.voz || o.consulta || bot.nome === 'olheiro' ? ['--ignore-user-config'] : semConfigDoCodex()),
+      ...(o.entrega || o.voz || o.consulta || bot.autonomia === 'investigar' || bot.nome === 'olheiro' ? ['--ignore-user-config'] : semConfigDoCodex()),
       // Aplicativos e plugins do Codex pesam uns 2,5 mil tokens em toda chamada, e os bots usam as ferramentas da casa.
       '--disable', 'apps', '--disable', 'plugins',
+      ...(bot.autonomia === 'investigar' ? ['--disable', 'multi_agent', '-c', 'approval_policy="never"'] : []),
       ...(bot.semTerminal || o.entrega ? ['shell_tool', 'unified_exec', 'hooks', 'multi_agent', 'js_repl', 'memories', 'view_image']
         .flatMap(f => ['-c', 'features.' + f + '=false']) : []),
       ...(bot.modelo ?? o.codexModelo ? ['--model', (bot.modelo ?? o.codexModelo)!] : []),
@@ -469,6 +473,8 @@ type EmAndamento = { controle: AbortController; tarefaId: string; iniciou?: bool
 export class BotRunner {
   readonly chat: ChatCodex;
   private readonly emAndamento = new Map<string, EmAndamento>();
+  /** Cederam a vez ao dono e esperam o bot ficar livre: ainda precisam ouvir o "pare". */
+  private readonly cedidas = new Map<EmAndamento, string>();
   private readonly consultas = new Map<string, ReturnType<BotRunner['consultar']>>();
   private readonly servidores = new WeakMap<AbortSignal, Map<string, VozRapida>>();
 
@@ -586,13 +592,17 @@ export class BotRunner {
   }
 
   tarefaAtual(nome: string) { return this.emAndamento.get(nome)?.tarefaId; }
+  /** Quem cedeu a vez não está em rodando(), mas volta sozinho: "parar tudo" precisa alcançar também. */
+  cedendo(): string[] { return [...this.cedidas.values()]; }
   cedeAoDono(nome: string) { return !!this.emAndamento.get(nome)?.cede; }
 
   /** Mata a rodada em andamento do bot. */
   cancelar(nome: string, tarefaId?: string): boolean {
-    const c = this.emAndamento.get(nome);
-    if (!c || (tarefaId && tarefaId !== c.tarefaId)) return false;
-    c.controle.abort();
+    const vale = (c?: EmAndamento) => !!c && (!tarefaId || tarefaId === c.tarefaId);
+    const c = this.emAndamento.get(nome), cedidas = [...this.cedidas].filter(([v, dela]) => dela === nome && vale(v));
+    for (const [v] of cedidas) v.controle.abort();
+    if (!vale(c)) return cedidas.length > 0;
+    c!.controle.abort();
     return true;
   }
 
@@ -680,7 +690,11 @@ export class BotRunner {
   // O chat interrompe só a espera. A pilha da tarefa conserva a sessão e as rodadas já feitas.
   private async comVaga<T>(vaga: string, opts: OpcoesDaRodada, sinal: AbortSignal,
     usar: (s: AbortSignal, ceder: (pode: boolean) => void) => Promise<T>): Promise<T> {
-    if (!opts.retomar) return usar(sinal, () => {});
+    // Quem não traz a própria retomada (a leitura interna do Dr. Lune, por exemplo) também cede: volta quando o bot ficar livre.
+    const retomar = opts.retomar ?? (async () => {
+      while (this.emAndamento.has(vaga)) await esperar(300, undefined, { signal: sinal, ref: false });
+      return !sinal.aborted;
+    });
     const vez = this.emAndamento.get(vaga)!;
     for (;;) {
       const fila = new AbortController();
@@ -691,9 +705,12 @@ export class BotRunner {
         });
       } catch (e) {
         if (!fila.signal.aborted) throw e;
-        do {
-          if (!await opts.retomar()) throw fila.signal.reason;
-        } while (this.emAndamento.has(vaga));
+        if (!opts.retomar) this.cedidas.set(vez, vaga);
+        try {
+          do {
+            if (!await retomar()) throw fila.signal.reason;
+          } while (this.emAndamento.has(vaga));
+        } finally { this.cedidas.delete(vez); }
         this.emAndamento.set(vaga, vez);
       } finally { vez.cede = undefined; }
     }
@@ -759,7 +776,7 @@ export class BotRunner {
       let iniciouChat = false;
       let corrigida = false;
       const registrar = async () => {
-        const chat = { mudancas: [] as string[], iniciou: false };
+        const chat = { mudancas: [] as string[], iniciou: false, aoPassar: opts.aoPassar };
         const tipo = opts.voz ? 'voz' : (opts.direta || opts.daVezDoDono) && !opts.convidado ? 'dono' : 'fundo';
         const vez = this.emAndamento.get(vaga)!;
         let emCurso: AoVivo | undefined, naFila = false, executando = false;
@@ -817,7 +834,7 @@ export class BotRunner {
       // Soma o que todas as contas desta volta já usaram, e não só a última.
       let pedidoDaVolta = texto; const usadas: Transcricao['ferramentas'] = [];
       let r = await registrar();
-      if (!iniciouChat && sessao?.retomar && r.rodada.estado === 'falhou' && !sinal.aborted && !r.transcricao.ferramentas.length && SESSAO_SUMIU.test([r.transcricao.resultado, ...r.transcricao.outros].join('\n'))) {
+      if (!iniciouChat && sessao?.retomar && r.rodada.estado === 'falhou' && !sinal.aborted && !r.transcricao.ferramentas.length && SESSAO_SUMIU.test(r.transcricao.motivoFalha ?? '')) {
         sessao = null;
         if (guarda?.completo !== undefined) dados = guarda.completo;
         // A cobrança curta só faz sentido no fio que viu o pedido e a tentativa anterior.
@@ -846,7 +863,7 @@ export class BotRunner {
         continue;
       }
       // A resposta anterior não contempla uma correção recebida durante a conferência.
-      if (r.rodada.estado === 'falhou' && anterior && !corrigida && !r.limite && opts.modo === 'conversa' && !sinal.aborted) return entrega(anterior, volta + 1);
+      if (r.rodada.estado === 'falhou' && r.transcricao.resultado === r.transcricao.motivoFalha && anterior && !corrigida && !r.limite && opts.modo === 'conversa' && !sinal.aborted) return entrega(anterior, volta + 1);
       ultima = r;
       if (r.conferencia.veredito !== 'continuar' || sinal.aborted) {
         if (!sinal.aborted && !opts.aprendizado?.entrega && bot.nome !== 'olheiro' && !opts.obra && r.status === 'pronto' && opts.modo !== 'opiniao' && r.conferencia.por !== 'conversa' && !opts.convidado) this.o.casa?.aoEntregar?.(bot, r.resultado);
@@ -987,7 +1004,7 @@ export class BotRunner {
 
   private async umaRodada(
     bot: Bot, pedido: string, o: { partes: PartesDaTarefa; tarefaDoLider?: string; fontes: { memorias: Set<string>; lidas: Set<string> }; pedidoOriginal?: PedidoOriginal; rotina?: string; resumoId?: string; unica?: boolean; pagina?: boolean; avanco: Avanco; canal?: string; original: string; selecao?: OpcoesDaRodada['selecao']; aprendizado?: Aprendizado; direta: boolean; frentePropria?: boolean; frente?: boolean; obra?: OpcoesDaRodada['obra']; parte?: boolean; sintese?: boolean; miniVoz?: boolean; consulta?: OpcoesDaRodada['consulta']; tarefaId: string; volta: number; dados?: string; ultima: boolean; jaFez?: boolean; voz?: boolean; juiz: (() => Juiz | null) | null; modo: ModoDaRodada; imagens?: string[]; pastas?: string[]; convidado?: boolean; sessao?: { id: string; retomar: boolean } | null; nivel?: Nivel; contaId?: string; ambiente(): Record<string, string> | undefined }, sinal: AbortSignal,
-    anteriores: Transcricao['ferramentas'], chatDaRodada?: { iniciou: boolean; mudancas: string[] },
+    anteriores: Transcricao['ferramentas'], chatDaRodada?: { iniciou: boolean; mudancas: string[]; aoPassar?: DaConversa['aoPassar'] },
   ): Promise<Omit<ResultadoDaRodada, 'rodadas' | 'sessao'> & { sessaoId: string | null; subiu?: boolean }> {
     const preparar = performance.now();
     const temp = await mkdtemp(path.join(tmpdir(), o.consulta ? 'night-consulta-' : `night-bot-${bot.nome}-`));
@@ -1053,7 +1070,7 @@ export class BotRunner {
         memorias, mapa, ferramentas: porta?.ferramentas ?? [],
       })), !o.convidado);
       let prompt = consulta
-        ? (consulta === 'pesquisa' ? LEITURA_WEB + (o.frente ? ORCAMENTO_DA_FRENTE : '') + ' Em Prova, dê os links das fontes conferidas.'
+        ? (consulta === 'pesquisa' ? LEITURA_WEB + (o.frente ? ORCAMENTO_DA_FRENTE + ' ' + instrucoes.pesquisar : '') + ' Em Prova, dê os links das fontes conferidas.'
           : (consulta === 'oferta' ? 'Modele a oferta apenas com os dados recebidos.' : 'Dê sua opinião independente, o principal risco e o motivo.')
             + ' Responda só à pergunta em até 800 caracteres. Diga o que ficou incerto.')
           + ' Use linhas separadas para Status: pronto ou bloqueado, Resultado: e Prova:.'
@@ -1082,7 +1099,7 @@ export class BotRunner {
         : pedidoDoBot(pedido, dados, interno || o.aprendizado?.entrega ? 'Pedido interno do DarkLune' : o.convidado ? 'Pedido do convidado' : undefined);
       const provedor = bot.provedor ? casa?.provedor?.(bot.provedor) ?? null : null;
       if (bot.provedor && !provedor) throw new Error(`a IA "${bot.provedor}" não está cadastrada em Ajustes`);
-      let mcpConfig = o.obra || o.convidado || consulta ? undefined : this.o.mcpConfig;
+      let mcpConfig = o.obra || o.convidado || consulta || o.modo === 'opiniao' ? undefined : this.o.mcpConfig;
       if (porta && bot.motor === 'claude') {
         mcpConfig = path.join(temp, 'mcp.json');
         await writeFile(mcpConfig, JSON.stringify({ mcpServers: { night: { type: 'http', url: porta.url, headers: { Authorization: `Bearer ${porta.token}` } } } }), { mode: 0o600 });
@@ -1094,7 +1111,7 @@ export class BotRunner {
       const esforco = design || o.pagina ? ESFORCO.forte : o.voz || o.frente || o.miniVoz || consulta === 'pesquisa' || (o.sintese && !o.unica)
         ? 'low' : this.o.modelos || o.unica ? ESFORCO[o.nivel ?? 'leve'] : undefined;
       const opcoesCli = {
-        entrega: !!o.aprendizado?.entrega, pedido: textoPedido, arquivoPrompt, prompt, pasta, arquivoSaida, testeObra, obra: o.obra, voz: o.voz, consulta,
+        opiniao: o.modo === 'opiniao', entrega: !!o.aprendizado?.entrega, pedido: textoPedido, arquivoPrompt, prompt, pasta, arquivoSaida, testeObra, obra: o.obra, voz: o.voz, consulta,
         claudeBin: this.o.claudeBin ?? (bot.motor === 'claude' ? findClaudeBin() : ''),
         codexBin: this.o.codexBin === undefined ? (bot.motor === 'codex' ? findCodexBin() : null) : this.o.codexBin,
         claudeModelo: this.o.claudeModelo || (provedor ? undefined : this.o.modelos?.de('claude', o.nivel ?? 'leve')), codexModelo: this.o.codexModelo || (simples ? 'gpt-6.2-sol' : this.o.modelos?.de('codex', o.nivel ?? 'leve')),
@@ -1189,7 +1206,7 @@ export class BotRunner {
         if (rapida) sessaoId = null; // O fio temporário nunca vira um exec resume.
         if (o.voz) this.o.medirVoz?.(rapida ? 'app-server' : 'exec');
         const chat = chatDaRodada && bot.motor === 'codex' && o.modo === 'conversa' && !o.obra && !consulta && !o.voz && !o.miniVoz && !o.parte && !o.convidado && !provedor && (!this.o.executar || this.o.criarRpcChat)
-          ? await this.chat.rodar({ ...opcoesCli, bin, env, bot, versaoSkills,
+          ? await this.chat.rodar({ ...opcoesCli, bin, env, bot, versaoSkills, aoPassar: chatDaRodada.aoPassar,
             parcial: parcial => casa?.aoMudar?.({ ...vivo, parcial }), conta: o.contaId, sinal: corte, aoSair, esperando, mudancas: chatDaRodada.mudancas,
             aoRetomar: casa?.aoRetomar, recadoDaParte: () => o.partes.recado() }) : null;
         if (chatDaRodada && !chat) marca('exec');
@@ -1224,10 +1241,16 @@ export class BotRunner {
       // Terminou sozinho antes de o processo morrer: o que ele entregou vale.
       const parado = saida.morto && !sinal.aborted ? (circulo as string | null) : null;
       if (parado) transcricao.resultado = `parei o bot porque ele andava em círculo: ${parado}`;
-      const falhou = saida.morto || saida.code !== 0 || transcricao.erro || !transcricao.resultado;
-      if (!transcricao.resultado) {
-        transcricao.resultado = sinal.aborted ? 'Rodada interrompida.' : saida.morto ? 'interrompido por tempo máximo'
-          : saida.stderr.trim().split(/\r?\n/).slice(-3).join(' ') || `saiu com código ${saida.code}`;
+      const ultimaAcao = transcricao.ferramentas.at(-1);
+      const falhaCli = saida.morto || saida.code !== 0 || transcricao.erro;
+      // Passar a palavra e iniciar a roda pedem silêncio.
+      const ligacaoFeita = o.voz && ultimaAcao && !ultimaAcao.erro && !ultimaAcao.pendente &&
+        ['mcp:night/ligacao', 'mcp__night__ligacao'].includes(ultimaAcao.nome);
+      const falhou = falhaCli || (!transcricao.resultado && !ligacaoFeita);
+      if (falhou) {
+        transcricao.motivoFalha = parado ? transcricao.resultado : sinal.aborted ? 'Rodada interrompida.' : saida.morto ? 'interrompido por tempo máximo'
+          : [...new Set(transcricao.outros.filter(Boolean))].join('\n') || (saida.code === 0 ? 'Rodada sem resposta.' : `saiu com código ${saida.code}`);
+        transcricao.resultado ||= transcricao.motivoFalha;
       }
       // Conversa retomada no Codex informa o total desde o começo dela (visto em 26/12): conta só o que esta fala gastou.
       if (bot.motor === 'codex' && transcricao.tokens && sessaoId) transcricao.tokens = this.totais.desta(sessaoId, transcricao.tokens, o.sessao?.retomar === true);

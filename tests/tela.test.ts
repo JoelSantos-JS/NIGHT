@@ -96,7 +96,7 @@ test('conclusão fora das últimas 60 busca só a mensagem e limpa o rascunho', 
   const pedidos: string[] = [];
   let exibida = '';
   const painel = runInNewContext(js['conversa.js']!.match(/function painel\([\s\S]*?\n}/)![0] + '\npainel', {
-    app: { resumo: { pessoa: 'visitante' } }, h: () => ({ addEventListener() {}, querySelectorAll: () => [] }),
+    app: { resumo: { pessoa: 'visitante' } }, guardarLeitura: () => () => {}, criarAjudantes: () => ({ atualizar() {} }), h: () => ({ addEventListener() {}, querySelectorAll: () => [] }),
     document: { addEventListener() {} }, juntar() {}, trocar() {}, dia() {}, andando: () => false,
     setInterval() {}, compositor: () => ({}),
     linhaDeMensagem(x: typeof m, ctx: any) {

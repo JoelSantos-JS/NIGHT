@@ -74,6 +74,7 @@ import { textoDaConversa } from '../casa/conversas.ts';
 import { CasaStore } from '../casa/store.ts';
 import { testadorDeProposta } from '../bots/avaliar.ts';
 import { JuizCodex, JuizClaude } from '../bots/checagem.ts';
+import { livre } from '../agents/lotacao.ts';
 import { ScriptsDeRotina } from '../bots/scripts-rotina.ts';
 
 /** Pasta de dados do DarkLune; cada parte fica fora do repositório. */
@@ -572,6 +573,11 @@ export async function createNight(opts: CreateNightOptions = {}) {
   // A casa: conversas com cada bot e em grupo, equipe, arquivos, documentos, ferramentas, navegador e avisos.
   const coordenadorDaCasa = new NightCoordinator(memory, router, coordinatorOptions);
   const textoInteiro = (r: { text: string; detail?: string }) => (r.detail ? `${r.text}\n\n${r.detail}` : r.text);
+  // Servidor cheio pode segurar um modelo por minutos; o outro costuma atender na hora.
+  const revisor = async (p: string) => {
+    const com = (modelo?: string) => new JuizCodex(modelo, undefined, 120_000, 'revisao', contaDo('codex')).perguntar(p);
+    return com(livre('gpt-6.2-sol')).catch(() => com('gpt-6.3-astra'));
+  };
   const quemEscolhe = new JuizCodex(undefined, undefined, 40_000, 'escolha', contaDo('codex'));
   casa = new Casa({
     store: await CasaStore.open(), botStore, orquestra, agenda: agendaDosBots, uso: usoStore, limites, regras: regrasDosBots,
@@ -602,6 +608,7 @@ export async function createNight(opts: CreateNightOptions = {}) {
     modelos, contasDeIA, consumo,
     resumidor: unlock && process.env.NIGHT_RESUMO_CONVERSA !== 'off'
       ? new JuizCodex('gpt-6.2-sol', undefined, 120_000, 'resumo-conversa', contaDo('codex')) : undefined,
+    ...(unlock && process.env.NIGHT_REVISAO !== 'off' ? { revisor } : {}),
     leitor: (p: string) => new JuizCodex(undefined, undefined, 120_000, 'leitor', contaDo('codex')).perguntar(p),
     ...(process.env.NIGHT_ESCOLHA === 'off' ? {} : { perguntar: (p: string) => quemEscolhe.perguntar(p) }),
     teto: () => motivoDoTeto(usoStore, limites.tetoDia),

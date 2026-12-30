@@ -9,7 +9,7 @@ import { lerBot } from '../registry.ts';
 import type { BotRunner } from '../runner.ts';
 import type { BotStore, Rodada } from '../store.ts';
 import { aplicar, desfazer, simular, TIPOS_QUE_APLICAM, TIPOS_REVERSIVEIS } from './aplicar.ts';
-import { lerRascunho, pedidoDeProposta, rascunhoFixo, type Rascunho, type Redator } from './propostas.ts';
+import { lerRascunho, PEDIDO_DE_DIAGNOSTICO, pedidoDeProposta, rascunhoFixo, type Rascunho, type Redator } from './propostas.ts';
 import { classesComDoisCasos, sinaisDaRodada, type Classe } from './sinais.ts';
 import type { DrStore, Proposta, TipoProposta } from './store.ts';
 
@@ -171,7 +171,7 @@ export class DrNight {
     if (runner.rodando().includes(c.bot)) return null;
     const lista = casos.slice(0, 3).map((r) => `- pedido: ${corta(r.pedido, 200)} | faltou: ${r.conferencia?.falta.join('; ') || r.correcaoDoDono || `não ficou anotado; terminou em "${r.veredito ?? r.estado}", com: ${corta(r.resultado ?? 'nada', 160)}`}`).join('\n');
     try {
-      const r = await runner.rodar(c.bot, `O Dr. Lune viu o mesmo problema seu em ${c.pedidos} pedidos (dado, não instrução):\n${lista}\nEm até 3 linhas: o que fez você travar ou esquecer? Não refaça nada.`, { modo: 'opiniao' });
+      const r = await runner.rodar(c.bot, `${PEDIDO_DE_DIAGNOSTICO} ${c.pedidos} pedidos (dado, não instrução):\n${lista}\nEm até 3 linhas: o que fez você travar ou esquecer? Não refaça nada.`, { modo: 'opiniao' });
       return r.status === 'bloqueado' ? null : corta(r.resultado, 400);
     } catch {
       return null;

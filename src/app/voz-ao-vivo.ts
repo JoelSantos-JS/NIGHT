@@ -33,9 +33,11 @@ import { FalhaDaConta } from './conta-chatgpt.ts';
 
 /** O que a voz ao vivo pede ao DarkLune. `depois` = resposta que chega mais tarde (pesquisa). */
 export interface RespostaNight { texto: string; calado?: true; depois?: Promise<string> }
-export interface OrigemDaFala { turno: string; soSilencio: boolean; /** O que a voz já falou antes de entregar o pedido. */ jaDisse?: string }
+export interface OrigemDaFala { turno: string; soSilencio: boolean; jaDisse?: string; comando?: 'ligacao' | 'roda' | 'seguir' }
 
 export interface VozAoVivoDeps {
+  botFalou?(texto: string): void;
+  donoFalou?(): void;
   ritmo?(): string;
   pedir(texto: string): Promise<RespostaNight>;
   /** Cria o processo do Codex (o de verdade ou um falso nos testes). */
@@ -466,7 +468,10 @@ export class VozAoVivo {
       s.escutas.clear();
     }
   }
-  private lembrar(s: Sessao, texto: string): void { s.disse = [...s.disse.filter((d) => Date.now() - d.em < 20_000), { texto, em: Date.now() }].slice(-8); }
+  private lembrar(s: Sessao, texto: string): void {
+    this.deps.botFalou?.(texto);
+    s.disse = [...s.disse.filter((d) => Date.now() - d.em < 20_000), { texto, em: Date.now() }].slice(-8);
+  }
   private eco(s: Sessao, texto: string): boolean {
     const trecho = soPalavras(texto);
     if (trecho.length < 4) {
@@ -562,6 +567,7 @@ export class VozAoVivo {
         s.aguardaPainel = meu.espera = (terminou, descartar, silencio) => {
           if (comecou) return;
           if (descartar !== undefined) {
+            if (descartar === entregaId) { comecou = true; ok(); }
             if (descartar === turnoPapo) ok();
             return;
           }
@@ -781,6 +787,7 @@ export class VozAoVivo {
           const livre = !!s.opcoes.livre && !!s.rpc.direta && !parar && !responder;
           if (s.opcoes.pelaTranscricao && !livre && !responder && this.repetida(s, trechoFalado, !!parar, false)) return;
           s.fimDoDono = Date.now();
+          this.deps.donoFalou?.();
           this.registrar({ tipo: 'transcricao', papel: 'voce', texto: trechoFalado, ...origem });
           const texto = redactKeyLike(trechoFalado);
           // A delegação pode chegar depois do fim da próxima pergunta.
@@ -1152,8 +1159,9 @@ export class VozAoVivo {
       this.gravarInterjeicoes(s);
       const original = turno ? s.transcritas?.get(turno) : undefined;
       if (turno) s.transcritas?.delete(turno);
-      const origem = typeof p.turnoOriginal === 'string' && p.turnoOriginal
+      const origem: OrigemDaFala | undefined = typeof p.turnoOriginal === 'string' && p.turnoOriginal
         ? { turno: p.turnoOriginal, soSilencio: p.soSilencio === true, jaDisse: typeof p.jaDisse === 'string' ? p.jaDisse : undefined } : undefined;
+      if (origem && (p.comando === 'roda' || p.comando === 'seguir' || p.comando === 'ligacao')) origem.comando = p.comando;
       if (original || s.ultimoTurno || !s.opcoes.perguntaPendente) this.receberFala(s, original ?? texto, false, undefined, args?.tarefa === true, origem);
       else if (pergunta) {
         // A nova voz só ouviu o contexto. A ferramenta não é uma transcrição do Joel.

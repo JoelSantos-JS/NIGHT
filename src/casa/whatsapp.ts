@@ -1,4 +1,5 @@
 // Só esta ligação conhece o endereço do dono. Nada aqui importa o histórico do celular.
+import { graficosEmTexto } from '../app/tela/grafico-dados.js';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { rm } from 'node:fs/promises';
@@ -527,7 +528,7 @@ function aceita({ dono, lid }: Identidade, endereco: string) {
   return !!id && (id === dono || (id === lid && /^\d+@lid$/.test(id)));
 }
 function dividir(t: string) {
-  const limpo = textoDaConversa(t).replace(/^\s*(?:#{1,6}|>)\s+/gm, '').replace(/\*\*([^*\n]+)\*\*/g, '*$1*')
+  const limpo = graficosEmTexto(textoDaConversa(t)).replace(/^\s*(?:#{1,6}|>)\s+/gm, '').replace(/\*\*([^*\n]+)\*\*/g, '*$1*')
     .replace(/!?\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '$1 ($2)').replace(/^`{3}[^\n]*$/gm, '').replace(/`/g, '').trim();
   return limpo.match(/[\s\S]{1,3000}/gu) ?? [];
 }

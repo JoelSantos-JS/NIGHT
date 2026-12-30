@@ -22,7 +22,7 @@ type Etapa = 'fila' | 'achando a causa' | 'escrevendo' | 'testando' | 'revisando
 interface Obra extends Origem, Plano {
   conta?: string; contaId?: string; temposMs?: Partial<Record<Medida, number>>; aprovada?: string;
   id: string; pedido: string; tamanho: Tamanho; criada: number; inicio?: number; etapa: Etapa; dele: boolean;
-  copia?: string; ia?: IA; voltas: number; revisoes: number; resumo: string; problemas: string;
+  copia?: string; ia?: IA; voltas: number; revisoes: number; resumo: string; problemas: string; tarefaId?: string;
   reservaDesde?: number; liberada?: boolean;
   ate?: number; refeita?: boolean; voltou?: boolean; antiga?: string; falha?: string;
 }
@@ -56,7 +56,7 @@ interface Opcoes {
   melhorias: Melhorias;
   contas(motor: IA): Promise<ContaObra[]>;
   rodar: Orquestra['rodarObra'];
-  aprovar(bot: string, resumo: string, detalhe: string, sinal: AbortSignal): Promise<boolean>;
+  aprovar(bot: string, resumo: string, detalhe: string, sinal: AbortSignal, tarefaId?: string): Promise<boolean>;
   reabrir(resumo: string): boolean;
   contar(origem: Origem, texto: string, pedido: string): Promise<void>;
   agora?: () => number;
@@ -321,7 +321,10 @@ export class Obras {
         try {
           const r = await executar();
           sinal.throwIfAborted();
-          if (r.rodada.estado !== 'falhou') return r.transcricao.resultado;
+          if (r.rodada.estado !== 'falhou') {
+            if (!revisao) x.tarefaId = r.rodada.tarefaId ?? undefined;
+            return r.transcricao.resultado;
+          }
           if (r.limite) break;
           throw new Error(r.transcricao.resultado || 'A rodada falhou.');
         } catch (e) {
@@ -429,7 +432,7 @@ export class Obras {
           if (riscos.length && x.aprovada !== id + r.chave) {
             if (r.diferenca.length > 60000) throw new Error('A diferença não cabe no cartão. Preciso dividir o pedido.');
             x.etapa = 'aguardando seu sim'; this.salvar();
-            const sim = await this.o.aprovar(x.bot, x.resumo.slice(0, 300), `${riscos.join('\n')}\n${r.testes}\nDá para desfazer em Ajustes.\n\n${r.diferenca}`, sinal);
+            const sim = await this.o.aprovar(x.bot, x.resumo.slice(0, 300), `${riscos.join('\n')}\n${r.testes}\nDá para desfazer em Ajustes.\n\n${r.diferenca}`, sinal, x.tarefaId);
             sinal.throwIfAborted();
             if (!sim) throw new Error('Sem aprovação, deixei o programa como estava.');
             x.aprovada = id + r.chave; this.salvar();

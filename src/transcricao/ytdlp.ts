@@ -5,6 +5,7 @@ import { existsSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import type { Executar } from '../bots/runner.ts';
 import type { Escolha } from './legendas.ts';
+import { sondar } from './midia.ts';
 
 export interface Metadados {
   id?: string;
@@ -16,6 +17,9 @@ export interface Metadados {
   subtitles?: Record<string, { ext?: string }[]>;
   automatic_captions?: Record<string, { ext?: string }[]>;
   _type?: string;
+  is_live?: boolean | null;
+  /** O site não disse a duração: saiu do áudio, que já ficou inteiro na pasta. */
+  medida?: boolean;
 }
 
 export class FalhaDoYtDlp extends Error {
@@ -68,6 +72,12 @@ export async function metadados(executar: Executar, url: string, cwd: string, si
   try { m = JSON.parse(s.stdout); }
   catch { throw new FalhaDoYtDlp('outro', 'O yt-dlp não devolveu os dados do vídeo.'); }
   if (m._type === 'playlist') throw new FalhaDoYtDlp('outro', 'O link é de uma lista; mande o link de um vídeo só.');
+  // O Instagram costuma não dizer a duração (30/12). O áudio inteiro é pequeno e já serve para a transcrição.
+  if (!m.duration && !m.is_live) {
+    const audio = await baixarAudio(executar, url, cwd, sinal);
+    m.duration = (await sondar(executar, audio, sinal)).durationSec;
+    m.medida = true;
+  }
   return m;
 }
 

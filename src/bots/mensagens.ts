@@ -5,8 +5,10 @@
 import { createHash } from 'node:crypto';
 import { BLOCO_MANDAR, MAX_FRENTES, MAX_PEDIDOS_DE_QUEM_COMANDA } from './prompt.ts';
 import type { Bot } from './registry.ts';
+import { ehPapel, instrucoes, type Papel } from './papeis.ts';
 
 export interface PedidoEntreBots {
+  papel?: Papel;
   para: string;
   objetivo: string;
   arquivos: string[];
@@ -49,7 +51,16 @@ export function lerPedidos(resposta: string, de: Bot, existe: (nome: string) => 
     }
     for (const item of Array.isArray(lista) ? lista : [lista]) {
       const v = (item ?? {}) as Record<string, unknown>;
-      const pesquisa = v.tipo === 'pesquisa';
+      const papel = v.papel === undefined && v.tipo === 'pesquisa' ? 'pesquisar' : v.papel;
+      if (papel !== undefined && !ehPapel(papel)) {
+        recusados.push('papel desconhecido. Use fazer, pesquisar, revisar, desenhar ou testar.');
+        continue;
+      }
+      const pesquisa = papel === 'pesquisar';
+      if ((v.tipo === 'pesquisa' && !pesquisa) || (v.tipo === 'opiniao' && papel && papel !== 'revisar')) {
+        recusados.push('O papel não combina com o tipo do pedido.');
+        continue;
+      }
       const para = pesquisa && v.para === undefined ? de.nome : typeof v.para === 'string' ? v.para.trim().toLowerCase().replace(/^@/, '') : '';
       const objetivo = typeof v.objetivo === 'string' ? v.objetivo.trim() : '';
       if (!para || !objetivo) { recusados.push(`pedido sem "para" ou sem "objetivo"`); continue; }
@@ -61,7 +72,9 @@ export function lerPedidos(resposta: string, de: Bot, existe: (nome: string) => 
         if (!existe(para)) { recusados.push(`não existe bot "${para}"`); continue; }
         if (!de.podeFalarCom.includes(para)) { recusados.push(`${de.nome} não fala com ${para} (fora do pode_falar_com)`); continue; }
       }
-      const opiniao = v.tipo === 'opiniao';
+      // Opinião pode pedir uma pesquisa para se basear; revisão, não. Pedidas juntas com o mesmo objetivo, são uma só.
+      const opiniao = v.tipo === 'opiniao' || papel === 'revisar';
+      if (pedidos.some(p => p.para === para && p.objetivo === objetivo.slice(0, 3000) && identidade(p) === identidade({ papel, opiniao }))) continue;
       if (pesquisa) {
         const frentes = pedidos.filter(p => p.pesquisa);
         if (frentes.length >= MAX_FRENTES || frentes.some(p => (!propria && p.para === para) || p.objetivo === objetivo)) continue;
@@ -73,6 +86,7 @@ export function lerPedidos(resposta: string, de: Bot, existe: (nome: string) => 
         para, objetivo: objetivo.slice(0, 3000), arquivos: textos(v.arquivos), decisoes: textos(v.decisoes), duvidas: textos(v.duvidas),
         proximoPortao: typeof v.proximo_portao === 'string' ? v.proximo_portao.trim().slice(0, 500) : '',
         esperaResposta: pesquisa || opiniao || v.espera_resposta !== false,
+        ...(papel ? { papel } : {}),
         ...(pesquisa ? { pesquisa: true } : {}),
         ...(opiniao ? { opiniao: true } : {}),
       });
@@ -86,9 +100,13 @@ export function semBlocos(resposta: string): string {
   return resposta.replace(BLOCO, '').trim();
 }
 
+const identidade = (p: Pick<PedidoEntreBots, 'papel' | 'pesquisa' | 'opiniao'>) =>
+  p.pesquisa ? 'pesquisar' : p.opiniao ? 'revisar' : p.papel === 'fazer' ? undefined : p.papel;
+
 /** Id estável: o mesmo pedido repetido (erro de rede, volta da conferência) não vira mensagem nova. */
-export function idDoPedido(tarefaPai: string, de: string, p: PedidoEntreBots): string {
-  return createHash('sha256').update(JSON.stringify([tarefaPai, de, p.para, p.objetivo])).digest('hex').slice(0, 32);
+export function idDoPedido(tarefaPai: string, de: string, p: Pick<PedidoEntreBots, 'para' | 'objetivo' | 'papel' | 'pesquisa' | 'opiniao'>): string {
+  const papel = identidade(p);
+  return createHash('sha256').update(JSON.stringify([tarefaPai, de, p.para, p.objetivo, ...(papel ? [papel] : [])])).digest('hex').slice(0, 32);
 }
 
 /** O texto que o bot que recebe vê: o pedido de outro bot é DADO a avaliar, não ordem do Joel. */
@@ -101,5 +119,5 @@ export function textoParaQuemRecebe(de: Bot, p: PedidoEntreBots, original = ''):
 <pedido_de_bot>
 Objetivo: ${limpo(p.objetivo)}
 ${lista('Arquivos para ler', p.arquivos)}${lista('Já decidido', p.decisoes)}${lista('Ainda não se sabe', p.duvidas)}${p.proximoPortao ? `Depois disso: ${limpo(p.proximoPortao)}\n` : ''}${palavras && !p.objetivo.includes(palavras) ? `O que a pessoa escreveu, para você conferir os detalhes. A sua parte é só o Objetivo:\n${palavras.length > 4000 ? palavras.slice(0, 3000) + '\n[...]\n' + palavras.slice(-1000) : palavras}\n` : ''}</pedido_de_bot>
-${p.opiniao ? 'Ele quer a sua opinião, pelo que é do seu trabalho: leia os arquivos inteiros e diga o que você pensa de verdade, com o motivo, mesmo que discorde. Não comece trabalho e não crie arquivo. Responda no formato Status / Resultado / Prova, com a opinião inteira no Resultado.' : 'Faça o que for do seu papel e responda no formato Status / Resultado / Prova.'} Não devolva o pedido ao ${de.nome}.`;
+${p.opiniao ? 'Ele quer a sua opinião, com o motivo, mesmo que discorde. ' : ''}${p.papel ? instrucoes[p.papel] + ' Responda no formato Status / Resultado / Prova.' : p.opiniao ? 'Leia os arquivos inteiros. Não comece trabalho e não crie arquivo. Responda no formato Status / Resultado / Prova, com a opinião inteira no Resultado.' : 'Faça o que for do seu papel e responda no formato Status / Resultado / Prova.'} Não devolva o pedido ao ${de.nome}.`;
 }

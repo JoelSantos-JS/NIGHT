@@ -78,7 +78,7 @@ const LER = `(() => {
 export interface OpcoesDosNavegadores {
   pasta: string;
   /** Pergunta ao Joel antes de um clique que muda algo. */
-  aprovar: (p: { bot: string; ferramenta: string; resumo: string; detalhe: string }, sinal?: AbortSignal) => Promise<Decisao>;
+  aprovar: (p: { bot: string; ferramenta: string; resumo: string; detalhe: string; tarefaId?: string }, sinal?: AbortSignal) => Promise<Decisao>;
   /** Senha do cofre que este bot pode usar, com o site dela. */
   segredo: (bot: string, nome: string) => { valor: string; site: string } | null;
   aoMudar?: (bot: string) => void;
@@ -210,17 +210,17 @@ export class Navegadores {
     if (!e) throw new Error(`não achei o item ${n}: a página mudou; veja de novo antes`);
     return e;
   }
-  private async pedirSim(bot: string, a: Aba, oque: string, sinal?: AbortSignal): Promise<void> {
-    const r = await this.o.aprovar({ bot, ferramenta: 'navegador', resumo: oque, detalhe: `Na página ${a.page.url()}` }, sinal);
+  private async pedirSim(bot: string, a: Aba, oque: string, sinal?: AbortSignal, tarefaId?: string): Promise<void> {
+    const r = await this.o.aprovar({ bot, tarefaId, ferramenta: 'navegador', resumo: oque, detalhe: `Na página ${a.page.url()}` }, sinal);
     if (r !== 'sim') throw new Error(respostaDoNao(r));
   }
 
-  async clicar(bot: string, n: number, sinal?: AbortSignal): Promise<string> {
+  async clicar(bot: string, n: number, sinal?: AbortSignal, tarefaId?: string): Promise<string> {
     const a = await this.minhaVez(bot, sinal);
     const e = await this.elemento(a, n);
     if (e.envia || PERIGO.test(e.texto)) {
       const antes = a.page.url();
-      await this.pedirSim(bot, a, `Clicar em "${e.texto || e.tipo}"`, sinal);
+      await this.pedirSim(bot, a, `Clicar em "${e.texto || e.tipo}"`, sinal, tarefaId);
       // O sim foi para aquele botão naquela página: se mudou enquanto esperava, não clica.
       const agora = await this.elemento(a, n);
       if (a.page.url() !== antes || agora.texto !== e.texto) throw new Error('a página mudou enquanto o Joel decidia; veja de novo');
@@ -229,7 +229,7 @@ export class Navegadores {
     this.o.aoMudar?.(bot);
     return this.mostrar(a, sinal);
   }
-  async escrever(bot: string, n: number, texto: string, enter: boolean, sinal?: AbortSignal): Promise<string> {
+  async escrever(bot: string, n: number, texto: string, enter: boolean, sinal?: AbortSignal, tarefaId?: string): Promise<string> {
     const a = await this.minhaVez(bot, sinal);
     const e = await this.elemento(a, n);
     if (e.senha) throw new Error('campo de senha: use navegador_senha com o nome guardado no cofre, ou peça ao Joel para assumir');
@@ -238,7 +238,7 @@ export class Navegadores {
     else await a.page.fill(alvo, texto, { timeout: 8_000 });
     if (enter) {
       const post = await a.page.evaluate(`(() => { const e = document.querySelector('${alvo}'); const f = e && e.closest('form'); return !f || f.method === 'post'; })()`);
-      if (post) await this.pedirSim(bot, a, `Escrever "${texto.slice(0, 200)}" e enviar`, sinal);
+      if (post) await this.pedirSim(bot, a, `Escrever "${texto.slice(0, 200)}" e enviar`, sinal, tarefaId);
       await a.page.press(alvo, 'Enter');
     }
     this.o.aoMudar?.(bot);

@@ -1,6 +1,7 @@
 // O que uma pessoa convidada alcança: só os grupos que o dono escolheu. Lista fechada de propósito: rota nova do DarkLune
 // nasce proibida para convidado, e só entra aqui quem for pensada para isso.
 
+import { graficosEmTexto } from '../app/tela/grafico-dados.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { readFileSync, statSync } from 'node:fs';
 import type { Pessoa } from '../app/porta.ts';
@@ -33,14 +34,14 @@ export async function rotaDoConvidado(casa: Casa, quem: Pessoa, req: IncomingMes
       switch (oque) {
         case 'eventos': {
           const ativos = new Set((await meus()).map(c => c.id));
-          if (!res.writableEnded) abrirEventos(casa, req, res, (e: Evento) => (e.tipo === 'ligar' ? false : e.tipo === 'mudou' ? e.o === 'canais' : ativos.has(e.canal)));
+          if (!res.writableEnded) abrirEventos(casa, req, res, (e: Evento) => (e.tipo === 'ligar' || (e.tipo === 'vivo' && e.ajuda?.length) ? false : e.tipo === 'mudou' ? e.o === 'canais' : ativos.has(e.canal)));
           return;
         }
         case 'resumo': {
           const cs = await meus(); const nomes = new Set(cs.flatMap((c) => c.bots));
           return json(res, 200, {
             pessoa: quem.nome, dono: casa.comeco.nome(), avisosNovos: 0, aprovacoes: 0, vivos: [], quebrados: [],
-            canais: cs.map((c) => ({ id: c.id, tipo: c.tipo, nome: c.nome, topico: c.topico, bots: c.bots, novas: 0, ultima: c.ultima ? { texto: c.ultima.texto.slice(0, 120), autor: c.ultima.autor, em: c.ultima.criadoEm, estado: c.ultima.estado } : null })),
+            canais: cs.map((c) => ({ id: c.id, tipo: c.tipo, nome: c.nome, topico: c.topico, bots: c.bots, novas: 0, ultima: c.ultima ? { texto: graficosEmTexto(c.ultima.texto).slice(0, 120), autor: c.ultima.autor, em: c.ultima.criadoEm, estado: c.ultima.estado } : null })),
             bots: casa.o.orquestra.botsCompletos().filter((b) => nomes.has(b.nome)).map((b) => ({ nome: b.nome, titulo: b.titulo, cor: b.cor, icone: b.icone, voz: b.voz, motor: b.motor })),
           });
         }

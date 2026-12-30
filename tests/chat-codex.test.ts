@@ -282,7 +282,12 @@ for (const falhar of [false, true]) test('rascunho em memória até ' + (falhar 
   assert.equal(final.id, id);
   assert.equal(final.estado, falhar ? 'falhou' : 'feita');
   assert.equal(chat.emCurso(c.bot.nome), null);
-  if (falhar) assert.ok(recebidos.some(e => e.tipo === 'vivo' && e.rascunho === ''));
+  if (falhar) {
+    assert.ok(recebidos.some(e => e.tipo === 'vivo' && e.rascunho === ''));
+    assert.match(final.texto, /^Gato\.\n\n.*Continuar/);
+    assert.doesNotMatch(final.texto, /night_mandar|Prova|Status/);
+    assert.equal(final.meta.erro, 'sem resposta');
+  }
   else assert.equal(final.texto, 'Gato.');
   assert.doesNotMatch(JSON.stringify(recebidos), /night_mandar|Status|Prova|interno|não mostrar/);
 });

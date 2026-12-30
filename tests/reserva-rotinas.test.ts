@@ -251,3 +251,46 @@ test('rotina em reserva não prende outros bots nesta volta nem na seguinte', as
   } finally { soltar.resolve(); await primeira; }
   assert.deepEqual(await agenda.devidas(), []);
 });
+
+test('leitura interna à espera da cota cede a vez ao pedido do dono e depois continua', async t => {
+  const { runner, time, estado, chamadas } = montar(t);
+  const leitura = runner.rodar('chefe', 'leitura interna', { tarefaId: 'leitura', modo: 'opiniao' });
+  for (const fim = Date.now() + 10_000; !runner.cedeAoDono('chefe') && Date.now() < fim;) await turno();
+  assert.ok(runner.cedeAoDono('chefe'));
+  estado.esperar = false;
+  await time.executar('chefe', 'pedido do dono', undefined, undefined, undefined, { modo: 'conversa', direta: true });
+  assert.equal(chamadas.length, 1);
+  assert.match(JSON.stringify(chamadas[0]), /pedido do dono/);
+  for (const fim = Date.now() + 10_000; !runner.cedeAoDono('chefe') && Date.now() < fim;) await turno();
+  estado.esperar = false;
+  assert.ok(capacidade.liberar('leitura'));
+  await leitura;
+  assert.equal(chamadas.length, 2);
+});
+
+test('parar tudo alcança a leitura interna mesmo depois de o pedido do dono terminar', async t => {
+  const { runner, time, estado, chamadas } = montar(t);
+  const fim = assert.rejects(runner.rodar('chefe', 'leitura interna', { tarefaId: 'leitura', modo: 'opiniao' }));
+  for (const ate = Date.now() + 10_000; !runner.cedeAoDono('chefe') && Date.now() < ate;) await turno();
+  estado.esperar = false;
+  await time.executar('chefe', 'pedido do dono', undefined, undefined, undefined, { modo: 'conversa', direta: true });
+  estado.esperar = false;
+  assert.deepEqual(time.rodando(), []);
+  assert.deepEqual(time.pararTudo(), ['chefe']);
+  await fim;
+  assert.equal(chamadas.length, 1);
+});
+
+test('parar o bot encerra também a leitura interna que cedeu a vez', async t => {
+  const { runner, time, estado, chamadas } = montar(t);
+  const leitura = runner.rodar('chefe', 'leitura interna', { tarefaId: 'leitura', modo: 'opiniao' });
+  const fim = assert.rejects(leitura);
+  for (const ate = Date.now() + 10_000; !runner.cedeAoDono('chefe') && Date.now() < ate;) await turno();
+  estado.esperar = false;
+  const dono = time.executar('chefe', 'pedido do dono', undefined, undefined, undefined, { modo: 'conversa', direta: true });
+  for (const ate = Date.now() + 10_000; runner.cedeAoDono('chefe') && Date.now() < ate;) await turno();
+  runner.cancelar('chefe');
+  await fim;
+  await dono.catch(() => {});
+  assert.ok(chamadas.length <= 1);
+});

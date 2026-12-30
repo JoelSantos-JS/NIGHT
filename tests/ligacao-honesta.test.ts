@@ -6,7 +6,7 @@ import { VozAoVivo } from '../src/app/voz-ao-vivo.ts';
 import { VozDireta } from '../src/app/voz-direta.ts';
 import { lerBot } from '../src/bots/registry.ts';
 import { conferirPromessa } from '../src/casa/comprovantes.ts';
-import { ficha, fim, montarCasa } from './casa-ajuda.ts';
+import { ficha, fim, linha, montarCasa } from './casa-ajuda.ts';
 
 const lead = 'dr-night', canal = 'bot:' + lead;
 const bots = [lead, 'marketing', 'produto'].map(nome => ficha(nome, { motor: 'codex', comanda: nome === lead }));
@@ -17,6 +17,67 @@ const falarCom = (c: Awaited<ReturnType<typeof montarCasa>>) => {
     mexer: async () => '', resultado: (t: string) => { falas.push('resultado/' + t); } } as unknown as ControleDaLigacao;
   return { falas, dizer: (texto: string, extra = {}) => responder(canal, texto, [lead], [lead], (b, t) => falas.push(b + '/' + t), { ...controle, ...extra } as ControleDaLigacao) };
 };
+
+test('a resposta antes da queda fica na conversa, na voz e no histórico, separada do erro', async t => {
+  const resposta = 'Joel, o evento completo fica em R$ 1.234. O aluguel do som custa 503 reais.';
+  const c = await montarCasa(async () => [fim(resposta), linha({ type: 'turn.failed', error: { message: 'ECONNRESET' } })].join('\n'), bots);
+  t.after(() => c.fechar());
+  const { falas, dizer } = falarCom(c);
+  await dizer('Pesquise o evento.');
+  const m = (await c.casa.store.mensagens(canal)).at(-1)!;
+  assert.equal(m.estado, 'falhou');
+  assert.ok(m.texto.startsWith(resposta));
+  assert.match(m.texto, /Continuar/);
+  assert.equal(m.meta.erro, 'ECONNRESET');
+  assert.doesNotMatch(JSON.stringify(m.meta.falta), /1.234/);
+  assert.deepEqual(falas, [lead + '/' + m.texto]);
+  await dizer('E o hotel?');
+  assert.ok(c.chamadas.at(-1)!.pedido.includes('1.234'));
+});
+
+test('o modelo distingue uma resposta completa de uma espera antes de abrir trabalho', async t => {
+  let resolveu = true;
+  const c = await montarCasa(async () => fim('Foram duas.'), bots, { perguntar: async () => resolveu ? 'sim' : 'não' });
+  t.after(() => c.fechar());
+  const { dizer } = falarCom(c);
+  await dizer('Qual a soma?', { jaDisse: 'Duas.' });
+  assert.equal(c.chamadas.length, 0);
+  // Tarefa explícita não espera outra IA decidir: o próprio agente recebe o que a voz já disse.
+  await dizer('Quanto deu?', { jaDisse: 'Duas.', trabalho: true });
+  assert.equal(c.chamadas.length, 1);
+  assert.match(JSON.stringify(c.chamadas[0]), /já falou isto a Joel/);
+  resolveu = false;
+  await dizer('Confira as vendas.', { jaDisse: 'Estou vendo.' });
+  assert.equal(c.chamadas.length, 2);
+});
+
+test('o líder muda só a própria personalidade por pedido direto e pode desfazer', async t => {
+  const pedido = 'Assuma o jeito de um poeta.';
+  let erro;
+  const c = await montarCasa(async ({ porta }) => {
+    const r = await porta.usar('mudar_em_mim', { pedido_dele: pedido, resumo: 'fala como poeta', personalidade: 'Fala em versos.', papel: 'Outro cargo.' });
+    erro = r.erro ? r.texto : '';
+    return fim('Já te respondo em verso.');
+  }, bots, { perguntar: async () => '{"pediu":true}' });
+  t.after(() => c.fechar());
+  const principal = new VozAoVivo({ pedir: async () => ({ texto: '' }),
+    criarCliente: () => new VozDireta({ abrirVoz: async (_, __, voz) => ({ sdp: 'v=0', voz }) }) });
+  const call = new CallComBots({ principal, lead, livre: true, filaUnica: true,
+    bots: () => c.orquestra.comVoz(), bot: n => c.orquestra.comVoz().find(b => b.nome === n) ?? null,
+    novaVoz: () => principal, responder: conversaDaEquipe(c.casa), abrir: async () => ({ canal, desde: 1 }), acabou() {} });
+  t.after(async () => { await call.encerrar(); await principal.pararTudo(); });
+  await principal.iniciar('v=0', call.opcoesLivres(lead));
+  call.comecar();
+  await falarCom(c).dizer(pedido);
+  assert.equal(erro, '');
+  const ficha = c.casa.equipe.ficha(lead)!;
+  assert.equal(ficha.secoes.Personalidade, 'Fala em versos.');
+  assert.equal(ficha.secoes.Papel, bots[0]!.secoes.Papel);
+  assert.match(JSON.stringify(principal.canalDesde(0)), /Adote agora.*Fala em versos/);
+  const id = (await c.casa.store.mudancas(1))[0]!.id;
+  await c.casa.principal.desfazer(id);
+  assert.notEqual(c.casa.equipe.ficha(lead)!.secoes.Personalidade, 'Fala em versos.');
+});
 
 test('traço em resposta a uma cobrança não vira silêncio', async t => {
   let n = 0;

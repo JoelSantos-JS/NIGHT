@@ -1,7 +1,13 @@
 // O que mudou na casa, para a tela aberta se atualizar na hora (vai por /api/casa/eventos, SSE).
 import { medirOperacao } from '../app/operacao.ts';
+import type { Papel } from '../bots/papeis.ts';
 /** Trabalho que um bot passou a outro, visto na resposta de quem pediu. */
-export interface Ajuda { id: string; de: string; bot: string; objetivo: string; pesquisa?: boolean; estado: 'trabalhando' | 'feito' | 'parou'; desde: string; ferramenta?: string | null; texto?: string }
+export interface Ajuda {
+  nomeNativo?: string; temResposta?: boolean;
+  id: string; de: string; bot: string; objetivo: string; pesquisa?: boolean; papel?: Papel;
+  estado: 'trabalhando' | 'feito' | 'parou'; fila?: boolean; desde: string; fim?: string;
+  ferramenta?: string | null; passos?: string[]; totalPassos?: number; texto?: string; motivo?: string;
+}
 
 /** O que o bot já mostrou no meio de um trabalho longo: um recado e os arquivos que dá para abrir. */
 export interface Mostra { print?: boolean; bot: string; texto: string; arquivos: string[]; em: string }

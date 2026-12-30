@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -13,7 +14,9 @@ import { PortaDeFerramentas } from '../src/casa/porta-de-ferramentas.ts';
 import { Obras } from '../src/casa/obras.ts';
 import { Conversas } from '../src/casa/conversas.ts';
 import { comResumo } from '../src/casa/resumos.ts';
-import type { MensagemCasa } from '../src/casa/store.ts';
+import { CasaStore, type MensagemCasa } from '../src/casa/store.ts';
+import { Eventos, type Ajuda } from '../src/casa/eventos.ts';
+import { Orquestra } from '../src/bots/orquestra.ts';
 import type { Melhorias } from '../src/casa/melhorias.ts';
 
 const nome = 'dr-night';
@@ -130,8 +133,8 @@ test('voz leve retoma só o fio da mesma ligação e dispensa o mapa e as memór
   const instrucao: string = JSON.parse(sistema.slice('developer_instructions='.length));
   const olheiro = instrucao.split('\n').find(linha => /caça ideia sobre X.*olheiro.*night_mandar/i.test(linha));
   assert.ok(olheiro);
-  assert.ok(sistema.length < 5500);
-  assert.ok(sistema.length - olheiro.length < 5000);
+  assert.ok(sistema.length < 7100, `ficou com ${sistema.length}`);
+  assert.ok(sistema.length - olheiro.length < 6700, `ficou com ${sistema.length - olheiro.length}`);
   assert.ok(chamadas[1]!.args.includes('fio-1'));
   assert.ok(!chamadas[2]!.args.includes('resume'));
 });
@@ -301,4 +304,224 @@ test('obra e revisão usam Codex rápido sem passar ao Claude por limite', async
   assert.ok(chamadas.every(c => c.args.includes('service_tier="fast"')));
   assert.ok(chamadas[0]!.args.includes('workspace-write'));
   assert.ok(chamadas[1]!.args.includes('read-only'));
+});
+
+// App-server em memória. Cada notificação entra pelo mesmo RpcCliente da conversa.
+class ServidorDeTeste extends EventEmitter {
+  turno = 0;
+  carregado = false;
+  iniciou = Promise.withResolvers<void>();
+  interrupcoes: object[] = [];
+  consultas: object[] = [];
+  iniciar() {}
+  parar() {}
+  avisar() {}
+  responder() {}
+  responderErro() {}
+  async pedir(method: string, p: { cwd?: string; ephemeral?: boolean }) {
+    if (method === 'thread/start' || method === 'thread/resume') {
+      this.carregado = true;
+      return { thread: { id: 'pai', ephemeral: !!p.ephemeral }, cwd: p.cwd, approvalPolicy: 'never', sandbox: { type: 'workspaceWrite' } };
+    }
+    if (method === 'thread/unsubscribe') this.carregado = false;
+    if (method === 'thread/turns/list') {
+      this.consultas.push(p);
+      return { data: [{ id: 'filho', rootTurnId: 't' + this.turno, status: 'inProgress',
+        items: [{ type: 'fileChange', id: 'arquivo', changes: [{ path: 'teste.md' }] }] }] };
+    }
+    if (method === 'thread/loaded/list') return { data: this.carregado ? ['pai'] : [] };
+    if (method === 'turn/start') {
+      this.turno++;
+      const turn = { id: 't' + this.turno };
+      this.enviar('turn/started', { turn });
+      this.iniciou.resolve();
+      return { turn };
+    }
+    if (method === 'turn/interrupt') {
+      this.interrupcoes.push(p);
+      this.fim('interrupted');
+    }
+    return {};
+  }
+  enviar(method: string, dados: object, threadId = 'pai') {
+    this.emit('notificacao', { method, params: { threadId, turnId: threadId === 'pai' ? 't' + this.turno : threadId + this.turno, ...dados } });
+  }
+  item(item: object, fio = 'pai', method = 'item/completed') { this.enviar(method, { item }, fio); }
+  abrir(id: string, prompt: string) {
+    const item = { id: 'abrir-' + id, type: 'collabAgentToolCall', tool: 'spawnAgent', senderThreadId: 'pai' };
+    this.item({ ...item, prompt, startedAtMs: 1700000000500, receiverThreadIds: [], agentsStates: {}, status: 'inProgress' }, 'pai', 'item/started');
+    this.item({ ...item, receiverThreadIds: [id], agentsStates: { [id]: { status: 'running', message: null } }, status: 'completed' });
+  }
+  fim(status: string, fio = 'pai') {
+    this.enviar('turn/completed', { turn: { id: (fio === 'pai' ? 't' : fio) + this.turno, status } }, fio);
+  }
+  responderPai() {
+    this.item({ id: 'final', type: 'agentMessage', phase: 'final_answer', text: 'Resposta do pai.' });
+    this.fim('completed');
+  }
+}
+
+async function chatNativo(t: TestContext) {
+  const pasta = mkdtempSync(join(tmpdir(), 'codex-filhos-'));
+  const store = await CasaStore.open('pglite:' + join(pasta, 'casa_test'));
+  const registro = carregarBots('bots'), bots = new MemoriaBotStore(), rpc = new ServidorDeTeste();
+  Object.assign(registro.bots.get(nome)!, { motor: 'codex', autonomia: 'rascunho', skills: [] });
+  const eventos = new Eventos(), avisos: string[] = [];
+  eventos.ouvir((e, dados) => { if (e.tipo === 'vivo') avisos.push(dados()); });
+  const runner = new BotRunner({
+    registro, pastaTrabalho: pasta, pastaSkills: [], store: bots, juiz: () => null, maxVoltas: 0, codexBin: 'falso',
+    criarRpcChat: () => rpc, executar: async () => assert.fail('não deve chamar a CLI'),
+    casa: { conta: () => ({ id: 'simulada', env: { CODEX_HOME: pasta } }), aoMudar: v => chat.aoVivo(v) },
+  });
+  const time = new Orquestra(runner, bots);
+  const chat = new Conversas({ store, time, eventos, juntarMs: 0 });
+  t.after(async () => {
+    chat.parar(); time.pararTudo(); runner.chat.fechar();
+    await store.close();
+    rmSync(pasta, { recursive: true, force: true });
+  });
+  const canal = 'grupo:teste';
+  await store.garantirCanal({ id: canal, tipo: 'grupo', nome: canal, bots: [nome] });
+  const pedir = async () => {
+    rpc.iniciou = Promise.withResolvers<void>();
+    const resposta = chat.vez(nome, await chat.dizer(canal, 'voce', 'Divida o trabalho', { digitou: true }));
+    await Promise.race([rpc.iniciou.promise, resposta.then(m => assert.fail(m.texto))]);
+    return { resposta, id: chat.emCurso(nome)!.id };
+  };
+  return { chat, rpc, avisos, pedir, store, canal };
+}
+
+test('dois filhos do Codex no mesmo cartão, passos privados e resposta do pai intacta', { timeout: 30000 }, async t => {
+  const { chat, rpc, avisos, pedir, store, canal } = await chatNativo(t);
+  const { resposta, id } = await pedir();
+  const final = { id: 'final', type: 'agentMessage', phase: 'final_answer' };
+  rpc.item(final, 'pai', 'item/started');
+  rpc.enviar('item/agentMessage/delta', { itemId: 'final', delta: 'Resposta' });
+  rpc.emit('notificacao', { method: 'thread/started', params: { thread: { id: 'a', parentThreadId: 'pai', agentNickname: 'Lua', agentRole: 'explorer' } } });
+  rpc.abrir('a', 'Consultar as fontes');
+  rpc.abrir('b', 'Comparar os dados');
+  rpc.enviar('thread/tokenUsage/updated', { tokenUsage: { total: { inputTokens: 10, cachedInputTokens: 0, outputTokens: 2 } } });
+  rpc.enviar('thread/tokenUsage/updated', { tokenUsage: { total: { inputTokens: 999, cachedInputTokens: 0, outputTokens: 99 } } }, 'a');
+  const web = { id: 'w', type: 'webSearch', query: 'segredo', action: { url: 'https://site.test/?token=segredo' } };
+  rpc.item(web, 'a', 'item/started');
+  rpc.item({ type: 'commandExecution', command: 'echo segredo', aggregatedOutput: 'segredo' }, 'b');
+  rpc.item({ type: 'fileChange', changes: [{ path: 'segredo/nota.md' }] }, 'a');
+  rpc.item(web, 'a');
+  rpc.item({ type: 'fileChange', changes: [{ path: 'estranho.md' }] }, 'desconhecido');
+  rpc.enviar('thread/closed', {}, 'desconhecido');
+  rpc.fim('completed', 'desconhecido');
+  const [a, b, ...outros] = chat.emCurso(nome)!.ajuda;
+  assert.deepEqual(outros, []);
+  assert.equal(a?.nomeNativo, 'Lua');
+  assert.equal(a?.papel, undefined);
+  assert.equal(b?.nomeNativo, 'Comparar os dados');
+  assert.deepEqual([a?.estado, b?.estado], ['trabalhando', 'trabalhando']);
+  assert.deepEqual((await chat.ajudante(id, a!.id))?.passos, ['web_search: site.test', 'arquivo: nota.md']);
+  assert.deepEqual((await chat.ajudante(id, b!.id))?.passos, ['comando']);
+  rpc.item(final, 'a', 'item/started');
+  rpc.enviar('item/agentMessage/delta', { itemId: 'final', delta: 'rascunho privado' }, 'a');
+  rpc.item({ ...final, text: 'Resposta privada de Lua.' }, 'a');
+  rpc.enviar('turn/completed', { turn: { id: 'a1', status: 'completed', completedAt: 1700000000 } }, 'a');
+  rpc.enviar('thread/closed', {}, 'a');
+  rpc.enviar('error', { willRetry: false, error: { message: 'Falhou só B' } }, 'b');
+  rpc.fim('failed', 'b');
+  rpc.item({ type: 'collabAgentToolCall', tool: 'wait', receiverThreadIds: ['a', 'b'], agentsStates: {
+    a: { status: 'completed', message: null }, b: { status: 'errored', message: 'Falhou só B' },
+  } });
+  assert.equal(chat.emCurso(nome)?.rascunho, 'Resposta');
+  assert.equal((await chat.ajudante(id, a!.id))?.texto, 'Resposta privada de Lua.');
+  rpc.responderPai();
+  const pronta = await resposta;
+  assert.equal(pronta.texto, 'Resposta do pai.');
+  assert.equal(pronta.meta.tokens, 12);
+  assert.equal(pronta.meta.passos, undefined);
+  assert.equal((await store.mensagens(canal)).length, 2);
+  const salvos = (await store.mensagem(id))!.meta.ajuda as Ajuda[];
+  assert.deepEqual(salvos.map(x => x.estado), ['feito', 'parou']);
+  assert.ok(salvos.every(x => x.fim && x.desde <= x.fim));
+  assert.equal(salvos[0]?.desde, new Date(1700000000500).toISOString());
+  assert.equal(salvos[0]?.fim, salvos[0]?.desde, 'fim em segundos não antecede início em milissegundos');
+  assert.equal((await chat.ajudante(id, a!.id))?.texto, 'Resposta privada de Lua.');
+  assert.equal(salvos[1]?.motivo, 'Falhou só B');
+  assert.doesNotMatch(JSON.stringify(salvos), /segredo|estranho/);
+  assert.doesNotMatch(avisos.join(''), /privad|Falhou só B|segredo|estranho|"passos"/);
+  assert.match(avisos.join(''), /nota.md/);
+
+  const volta = await pedir();
+  rpc.enviar('item/completed', { turnId: 't1', item: { type: 'collabAgentToolCall', tool: 'spawnAgent', receiverThreadIds: ['a'] } });
+  rpc.item({ type: 'collabAgentToolCall', tool: 'wait', receiverThreadIds: ['a'], agentsStates: { a: { status: 'completed', message: 'antiga' } } });
+  rpc.item(web, 'a');
+  rpc.responderPai();
+  assert.equal((await volta.resposta).meta.ajuda, undefined);
+  assert.deepEqual(rpc.interrupcoes, []);
+});
+
+test('segundo pedido ao mesmo ajudante reabre a ficha e guarda a resposta nova', { timeout: 30000 }, async t => {
+  const { chat, rpc, pedir, store } = await chatNativo(t);
+  const { resposta, id } = await pedir();
+  rpc.abrir('a', 'Escrever o anúncio');
+  const entregar = (turnId: string, text: string) => {
+    rpc.enviar('turn/started', { turnId, turn: { id: turnId } }, 'a');
+    rpc.enviar('item/completed', { turnId, item: { id: 'r-' + turnId, type: 'agentMessage', phase: 'final_answer', text } }, 'a');
+    rpc.enviar('turn/completed', { turnId, turn: { id: turnId, status: 'completed' } }, 'a');
+  };
+  entregar('a1', 'Primeira versão.');
+  const ficha = chat.emCurso(nome)!.ajuda[0]!;
+  assert.equal(ficha.estado, 'feito');
+  rpc.item({ id: 'mais', type: 'collabAgentToolCall', tool: 'sendInput', senderThreadId: 'pai', receiverThreadIds: ['a'], prompt: 'Encurte' }, 'pai', 'item/started');
+  assert.equal(chat.emCurso(nome)!.ajuda[0]!.estado, 'trabalhando');
+  rpc.enviar('turn/completed', { turnId: 'a1', turn: { id: 'a1', status: 'failed' } }, 'a');
+  assert.equal(chat.emCurso(nome)!.ajuda[0]!.estado, 'trabalhando');
+  entregar('a2', 'Segunda versão.');
+  rpc.item({ id: 'mais', type: 'collabAgentToolCall', tool: 'sendInput', senderThreadId: 'pai', receiverThreadIds: ['a'], agentsStates: { a: { status: 'completed', message: 'Primeira versão.' } }, status: 'completed' });
+  entregar('a3', 'Terceira versão.');
+  rpc.responderPai();
+  await resposta;
+  const salvos = (await store.mensagem(id))!.meta.ajuda as { estado: string; texto: string }[];
+  assert.equal(salvos.length, 1);
+  assert.deepEqual([salvos[0]!.estado, salvos[0]!.texto], ['feito', 'Terceira versão.']);
+});
+
+test('fim, parada e queda encerram os filhos nativos ainda trabalhando', { timeout: 30000 }, async t => {
+  const { chat, rpc, pedir } = await chatNativo(t);
+  for (const modo of ['fim', 'parada', 'queda']) {
+    const { resposta, id } = await pedir();
+    rpc.item({ type: 'subAgentActivity', kind: 'started', agentThreadId: 'c', agentPath: '/root/ler_fontes' });
+    rpc.abrir('d', 'Montar a tabela');
+    rpc.item({ type: 'collabAgentToolCall', tool: 'wait', receiverThreadIds: ['d'], agentsStates: { d: { status: 'completed', message: 'Tabela pronta.' } } });
+    if (modo === 'parada') await chat.pararMensagem(id);
+    else if (modo === 'queda') rpc.emit('saiu', 'queda');
+    else rpc.responderPai();
+    const m = await resposta;
+    assert.equal(m.estado, modo === 'fim' ? 'feita' : modo === 'queda' ? 'falhou' : 'parada');
+    const salvos = m.meta.ajuda as Ajuda[];
+    assert.deepEqual(salvos.map(x => x.estado), ['parou', 'feito']);
+    assert.ok(salvos[0]?.fim);
+    assert.equal(salvos[0]?.nomeNativo, 'ler fontes');
+    assert.equal(salvos[1]?.texto, 'Tabela pronta.');
+  }
+  assert.deepEqual(rpc.interrupcoes, [{ threadId: 'pai', turnId: 't2' }]);
+});
+
+test('sem notificações do filho, lê só o turno novo e completa a ficha quando chega o wait', { timeout: 30000 }, async t => {
+  const { chat, rpc, pedir } = await chatNativo(t);
+  const { resposta, id } = await pedir();
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  rpc.abrir('a', 'Ler o arquivo');
+  rpc.item({ type: 'collabAgentToolCall', tool: 'wait', receiverThreadIds: ['antigo'], agentsStates: {} });
+  t.mock.timers.tick(3000);
+  await Promise.resolve();
+  assert.deepEqual(rpc.consultas, [{ threadId: 'a', limit: 1, itemsView: 'full' }]);
+  const a = chat.emCurso(nome)!.ajuda[0]!;
+  assert.equal(a.ferramenta, 'arquivo: teste.md');
+  rpc.item({ type: 'subAgentActivity', kind: 'completed', agentThreadId: 'a' });
+  assert.equal(chat.emCurso(nome)?.ajuda[0]?.estado, 'feito');
+  rpc.item({ type: 'collabAgentToolCall', tool: 'wait', agentsStates: { a: { status: 'completed', message: 'Li o arquivo.' } } });
+  assert.equal(chat.emCurso(nome)?.ajuda[0]?.temResposta, true);
+  assert.equal((await chat.ajudante(id, a.id))?.texto, 'Li o arquivo.');
+  t.mock.timers.tick(6000);
+  t.mock.timers.reset();
+  assert.equal(rpc.consultas.length, 1);
+  rpc.responderPai();
+  assert.equal((await resposta).texto, 'Resposta do pai.');
 });

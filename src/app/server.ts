@@ -7,6 +7,7 @@
 // - Decisão só pelo painel (formulário com token deste início do servidor) ou pela voz/terminal.
 // - Sem dependência nova: MCP "Streamable HTTP" respondendo JSON simples, à mão.
 
+import { graficosEmTexto } from './tela/grafico-dados.js';
 import { comONome } from '../core/dono.ts';
 import { cookieDaSessao, sessaoDoCookie, type Porta, type Quem } from './porta.ts';
 import type { ProblemaDeBot } from '../bots/orquestra.ts';
@@ -298,7 +299,7 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
   const novidades = new Map<Tela, string[]>();
   const avisar = (t: Tela, msg: string) => {
     const fila = novidades.get(t) ?? [];
-    fila.push(msg);
+    fila.push(graficosEmTexto(msg));
     novidades.set(t, fila.slice(-MAX_NOVIDADES));
   };
   const vistoEm = new Map<Tela, number>(TELAS.map((t) => [t, Date.now()]));
@@ -719,7 +720,11 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
   let ultima: { sessionId: string; livre: boolean; pelaTranscricao: boolean; limite?: boolean; volta?: string | null } | undefined;
   const nomesDosBots = (): string[] => deps.bots?.comVoz?.().map((b) => b.nome) ?? [];
   const ehParar = (t: string): boolean => soCortaSom(t) || ordemDeParar(t, nomesDosBots()) !== null;
-  const voz = new VozAoVivo({ ritmo: velocidade, pedir: pedirPorVoz, criarCliente: criarClienteVoz, ...(deps.casa ? { ehParar } : {}), voz: process.env.NIGHT_VOZ_LIVE_VOICE, ...(deps.casa ? { vozes: deps.casa.vozes } : {}) });
+  const falas = {
+    botFalou: (texto: string) => deps.casa?.somAoVivo?.botFalou(texto),
+    donoFalou: () => { deps.casa?.somAoVivo?.falou(); deps.casa?.telaAoVivo?.falou(); },
+  };
+  const voz = new VozAoVivo({ ...falas, ritmo: velocidade, pedir: pedirPorVoz, criarCliente: criarClienteVoz, ...(deps.casa ? { ehParar } : {}), voz: process.env.NIGHT_VOZ_LIVE_VOICE, ...(deps.casa ? { vozes: deps.casa.vozes } : {}) });
   if (deps.casa) deps.casa.vozAtiva = () => abrindo || voz.ativa;
   if (deps.casa) deps.casa.pararDeFora = async (quais?: readonly string[]) => {
     const vivos = [...await deps.memory.listJobs({ kind: 'radar' }), ...await deps.memory.listJobs({ kind: 'video' })].filter((j) => !FINAL_JOB_STATUSES.includes(j.status) && (!quais || quais.includes(j.kind)));
@@ -733,7 +738,7 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
 
   const botComVoz = (nome: string): BotComVoz | null => {
     const b = deps.bots?.comVoz?.().find((x) => x.nome === nome);
-    return b ? { ...b, genero: deps.casa?.vozes.de(b.voz)?.genero ?? null } : null;
+    return b ? { ...b, genero: deps.casa?.vozes.de(b.voz)?.genero ?? null, vivido: deps.casa?.vividoNaVoz.get(nome) } : null;
   };
   /** A ligação aberta agora (uma por vez). */
   const ligacao: { atual: CallComBots | null } = { atual: null };
@@ -777,7 +782,7 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
       const minha = new CallComBots({
         bot: botComVoz, bots: () => deps.bots?.comVoz?.() ?? [], principal: voz, lead, comecaCom: convidados,
         livre: vozDireta(), historico, mudarRitmo,
-        novaVoz: () => new VozAoVivo({ ritmo: velocidade, pedir: async () => ({ texto: '' }), criarCliente: criarClienteVoz, ehParar, vozes: casa.vozes }),
+        novaVoz: () => new VozAoVivo({ ...falas, ritmo: velocidade, pedir: async () => ({ texto: '' }), criarCliente: criarClienteVoz, ehParar, vozes: casa.vozes }),
         abrir: async (presentes) => {
           const conversa = await casa.abrirCall(presentes, canalDaCall);
           if (ligacao.atual === minha && casa.ligacao) casa.ligacao.desde = conversa.desde;
@@ -872,9 +877,14 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
         await voz.pararTudo();
         if (retomada !== voltar) return { status: 409, corpo: { encerrada: true } };
         if (!registro.ritmo && ehRitmo(dados.ritmo)) ritmo = dados.ritmo;
-        const o = opcoesDaVoz(dados, bot, historico);
+        if (bot) await deps.casa?.lembrarParaVoz();
+        // Ele pode ter desligado enquanto a memória era lida.
+        if (retomada !== voltar) return { status: 409, corpo: { encerrada: true } };
+        const o = opcoesDaVoz(dados, bot && botComVoz(lead), historico);
         o.historico = historico;
         o.aoFechar = erro => {
+          deps.casa?.somAoVivo?.parar();
+          deps.casa?.telaAoVivo?.parar();
           deps.casa?.contaDaVoz.pausarMedida();
           registro.fechar(!!erro);
           if (!abrindo && !fechando) registro.autorizar('');

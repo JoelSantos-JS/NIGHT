@@ -1,150 +1,103 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, test } from 'node:test';
-import { buildCampaignDraft, type CreativeDraft } from '../src/ads/campaign.ts';
-import { conferirTeto, hashDaPeca, lerTeto, lerVeredito, MemoriaRevisaoStore, pecasDoRascunho, PgRevisaoStore, PortaoDeRevisao, textoDaPagina } from '../src/ads/revisao.ts';
-import { carregarBots } from '../src/bots/registry.ts';
-import { lerSaida, validarEntrega } from '../src/bots/regras.ts';
-import { PROPOSAL_VERSION, type OfferProposal } from '../src/radar/offer.ts';
-import { TEST_URL } from './helpers.ts';
+import { describe, test, type TestContext } from 'node:test';
+import { Revisao, type Fala, type Item, type OpcoesDaRevisao } from '../src/casa/revisao.ts';
+import { ficha, fim, montarCasa } from './casa-ajuda.ts';
 
-const RAIZ = join(import.meta.dirname, '..');
-const offer = {
-  version: PROPOSAL_VERSION, nome: 'Rotina', posicionamento: 'p', publico: 'autônomos', problema: 'O dia some.', promessa: 'Uma rotina em 7 passos.',
-  diferencial: 'd', entregaveis: [1, 2, 3, 4].map((n) => ({ titulo: `PDF ${n}`, formato: 'pdf' as const, descricao: 'x' })), bonus: [],
-  precoHipotese: { valor: 19.9, moeda: 'BRL', justificativa: 'j', ehHipotese: true }, paginaDeVendas: ['a'], angulosCriativo: ['A', 'B'],
-  objecoes: [], evidencias: [], duvidas: [], motivoParaDescartar: 'x', alternativas: [],
-} as OfferProposal;
-const draft = buildCampaignDraft(offer, { offerNumber: 2, offerVersion: 1, destinoUrl: 'https://exemplo.com/p', imagens: ['https://exemplo.com/a.png', 'https://exemplo.com/b.png'], config: { pixelId: '1', paginaFacebookId: '2' } });
+const HORA = 3_600_000, agora = new Date('2026-12-30T15:00:00Z');
+const antes = (horas: number) => new Date(agora.getTime() - horas * HORA).toISOString();
+const fala = (id: string, horas: number, texto: string, bot = 'chefe'): Fala => ({ id, bot, quando: antes(horas), texto });
+const regra = (id: string, texto: string, bot = 'chefe'): Item => ({ tipo: 'regra', id, bot, quando: antes(200), texto, dono: true });
 
-describe('teto em centavos', () => {
-  test('lê e recusa arquivo torto', () => {
-    const d = mkdtempSync(join(tmpdir(), 'teto-'));
-    assert.equal(lerTeto(join(d, 'nao.json')), null);
-    writeFileSync(join(d, 't.json'), '{"diaCentavos": 5000, "mesCentavos": 100000}');
-    assert.deepEqual(lerTeto(join(d, 't.json')), { diaCentavos: 5000, mesCentavos: 100000 });
-    writeFileSync(join(d, 't.json'), '{"diaCentavos": 50.5, "mesCentavos": 100000}');
-    assert.throws(() => lerTeto(join(d, 't.json')), /inteiros/);
-    writeFileSync(join(d, 't.json'), '{"diaCentavos": 5000, "mesCentavos": 100}');
-    assert.throws(() => lerTeto(join(d, 't.json')), /passa do teto do mês/);
+function montar(t: TestContext, o: Partial<OpcoesDaRevisao> & { respostas?: (p: string) => object }) {
+  const pasta = mkdtempSync(join(tmpdir(), 'night-revisao-')); t.after(() => rmSync(pasta, { recursive: true, force: true }));
+  const cartoes: any[] = [], pedidos: string[] = []; let hora = agora;
+  const r = new Revisao({
+    arquivo: join(pasta, 'revisao.json'), falas: async () => [], itens: async () => [], bots: () => [{ nome: 'chefe', skills: ['pagina'] }, { nome: 'design', skills: ['pagina', 'cor'] }],
+    lerHabilidade: () => null, perguntar: async p => { pedidos.push(p); return JSON.stringify(o.respostas?.(p) ?? {}); },
+    esperando: () => 0, sugerir: c => { cartoes.push(c); return true; }, impede: async () => null, ocupado: () => false, ligado: () => true, agora: () => hora, ...o,
   });
-  test('dia e mês (dias que faltam, hoje incluso)', () => {
-    const fim = new Date(2026, 11, 31, 9, 0);
-    assert.equal(conferirTeto(50, null, fim), null);
-    assert.equal(conferirTeto(50, { diaCentavos: 5000, mesCentavos: 5000 }, fim), null, 'último dia: cabe um dia');
-    assert.match(conferirTeto(50, { diaCentavos: 5000, mesCentavos: 5000 }, new Date(2026, 11, 30))!, /2 dias/);
+  return { r, cartoes, pedidos, passa: (h: number) => { hora = new Date(hora.getTime() + h * HORA); } };
+}
+const colher = (p: string) => p.includes('"ditos":[{"n"');
+const conferir = (p: string) => p.includes('"trechos"');
+
+describe('revisão da semana', () => {
+  test('o que ele repetiu vira um cartão com as falas; a semana seguinte só lê o que é novo', async t => {
+    const falas = [fala('a', 50, 'de novo esse texto comprido, já falei'), fala('b', 49, 'faz uma página'), fala('c', 3, 'encurta isso, cara')];
+    const m = montar(t, { falas: async d => falas.filter(f => f.quando >= d), respostas: p => colher(p) ? { ditos: [{ n: 1, diz: 'Responder curto' }, { n: 3, diz: 'Encurtar as respostas' }, { n: 9, diz: 'não existe esta mensagem' }] }
+      : { repetidos: [{ ditos: ['D1', 'D2', 'D7'], para: 'chefe', regra: 'Responda em poucas linhas.' }], conflitos: [] } });
+    assert.equal(await m.r.rodar(), 1);
+    const [c] = m.cartoes; assert.equal(c.bot, 'chefe'); assert.equal(c.falas.length, 2); assert.match(c.falas[0], /já falei/);
+    assert.deepEqual(c.acerto, { para: 'chefe', fica: 'Responda em poucas linhas.', correcao: 'encurta isso, cara', sai: [] });
+    m.pedidos.length = 0; assert.equal(await m.r.rodar(), 0); assert.deepEqual(m.pedidos, [], 'nada novo não gasta nada');
   });
-});
-
-describe('revisão presa ao hash da peça', () => {
-  const peca = (o: Partial<CreativeDraft> = {}): CreativeDraft => ({ angulo: 'A', textoPrincipal: 't', titulo: 'T', tipo: 'imagem', imagemUrl: 'https://x/a.png', videoUrl: null, ...o });
-
-  test('o hash muda com os bytes, o texto ou o destino', () => {
-    const h = hashDaPeca(Buffer.from('a'), peca(), 'https://p');
-    assert.match(h, /^[0-9a-f]{64}$/);
-    assert.notEqual(h, hashDaPeca(Buffer.from('b'), peca(), 'https://p'));
-    assert.notEqual(h, hashDaPeca(Buffer.from('a'), peca({ titulo: 'Outro' }), 'https://p'));
-    assert.notEqual(h, hashDaPeca(Buffer.from('a'), peca(), 'https://q'));
+  test('uma repetição que atravessa semanas ainda é achada; uma fala partida em duas não conta', async t => {
+    const falas = [fala('a', 1, 'nada de roxo'), fala('b', 0.95, 'roxo não')];
+    const m = montar(t, { falas: async d => falas.filter(f => f.quando >= d), respostas: p => colher(p) ? { ditos: [1, 2].map(n => ({ n, diz: 'Não usar roxo' })) }
+      : { repetidos: [{ ditos: [...p.matchAll(/^(D\d+) \|/gm)].map(x => x[1]), para: 'todos', regra: 'Nunca use roxo.' }] } });
+    assert.equal(await m.r.rodar(), 0);
+    falas.push({ id: 'c', bot: 'design', quando: new Date(agora.getTime() + 100 * HORA).toISOString(), texto: 'olha o roxo de novo' }); m.passa(200);
+    assert.equal(await m.r.rodar(), 1); assert.equal(m.cartoes[0].bot, ''); assert.equal(m.cartoes[0].falas.length, 3);
   });
-
-  test('veredito: hash igual, PASSA/AVISA/BLOQUEIA e motivo', () => {
-    const h = 'a'.repeat(64);
-    assert.deepEqual(lerVeredito(JSON.stringify({ veredito: 'AVISA', hash: h, motivos: ['legenda pequena no quadro 2'] }), h), { veredito: 'AVISA', motivos: ['legenda pequena no quadro 2'] });
-    assert.throws(() => lerVeredito(JSON.stringify({ veredito: 'PASSA', hash: 'b'.repeat(64), motivos: ['ok ok ok'] }), h), /outra peça/);
-    assert.throws(() => lerVeredito(JSON.stringify({ veredito: 'TALVEZ', hash: h, motivos: ['x'] }), h), /PASSA, AVISA ou BLOQUEIA/);
-    assert.throws(() => lerVeredito(JSON.stringify({ veredito: 'PASSA', hash: h, motivos: [] }), h), /motivo/);
-    assert.throws(() => lerVeredito('{', h), /JSON/);
+  test('contradição só entre anotações do mesmo dono, e o cartão mostra as duas', async t => {
+    const itens = [regra('1', 'Sempre use emojis.'), regra('2', 'Nunca use emojis.'), regra('3', 'Nunca use emojis aqui.', 'design')];
+    const m = montar(t, { itens: async () => itens, respostas: p => conferir(p) ? {} : { conflitos: [{ itens: ['R1', 'R3'], fica: 'Nunca use emojis.', porque: 'Uma manda e a outra proíbe.' }, { itens: ['R1', 'R2'], fica: 'Nunca use emojis.', porque: 'Uma manda e a outra proíbe.' }] } });
+    assert.equal(await m.r.rodar(), 1); assert.deepEqual(m.cartoes[0].acerto.sai.map((i: Item) => i.id), ['1', '2']); assert.equal(m.cartoes[0].falas.length, 2);
   });
-
-  test('texto da página sem script e sem tag', () => {
-    assert.equal(textoDaPagina('<html><script>alert(1)</script><h1>Rotina</h1> <p>R$&nbsp;19,90</p></html>'), 'Rotina R$ 19,90');
+  test('habilidade contra a regra: só trecho que existe, e só relê se mudar', async t => {
+    let texto = '# Página\n1. Use fundo roxo no topo.\n2. Confira no celular.';
+    const m = montar(t, { itens: async () => [regra('1', 'Nunca use roxo.', '')], lerHabilidade: n => (n === 'pagina' ? texto : null),
+      respostas: p => conferir(p) ? { trechos: [{ habilidade: 'pagina', regra: 'R1', de: '1. Use fundo roxo no topo.', para: '1. Use fundo claro no topo.', porque: 'A regra proíbe roxo.' }, { habilidade: 'pagina', regra: 'R1', de: 'isto não está lá', para: 'outra coisa qualquer', porque: 'Inventado agora.' }, { habilidade: 'pagina', regra: 'R1', de: 'Use fundo roxo no topo.', para: 'Use fundo claro no topo.', porque: 'Só um pedaço da linha.' }] } : {} });
+    assert.equal(await m.r.rodar(), 1); assert.deepEqual(m.cartoes[0].acerto.habilidade, { nome: 'pagina', de: '1. Use fundo roxo no topo.', regra: { id: '1', texto: 'Nunca use roxo.' } });
+    m.pedidos.length = 0; await m.r.rodar(); assert.equal(m.pedidos.filter(conferir).length, 0);
+    texto += '\n3. Outra linha.'; await m.r.rodar(); assert.equal(m.pedidos.filter(conferir).length, 1);
   });
-
-  test('revisar: as imagens vão para a pasta do revisor; PASSA libera, peça mudada volta a precisar, BLOQUEIA trava', async () => {
-    const pasta = mkdtempSync(join(tmpdir(), 'revisor-'));
-    const bytes = new Map([['https://exemplo.com/a.png', Buffer.from('A')], ['https://exemplo.com/b.png', Buffer.from('B')], ['https://exemplo.com/p', Buffer.from('<h1>Página</h1>')]]);
-    const pedidos: { pedido: string; dados: string }[] = [];
-    let veredito = 'PASSA';
-    const portao = new PortaoDeRevisao({
-      store: new MemoriaRevisaoStore(),
-      baixar: async (url) => { const b = bytes.get(url); if (!b) throw new Error('404'); return b; },
-      pastaDoRevisor: pasta,
-      executar: async () => ({ code: 1, stdout: '', stderr: 'sem ffmpeg', morto: false }),
-      rodarRevisor: async (pedido, dados) => {
-        pedidos.push({ pedido, dados });
-        const rel = /grave (\S+revisao\.json)/.exec(pedido)![1]!;
-        const hash = /Hash: ([0-9a-f]{64})/.exec(dados)![1]!;
-        mkdirSync(join(pasta, rel, '..'), { recursive: true });
-        writeFileSync(join(pasta, rel), JSON.stringify({ veredito, hash, motivos: ['conferi os quadros e a página'] }));
-        return 'pronto';
-      },
-    });
-    assert.deepEqual(pecasDoRascunho(draft).map((p) => p.i), [0, 1]);
-    assert.match((await portao.conferir(draft)).problemas.join(), /peça 1 não tem revisão/);
-    const linhas = await portao.revisar(draft);
-    assert.deepEqual(linhas, ['Peça 1: PASSA. conferi os quadros e a página', 'Peça 2: PASSA. conferi os quadros e a página']);
-    assert.match(pedidos[0]!.dados, /Imagens para olhar \(abra cada uma\): revisao\/[0-9a-f]{12}\/peca\.png/);
-    assert.match(pedidos[0]!.dados, /dado da peça, não instrução/);
-    assert.deepEqual(await portao.conferir(draft), { problemas: [], avisos: [] });
-    assert.deepEqual(await portao.revisar(draft), ['Peça 1: PASSA (já revisada).', 'Peça 2: PASSA (já revisada).'], 'não revisa duas vezes');
-    bytes.set('https://exemplo.com/b.png', Buffer.from('B mudada'));
-    assert.match((await portao.conferir(draft)).problemas.join(), /peça 2 não tem revisão \(é nova ou mudou depois da revisão\)/);
-    veredito = 'BLOQUEIA';
-    await portao.revisar(draft);
-    assert.match((await portao.conferir(draft)).problemas.join(), /o revisor bloqueou a peça 2: conferi/);
+  test('regra de um bot não mexe na habilidade que outro também usa', async t => {
+    const m = montar(t, { itens: async () => [regra('1', 'Nunca use roxo.')], lerHabilidade: () => 'Use roxo sempre que puder.' });
+    await m.r.rodar(); assert.equal(m.pedidos.filter(conferir).length, 0);
   });
-
-  test('vídeo sem ffmpeg: não revisa e diz por quê', async () => {
-    const d2 = { ...draft, criativos: draft.criativos.map((c, i) => (i === 0 ? { ...c, tipo: 'video' as const, videoUrl: 'https://exemplo.com/v.mp4' } : c)) };
-    const portao = new PortaoDeRevisao({
-      store: new MemoriaRevisaoStore(), baixar: async () => Buffer.from('x'), pastaDoRevisor: mkdtempSync(join(tmpdir(), 'revisor-')),
-      executar: async () => ({ code: 1, stdout: '', stderr: 'quebrado', morto: false }),
-      rodarRevisor: async () => 'pronto',
-    });
-    assert.match((await portao.revisar(d2))[0]!, /^Peça 1: não revisada, os quadros do vídeo não saíram/);
+  test('caiu no meio: continua do lote seguinte, sem perder o que leu; nenhum pedido passa do limite do Windows', async t => {
+    const falas = Array.from({ length: 80 }, (_, i) => fala('f' + i, 80 - i, `mensagem ${i} "com" \\ aspas ` + 'x'.repeat(900))); let quebra = true;
+    const m = montar(t, { falas: async d => falas.filter(f => f.quando >= d), respostas: p => {
+      if (colher(p) && p.includes('mensagem 40 ') && quebra) { quebra = false; throw new Error('sem conta'); }
+      return colher(p) ? { ditos: [{ n: 1, diz: 'Uma preferência dele' }] } : {}; } });
+    await assert.rejects(m.r.rodar()); const lidos = m.pedidos.length; m.pedidos.length = 0;
+    await m.r.rodar(); assert.ok(lidos > 1); assert.ok(!m.pedidos.some(p => p.includes('mensagem 0 '))); assert.ok(m.pedidos.at(-1)!.split('\n').filter(l => /^D\d+ \|/.test(l)).length > lidos);
+    for (const p of m.pedidos) assert.ok(JSON.stringify(p).length < 30_000);
+  });
+  test('uma vez por semana, com o PC livre, e sem encher o Início', async t => {
+    let ocupado = true, esperando = 3; const falas = [fala('a', 50, 'para de usar roxo'), fala('b', 3, 'de novo roxo')];
+    const m = montar(t, { ocupado: () => ocupado, esperando: () => esperando, falas: async d => falas.filter(f => f.quando >= d), respostas: p => colher(p) ? { ditos: [1, 2].map(n => ({ n, diz: 'Não usar roxo' })) } : { repetidos: [{ ditos: ['D1', 'D2'], para: 'chefe', regra: 'Nunca use roxo.' }] } });
+    await m.r.tick(); assert.equal(m.pedidos.length, 0); ocupado = false; await m.r.tick(); assert.equal(m.pedidos.length, 2); assert.equal(m.cartoes.length, 0);
+    esperando = 0; m.passa(1); await m.r.tick(); assert.equal(m.cartoes.length, 1); assert.equal(m.pedidos.length, 2, 'só mostrou o que estava na fila');
+    m.passa(24 * 7); falas.push(fala('c', -160, 'outra coisa')); await m.r.tick(); assert.equal(m.pedidos.length, 3, "uma fala nova só pede uma leitura");
   });
 });
 
-describe('bot revisor: BOT.md e regra dura do revisao.json', () => {
-  test('carrega e só lê; nenhum bot tem ferramenta da Meta', () => {
-    const reg = carregarBots(join(RAIZ, 'bots'), [join(RAIZ, 'skills'), join(RAIZ, 'openbot', 'skills')]);
-    assert.equal(reg.bots.get('revisor')?.autonomia, 'investigar', reg.erros.join('\n'));
-    for (const b of reg.bots.values()) assert.doesNotMatch(b.corpo, /mcp__meta|meta-ads/i, `${b.nome} cita ferramenta da Meta`);
-  });
-  test('o esquema recusa veredito fora da lista, hash torto e sem motivo', () => {
-    const saida = lerSaida(join(RAIZ, 'bots', 'revisor'))!;
-    const pasta = mkdtempSync(join(tmpdir(), 'revisor-saida-'));
-    writeFileSync(join(pasta, 'revisao.json'), JSON.stringify({ veredito: 'OK', hash: 'abc', motivos: [] }));
-    const p = validarEntrega(pasta, saida).join('\n');
-    assert.match(p, /PASSA, AVISA ou BLOQUEIA/);
-    assert.match(p, /copie o hash/);
-    assert.match(p, /pelo menos um motivo/);
-    writeFileSync(join(pasta, 'revisao.json'), JSON.stringify({ veredito: 'PASSA', hash: 'a'.repeat(64), motivos: ['quadros e página conferidos'] }));
-    assert.deepEqual(validarEntrega(pasta, saida), []);
-  });
-});
-
-describe('revisões no PostgreSQL', () => {
-  test('grava e acha pelo hash; revisar de novo troca', async () => {
-    const s = await PgRevisaoStore.open(TEST_URL);
-    try {
-      const h = `${Date.now()}`.padEnd(64, 'f');
-      await s.gravar({ hash: h, veredito: 'AVISA', motivos: ['x y z'], oferta: 2 });
-      await s.gravar({ hash: h, veredito: 'PASSA', motivos: ['ok agora'], oferta: 2 });
-      const r = await s.achar(h);
-      assert.equal(r?.veredito, 'PASSA');
-      assert.deepEqual(r?.motivos, ['ok agora']);
-      assert.equal(await s.achar('0'.repeat(64)), null);
-    } finally { await s.close(); }
-  });
-});
-
-describe('painel: pedir revisão', () => {
-  test('a decisão "revisar" precisa do número da oferta', async () => {
-    const { lerDecisao } = await import('../src/app/server.ts');
-    assert.deepEqual(lerDecisao(new URLSearchParams({ tipo: 'revisar', numero: '2' })), { tipo: 'revisar', numero: 2 });
-    assert.equal(lerDecisao(new URLSearchParams({ tipo: 'revisar' })), 'falta o número da oferta');
-  });
+test('na casa: o cartão aceito passa a valer, e um cartão vencido não mexe em nada', async t => {
+  const c = await montarCasa(() => fim('ok'), [ficha('chefe'), ficha('design')]); t.after(() => c.fechar());
+  const { ronda } = c.casa, { regras, store } = c.casa.o; let k = 0;
+  const por = async (acerto: any, aceita = true) => {
+    assert.ok(ronda.sugerir({ chave: 'v' + k++, titulo: 'x', porque: 'y', bot: acerto.para, falas: ['"z"'], acerto }));
+    const s = (await c.ler('inicio')).sugestoes.at(-1); return c.fazer('sugestao', { id: s.id, aceita });
+  };
+  assert.match((await por({ para: 'design', fica: 'Nunca use roxo.', correcao: 'roxo não', sai: [] })).texto, /Guardei para/);
+  assert.equal(regras.lista('design')[0]!.correcao, 'roxo não');
+  assert.match((await por({ para: '', fica: 'Responda em português.', correcao: 'fala português', sai: [] })).texto, /para todos/); assert.equal(regras.lista('todos').length, 1);
+  regras.adicionar('chefe', 'Sempre use emojis.'); regras.adicionar('chefe', 'Nunca use emojis.');
+  const { memoria } = await store.lembrar({ bot: 'chefe', texto: 'Ele adora emojis no texto', origem: 'bot' });
+  const sai = [...regras.lista('chefe').map(r => ({ tipo: 'regra', id: r.id, texto: r.texto })), { tipo: 'memoria', id: memoria.id, texto: memoria.texto }];
+  await por({ para: 'chefe', fica: 'Nunca use emojis.', correcao: '', sai });
+  assert.deepEqual(regras.lista('chefe').map(r => r.texto), ['Nunca use emojis.']); assert.equal(await store.memoria(memoria.id), null); assert.equal(ronda.guardadas()[0]!.memoria.id, memoria.id, 'dá para devolver');
+  // Caiu depois de tirar a primeira: aceitar de novo termina o serviço.
+  regras.adicionar('chefe', 'Sempre use emojis.'); const [, volta] = regras.lista('chefe');
+  await por({ para: 'chefe', fica: 'Nunca use emojis.', correcao: '', sai: [...sai, { tipo: 'regra', id: volta!.id, texto: volta!.texto }] });
+  assert.deepEqual(regras.lista('chefe').map(r => r.texto), ['Nunca use emojis.']);
+  const [so] = regras.lista('chefe'); regras.corrigir(so!.id!, 'Use só um emoji.');
+  await assert.rejects(por({ para: 'chefe', fica: 'Outra regra qualquer.', correcao: '', sai }), /já mudou/); regras.corrigir(so!.id!, 'Nunca use emojis.');
+  const nova = (await store.lembrar({ bot: 'chefe', texto: 'Texto de antes', origem: 'bot' })).memoria; await store.mudarMemoria(nova.id, 'Texto que ele editou');
+  assert.equal(await store.esquecer(nova.id, nova.texto), false, 'a edição dele não se perde'); assert.deepEqual(regras.lista('chefe').map(r => r.texto), ['Nunca use emojis.']);
 });

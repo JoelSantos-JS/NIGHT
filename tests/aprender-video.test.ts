@@ -812,3 +812,21 @@ test('3.3 recibo de mudança fecha o rascunho da mesma versão', async t => {
   const transcricao = lerJsonCodex(primeiro + '\n' + await usar());
   assert.equal(conferirPorRegras({ bot, falhou: false, pedido: 'ajuste', modo: 'conversa', skills: [], transcricao }).veredito, 'pronto');
 });
+
+test('Instagram sem duração: mede pelo áudio inteiro, baixa uma vez só e o recorte sai no tempo certo', async t => {
+  let audios = 0;
+  const executar: Executar = async c => {
+    if (c.args.includes('-J')) return ok('{"title":"Reel","duration":null}');
+    if (c.args.includes('-show_format')) return ok('{"streams":[{"codec_type":"audio"}],"format":{"duration":"113.1"}}');
+    if (c.args.includes('ba/b')) { audios++; assert.ok(!c.args.includes('--download-sections')); writeFileSync(join(c.cwd, 'audio.m4a'), 'som'); }
+    else writeFileSync(c.args.at(-1)!, 'wav');
+    return ok();
+  };
+  const s = new TranscricaoServico({ rede, executar, pasta: pasta(t), store: new MemoriaTranscricaoStore(), resumidor: null,
+    ouvinte: { transcrever: async () => ({ idioma: 'en', motor: 'falso', trechos: [{ inicio: 2, fim: 3, texto: 'antes' }, { inicio: 62, fim: 64, texto: 'step two' }] }) } });
+  const r = await s.estudar('https://www.instagram.com/p/DgQoNflt0XX', { modo: 'fala', deS: 60, ateS: 70 });
+  assert.ok(r.ok, r.texto);
+  assert.match(r.texto, /113\.1s[\s\S]*step two/);
+  assert.doesNotMatch(r.texto, /antes/);
+  assert.equal(audios, 1);
+});

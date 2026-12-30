@@ -178,6 +178,7 @@ export class VozRapida {
     const threadId = fio.id;
     const rpc = this.rpc;
     let turnId = '', stdout = '', usou = false, resposta = false, terminou = false;
+    let parcial: { id: string; texto: string } | undefined;
     const fim = Promise.withResolvers<Saida | null>();
     const buscas = new AbortController();
     const escrever = (e: object) => {
@@ -192,8 +193,12 @@ export class VozRapida {
       clearTimeout(tropeco);
       buscas.abort();
       this.ativos.delete(threadId);
+      if ((erro || morto) && !f.sinal.aborted && !resposta && parcial?.texto.trim()) {
+        resposta = true;
+        escrever({ type: 'item.completed', item: { type: 'agent_message', text: parcial.texto } });
+      }
       if (erro || morto || !resposta || f.externa?.()) this.soltar(f.bot, fio);
-      if (!morto && !usou && !limite && (erro || !resposta)) return fim.resolve(null);
+      if (!morto && !usou && !limite && !resposta) return fim.resolve(null);
       fim.resolve({ code: erro || morto ? 1 : 0, stdout, stderr: erro, morto });
     };
     const cortar = () => {
@@ -272,7 +277,10 @@ export class VozRapida {
         if (!pendentes.size && m.id === undefined && !retomando) esperarSinal(2);
         clearTimeout(tropeco);
       }
-      if (m.method === 'error' && p.willRetry) return vigiarTropeco(avisoDeLotacao(p.error));
+      if (m.method === 'error' && p.willRetry) {
+        parcial = undefined;
+        return vigiarTropeco(avisoDeLotacao(p.error));
+      }
       if (m.method === 'turn/completed' && retomando) {
         retomando = false;
         if (turno?.status === 'interrupted') {
@@ -290,6 +298,11 @@ export class VozRapida {
           pendentes.delete(tarefa);
           if (!terminou && !pendentes.size) esperarSinal(2);
         });
+      } else if (m.method === 'item/started') {
+        const item = p.item as { type: string; id: string; phase?: string };
+        if (item?.type === 'agentMessage' && item.phase === 'final_answer' && item.id) parcial = { id: item.id, texto: '' };
+      } else if (m.method === 'item/agentMessage/delta' && parcial && p.itemId === parcial.id && typeof p.delta === 'string') {
+        parcial.texto += p.delta;
       } else if (m.method === 'item/completed') {
         const item = p.item as { type: string; text?: string; phase?: string };
         if (item?.type === 'agentMessage' && item.text && item.phase !== 'commentary') {

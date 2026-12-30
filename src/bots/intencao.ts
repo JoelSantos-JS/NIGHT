@@ -1,11 +1,14 @@
 // O que o programa reconhece sem modelo: o que o bot diz que fez, e a ordem de parar, que tem que valer na hora, mesmo com o
 // modelo ocupado ou errado. O que o dono quer, quem entende é o bot (decisão do Joel, 26/12): nada aqui adivinha pedido.
 
+import { separarGraficos } from '../app/tela/grafico-dados.js';
+
 const liso = (t: string) => t.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
 
 /** Ele diz que a entrega está pronta (fora das linhas Status/Resultado/Prova, que ele escreve sempre). */
 export const dizQueEntregou = (resposta: string): boolean => {
-  const t = liso(resposta).replace(/^\s*\**(status|resultado|prova|desbloqueia)\**\s*:.*$/gm, ' ');
+  // Um rótulo como "Enviei" pode ser uma categoria da planilha.
+  const t = liso(separarGraficos(resposta).corpo).replace(/^\s*\**(status|resultado|prova|desbloqueia)\**\s*:.*$/gm, ' ');
   return dizQueFez(resposta) || /\b(ja )?(esta|ta|ficou|ficaram|estao|deixei) (tudo )?(pront|feit|no ar)[oa]?s?\b/m.test(t)
     // "Pronta." sozinho afirma a entrega; "Pronto: título A, título B..." já é a entrega.
     || (t.trim().length < 160 && /^\s*(pront|feit)[oa]s?\b/.test(t));
@@ -13,7 +16,7 @@ export const dizQueEntregou = (resposta: string): boolean => {
 
 /** Ele afirma que fez algo que só se faz com ferramenta. Sem nenhuma ferramenta usada, isso precisa voltar. */
 export const dizQueFez = (resposta: string): boolean =>
-  /(?<!\bnao\s)\b(criei|escrevi|montei|gravei|salvei|rodei|testei|publiquei|enviei|mandei|cancelei|parei|apaguei|consertei|corrigi|atualizei|instalei|guardei|anotei|pedi (ao|a|para|pro|pra))\b/.test(liso(resposta));
+  /(?<!\bnao\s)\b(criei|escrevi|montei|gravei|salvei|rodei|testei|publiquei|enviei|mandei|cancelei|parei|apaguei|consertei|corrigi|atualizei|instalei|guardei|anotei|pedi (ao|a|para|pro|pra))\b/.test(liso(separarGraficos(resposta).corpo));
 
 // ---------- Parar ----------
 // Em 26/12 "Não, manda ele parar", "Pausa tudo. Pausa tudo, pausa tudo" e "parem os trabalhos" viraram pedidos novos, e o

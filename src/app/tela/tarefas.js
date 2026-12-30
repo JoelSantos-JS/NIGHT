@@ -80,7 +80,7 @@ export function pedidoInteiro(titulo, mensagens) {
   return mensagens.find(m => (m.corpo?.objetivo || '').startsWith(comeco))?.corpo.objetivo || titulo;
 }
 
-export async function tarefas(v) {
+export async function tarefas(v, [destino] = []) {
   const { nomeDe, h, ler, fazer, acao, avatar, cabeca, campo, area, escolha, janela, quando, dia, confirmar, trocar, icone, semTraduzir, markdown } = await import('./nucleo.js');
   const { app } = await import('./app.js');
   const { idioma } = await import('./idioma.js');
@@ -315,7 +315,7 @@ export async function tarefas(v) {
 
   async function atualizar() {
     const vez = ++versao;
-    const novos = await ler('tarefas');
+    const novos = await ler('tarefas', { id: destino });
     if (vez !== versao || !v.isConnected) return;
     dados = novos;
     arvore = new Map();
@@ -355,6 +355,7 @@ export async function tarefas(v) {
     else prox?.focus();
   }
   await atualizar();
+  if (destino && v.isConnected && arvore.has(destino)) abrir(destino);
   document.addEventListener('keydown', teclado);
   estreita.addEventListener('change', redimensionar);
   return {

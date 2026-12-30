@@ -282,7 +282,7 @@ function regrasDaRodada(e: EntradaDaConferencia): Conferencia {
   const bloco = lerBlocoFinal(t.resultado);
   const falta: string[] = [];
   const base = { skillIgnorada: null as string | null, semProva: false, por: 'regras' };
-  if (e.falhou) return { ...base, veredito: 'bloqueado', falta: [`a rodada não terminou: ${t.resultado.slice(0, 200)}`] };
+  if (e.falhou) return { ...base, veredito: 'bloqueado', falta: [`a rodada não terminou: ${(t.motivoFalha ?? 'falha da IA').slice(0, 200)}`] };
   const evidencias = e.anteriores?.length ? [...e.anteriores, ...t.ferramentas] : t.ferramentas;
   if (bloco.status === 'pronto' && e.modo !== 'opiniao') {
     const paginas = new Map<string, number>();

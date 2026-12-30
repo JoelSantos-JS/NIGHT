@@ -16,6 +16,14 @@ export interface Sugestao {
   vigia?: { url: string; pedido: string; minutos: number };
   /** Um pedido pronto, para mandar com um toque. */
   pedido?: string;
+  /** Da revisão da semana: as falas ou anotações que provam, e o que passa a valer. */
+  falas?: string[]; acerto?: Acerto;
+}
+/** Bot vazio = todos. Sem `sai`, é regra nova; com `sai`, `fica` toma o lugar delas; com habilidade, troca a linha. */
+export interface Acerto {
+  para: string; fica: string; correcao: string;
+  sai: { tipo: 'regra' | 'memoria'; id: string; texto: string }[];
+  habilidade?: { nome: string; de: string; regra: { id: string; texto: string } };
 }
 interface Guardado { dia: string | null; vistos: string[]; sugestoes: Sugestao[]; guardadas: { em: string; memoria: Memoria }[] }
 export interface Fala { texto: string; quando: string; bot: string }
@@ -69,10 +77,11 @@ export interface OpcoesDaRonda {
   criarRotina: (bot: string, r: NonNullable<Sugestao['rotina']>) => Promise<string>;
   criarVigia: (bot: string, v: NonNullable<Sugestao['vigia']>) => Promise<string>;
   mandar: (bot: string, pedido: string) => Promise<void>;
+  acertar: (a: Acerto) => Promise<string>;
   /** Acorda o principal com o que ficou parado. */
   acordar: (pedido: string, dados: string) => Promise<void>;
   impede: () => Promise<string | null>;
-  memorias: () => Promise<Memoria[]>; esquecer: (id: string) => Promise<unknown>; lembrar: (m: Memoria) => Promise<unknown>;
+  memorias: () => Promise<Memoria[]>; esquecer: (id: string, texto?: string) => Promise<unknown>; lembrar: (m: Memoria) => Promise<unknown>;
   avisar: (titulo: string, texto: string, onde: string) => void;
   aoMudar?: () => void;
   hora?: number; agora?: () => Date;
@@ -97,7 +106,7 @@ export class Ronda {
     if (!s || this.processando.has(id)) return 'Essa sugestão já foi decidida.';
     this.processando.add(id);
     try {
-      const r = !aceita ? 'Dispensada. Não sugiro isso de novo.' : s.rotina ? await this.o.criarRotina(s.bot, s.rotina) :
+      const r = !aceita ? 'Dispensada. Não sugiro isso de novo.' : s.acerto ? await this.o.acertar(s.acerto) : s.rotina ? await this.o.criarRotina(s.bot, s.rotina) :
         s.vigia ? await this.o.criarVigia(s.bot, s.vigia) : (await this.o.mandar(s.bot, s.pedido!), 'Mandei. A resposta chega na conversa.');
       this.g.mudar(x => { const y = x.sugestoes.find(z => z.id === id); if (y) y.estado = aceita ? 'aceita' : 'dispensada'; });
       this.o.aoMudar?.();
@@ -123,6 +132,11 @@ export class Ronda {
     if (sugestoes) this.o.avisar('O Dr. Lune tem uma sugestão', this.sugestoes().at(-1)!.titulo, 'inicio');
     this.g.mudar((x) => { x.vistos = [...x.vistos, ...perguntas.map((p) => p.id), ...(acordou ? travados.slice(0, 12).map((p) => p.id) : [])].slice(-500); });
     return { sugestoes, acordou, memorias: sai.length };
+  }
+  /** Guarda antes de tirar, para poder voltar. */
+  async tirar(memoria: Memoria): Promise<void> {
+    this.g.mudar(x => { x.guardadas = [{ em: this.agora().toISOString(), memoria }, ...x.guardadas].slice(0, 200); });
+    await this.o.esquecer(memoria.id, memoria.texto);
   }
   /** O que a arrumação juntou, para devolver se fizer falta. */
   guardadas(): Guardado['guardadas'] { return this.g.ler().guardadas; }

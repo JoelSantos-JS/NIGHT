@@ -70,6 +70,15 @@ describe('conta do ChatGPT para a voz', () => {
   });
 });
 
+test('a gravação remove pausas e marcas partidas entre turnos da mesma voz', () => {
+  const voz = new VozDireta({ abrirVoz: async () => { throw Error(); } });
+  const falas: string[] = [];
+  voz.on('notificacao', m => { if (m.method.endsWith('/done') && m.params.text) falas.push(m.params.text); });
+  const partes = ['Eu não montaria o<break time="120ms"/> plano.', '[ri', '] Pra fazer produto', 'Outra<bre', 'ak time="50ms"/> frase.'];
+  for (const [i, transcript] of partes.entries()) voz.doNavegador({ type: 'turn.done', turn: { role: 'assistant', id: String(i), transcript } });
+  assert.deepEqual(falas, ['Eu não montaria o plano.', 'Pra fazer produto', 'Outra', 'frase.']);
+});
+
 test('risada e suspiro da voz viram palavra na transcrição', () => {
   assert.equal(sonsDaFala('Custa caro. [laugh] Foi separado? [sigh] É. [click]'), 'Custa caro. (risos) Foi separado? (suspiro) É.');
 });

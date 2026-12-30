@@ -154,6 +154,18 @@ test('o descarte tardio de um papo não encerra a leitura da tarefa', async t =>
   assert.equal(await tarefa, true);
 });
 
+test('o descarte encerra só a entrega superada e evita reenvio do servidor', async t => {
+  const { voz, enviar } = await ligar(t);
+  let acabou = false;
+  const fala = voz.dizer('Pergunta antiga', false, undefined, 9).then(ok => { acabou = true; return ok; });
+  await pausa();
+  enviar({ type: 'som.aguardando', descartar: 8 });
+  await pausa();
+  assert.equal(acabou, false);
+  enviar({ type: 'som.aguardando', descartar: 9 });
+  assert.equal(await fala, true);
+});
+
 test('mais de seis segundos na fila do painel não provocam uma segunda tentativa', async (t) => {
   const { voz, enviar } = await ligar(t);
   t.mock.timers.enable({ apis: ['setTimeout'] });
@@ -641,6 +653,23 @@ test('antes do primeiro áudio a leitura inteira volta uma única vez, sem repet
   assert.equal(enviados.filter(x => x === 'Papo').length, 1);
 });
 
+test('com legenda antes da nova fala e sem medição, descarta a leitura antiga e mantém o resultado novo', async t => {
+  const { V, ouvir, liberar, enviados, eventos, passar, porNoCanal } = painel(t);
+  V.nivel = 0;
+  const antiga = { channel: 'speakable', texto: 'O que você quis dizer com X?', entregaId: 9 };
+  porNoCanal('lune', antiga);
+  ouvir(inicio('a', 'assistant'), { type: 'output_transcript.added', item: { text: antiga.texto } }, inicio('u'));
+  porNoCanal('lune', { channel: 'speakable', texto: 'Pesquisa pronta', entregaId: 10 });
+  ouvir(fim('a', antiga.texto, 'assistant'), fim('u', 'Era outra coisa.'));
+  passar(400);
+  liberar();
+  passar(1600);
+  porNoCanal('lune', antiga);
+  await V.conta;
+  assert.deepEqual(enviados, [antiga.texto, 'Pesquisa pronta']);
+  assert.ok(eventos.some(e => e.type === 'som.aguardando' && e.descartar === 9));
+});
+
 test('uma leitura interrompida não volta e libera a próxima', (t) => {
   const { V, ouvir, liberar, resultado, enviados, passar, porNoCanal } = painel(t);
   porNoCanal('lune', { channel: 'speakable', texto: 'Parte 1', continua: true });
@@ -722,6 +751,32 @@ test('o que a voz já falou segue junto do pedido, terminado ou no meio', async 
     entrega('v', 'E agora?'));
   await V.conta;
   assert.deepEqual(eventos.filter(e => e.type === 'delegation.created').map(e => e.item.jaDisse), ['Deixa eu!', 'Deixa eu explicar']);
+});
+
+test('a decisão da voz evita outra resposta e a tarefa interrompe o palpite em curso', async t => {
+  const { V, ouvir, liberar, eventos, passar, resultado, enviados } = painel(t);
+  ouvir(inicio('u'), fim('u', 'Quanto deu?'));
+  liberar();
+  ouvir(inicio('a', 'assistant'), fim('a', 'Duas.', 'assistant'),
+    entrega('u', JSON.stringify({ fala: 'Quanto deu?', tarefa: false, silencio: false })));
+  passar(400);
+  ouvir(inicio('v'), fim('v', 'Confira o total.'));
+  liberar();
+  ouvir(inicio('b', 'assistant'), { type: 'output_transcript.added', item: { text: 'Vou ver.' } },
+    entrega('v', JSON.stringify({ fala: 'Confira o total.', tarefa: true, silencio: false })));
+  passar(100);
+  assert.equal(V.audio.muted, true);
+  ouvir(fim('b', 'Vou ver. Quarenta mil.', 'assistant'));
+  passar(7000);
+  ouvir(inicio('c', 'assistant'));
+  passar(100);
+  assert.equal(V.audio.muted, true);
+  ouvir(fim('c', 'Quarenta mil.', 'assistant'));
+  resultado('O total é vinte mil.');
+  await V.conta;
+  assert.deepEqual(eventos.filter(e => e.item).map(e => [e.item.turn_id, e.item.jaDisse]), [['fala-2', 'Vou ver.']]);
+  assert.ok(!eventos.some(e => e.turn?.transcript?.includes('Quarenta mil')));
+  assert.equal(enviados.at(-1), 'O total é vinte mil.');
 });
 
 test('uma frase de espera antes da delegação deixa o pedido passar uma vez', async t => {

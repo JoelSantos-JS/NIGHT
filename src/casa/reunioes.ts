@@ -3,6 +3,7 @@
 // Ao desligar, uma única leitura separa pedidos válidos de ideias e cancelamentos.
 // Só começa reunião se o dono a pediu e ainda há uma decisão conjunta.
 
+import { graficosEmTexto } from '../app/tela/grafico-dados.js';
 import { VOCE, type Conversas } from './conversas.ts';
 import type { Bot } from '../bots/registry.ts';
 import type { CasaStore, MensagemCasa } from './store.ts';
@@ -77,7 +78,7 @@ export class Reunioes {
       for (const b of quem.filter((x) => new RegExp(`@${x}\\b`).test(pediu)).slice(0, 2)) await falar(b, pediu);
       fim = await fechar(true);
     }
-    await this.o.avisar({ tipo: 'reuniao', titulo: `Reunião decidida: ${corta(a.assunto, 80)}`, texto: corta(fim.texto.replace(/[*_`#>]/g, ''), 280), onde: canal.id });
+    await this.o.avisar({ tipo: 'reuniao', titulo: `Reunião decidida: ${corta(a.assunto, 80)}`, texto: corta(graficosEmTexto(fim.texto).replace(/[*_`#>]/g, ''), 280), onde: canal.id });
     return { canal: canal.id, falas, fechamento: fim };
   }
 

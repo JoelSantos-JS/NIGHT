@@ -5,6 +5,7 @@
 //   Escolher quem responde nunca dá permissão a ninguém.
 // - Cada bot tem uma fila de texto e outra de voz. Só o trabalho recente do chat pode retomar após reinício.
 
+import { graficoAberto, graficosEmTexto } from '../app/tela/grafico-dados.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { aborted } from 'node:util';
 import { createHash } from 'node:crypto';
@@ -25,6 +26,7 @@ import { contaDaSessao, jaMexeu, CHEGOU_NO_LIMITE, type SessaoDoBot } from '../b
 import { pareceCorrecao } from '../bots/regras-do-dono.ts';
 import type { Aprovacoes } from './aprovacoes.ts';
 import { marca, medirChat } from '../bots/preparo-chat.ts';
+import { anotarPasso, resumoDaAjuda } from './ajudantes.ts';
 import type { Ajuda, Mostra, Eventos } from './eventos.ts';
 import { apresentarTurma, faltaEscolha, type Aprendizado, type EsperaTurma, type FichaPronta, type RetornoTurma } from '../aprendizado/ensaio.ts';
 import { conteudoDoRecado, MAX_RECADO, ouvirRecado } from './recado.ts';
@@ -107,6 +109,7 @@ interface EmCurso {
   celular?: { whatsapp: unknown; grupoWhatsApp: unknown };
   rotas?: string[];
   rascunho?: string;
+  gravarPassos?: NodeJS.Timeout;
   conferindo?: boolean;
   /** Quando o dono deu a ordem que este curso atende. */ ordemEm?: number;
   controle?: AbortController;
@@ -215,13 +218,13 @@ export function rascunhoDaConversa(bruto: string): string {
   const chave = linha.toLowerCase().trimEnd().replace(/\*+$/, '');
   if (['status', 'resultado', 'prova', 'desbloqueia', 'checagem', 'checagens', 'objetivo', 'depois da call'].some(k => k.startsWith(chave))
       || /^checagem\s*\d*$/i.test(chave) || /^depois da call\**\s*:/i.test(linha)
-      || linha.replace(/^resultado\**\s*:\s*\**\s*/i, '').startsWith('{')) texto = texto.slice(0, inicio);
+      || (linha.replace(/^resultado\**\s*:\s*\**\s*/i, '').startsWith('{') && !graficoAberto(texto))) texto = texto.slice(0, inicio);
   const limpo = textoDaConversa(texto);
   return /^\**Objetivo\**\s*:/i.test(limpo) ? '' : limpo.replace(COMBINADO, '').trim();
 }
 
 const filhosDe = (t: Pick<Trabalho, 'filhos'>): { bot: string; status: string | null; texto: string }[] =>
-  t.filhos.flatMap((f) => [{ bot: f.bot, status: f.status, texto: semMarcaInterna(f.resultado).slice(0, 600) }, ...filhosDe(f)]);
+  t.filhos.flatMap((f) => [{ bot: f.bot, status: f.status, texto: graficosEmTexto(semMarcaInterna(f.resultado)).slice(0, 600) }, ...filhosDe(f)]);
 
 /** Ele mesmo escreveu ou falou isto (gatilho e rotina também entram como VOCE, com texto de fora). */
 /** Falas do dono que explicam um pedido picado. Na ligação, cada "ok" ou pedaço de frase conta como uma. */
@@ -461,7 +464,7 @@ export class Conversas {
       (!m.meta.fala || !!m.meta.grupoWhatsApp) && !m.meta.instrucao && !m.meta.fecho;
     const comAjuda = await this.o.store.comAjudaAberta();
     for (const m of comAjuda) {
-      await this.o.store.mudarMensagem(m.id, { meta: { ajudaPendente: false, retomar: interrompida(m), status: 'continuar', ajuda: (m.meta.ajuda as Ajuda[]).map((a) => (a.estado === 'trabalhando' ? { ...a, estado: 'parou', texto: 'o DarkLune fechou antes de terminar' } : a)) } });
+      await this.o.store.mudarMensagem(m.id, { meta: { ajudaPendente: false, retomar: interrompida(m), status: 'continuar', ajuda: (m.meta.ajuda as Ajuda[]).map((a) => (a.estado === 'trabalhando' ? { ...a, estado: 'parou', ferramenta: null, texto: 'o DarkLune fechou antes de terminar' } : a)) } });
     }
     const fila = await this.o.store.emEstado('fila');
     const turmas = new Set(fila.filter(m => m.meta.turma).map(m => m.meta.pedido));
@@ -1372,12 +1375,10 @@ export class Conversas {
         ...(m.meta.turma || convidado || (curso.fala && curso.passado) || m.meta.pesquisa || elo >= MAX_ELOS
           ? { semPedidos: true } : { soltar: (s: TrabalhoSolto) => {
             curso.solto = s;
-            if (curso.fala || s.pesquisa) {
-              this.soltos.set(m.id, { bot: nome, curso });
-              // A gravação da resposta pode falhar antes de acompanhar assumir a limpeza.
-              const limpar = () => { if (!curso.entregue) this.soltos.delete(m.id); };
-              void s.fim.then(limpar, limpar);
-            }
+            this.soltos.set(m.id, { bot: nome, curso });
+            // A gravação da resposta pode falhar antes de acompanhar assumir a limpeza.
+            const limpar = () => { if (!curso.entregue) this.soltos.delete(m.id); };
+            void s.fim.then(limpar, limpar);
           } }),
       });
       // O processo pode demorar para confirmar o cancelamento. A mensagem já pode sair de "trabalhando".
@@ -1418,7 +1419,7 @@ export class Conversas {
       // Um pedido já delegado não deve ser reiniciado no fim da ligação.
       const combinado = curso.solto ? null : COMBINADO.exec(limpo)?.[1]?.trim().replace(/^(nada|nenhum[ao]?|n\/a|[-–—])[^,;:]{0,20}$/i, '') || null;
       const cru = limpo.replace(COMBINADO, '').trim() || limpo;
-      const erro = semMarcaInterna([rod?.transcricao.resultado ?? raiz.resultado, ...(rod?.transcricao.outros ?? [])].join('\n'));
+      const erro = semMarcaInterna(rod?.transcricao.motivoFalha ?? (rod?.transcricao.outros?.join('\n') || raiz.resultado));
       limite = falhou && !!rod?.limite && !rod.avisoCorrecao;
       const juiz = this.o.conferirAcao;
       if (cru && juiz && rod && !parado && !falhou && !convidado && !m.meta.correcaoAcao && !pedido.meta.acaoCorrigida && !naoSaiu.length && (direta || pedido.meta.daCall)) {
@@ -1430,7 +1431,10 @@ export class Conversas {
           conferir = async () => await conferirPromessa(juiz, todos.map(x => x.texto).join('\n'), cru) ?? await acao();
         }
       }
-      const respondeu = parado ? 'Parei. O que já estava pronto continua guardado.' : falhou ? rod?.avisoCorrecao ?? erroSimples(erro, rod?.rodada.motor, limite) : cru;
+      const parcial = falhou && rod && !rod.avisoCorrecao && bruto !== rod.transcricao.motivoFalha && /[\p{L}\p{N}]/u.test(cru) ? cru : '';
+      const respondeu = parado ? 'Parei. O que já estava pronto continua guardado.' : !falhou ? cru
+        : parcial ? parcial + '\n\nFaltou terminar. Toque em Continuar para eu seguir de onde parei.'
+        : rod?.avisoCorrecao ?? erroSimples(erro, rod?.rodada.motor, limite);
       const falas = curso.falas.filter((f) => f !== cru && !cru.startsWith(f));
       fim = {
         texto: [respondeu, proposta].filter(Boolean).join('\n\n'),
@@ -1450,7 +1454,7 @@ export class Conversas {
           ...(curso.partes.length ? { partes: curso.partes } : {}),
           ...(curso.mostras.length ? { mostras: curso.mostras } : {}),
           ...(voz && combinado ? { combinado } : {}),
-          ...(falhou && !parado ? { erro: erro.slice(0, 600) } : {}),
+          ...(falhou && !parado ? { erro: erro.slice(0, 600), ...(parcial ? { parcial: true } : {}) } : {}),
           ...(!deFora && rod?.sessao ? { sessao: { ...rod.sessao, resumo: resumo?.id, em, seq: Math.max(antes?.seq ?? 0, todos.at(-1)!.seq) } } : {}),
           ...(prova ? { prova } : {}),
           ...(raiz.desbloqueia ? { desbloqueia: raiz.desbloqueia } : {}),
@@ -1507,7 +1511,7 @@ export class Conversas {
       }
       const aviso = this.avisoDoCodex(ate, volta ? oferecer : undefined, podeEsperar);
       Object.assign(fim.meta, aviso.meta);
-      fim.texto = volta ? aviso.texto : 'O Codex atingiu o limite e ainda não informou a hora da volta.';
+      fim.texto = (fim.meta.parcial ? fim.texto + '\n' : '') + (volta ? aviso.texto : 'O Codex atingiu o limite e ainda não informou a hora da volta.');
       if (podeEsperar) {
         fim!.meta.esperaAte = ate;
         const anteriores = Array.isArray(m.meta.anteriores) ? m.meta.anteriores : [];
@@ -1522,6 +1526,8 @@ export class Conversas {
       return;
     }
     if (curso.celular) Object.assign(fim.meta, curso.celular, { pendenteWhatsApp: !acabou() });
+    // Os filhos do Codex terminam dentro da rodada, inclusive em queda ou cancelamento.
+    if (!curso.solto && curso.ajuda.some(a => a.nomeNativo)) fim.meta.ajuda = curso.ajuda;
     const pronta = await this.o.store.mudarMensagem(m.id, fim!);
     marca('entrega');
     if (fim!.meta.esperaAte) this.agendar();
@@ -1563,7 +1569,7 @@ export class Conversas {
   private falarCorrecao(id: string, falar: (texto: string) => void): void {
     this.correcaoNaVoz.set(id, falar);
     this.aoFechar.set(id, pronta => {
-      if (pronta.estado === 'feita') falar(pronta.texto);
+      if (pronta.estado === 'feita' || pronta.meta.parcial) falar(graficosEmTexto(pronta.texto));
       else if (pronta.estado === 'falhou' && pronta.meta.pesquisa) falar('Não consegui concluir a pesquisa.');
       if (!this.soltos.has(id)) setImmediate(() => { if (!this.soltos.has(id)) this.correcaoNaVoz.delete(id); });
     });
@@ -1607,7 +1613,13 @@ export class Conversas {
     void curso.solto!.fim.then(async ({ fecho, parado, filhos, rodadas }) => {
       this.soltos.delete(m.id);
       if (this.fechado) return;
-      for (const a of curso.ajuda) if (a.estado === 'trabalhando') a.estado = 'parou';
+      this.cancelarGravacao(curso);
+      for (const a of curso.ajuda) if (a.estado === 'trabalhando') {
+        a.estado = 'parou';
+        a.fim = new Date().toISOString();
+        a.motivo = PARADO_PELO_JOEL;
+        a.ferramenta = null;
+      }
       const deles = filhosDe({ filhos });
       await this.gravando;
       if (this.fechado) return;
@@ -1627,10 +1639,27 @@ export class Conversas {
       void this.andarFila(nome);
     }).catch((err: Error) => { this.soltos.delete(m.id); if (!this.fechado) console.error(`[conversas] volta do ${nome}: ${err.message}`); });
   }
+  private cancelarGravacao(c: EmCurso) {
+    if (!c.gravarPassos) return;
+    clearTimeout(c.gravarPassos);
+    this.timers.delete(c.gravarPassos);
+    c.gravarPassos = undefined;
+  }
+
+  private juntarPassos(c: EmCurso) {
+    if (!c.entregue || c.gravarPassos || this.fechado) return;
+    c.gravarPassos = setTimeout(() => {
+      this.cancelarGravacao(c);
+      void this.salvarAjuda(c, {}, false);
+    }, 3000);
+    this.timers.add(c.gravarPassos);
+  }
+
   /** Uma gravação por vez: a última é sempre a mais nova. */
   private gravando: Promise<unknown> = Promise.resolve();
-  private salvarAjuda(c: EmCurso, meta: Record<string, unknown> = {}): Promise<unknown> {
-    this.gravando = this.gravando.then(async () => { if (this.fechado) return; await this.o.store.mudarMensagem(c.id, { meta: { ...meta, ajuda: c.ajuda } }); this.contar(c); }).catch((err: Error) => { if (!this.fechado) console.error(`[conversas] ajuda: ${err.message}`); });
+  private salvarAjuda(c: EmCurso, meta: Record<string, unknown> = {}, avisar = true): Promise<unknown> {
+    this.cancelarGravacao(c);
+    this.gravando = this.gravando.then(async () => { if (this.fechado) return; await this.o.store.mudarMensagem(c.id, { meta: { ...meta, ajuda: c.ajuda } }); if (avisar) this.contar(c); }).catch((err: Error) => { if (!this.fechado) console.error(`[conversas] ajuda: ${err.message}`); });
     return this.gravando;
   }
 
@@ -1660,8 +1689,19 @@ export class Conversas {
   private aoPassar(raiz: string, c: EmCurso, p: Parameters<NonNullable<DaConversa['aoPassar']>>[0]): void {
     if (p.fim) p = { ...p, fim: { ...p.fim, texto: semMarcaInterna(p.fim.texto) } };
     const antes = c.ajuda.find((a) => a.id === p.id);
-    const a: Ajuda = antes ?? { id: p.id, de: p.de, bot: p.para, pesquisa: p.pesquisa, objetivo: p.objetivo.slice(0, 300), estado: 'trabalhando', desde: new Date().toISOString() };
+    const a: Ajuda = antes ?? { id: p.id, de: p.de, bot: p.para, papel: p.papel, pesquisa: p.pesquisa, objetivo: p.objetivo.slice(0, 300), estado: 'trabalhando', desde: p.desde ?? new Date().toISOString() };
     if (!antes) c.ajuda.push(a);
+    if (p.nomeNativo) {
+      a.nomeNativo = p.nomeNativo;
+      if (!p.fim && a.estado !== 'trabalhando') {
+        a.estado = 'trabalhando';
+        delete a.fim; delete a.texto; delete a.motivo;
+      }
+      a.objetivo = p.objetivo.slice(0, 300);
+      a.papel = p.papel;
+      if (p.ferramenta && !anotarPasso(a, p.ferramenta)) return;
+    }
+    a.fila = !p.fim && p.fila;
     if (p.fim && !p.pesquisa && c.fala && p.fim.texto.trim() && p.fim.texto !== PARADO_PELO_JOEL) {
       const { texto, status } = p.fim;
       void this.entregarMini(c, p.para, texto, status).catch(() => {
@@ -1671,9 +1711,17 @@ export class Conversas {
         if (!this.fechado) console.error('[conversas] Não consegui guardar a entrega do mini agente.');
       });
     }
-    if (p.fim && !p.pesquisa && !c.fala && c.canal.startsWith('grupo:') && p.fim.texto.trim() && p.fim.texto !== PARADO_PELO_JOEL) void this.dizer(c.canal, p.para, p.fim.texto.trim(), { status: p.fim.status, trabalhoDe: p.de, objetivo: p.objetivo.slice(0, 300) }, c.fio).catch(() => undefined);
-    if (p.fim) { a.estado = p.fim.status === 'pronto' ? 'feito' : 'parou'; a.texto = p.fim.texto.slice(0, 600); a.ferramenta = null; }
-    if (c.entregue) void this.salvarAjuda(c); else this.contarVivo(raiz, c, { ferramenta: null, texto: null, desde: a.desde, chamadas: 0 });
+    if (antes && p.fim && !p.nomeNativo && !p.pesquisa && !c.fala && c.canal.startsWith('grupo:') && p.fim.texto.trim() && p.fim.texto !== PARADO_PELO_JOEL) void this.dizer(c.canal, p.para, p.fim.texto.trim(), { status: p.fim.status, trabalhoDe: p.de, objetivo: p.objetivo.slice(0, 300) }, c.fio).catch(() => undefined);
+    if (p.fim) {
+      a.estado = p.fim.status === 'pronto' ? 'feito' : 'parou';
+      a.fim = p.fim.em ?? new Date().toISOString();
+      a.texto = textoDaConversa(p.fim.entrega ?? p.fim.texto);
+      if (a.estado === 'parou') a.motivo = semMarcaInterna(p.fim.motivo || a.texto);
+      else if (a.nomeNativo) delete a.motivo;
+      a.ferramenta = null;
+    }
+    if (c.entregue) void this.salvarAjuda(c);
+    else this.contarVivo(raiz, c, { ferramenta: a.ferramenta ?? null, texto: null, desde: a.desde, chamadas: a.totalPassos ?? 0 }, p.nomeNativo ? a : undefined);
   }
   private async entregarMini(c: EmCurso, bot: string, texto: string, status: string | null) {
     const { prova, desbloqueia } = lerBlocoFinal(texto);
@@ -1684,16 +1732,27 @@ export class Conversas {
     if (canal) this.o.aoResponder?.(canal, m);
     if (c.vida?.aborted || c.parar || !c.resultado) return;
     // A voz recebe a entrega e conta com as palavras dela. O texto inteiro já está no painel.
-    if (entrega.trim()) c.resultado(`${nomeDoBot(bot)} entregou:\n${entrega.trim()}`);
+    if (entrega.trim()) c.resultado(`${nomeDoBot(bot)} entregou:\n${graficosEmTexto(entrega.trim())}`);
   }
 
-  private contarVivo(bot: string, c: EmCurso, v: { ferramenta: string | null; texto: string | null; desde: string; chamadas: number }, frente?: string): void {
+  private contarVivo(bot: string, c: EmCurso, v: { ferramenta: string | null; texto: string | null; desde: string; chamadas: number }, frente?: Ajuda): void {
     if (c.conferindo) return;
-    this.o.eventos.emitir({ tipo: 'vivo', canal: c.canal, id: c.id, bot, frente, ferramenta: v.ferramenta,
-      texto: v.texto ? textoDaConversa(v.texto) : null, desde: v.desde, chamadas: v.chamadas, rascunho: c.rascunho, falas: c.falas, ajuda: c.ajuda, mostras: c.mostras });
+    const base = { canal: c.canal, id: c.id, bot, ferramenta: v.ferramenta, desde: v.desde, chamadas: v.chamadas };
+    if (frente) {
+      this.o.eventos.emitir({ tipo: 'vivo', ...base, frente: frente.id, texto: null, ajuda: [resumoDaAjuda(frente)] });
+      return;
+    }
+    this.o.eventos.emitir({ tipo: 'vivo', ...base, texto: v.texto ? graficosEmTexto(textoDaConversa(v.texto)) : null,
+      rascunho: c.rascunho, falas: c.falas, ajuda: c.ajuda.map(resumoDaAjuda), mostras: c.mostras });
   }
+  async ajudante(mensagem: string, id: string): Promise<Ajuda | undefined> {
+    const curso = this.soltos.get(mensagem)?.curso ?? this.emAndamento.find(([, c]) => c.id === mensagem)?.[1];
+    const ajuda = curso?.ajuda ?? (await this.o.store.mensagem(mensagem))?.meta.ajuda;
+    return Array.isArray(ajuda) ? ajuda.find(a => a.id === id) : undefined;
+  }
+
   /** O que a tela mostra de quem está respondendo, para quem abre a conversa no meio. */
-  emCurso(bot: string): { rascunho?: string; canal: string; id: string; falas: string[]; ajuda: Ajuda[]; mostras: Mostra[] } | null { const c = this.curso(bot); return c ? { canal: c.canal, id: c.id, rascunho: c.conferindo ? undefined : c.rascunho, falas: c.falas, ajuda: c.ajuda, mostras: c.mostras } : null; }
+  emCurso(bot: string): { rascunho?: string; canal: string; id: string; falas: string[]; ajuda: Ajuda[]; mostras: Mostra[] } | null { const c = this.curso(bot); return c ? { canal: c.canal, id: c.id, rascunho: c.conferindo ? undefined : c.rascunho, falas: c.falas, ajuda: c.ajuda.map(resumoDaAjuda), mostras: c.mostras } : null; }
   /** No meio do trabalho, o bot mostra o que já dá para ver. Quem está ajudando mostra na conversa de quem pediu. Devolve o canal, ou null se ninguém está vendo. */
   async mostrar(bot: string, texto: string, arquivos: string[], destino?: 'atual' | 'privado', tarefaId?: string): Promise<string | null> {
     const ajuda = (x: EmCurso) => x.ajuda.some(a => a.bot === bot && a.estado === 'trabalhando' && (!tarefaId || a.id === tarefaId));
@@ -1874,13 +1933,17 @@ export class Conversas {
 
   /** O runner avisa cada passo do bot: vira o "trabalhando" da mensagem dele. */
   aoVivo(v: AoVivo): void {
-    for (const { bot, curso } of this.soltos.values()) {
-      const frente = curso.ajuda.find(a => a.pesquisa && a.id === v.tarefaId && a.estado === 'trabalhando');
-      if (!frente) continue;
-      frente.ferramenta = v.ferramenta;
-      this.contarVivo(bot, curso, { ferramenta: v.ferramenta, texto: null, desde: frente.desde, chamadas: v.chamadas }, frente.id);
-      return;
-    }
+    const atualizar = (bot: string, curso: EmCurso) => {
+      const a = curso.ajuda.find(x => x.id === v.tarefaId && x.bot === v.bot);
+      if (!a) return false;
+      if (anotarPasso(a, v.ferramenta)) {
+        this.juntarPassos(curso);
+        this.contarVivo(bot, curso, { ferramenta: a.ferramenta!, texto: null, desde: a.desde, chamadas: v.chamadas }, a);
+      }
+      return true;
+    };
+    for (const { bot, curso } of this.soltos.values()) if (atualizar(bot, curso)) return;
+    for (const [bot, curso] of this.emAndamento) if (atualizar(bot, curso)) return;
     if (v.frentePropria) return;
     const cedida = this.cedidas.get(v.bot);
     const c = cedida?.tarefaId === v.tarefaId ? cedida : this.agora.get(v.bot);
@@ -1893,14 +1956,10 @@ export class Conversas {
         c.rascunho = texto;
       } else if (!v.chamadas && !v.comecou && !v.texto) c.rascunho = undefined;
       if (v.chamadas) c.usou = true;
-      const fala = v.volta === 0 && v.comecou ? textoDaConversa(v.comecou) : '';
+      const fala = v.volta === 0 && v.comecou ? graficosEmTexto(textoDaConversa(v.comecou)) : '';
       if (fala && fala !== c.falas.at(-1) && fala.length) { c.falas.push(fala.slice(0, 600)); if (c.falas.length > 12) c.falas.splice(1, 1); }
       this.contarVivo(v.bot, c, v);
       return;
-    }
-    for (const [raiz, x] of this.agora) {
-      const a = x.ajuda.find((y) => y.bot === v.bot && y.estado === 'trabalhando');
-      if (a) { a.ferramenta = v.ferramenta; this.contarVivo(raiz, x, { ferramenta: null, texto: null, desde: a.desde, chamadas: 0 }); return; }
     }
   }
 

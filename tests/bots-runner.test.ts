@@ -159,6 +159,28 @@ describe('runtime dos bots', () => {
     assert.deepEqual(r.transcricao.skillsLidas, ['copywriting']);
   });
 
+  test('prazo e código de saída preservam o texto sem colocá-lo no diagnóstico', async () => {
+    for (const morto of [false, true]) {
+      const resposta = 'O preço é 503 reais.';
+      const stdout = linha({ type: 'item.completed', item: { type: 'agent_message', text: resposta } });
+      const { runner } = montar(falso(() => ({ code: 1, morto, stdout })).executar);
+      const r = await runner.rodar('design', 'Confira o preço', { modo: 'conversa' });
+      assert.equal(r.rodada.estado, 'falhou');
+      assert.equal(r.transcricao.resultado, resposta);
+      assert.match(r.transcricao.motivoFalha!, morto ? /tempo máximo/ : /código 1/);
+      assert.ok(!r.conferencia.falta.join().includes(resposta));
+    }
+  });
+
+  test('código zero sem texto não esconde erro de ligação nem outra ferramenta', async () => {
+    for (const [tool, isError] of [['ligacao', true], ['procurar', false]] as const) {
+      const stdout = linha({ type: 'item.completed', item: { type: 'mcp_tool_call', server: 'night', tool, result: { isError } } });
+      const { runner } = montar(falso(() => ({ stdout })).executar);
+      const r = await runner.rodar('dr-night', 'Confira', { modo: 'conversa', voz: true });
+      assert.equal(r.rodada.estado, 'falhou');
+    }
+  });
+
   test('falha, tempo esgotado e bot ocupado', async () => {
     const { executar } = falso(() => ({ code: 1, stderr: 'erro: sem login\n' }));
     const { runner, store } = montar(executar);

@@ -4,6 +4,7 @@
 //   Enter                       → pausa / retoma o microfone
 //   texto + Enter               → manda escrito
 //   "sair"                      → fecha
+import { graficosEmTexto } from './tela/grafico-dados.js';
 import { createInterface } from 'node:readline';
 import { stdin, stdout } from 'node:process';
 import { normalize } from '../router/router.ts';
@@ -46,7 +47,7 @@ let paused = false;
 
 function say(reply: Reply) {
   lastNightText = reply.text;
-  return speech.speak(reply.text, reply.language).catch((e) => console.error(`${RED}erro na fala: ${e.message}${RESET}`));
+  return speech.speak(graficosEmTexto(reply.text), reply.language).catch((e) => console.error(`${RED}erro na fala: ${e.message}${RESET}`));
 }
 
 /** O DarkLune ouvindo a própria voz (caixa de som em vez de fone) — não responder a isso. */

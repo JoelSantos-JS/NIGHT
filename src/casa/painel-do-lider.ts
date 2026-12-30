@@ -95,6 +95,7 @@ export const CATALOGO: Entrada[] = [
   }),
   ver('contexto', 'Memória', 'O que entrou na resposta', id, 'nunca', 'Só o dono vê as fontes da resposta.'),
   ver('mensagem', 'Conversas', 'Abrir uma mensagem', id),
+  ver('ajudante', 'Conversas', 'Passos e entrega de um ajudante', { mensagem: 'id da mensagem', id: 'id do ajudante' }),
   ver('bot', 'Equipe', 'Ficha, regras, memória, versões e uso do bot', nome),
   ver('principios', 'Memória', 'Princípios e metas, diário e prova', {}, 'nunca', 'O diário com as respostas é privado do dono.'),
   ver('opcoes', 'Equipe', 'Motores, vozes, autonomias e ferramentas disponíveis'),
@@ -134,6 +135,7 @@ export const CATALOGO: Entrada[] = [
   ver('whatsapp', 'Ajustes', 'Consultar a conexão e os avisos do WhatsApp'),
   ver('celular', 'Acesso', 'Consultar acesso pelo celular', {}, 'nunca', acesso),
   ver('gasto-semana', 'Gastos', 'Pedidos e rotinas dos últimos sete dias', { bot: '?nome do bot' }, 'nunca', 'Só o dono vê os pedidos.'),
+  ver('resultados', 'Resultados', 'Entregas, trabalhos por dia, quem pediu a quem e o que travou, em números', { dias: '?1, 7 ou 30' }),
   ver('gasto-hoje', 'Gastos', 'Consultar consumo e limite de hoje'),
   ver('consumo', 'Gastos', 'Ver quanto já foi usado de cada conta conectada: porcentagem do plano, tokens, saldo e uso extra', {
     atualizar: '?1 para medir de novo agora',
@@ -332,6 +334,7 @@ export const CATALOGO: Entrada[] = [
   }),
   fazer('estudo-ligar', 'Estudo', 'Ligar ou desligar aprendizado após entregas e estudo semanal', ligar),
   fazer('estudo-agora', 'Estudo', 'Começar estudo da equipe agora'),
+  fazer('revisao-agora', 'Estudo', 'Reler as conversas e procurar o que o dono repetiu e regras que se contradizem. Os achados viram cartões no Início; pode levar minutos'),
   fazer('estudo-voltar', 'Estudo', 'Desfazer aprendizado', id),
   fazer('garimpo-comecar', 'Garimpo', 'Iniciar pesquisa de oportunidades', {
     assunto: '?tema da pesquisa, vazio usa as palavras aprendidas', pais: '?códigos dos países separados por vírgula', buscas: '?quantidade de buscas, padrão 8',

@@ -43,7 +43,7 @@ export interface OpcoesDoPrincipal {
 
 /** O que o principal pode trocar num bot. O que não vem fica como está. */
 export interface TrocaNoBot { titulo?: unknown; papel?: unknown; personalidade?: unknown; entradas?: unknown; saida?: unknown; pronto_quando?: unknown; pode?: unknown; pergunta_antes?: unknown; nunca?: unknown; skills?: unknown; pode_falar_com?: unknown; pesquisa_na_internet?: unknown; voz?: unknown }
-const SECAO: [keyof TrocaNoBot, string, number][] = [['papel', 'Papel', 12_000], ['personalidade', 'Personalidade', 800], ['entradas', 'Entradas', 4000], ['saida', 'Saída', 4000], ['pronto_quando', 'Pronto quando', 4000], ['pode', 'Pode', 4000], ['pergunta_antes', 'Pergunta antes', 4000]];
+const SECAO: [keyof TrocaNoBot, string, number][] = [['papel', 'Papel', 12_000], ['personalidade', 'Personalidade', 1000], ['entradas', 'Entradas', 4000], ['saida', 'Saída', 4000], ['pronto_quando', 'Pronto quando', 4000], ['pode', 'Pode', 4000], ['pergunta_antes', 'Pergunta antes', 4000]];
 
 export type Autorizar = (depois: string, antes?: string) => Promise<void>;
 
@@ -139,6 +139,18 @@ export class Principal {
   /** Melhora um bot, ou troca o cargo dele. O texto passa pelas travas e a versão de antes fica guardada. */
   async mudarBot(quem: string, nome: string, a: TrocaNoBot, motivo: string, resumo: string, cargo = false, autorizar?: Autorizar): Promise<Mudanca> {
     const b = this.alvo(nome);
+    return this.salvarMudanca(quem, b, a, motivo, resumo, cargo, autorizar);
+  }
+
+  /** O próprio jeito, inclusive o de quem comanda: só a personalidade, com o que o Joel disse como motivo. */
+  async mudarPersonalidade(nome: string, personalidade: string, pedido: string, resumo: string, autorizar?: Autorizar): Promise<Mudanca> {
+    const b = this.o.bots().find(x => x.nome === nome);
+    if (!b || !personalidade) throw new Error('Informe a personalidade.');
+    return this.salvarMudanca(nome, b, { personalidade }, pedido, resumo, false, autorizar);
+  }
+
+  private async salvarMudanca(quem: string, b: Bot, a: TrocaNoBot, motivo: string, resumo: string, cargo: boolean, autorizar?: Autorizar): Promise<Mudanca> {
+    const nome = b.nome;
     if (!motivo || !resumo) throw new Error('diga o que mudou (resumo) e por quê (motivo), em uma frase cada');
     if (cargo && !(txt(a.titulo, 160) && txt(a.papel, 12_000) && txt(a.saida, 4000) && txt(a.pronto_quando, 4000))) throw new Error('cargo novo precisa de titulo, papel, saida e pronto_quando');
     const f = this.montar(b, a);

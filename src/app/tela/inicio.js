@@ -37,7 +37,9 @@ export function cartaoDeDecisao(d, depois) {
 export function cartaoDeSugestao(s, depois) {
   const vai = (aceita) => async () => { const r = await fazer('sugestao', { id: s.id, aceita }); depois?.(); return r; };
   const modelar = s.bot === 'olheiro' && s.pedido?.startsWith('Modela a ideia ');
-  return h('article.pede.sugere', h('div.pede-q', avatar(app.bot(s.bot)), h('div', h('strong', s.titulo), h('span.sub', ` com ${nomeDe(s.bot)}`))), h('p.sub', s.porque), h('div.acoes', acao('b.forte', modelar ? 'Modelar ideia' : s.pedido ? 'Pode fazer' : 'Adicionar', vai(true)), acao('b', 'Dispensar', vai(false))));
+  return h('article.pede.sugere', h('div.pede-q', avatar(app.bot(s.bot)), h('div', h('strong', s.titulo), h('span.sub', s.bot ? ` com ${nomeDe(s.bot)}` : ' para todos'))), h('p.sub', s.porque),
+    s.falas?.length ? h('ul', s.falas.map((f) => h('li.sub', f))) : null, s.acerto ? h('p.pede-t', h('span.sub', s.acerto.habilidade ? 'A linha fica assim: ' : 'Passa a valer: '), s.acerto.fica) : null,
+    h('div.acoes', acao('b.forte', modelar ? 'Modelar ideia' : s.acerto ? 'Pode valer' : s.pedido ? 'Pode fazer' : 'Adicionar', vai(true)), acao('b', 'Dispensar', vai(false))));
 }
 
 function pendencias(i, atualizar) {

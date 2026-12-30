@@ -51,7 +51,7 @@ export class Aprovacoes {
   }
 
   /** `rascunho`: o que dá para corrigir no cartão. Se ele mudar, o próprio objeto fica com o texto novo. */
-  async pedir(p: { bot: string; ferramenta: string; resumo: string; detalhe: string; origem?: Origem }, sinal?: AbortSignal, rascunho?: Rascunho): Promise<Decisao> {
+  async pedir(p: { bot: string; ferramenta: string; resumo: string; detalhe: string; origem?: Origem; tarefaId?: string }, sinal?: AbortSignal, rascunho?: Rascunho): Promise<Decisao> {
     // Nome, número e recado ficam só no cartão aberto.
     const privado = p.ferramenta === 'enviar WhatsApp';
     const a = await this.store.pedirAprovacao(privado ? { ...p, resumo: 'Mandar mensagem pelo WhatsApp', detalhe: '' } : p);

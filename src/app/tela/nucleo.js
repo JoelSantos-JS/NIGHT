@@ -1,4 +1,5 @@
 // Peças que toda tela usa: criar elementos (texto sempre como texto), falar com o servidor, Markdown seguro e datas.
+import { grafico } from './grafico.js';
 import { traduzir } from './idioma.js';
 export let TOKEN = document.querySelector('meta[name=night-token]').content;
 export const $ = (s, em = document) => em.querySelector(s);
@@ -246,10 +247,13 @@ export function linha(t) {
   if (i < t.length) out.push(t.slice(i));
   return out;
 }
-export function markdown(texto) { return semTraduzir(() => montarMarkdown(texto)); }
-function montarMarkdown(texto) {
+export function markdown(texto, opcoes) { return semTraduzir(() => montarMarkdown(texto, opcoes)); }
+function montarMarkdown(texto, { id, parcial = false } = {}) {
+  let indice = 0;
   const raiz = h('div.md');
   const L = String(texto || '').replace(/\r\n?/g, '\n').split('\n');
+  // A linha da tabela que ainda está chegando só aparece quando fecha: antes disso sairia crua embaixo da tabela.
+  if (parcial && /^\s*\|/.test(L.at(-1)) && !/\|\s*$/.test(L.at(-1).slice(1))) L.pop();
   const blocos = (ls, onde) => {
     for (let i = 0; i < ls.length; i++) {
       const l = ls[i]; let m;
@@ -258,7 +262,13 @@ function montarMarkdown(texto) {
         const cod = [];
         for (i++; i < ls.length && !ls[i].trim().startsWith(m[1]); i++) cod.push(ls[i]);
         const t = cod.join('\n');
-        onde.append(h('div.codigo', h('div.codigo-topo', h('span', m[2] || 'texto'), h('button.lk', { type: 'button', onclick: (e) => copiar(t, e.currentTarget) }, 'Copiar')), h('pre', h('code', t))));
+        if (parcial && i === ls.length && !t && 'grafico'.startsWith(m[2].toLowerCase())) continue;
+        if (m[2].toLowerCase() === 'grafico') {
+          const desenho = grafico(t, { id, indice: indice++, parcial, aberto: i === ls.length });
+          if (desenho) { onde.append(desenho); continue; }
+          onde.append(h('small', traduzir('Não deu para desenhar o gráfico.')));
+        }
+        onde.append(h('div.codigo', h('div.codigo-topo', h('span', m[2] || 'texto'), h('button.lk', { type: 'button', onclick: (e) => copiar(t, e.currentTarget) }, traduzir('Copiar'))), h('pre', h('code', t))));
       } else if ((m = /^(#{1,6})\s+(.*)$/.exec(l))) onde.append(h(`h${Math.min(6, m[1].length + 1)}`, linha(m[2].replace(/\s+#+$/, ''))));
       else if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(l)) onde.append(h('hr'));
       else if (/^\s*>/.test(l)) { const q = []; for (; i < ls.length && /^\s*>/.test(ls[i]); i++) q.push(ls[i].replace(/^\s*>\s?/, '')); i--; const b = h('blockquote'); blocos(q, b); onde.append(b); }

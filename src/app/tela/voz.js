@@ -133,6 +133,15 @@ function lerProxima() {
   if (canal?.readyState !== 'open') return;
   try {
     const turno = leitura.partes[0].turnoPapo;
+    if (leitura.superada) {
+      V.filaLivre.shift();
+      const id = leitura.partes[0].entregaId;
+      if (id) {
+        entregasOuvidas.add(id);
+        voz.contar?.({ type: 'som.aguardando', descartar: id });
+      }
+      return lerProxima();
+    }
     if (turno && (turno !== voz.ultimaEntrada || voz.espera === 'silencio')) {
       V.filaLivre.shift();
       voz.contar?.({ type: 'som.aguardando', descartar: turno });
@@ -141,6 +150,7 @@ function lerProxima() {
     for (const { continua, turnoPapo, entregaId, ...parte } of leitura.partes) canal.send(JSON.stringify(parte));
   } catch { return; }
   voz.espera = null;
+  voz.delegou = false;
   voz.ordemLivre = null;
   leitura.s = voz.sessao;
   V.leitura = V.filaLivre.shift();
@@ -225,6 +235,12 @@ function porNoCanal(s, e) {
     V.ouvindo = null;
     if (V.livre) {
       const dono = comPalavra();
+      // A medição pode perder o som. Joel já tomou a vez depois desta leitura.
+      if (!e.calado && !e.silencio && !V.quieto) {
+        for (const l of [V.leitura, ...(V.filaLivre || [])]) {
+          if (l?.interrompidaPor === e.id && l.s === s && !l.silenciada) l.superada = true;
+        }
+      }
       if (e.silencio) silenciar();
       else if (V.retomar && !e.calado && !e.descartar) {
         V.quieto = false;
@@ -258,6 +274,7 @@ function porNoCanal(s, e) {
     if (e.livre) {
       if (V.quieto) return;
       voz.ordemLivre = 'enviada';
+      voz.delegou = false;
       voz.espera = null;
       const { livre, ...ordem } = e;
       V.cartao = false;
@@ -308,6 +325,7 @@ function porNoCanal(s, e) {
 // Silêncio preserva os resultados que ainda não tocaram. Só o corte definitivo esvazia a fila.
 function silenciar() {
   V.quieto = true;
+  if (V.leitura && !V.leitura.medida) V.leitura.silenciada = true;
   V.retomar = false;
   ajustarSaida();
   // Ainda pode chegar o turno original. Mantenha a identificação e o prazo dele.
@@ -478,6 +496,7 @@ function abrirCanal(pc, dono, quem) {
     });
   };
   dono.contar = contar;
+  dono.delegou = false;
   dono.espera = null;
   dono.ordemLivre = null;
   const pronto = () => {
@@ -511,6 +530,7 @@ function abrirCanal(pc, dono, quem) {
   let entrada = '', saida = '', turnoDoJoel, fechado = '', ultimaFala, ultimoTurno, respondendo;
   const turnos = new Map();
   const registrarFala = texto => {
+    if (V.leitura?.s === dono.sessao && V.leitura.iniciou && texto?.trim() && !dono.audio?.muted) V.leitura.comTexto = true;
     if (respondendo && texto && dono.turno && !dono.ignorados?.has(dono.turno) &&
         V.som === dono.sessao && dono.audio?.muted === false) respondendo.disse = texto;
   };
@@ -577,8 +597,11 @@ function abrirCanal(pc, dono, quem) {
   const abrirFala = () => {
     if (!fala) {
       dono.ordemLivre = null;
+      dono.delegou = false;
       V.retomar = false;
       fala = `fala-${++dono.nFala}`;
+      if (V.leitura?.comTexto) V.leitura.interrompidaPor = fala;
+      for (const l of V.filaLivre || []) if (l.retomada && l.comTexto) l.interrompidaPor = fala;
       dono.ultimaEntrada = fala;
       if (dono.espera !== 'corte') dono.espera = null;
       const turn = { id: fala, role: 'user' };
@@ -684,8 +707,9 @@ function abrirCanal(pc, dono, quem) {
         }
         if (V.livre && ouve) {
           clearTimeout(V.aguardaPapo); V.aguardaPapo = null;
-          if (!podeFalar(dono) && !(V.retomar && V.ouvindo && !V.cartao)) {
+          if (dono.delegou || (!podeFalar(dono) && !(V.retomar && V.ouvindo && !V.cartao))) {
             sobrou(dono);
+            ajustarSaida();
             return;
           }
         }
@@ -695,7 +719,7 @@ function abrirCanal(pc, dono, quem) {
         if (V.som !== dono.sessao) { sobrou(dono); return; }
         // Tanto o papo como a leitura podem perder o turn.done.
         if (V.livre && ouve) { if (V.leitura && !V.leitura.medida) aguardarSom(dono, V.leitura); else aguardarFimDoTurno(); }
-        if (!V.leitura && !dono.ordemLivre && !turnoDoJoel) respondendo = ultimoTurno;
+        if (!V.leitura && !dono.ordemLivre) respondendo = turnoDoJoel ? dadosDoTurno(turnoDoJoel) : ultimoTurno;
         registrarFala(saida);
       } else if (e.type === 'turn.done') {
         if (V.livre && dono.turno === e.turn.id && (!e.turn.transcript?.trim() || saida.endsWith(e.turn.transcript))) e.turn.transcript = saida;
@@ -750,7 +774,7 @@ function abrirCanal(pc, dono, quem) {
         if (haCartao()) return aguardar(e.item.id);
       }
       let turno = original ?? (V.livre ? turnoDoJoel : undefined);
-      let silencio = false, tarefa = false;
+      let silencio = false, tarefa, comando;
       const conteudo = e.item?.content?.[0];
       if (V.livre && typeof conteudo?.text === 'string' && conteudo.text.trimStart().startsWith('{')) {
         try {
@@ -758,6 +782,7 @@ function abrirCanal(pc, dono, quem) {
           if (typeof pedido?.silencio === 'boolean' && typeof pedido.fala === 'string' && typeof pedido.tarefa === 'boolean') {
             silencio = pedido.silencio;
             tarefa = pedido.tarefa;
+            comando = pedido.comando;
             conteudo.text = pedido.fala;
           }
         } catch { /* Uma delegação comum pode conter texto livre. */ }
@@ -792,11 +817,18 @@ function abrirCanal(pc, dono, quem) {
         ultimaFala = null;
       }
       if (V.livre) {
-        // A delegação comum pode acompanhar uma frase já audível. Só a tarefa explícita espera dados.
-        if (turno === dono.ultimaEntrada && (silencio || (tarefa && !V.som))) {
+        if (!silencio && tarefa === false && dados?.disse?.trim() && !comando) return aguardar(e.item.id);
+        if (turno === dono.ultimaEntrada && (silencio || tarefa || comando)) {
           clearTimeout(V.aguardaPapo); V.aguardaPapo = null;
           if (silencio) dono.espera = 'silencio';
-          else esperarVoz(dono, 'resultado');
+          else {
+            dono.delegou = true;
+            esperarVoz(dono, 'resultado');
+            if (V.papo && V.som === dono.sessao) {
+              if (dono.turno) sobrou(dono);
+              liberarSom(null);
+            }
+          }
           ajustarSaida();
         }
         if (silencio) {
@@ -806,10 +838,10 @@ function abrirCanal(pc, dono, quem) {
       }
       // O serviço não diz se a frase que a voz soltou era a resposta ou só um "já vou". Quem recebe o pedido decide.
       if (dados && respondendo === dados) registrarFala(saida);
-      const jaDisse = !silencio && !tarefa && dados?.disse?.trim();
+      const jaDisse = !silencio && dados?.disse?.trim();
       // O id local identifica o trecho transcrito. O original liga trechos da mesma fala.
       contar({ type: e.type, item: { id: e.item?.id, turn_id: turno, content: e.item?.content,
-        ...(V.livre && original ? { user_bidi_turn_id: original } : {}),
+        ...(V.livre && (original || turno) ? { user_bidi_turn_id: original || turno } : {}), ...(comando ? { comando } : {}),
         ...(silencio && !tarefa ? { soSilencio: true } : {}), ...(jaDisse ? { jaDisse } : {}), ...(tarefa ? { tarefa } : {}) } });
     } else contar({ type: e.type, error: { code: e.error?.code } });
   };
@@ -1226,7 +1258,8 @@ async function refazer(volta) {
     if (r.sessionId !== V.sessao) {
       // O servidor novo não conhece a fila antiga e volta a numerar as entregas a partir de 1.
       // Só escolha a voz depois de receber a lista e a palavra, inclusive se eram de um convidado.
-      const pendentes = [V.leitura, ...(V.filaLivre || [])].filter(l => resultado(l) && !l.medida && !l.partes.at(-1).continua);
+      const pendentes = [V.leitura, ...(V.filaLivre || [])].filter(l =>
+        resultado(l) && !l.medida && !l.superada && !l.partes.at(-1).continua);
       V.filaLivre = [];
       ajustarVozes([]);
       V.chamados = [];

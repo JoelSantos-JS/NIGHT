@@ -107,7 +107,10 @@ export function podeMover(de: EstadoTarefa, para: EstadoTarefa, por: string): st
   return null;
 }
 
-export interface NovaTarefa { titulo: string; dono: string; pai?: string | null; id?: string; estado?: EstadoTarefa; detalhe?: string }
+export interface NovaTarefa {
+  titulo: string; dono: string; pai?: string | null; id?: string; estado?: EstadoTarefa; detalhe?: string;
+  pedido?: Pick<MensagemBot, 'de' | 'corpo'>;
+}
 
 type EdicaoTarefa = Partial<Pick<TarefaBot, 'titulo' | 'detalhe' | 'dono' | 'estado' | 'motivo'>>;
 
@@ -220,6 +223,10 @@ export class MemoriaBotStore implements BotStore {
     if (!this.bots.has(t.dono)) throw new Error(`bot "${t.dono}" não registrado`);
     const agora = new Date().toISOString();
     const tarefa: TarefaBot = { id: t.id ?? randomUUID(), titulo: t.titulo, dono: t.dono, estado: t.estado ?? 'todo', pai: t.pai ?? null, motivo: null, detalhe: t.detalhe ?? '', criadoEm: agora, atualizadoEm: agora };
+    if (t.pedido) {
+      if (this.caixa.some(m => m.id === tarefa.id)) throw new Error(`mensagem ${tarefa.id} já existe`);
+      this.caixa.push({ ...t.pedido, id: tarefa.id, tarefaId: tarefa.id, para: t.dono, resposta: null, criadoEm: agora });
+    }
     this.quadro.push(tarefa);
     return { tarefa: { ...tarefa }, criada: true };
   }
@@ -422,9 +429,14 @@ export class PgBotStore implements BotStore {
   }
 
   async criarTarefa(t: NovaTarefa) {
+    // Uma só instrução: se a mensagem falhar, a tarefa também não aparece no quadro.
+    const inserir = `INSERT INTO bots_tarefas (id, titulo, dono, estado, pai, detalhe) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (id) DO NOTHING RETURNING *`;
     const { rows } = await this.pool.query(
-      `INSERT INTO bots_tarefas (id, titulo, dono, estado, pai, detalhe) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (id) DO NOTHING RETURNING *`,
-      [t.id ?? randomUUID(), t.titulo.slice(0, 500), t.dono, t.estado ?? 'todo', t.pai ?? null, t.detalhe ?? ''],
+      t.pedido ? `WITH nova AS (${inserir}), mensagem AS (
+        INSERT INTO bots_mensagens (id, tarefa_id, de, para, corpo) SELECT id, id, $7, dono, $8 FROM nova
+      ) SELECT * FROM nova` : inserir,
+      [t.id ?? randomUUID(), t.titulo.slice(0, 500), t.dono, t.estado ?? 'todo', t.pai ?? null, t.detalhe ?? '',
+        ...(t.pedido ? [t.pedido.de, JSON.stringify(t.pedido.corpo)] : [])],
     );
     if (rows[0]) return { tarefa: paraTarefa(rows[0]), criada: true };
     return { tarefa: (await this.tarefa(t.id!))!, criada: false };

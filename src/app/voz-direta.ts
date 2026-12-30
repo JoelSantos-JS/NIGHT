@@ -29,7 +29,8 @@ export const DO_NAVEGADOR = ['canal.aberto', 'som.iniciou', 'som.acabou', 'som.a
 
 /** A voz nova marca risada e suspiro entre colchetes. Na transcrição vira palavra de gente. */
 const SONS: Record<string, string> = { laugh: 'risos', laughs: 'risos', laughter: 'risos', chuckle: 'risos', chuckles: 'risos', giggle: 'risos', sigh: 'suspiro', sighs: 'suspiro' };
-export const sonsDaFala = (t: string): string => t.replace(/\s*\[([a-z ]{2,20})\]/gi, (_, s: string) => { const nome = SONS[s.trim().toLowerCase()]; return nome ? ` (${nome})` : ''; }).trim();
+export const sonsDaFala = (t: string): string => t.replace(/<break\b[^>]*>/gi, '')
+  .replace(/\s*\[([\p{L} ]{2,20})\]/gu, (_, s: string) => { const nome = SONS[s.trim().toLowerCase()]; return nome ? ` (${nome})` : ''; }).trim();
 
 export class VozDireta extends EventEmitter implements RpcCliente {
   readonly direta = true;
@@ -38,6 +39,14 @@ export class VozDireta extends EventEmitter implements RpcCliente {
   private viva = true;
   private versaoDaConta?: number;
   private readonly vistos = new Set<string>();
+  private marca = '';
+
+  private legenda(texto: string): string {
+    const junto = this.marca + texto;
+    // A voz pode fechar a marca só no próximo trecho.
+    this.marca = junto.match(/(?:\[[\p{L} ]{0,20}|<(?:break\b[^>]{0,80}|brea|bre|br|b)?)$/iu)?.[0] ?? '';
+    return sonsDaFala(junto.slice(0, junto.length - this.marca.length));
+  }
   /** A voz com que abriu de verdade (a conta pode recusar a do bot). */
   voz: string | null = null;
   /** O modelo que a conta aceitou. */
@@ -116,13 +125,13 @@ export class VozDireta extends EventEmitter implements RpcCliente {
   /** Chegou pelo canal de dados do navegador. */
   doNavegador(e: EventoDoCanal): void {
     if (e.type === 'delegation.created') {
-      const item = e.item as { id?: unknown; turn_id?: unknown; user_bidi_turn_id?: unknown; tarefa?: unknown; soSilencio?: unknown; jaDisse?: unknown; content?: { text?: unknown }[] } | undefined;
+      const item = e.item as { id?: unknown; turn_id?: unknown; user_bidi_turn_id?: unknown; tarefa?: unknown; comando?: unknown; soSilencio?: unknown; jaDisse?: unknown; content?: { text?: unknown }[] } | undefined;
       if (typeof item?.id !== 'string' || this.vistos.has(item.id)) return;
       this.vistos.add(item.id);
       const pedido = typeof item.content?.[0]?.text === 'string' ? item.content[0].text.slice(0, 4000) : '';
       this.emit('pedido', { id: item.id, method: 'item/tool/call', params: {
         threadId: this.thread, turnId: item.turn_id ?? item.user_bidi_turn_id ?? e.turn_id,
-        turnoOriginal: item.user_bidi_turn_id, soSilencio: item.soSilencio === true, jaDisse: typeof item.jaDisse === 'string' ? item.jaDisse.slice(0, 600) : undefined,
+        turnoOriginal: item.user_bidi_turn_id, comando: item.comando, soSilencio: item.soSilencio === true, jaDisse: typeof item.jaDisse === 'string' ? item.jaDisse.slice(0, 600) : undefined,
         namespace: 'night', tool: 'pedir_ao_night', arguments: { pedido, ...(item.tarefa === true ? { tarefa: true } : {}) },
       } } satisfies RpcMensagem);
     } else if (e.type === 'turn.created' || e.type === 'turn.done') {
@@ -137,7 +146,7 @@ export class VozDireta extends EventEmitter implements RpcCliente {
       const papo = t.role === 'assistant' ? t.papo : undefined;
       this.notificar('thread/realtime/turn', { id: t.id, role: t.role, terminou, papo });
       if (terminou && (t.role === 'user' || typeof t.transcript === 'string')) {
-        this.notificar('thread/realtime/transcript/done', { id: t.id, role: t.role, papo, text: typeof t.transcript === 'string' ? (t.role === 'assistant' ? sonsDaFala(t.transcript) : t.transcript).slice(0, 4000) : '' });
+        this.notificar('thread/realtime/transcript/done', { id: t.id, role: t.role, papo, text: typeof t.transcript === 'string' ? (t.role === 'assistant' ? this.legenda(t.transcript) : t.transcript).slice(0, 4000) : '' });
       }
     } else if (e.type === 'session.closed') this.notificar('thread/realtime/closed', {});
     else if (e.type === 'error' && e.antes === true && recusouModelo(String((e.error as { code?: unknown })?.code))) {

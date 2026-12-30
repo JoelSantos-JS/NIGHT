@@ -16,8 +16,8 @@ export interface Ouvinte {
   transcrever(wav: string, sinal: AbortSignal, soLocal?: boolean): Promise<ResultadoStt>;
 }
 
-const PASTA_SPEECH = path.join(import.meta.dirname, '..', '..', 'services', 'speech');
-const pythonPadrao = () => process.env.NIGHT_SPEECH_PYTHON
+export const PASTA_SPEECH = path.join(import.meta.dirname, '..', '..', 'services', 'speech');
+export const pythonPadrao = () => process.env.NIGHT_SPEECH_PYTHON
   || path.join(PASTA_SPEECH, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
 
 /** Lê a saída do transcrever.py. Trecho de baixa confiança fica com "(?)" no fim: o resumo sabe que pode estar errado. */

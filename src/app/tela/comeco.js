@@ -151,7 +151,7 @@ export async function comeco(v, a) {
         daIa.map(c => conectar(c, atualizar)), h('div.acoes', acao('b', 'Conferir de novo', atualizar)));
     };
     const entregar = async m => {
-      const resposta = h('section.quadro', markdown(m.texto), perguntas(m, abrir));
+      const resposta = h('section.quadro', markdown(m.texto, { id: m.id }), perguntas(m, abrir));
       const proximo = h('div');
       if (m.meta.perguntas?.length) return trocar(painel, resposta);
       if (m.meta.status !== 'pronto' || !await barraDoProjeto(proximo, { id: canal }, abrir, true)) {
@@ -189,7 +189,7 @@ export async function comeco(v, a) {
       const parcial = vivo.rascunho || vivo.falas?.join('\n\n') || atual.meta.falas?.join('\n\n') || atual.texto;
       if (!parcial || parcial === ultimoTexto) return;
       ultimoTexto = parcial;
-      trocar(previa, h('span.olho', 'Primeiro rascunho'), markdown(parcial),
+      trocar(previa, h('span.olho', 'Primeiro rascunho'), markdown(parcial, { id: atual.id, parcial: true }),
         pesquisa ? h('p.sub', 'Ainda vou conferir na internet.') : null);
       previa.hidden = false;
     };

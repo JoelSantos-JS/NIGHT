@@ -69,11 +69,12 @@ async function ouvir(config: TranscricaoOptions, link: string, o: Pedido, objeti
   sinal.throwIfAborted();
   if (!ps.length && ouvinte) {
     try {
-      const audio = await baixarAudio(executar, url, pasta, sinal, previa && (previa.inicio || previa.fim < duracao) ? previa : undefined);
+      const parte = !meta.medida && previa && (previa.inicio || previa.fim < duracao) ? previa : undefined;
+      const audio = await baixarAudio(executar, url, pasta, sinal, parte);
       const wav = await paraWav(executar, audio, path.join(pasta, 'fala.wav'), sinal);
       const r = await ouvinte.transcrever(wav, sinal, true);
       fala = 'áudio local';
-      const base = previa?.inicio ?? 0;
+      const base = parte?.inicio ?? 0;
       ps = r.trechos.map(p => ({ ...p, inicio: p.inicio + base, fim: p.fim + base }));
     } catch (e) { if (e instanceof FalhaDoYtDlp && e.tipo === 'limite') throw e; avisos.push('Não consegui transcrever o áudio localmente.'); }
   }

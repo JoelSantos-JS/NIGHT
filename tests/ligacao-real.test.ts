@@ -363,7 +363,7 @@ for (const ferramenta of ['web_search', 'mcp__night__procurar', 'ligacao']) {
     await call.mexer({ acao: 'trazer', bots: ['marketing'] });
     await call.mexer({ acao: 'passar', bots: [lead] });
     lune.iniciar();
-    lune.entregar('Monte o roteiro da Coreia e passe a vez para Marketing.');
+    lune.entregar('Monte o roteiro da festa e passe a vez para Marketing.');
     await atualizar();
     assert.equal(V.palavra, 'marketing');
     assert.equal(instrucoes.length, ferramenta === 'ligacao' ? 1 : 2);
@@ -372,6 +372,37 @@ for (const ferramenta of ['web_search', 'mcp__night__procurar', 'ligacao']) {
     assert.ok(!enviadas.some(x => x.includes(roteiro)), 'ninguém fala por cima da outra voz');
   });
 }
+
+test('convidado passa o comando ao líder e a roda fala sem esperar a rodada de texto fechar', async t => {
+  const liberar = Promise.withResolvers<void>(), terminar = Promise.withResolvers<void>();
+  const pedidos: string[] = [];
+  const { V, abrir, lune, atualizar, call, enviadas } = await ligar(t, async (_, texto, [bot], __, ___, controle) => {
+    pedidos.push(bot + '/' + texto);
+    await liberar.promise;
+    assert.equal(controle.sinal?.aborted, false);
+    await controle.mexer({ acao: 'roda', fala: 'Festa' });
+    await terminar.promise;
+  });
+  await call.mexer({ acao: 'trazer', bots: ['marketing'] });
+  await atualizar();
+  const convidado = await abrir('marketing');
+  convidado.iniciar();
+  const tema = 'Cada um traz um assunto e discute entre si.';
+  convidado.entregar(JSON.stringify({ fala: tema, comando: 'roda', tarefa: true, silencio: false }));
+  await atualizar();
+  assert.equal(V.palavra, lead);
+  lune.iniciar();
+  lune.entregar(JSON.stringify({ fala: 'Pode começar.', comando: 'seguir', tarefa: true, silencio: false }));
+  await atualizar();
+  assert.deepEqual(pedidos, [lead + '/' + tema]);
+  liberar.resolve();
+  await atualizar();
+  await atualizar(400);
+  assert.equal(V.palavra, 'marketing');
+  assert.match(enviadas.join(' '), /Festa/);
+  terminar.resolve();
+  await atualizar();
+});
 
 test('a palavra muda no pedido e o encerramento não espera a voz responder', async t => {
   const rodadas: string[] = [];

@@ -228,13 +228,13 @@ test('sem turn.done libera a sessão e avança aos 60 s', async t => {
   assert.deepEqual(ordens(), ['produto', lead, 'produto']);
 });
 
-test('mantém o microfone atual até canal.aberto e pula o convidado após 8 s', async t => {
+test('mantém o microfone atual até canal.aberto e na abertura pula o convidado após 800 ms', async t => {
   const { call, principal, abrir, ordens, tick } = await ligar(t, []);
   await call.mexer({ acao: 'roda', bots: [lead, 'produto', 'marketing'] });
   tick(400);
   await call.abrirFalante('produto', 'v=0');
   await abrir('marketing');
-  tick(7999);
+  tick(799);
   assert.equal(principal.eventosDesde(0).some(e => e.tipo === 'palavra'), false);
   tick(1);
   assert.deepEqual(ordens(), ['marketing']);

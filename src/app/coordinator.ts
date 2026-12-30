@@ -6,6 +6,7 @@
 // - Tarefa de código nunca é feita pelo modelo local (§12, teste 4): vai para o Claude/Codex numa worktree.
 // - Nada é aprovado/cancelado por palpite do modelo: esses intents só vêm das regras do roteador.
 
+import { graficosEmTexto } from './tela/grafico-dados.js';
 import { FALA_PRODUTO } from '../core/nome.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -208,7 +209,7 @@ function statusSpoken(status: string, language: Language): string {
 
 /** A resposta vai ser falada: tira o emoji e o markdown que o modelo põe mesmo mandado não pôr. */
 export function forSpeech(text: string): string {
-  return text
+  return graficosEmTexto(text)
     .replace(/[\p{Extended_Pictographic}\p{Emoji_Modifier}\u{FE0F}\u{200D}]/gu, '')
     .replace(/\*\*?|__|`+|^#+\s*/gm, '')
     .replace(/^\s*[-•]\s+/gm, '')

@@ -1,6 +1,7 @@
 // As rotas da casa: leitura (GET), ações do Joel na tela (POST com o token do painel) e o que chega de fora com a
 // própria chave (gatilho, link de cliente, peça assinada, volta de login de ferramenta e a porta dos bots).
 
+import { graficosEmTexto } from '../app/tela/grafico-dados.js';
 import { saude } from '../app/saude.ts';
 import { capacidade } from '../bots/capacidade.ts';
 import { sessaoDoCookie } from '../app/porta.ts';
@@ -29,6 +30,7 @@ import { MAX_ANEXO, tipoDe } from './arquivos.ts';
 import { perguntarRecorte } from './recorte.ts';
 import { ouvirRecado } from './recado.ts';
 import { VOCE } from './conversas.ts';
+import { passoDoAjudante, semDetalhesDaAjuda } from './ajudantes.ts';
 import type { Casa } from './casa.ts';
 import { autorizou } from './comprovantes.ts';
 import { paradasDaObra, retomarObra } from './retomadas.ts';
@@ -251,7 +253,7 @@ export function abrirEventos(casa: Casa, req: IncomingMessage, res: ServerRespon
 
 const vivosDe = (casa: Casa) => casa.o.orquestra.aoVivo().map((v) => ({
   curso: v.frentePropria ? null : casa.conversas.emCurso(v.bot), frente: v.frentePropria ? v.tarefaId : undefined,
-  bot: v.bot, pedido: v.pedido, desde: v.desde, ferramenta: v.ferramenta, chamadas: v.chamadas,
+  bot: v.bot, pedido: v.pedido, desde: v.desde, ferramenta: v.ferramenta && passoDoAjudante(v.ferramenta), chamadas: v.chamadas,
 }));
 
 /** Bytes livres e total do disco de uma pasta. Sem resposta do sistema, null: Ajustes abre do mesmo jeito. */
@@ -289,9 +291,9 @@ async function ler(casa: Casa, oque: string, q: URLSearchParams, local = false, 
       const todos = await store.canais();
       const canais = todos.filter((c) => (!c.arquivado || g('arquivados') === '1') && (c.tipo === 'grupo' || c.id === 'night' || bots.some((b) => `bot:${b.nome}` === c.id)));
       return {
-        canais: canais.map((c) => ({ id: c.id, tipo: c.tipo, nome: c.nome, ...(c.arquivado ? { arquivado: true } : {}), topico: c.topico, bots: c.bots, novas: c.novas, ultima: c.ultima ? { texto: c.ultima.texto.slice(0, 120), autor: c.ultima.autor, em: c.ultima.criadoEm, estado: c.ultima.estado } : null })),
+        canais: canais.map((c) => ({ id: c.id, tipo: c.tipo, nome: c.nome, ...(c.arquivado ? { arquivado: true } : {}), topico: c.topico, bots: c.bots, novas: c.novas, ultima: c.ultima ? { texto: graficosEmTexto(c.ultima.texto).slice(0, 120), autor: c.ultima.autor, em: c.ultima.criadoEm, estado: c.ultima.estado } : null })),
         bots: bots.map((b) => ({ nome: b.nome, nomeExibicao: casa.equipe.exibicao(b.nome), pausado: casa.conversas.pausado(b.nome), titulo: b.titulo, cor: b.cor, icone: b.icone, voz: b.voz, motor: b.motor, ...(b.comanda ? { comanda: true } : {}) })), quebrados: o.erros().map((e) => e.replace(/^.*[\\/]([\w-]+)[\\/]BOT\.md/, '$1')),
-        telaAoVivo: casa.telaAoVivo.estado, ligacao: casa.emLigacao(),
+        telaAoVivo: casa.telaAoVivo.estado, somAoVivo: casa.somAoVivo?.estado, ligacao: casa.emLigacao(),
         primeiroUso: casa.comeco.primeiroUso(todos.some(c => c.ultima)),
         dono: casa.comeco.nome(), idioma: casa.comeco.idioma(), vivos: vivosDe(casa), avisosNovos: await store.avisosNovos(), aprovacoes: esperando.length, pedindo: [...new Set(esperando.map((a) => a.bot))],
       };
@@ -311,13 +313,14 @@ async function ler(casa: Casa, oque: string, q: URLSearchParams, local = false, 
         resumoManha: rotinas.some(r => r.resumoManha || r.nome === 'resumo-da-manha'),
         rotinas: rotinas.filter((r) => r.situacao === 'ligada').map((r) => ({ id: r.id, bot: r.bot, nome: r.titulo || r.nome, quando: r.quando, hora: r.hora, dias: r.dias, diaDoMes: r.diaDoMes, problema: r.problema })), pausada: await o.agenda.pausadaTudo() };
     }
+    case 'ajudante': return await casa.conversas.ajudante(g('mensagem'), g('id')) ?? null;
     case 'mensagens': {
       const canal = await store.canal(g('canal'));
       if (!canal) throw new Recusa(404, 'Essa conversa não existe.');
       if (g('tarefa')) return { mensagens: await store.entregaDaTarefa(canal.id, g('tarefa'), canal.nome) };
       const antes = Number(g('antes'));
       const m = await store.mensagens(canal.id, { ...(g('fio') ? { fio: g('fio') } : {}), ...(antes > 0 ? { antes } : {}), limite: 60 });
-      return { canal, mensagens: m, fios: await store.respostasPorFio(canal.id), vivos: vivosDe(casa), cursos: canal.bots.flatMap((b) => { const x = casa.conversas.emCurso(b); return x && x.canal === canal.id ? [{ bot: b, ...x }] : []; }) };
+      return { canal, mensagens: m.map(semDetalhesDaAjuda), fios: await store.respostasPorFio(canal.id), vivos: vivosDe(casa), cursos: canal.bots.flatMap((b) => { const x = casa.conversas.emCurso(b); return x && x.canal === canal.id ? [{ bot: b, ...x }] : []; }) };
     }
     case 'contexto': {
       const r = await o.botStore.rodada(g('id'));
@@ -336,7 +339,7 @@ async function ler(casa: Casa, oque: string, q: URLSearchParams, local = false, 
           nome, aberta: abertas.includes(nome), ligada: ligadas?.includes(nome),
         })) };
     }
-    case 'mensagem': { const m = await store.mensagem(g('id')); if (!m) throw new Recusa(404, 'não existe'); return m; }
+    case 'mensagem': { const m = await store.mensagem(g('id')); if (!m) throw new Recusa(404, 'não existe'); return semDetalhesDaAjuda(m); }
     case 'bot': {
       const b = casa.bot(g('nome'));
       if (!b) throw new Recusa(404, 'esse bot não existe');
@@ -354,7 +357,15 @@ async function ler(casa: Casa, oque: string, q: URLSearchParams, local = false, 
       conectores: casa.conectores.listar().map((c) => ({ id: c.id, nome: c.nome, pronto: c.pronto })), ias: casa.provedores.listar(), navegador: casa.navegadores?.disponivel() ?? false,
     };
     case 'versao-do-bot': return casa.equipe.versoes(g('nome')).find((v) => v.id === g('id')) ?? null;
-    case 'tarefas': return { tarefas: (await o.botStore.tarefas({ limite: 400 })).filter((t) => !ehConversa(t.id)), mensagens: await o.botStore.mensagens({ limite: 60 }), rodando: o.orquestra.rodando() };
+    case 'tarefas': {
+      const tarefas = (await o.botStore.tarefas({ limite: 400 })).filter(t => !ehConversa(t.id));
+      const id = g('id');
+      if (id && !ehConversa(id) && !tarefas.some(t => t.id === id)) {
+        const antiga = await o.botStore.tarefa(id);
+        if (antiga) tarefas.push(antiga);
+      }
+      return { tarefas, mensagens: await o.botStore.mensagens({ limite: 60 }), rodando: o.orquestra.rodando() };
+    }
     case 'rotinas': return { fontes: !!casa.correio.caixa() || casa.conectores.ids().length > 0, whatsapp: casa.whatsapp.pronto ? { respostas: casa.whatsapp.quer('resposta') } : null,
       rotinas: await o.agenda.listar(), pausada: await o.agenda.pausadaTudo(), gatilhos: (await store.gatilhos()).map(({ chave, ...x }) => ({ ...x, depoisDe: x.tipo === 'bot' ? chave : null })), prazos: casa.prazos.listar(), vigias: casa.vigias.listar(), paineis: casa.paineis.listar(), rodando: o.orquestra.rodando() };
     case 'arquivos': return { arquivos: casa.arquivos.listar(bots.map((b) => b.nome)), notas: await store.notasAbertas(), links: await store.links() };
@@ -408,6 +419,11 @@ async function ler(casa: Casa, oque: string, q: URLSearchParams, local = false, 
     case 'gasto-hoje': {
       const { maiores, ...totais } = await o.uso.hoje();
       return { ...totais, ...(!lider && { maiores }), teto: o.limites?.tetoDia ?? 0 };
+    }
+    case 'resultados': {
+      const r = await store.resultados(Number(g('dias')));
+      // O líder conta e compara. O texto de cada pedido fica só na tela do dono, como em gasto-hoje.
+      return lider ? JSON.parse(JSON.stringify(r, (k, v) => (['caso', 'recentes', 'ultimo'].includes(k) ? undefined : v))) : r;
     }
     case 'gasto': return o.uso.porDia(Math.min(90, Math.max(1, Number(g('dias')) || 30)));
     case 'procurar': { const t = g('q').trim(); return t.length < 2 ? null : { ...(await store.procurar(t)), arquivos: casa.arquivos.listar(bots.map((b) => b.nome), 5000).filter((a) => a.caminho.toLowerCase().includes(t.toLowerCase())).slice(0, 12), bots: bots.filter((b) => `${b.nome} ${casa.equipe.exibicao(b.nome) ?? ''} ${b.titulo}`.toLowerCase().includes(t.toLowerCase())).map((b) => ({ nome: b.nome, nomeExibicao: casa.equipe.exibicao(b.nome), titulo: b.titulo })) }; }
@@ -782,6 +798,10 @@ async function fazer(casa: Casa, acao: string, d: D, endereco: string, local: bo
     case 'vigia-nova': { const r = await casa.vigias.criar({ bot: bot(), nome: s(d, 'nome', 80), pedido: s(d, 'pedido', 1500), url: s(d, 'url', 2000), soSe: s(d, 'soSe', 400).split(','), minutos: Number(d.minutos) || 60 }); mudou('rotinas'); return { texto: `Vigiando ${r.vigia.nome}. O que já está na página não conta.` }; }
     case 'estudo-ligar': casa.estudo.ligar(d.ligar === true); return { texto: d.ligar === true ? 'Aprendizado após entregas e estudo semanal ligados.' : 'Desligado.' };
     case 'estudo-agora': { const q = await casa.estudo.juntar(); if (q[0]) await casa.estudo.estudar(q[0]); return { texto: q.length === 1 ? 'Um bot vai estudar.' : q.length ? `${q.length} vão estudar, um por vez.` : 'Ninguém trabalhou o bastante nesta semana para ter o que estudar.' }; }
+    case 'revisao-agora': {
+      const n = await casa.revisao.rodar();
+      return { texto: n ? `Achei ${n === 1 ? 'uma coisa' : n + ' coisas'}. Veja no Início.` : 'Reli as conversas e não achei nada repetido nem contraditório.' };
+    }
     case 'estudo-voltar': return { texto: await casa.estudo.voltar(s(d, 'id', 20)) };
     case 'garimpo-comecar': { const paises = s(d, 'pais', 40).split(',').filter(Boolean); const assunto = s(d, 'assunto', 200); const assuntos: Record<string, string> = {};
       // Lá fora se procura na língua de lá: uma pergunta curta à IA dele traduz o nicho. Sem IA, vai como ele escreveu.
@@ -928,8 +948,8 @@ async function fazer(casa: Casa, acao: string, d: D, endereco: string, local: bo
       return { texto: 'Desconectada. O acesso guardado foi apagado.' };
     }
     case 'conector-bots': await ligarEm(s(d, 'id', 31), Array.isArray(d.bots) ? d.bots.map(String) : []); mudou('conectores'); return { texto: 'Pronto.' };
-    case 'tela-parar': casa.telaAoVivo.parar(); return ok;
-    case 'tela-perguntar': if (casa.telaAoVivo.acompanha(s(d, 'bot'))) casa.telaAoVivo.parar(); casa.conectores.liberarTela(s(d, 'bot'), false); mudou('conectores'); return { texto: 'Volta a perguntar.' };
+    case 'tela-parar': casa.somAoVivo?.parar(); casa.telaAoVivo.parar(); return ok;
+    case 'tela-perguntar': if (casa.somAoVivo?.acompanha(s(d, 'bot'))) casa.somAoVivo.parar(); if (casa.telaAoVivo.acompanha(s(d, 'bot'))) casa.telaAoVivo.parar(); casa.conectores.liberarTela(s(d, 'bot'), false); mudou('conectores'); return { texto: 'Volta a perguntar.' };
     case 'conector-perguntar': casa.conectores.liberar(s(d, 'id', 31), s(d, 'chave', 200), false); mudou('conectores'); return { texto: 'Volta a perguntar.' };
     // Ajustes
     case 'ia-salvar': if (d.criar === true && casa.provedores.listar().some((p) => p.id === s(d, 'id', 31))) throw new Recusa(409, 'Já existe uma IA com esse nome. Escolha outro nome ou edite a existente.'); casa.provedores.salvar({ id: s(d, 'id', 31), nome: s(d, 'nome', 80), url: s(d, 'url', 300), modelo: s(d, 'modelo', 80), chave: s(d, 'chave', 500), reforca: d.reforca === true }); {
@@ -1075,13 +1095,13 @@ export function rotasDoLider(casa: Casa): { ler(oque: string, q: URLSearchParams
       if (acao === 'bot-retomar') throw new Recusa(403, 'Use retomar com o pedido do dono.');
       if (acao === 'sugestao') {
         const cartao = casa.ronda.sugestoes().find(x => x.id === s(d, 'id', 20));
-        if (cartao?.bot === 'olheiro' && cartao.pedido) {
+        if (cartao?.acerto || cartao?.bot === 'olheiro' && cartao.pedido) {
           const lider = casa.principal.bot()?.nome;
           const mensagem = lider && casa.conversas.pedidoDele(lider);
           if (!lider || !mensagem || casa.conversas.passado(lider) || d.aceita !== true ||
-              !await autorizou(casa.o.conferirAcao, mensagem, 'aceitar Modelar ideia para ' + cartao.titulo) ||
+              !await autorizou(casa.o.conferirAcao, mensagem, cartao.acerto ? 'aceitar uma sugestão da revisão: ' + JSON.stringify({ vale_para: cartao.acerto.para || 'todos', ...cartao.acerto }) : 'aceitar Modelar ideia para ' + cartao.titulo) ||
               casa.conversas.pedidoDele(lider) !== mensagem)
-            throw new Recusa(403, 'Só o dono pode decidir Modelar ideia. Peça a ele.');
+            throw new Recusa(403, cartao.acerto ? 'Só o dono pode aceitar isto. Peça a ele.' : 'Só o dono pode decidir Modelar ideia. Peça a ele.');
         }
       }
       if (acao === 'whatsapp-parear') throw new Recusa(403, 'Informe o número no painel.');

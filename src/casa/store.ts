@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSyn
 import { join } from 'node:path';
 import type pg from 'pg';
 import { abrirPool } from '../memory/banco.ts';
+import { resultados } from './resultados.ts';
 import { DEFAULT_DATABASE_URL, migrate } from '../memory/pg-memory.ts';
 
 export interface Canal { id: string; tipo: 'direto' | 'grupo'; nome: string; topico: string; bots: string[]; lidoSeq: number; arquivado: boolean; criadoEm: string }
@@ -81,6 +82,7 @@ export class CasaStore {
     return new CasaStore(pool);
   }
   async close(): Promise<void> { await this.pool.end(); }
+  resultados(dias: number) { return resultados(this.pool, dias); }
   private async q(sql: string, v: unknown[] = []): Promise<Row[]> { return (await this.pool.query(sql, v)).rows as Row[]; }
 
   /** Uma consulta real, só contagens. Nenhum pedido ou nome vai para o diagnóstico. */
@@ -506,7 +508,8 @@ export class CasaStore {
   async usouMemorias(ids: string[]): Promise<void> { if (ids.length) await this.q('UPDATE casa_memorias SET mudou_em=now() WHERE id=ANY($1)', [ids]); }
   async memoria(id: string): Promise<Memoria | null> { const r = await this.q('SELECT * FROM casa_memorias WHERE id=$1', [id]); return r[0] ? memoria(r[0]) : null; }
   async mudarMemoria(id: string, texto: string): Promise<boolean> { return (await this.q('UPDATE casa_memorias SET texto=$2, editada_em=now(), mudou_em=now() WHERE id=$1 RETURNING id', [id, texto])).length === 1; }
-  async esquecer(id: string): Promise<boolean> { return (await this.q('DELETE FROM casa_memorias WHERE id=$1 RETURNING id', [id])).length === 1; }
+  /** Com o texto, só apaga se ninguém editou desde a leitura. */
+  async esquecer(id: string, texto?: string): Promise<boolean> { return (await this.q('DELETE FROM casa_memorias WHERE id=$1 AND ($2::text IS NULL OR texto=$2) RETURNING id', [id, texto ?? null])).length === 1; }
   /** Uma edição posterior da pessoa já não é a lição que o bot pode retirar. */
   async retirarLicao(id: string, bot: string, texto: string): Promise<boolean> {
     return (await this.q("DELETE FROM casa_memorias WHERE id=$1 AND bot=$2 AND texto=$3 AND origem='bot' RETURNING id", [id, bot, texto])).length === 1;
@@ -551,8 +554,9 @@ export class CasaStore {
 
   // ---------- Aprovações de ferramenta ----------
 
-  async pedirAprovacao(a: { bot: string; ferramenta: string; resumo: string; detalhe: string }): Promise<Aprovacao> {
-    const r = await this.q('INSERT INTO casa_aprovacoes (id, bot, ferramenta, resumo, detalhe) VALUES ($1,$2,$3,$4,$5) RETURNING *', [randomUUID(), a.bot, a.ferramenta, a.resumo, a.detalhe]);
+  async pedirAprovacao(a: { bot: string; ferramenta: string; resumo: string; detalhe: string; tarefaId?: string }): Promise<Aprovacao> {
+    // Fora de uma tarefa, grave vazio para não atribuir o pedido por horário a outra rodada.
+    const r = await this.q('INSERT INTO casa_aprovacoes (id, bot, ferramenta, resumo, detalhe, tarefa_id) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *', [randomUUID(), a.bot, a.ferramenta, a.resumo, a.detalhe, a.tarefaId ?? '']);
     return aprovacao(r[0]!);
   }
   async aprovacoes(estado?: EstadoAprovacao, limite = 50): Promise<Aprovacao[]> { return (await this.q('SELECT * FROM casa_aprovacoes WHERE $1::text IS NULL OR estado=$1 ORDER BY criado_em DESC LIMIT $2', [estado ?? null, limite])).map(aprovacao); }
@@ -634,8 +638,8 @@ export class CasaStore {
     return linhas.map(m => [m.autor, m.trecho]);
   }
   /** O que o dono pediu direto a um bot desde uma data. */
-  async pedidosDoDono(desde: string): Promise<{ texto: string; quando: string; canal: string }[]> {
-    return (await this.q(`SELECT texto, criado_em, canal FROM casa_mensagens WHERE autor='voce' AND canal LIKE 'bot:%' AND NOT (meta ? 'pessoa') AND criado_em >= $1 ORDER BY seq LIMIT 3000`, [desde])).map((r) => ({ texto: r.texto as string, quando: iso(r.criado_em)!, canal: r.canal as string }));
+  async pedidosDoDono(desde: string): Promise<{ id: string; texto: string; quando: string; canal: string }[]> {
+    return (await this.q(`SELECT id, texto, criado_em, canal FROM casa_mensagens WHERE autor='voce' AND canal LIKE 'bot:%' AND NOT (meta ? 'pessoa') AND criado_em >= $1 ORDER BY seq LIMIT 3000`, [desde])).map((r) => ({ id: r.id as string, texto: r.texto as string, quando: iso(r.criado_em)!, canal: r.canal as string }));
   }
 
   async procurar(texto: string, limite = 12): Promise<{ mensagens: (MensagemCasa & { canalNome: string })[]; docs: Doc[]; memorias: Memoria[]; tarefas: { id: string; titulo: string; dono: string; estado: string }[] }> {
