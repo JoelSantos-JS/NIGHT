@@ -180,7 +180,7 @@ describe('equipe, arquivos, gatilhos e cliente pelo servidor', () => {
 
   test('rotina pela tela: salva no BOT.md, só roda ligada, muda e tira', async () => {
     const r = { bot: 'leitor', nome: 'manha', quando: 'seg,ter', hora: '08:00', pedido: 'Leia tudo' }; await c.fazer('rotina-salvar', r); assert.match(readFileSync(join(c.pastaBots, 'leitor', 'BOT.md'), 'utf8'), /- manha: seg,ter 08:00 \| Leia tudo/);
-    assert.equal((await c.ler('rotinas')).rotinas[0].situacao, 'nova'); await c.fazer('rotina-salvar', { ...r, nome: 'cedo', antiga: 'manha', ligar: true }); const l = (await c.ler('rotinas')).rotinas; assert.equal(l.length, 1); assert.equal(l[0].nome, 'cedo'); assert.equal(l[0].situacao, 'ligada');
+    assert.equal((await c.ler('rotinas')).rotinas[0].situacao, 'pausada'); await c.fazer('rotina-salvar', { ...r, nome: 'cedo', antiga: 'manha', ligar: true }); const l = (await c.ler('rotinas')).rotinas; assert.equal(l.length, 1); assert.equal(l[0].nome, 'cedo'); assert.equal(l[0].situacao, 'ligada');
     await assert.rejects(c.fazer('rotina-salvar', { ...r, nome: 'x1', hora: '99:00' })); await c.fazer('rotina-tirar', { bot: 'leitor', nome: 'cedo' }); assert.equal((await c.ler('rotinas')).rotinas.length, 0);
   });
 

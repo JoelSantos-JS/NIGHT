@@ -16,6 +16,7 @@ import { Habilidades } from '../src/casa/habilidades.ts';
 import { escreverZip } from '../src/casa/zip.ts';
 import { NightRouter, ruleIntent } from '../src/router/router.ts';
 import { amostrar, extrairQuadros } from '../src/transcricao/midia.ts';
+import { aoUsar } from '../src/agents/uso.ts';
 import { TranscricaoServico } from '../src/transcricao/servico.ts';
 import { MemoriaTranscricaoStore } from '../src/transcricao/store.ts';
 import { recortar } from '../src/transcricao/trecho.ts';
@@ -371,6 +372,16 @@ test('localização quebrada pede o trecho sem gastar uma segunda janela', async
   const { s } = video(t, { codex: leitor, claude: leitor });
   await assert.rejects(s.aprender(link, 'cores', { modo: 'fala' }), /Informe o trecho/);
   assert.equal(n, 1);
+});
+
+test('a leitura de vídeo registra o gasto na conta que atendeu', async t => {
+  const usos: (string | undefined)[] = [];
+  t.after(aoUsar(u => { usos.push(u.contaId); }));
+  const contas = { escolher: () => ({ id: 'conta-b' }), ambiente: () => ({}), unica: () => false, limite() {}, lerLimite: () => null, volta: () => null };
+  const consumo = { usado: () => 0, volta: () => null, reserva: () => null };
+  const { claude } = leitoresDaCasa(async () => ok(JSON.stringify({ type: 'result', result: 'li', usage: { input_tokens: 10, output_tokens: 2 } })), contas as any, consumo as any);
+  assert.equal(await claude.ler('leia', pasta(t), [], sinal), 'li');
+  assert.deepEqual(usos, ['conta-b']);
 });
 
 test('Sonnet configurável só para aprender', () => {

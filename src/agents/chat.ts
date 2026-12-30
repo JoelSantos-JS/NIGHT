@@ -2,13 +2,14 @@
 // 04/11). Sem ferramenta nenhuma: só conversam.
 // Mesmo cuidado da pesquisa: CLIs oficiais, ambiente mínimo (env.ts), nunca API paga.
 
-import { comONome } from '../core/dono.ts';
+import { comONome, quemEDono } from '../core/dono.ts';
 import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Language } from '../core/types.ts';
 import { findClaudeBin, findCodexBin, QuotaError, runCli } from './research.ts';
+import { semConfigDoCodex } from './env.ts';
 import { contarUso, usoDoClaude, usoDoCodex } from './uso.ts';
 
 export interface ChatTurn {
@@ -69,7 +70,7 @@ export function chatPrompt(history: ChatTurn[], text: string, language: Language
   const who = (r: ChatTurn['role']) => (r === 'owner' ? comONome('Joel') : 'DarkLune');
   const curta = (t: string) => (t.length > MAX_FALA_NO_HISTORICO ? `${t.slice(0, MAX_FALA_NO_HISTORICO)}… (cortado; o texto todo está no painel)` : t);
   const convo = history.slice(-15).map((t) => `${who(t.role)}: ${curta(t.text)}`).join('\n');
-  return `${comONome(PERSONA[language])}
+  return `${[comONome(PERSONA[language]), quemEDono()].filter(Boolean).join('\n')}
 ${resumo ? `\n<resumo_da_conversa>\n${resumo}\n</resumo_da_conversa>\n` : ''}${convo ? `\nConversa até agora:\n${convo}\n` : ''}
 <contexto_night>
 ${context}
@@ -81,7 +82,8 @@ DarkLune:`;
 
 export class ClaudeChat implements ChatAgent {
   readonly id: string;
-  constructor(private readonly model = process.env.NIGHT_CHAT_CLAUDE_MODEL ?? 'sonnet', private readonly bin = findClaudeBin(), private readonly timeoutMs = 90_000) {
+  private get bin() { return this.binario ?? findClaudeBin(); }
+  constructor(private readonly model = process.env.NIGHT_CHAT_CLAUDE_MODEL ?? 'sonnet', private readonly binario?: string, private readonly timeoutMs = 90_000) {
     this.id = `claude:${model}`;
   }
 
@@ -115,7 +117,8 @@ export class ClaudeChat implements ChatAgent {
 
 export class CodexChat implements ChatAgent {
   readonly id: string;
-  constructor(private readonly model = process.env.NIGHT_CHAT_CODEX_MODEL ?? 'gpt-6-luna', private readonly bin = findCodexBin(), private readonly timeoutMs = 90_000) {
+  private get bin() { return this.binario === undefined ? findCodexBin() : this.binario; }
+  constructor(private readonly model = process.env.NIGHT_CHAT_CODEX_MODEL ?? 'gpt-6-luna', private readonly binario?: string | null, private readonly timeoutMs = 90_000) {
     this.id = `codex:${model}`;
   }
 
@@ -125,7 +128,7 @@ export class CodexChat implements ChatAgent {
     const out = path.join(dir, 'answer.txt');
     try {
       const r = await runCli(this.bin, [
-        'exec', '--json', '--model', this.model, '-c', 'model_reasoning_effort="low"',
+        'exec', '--json', ...semConfigDoCodex(), '--disable', 'apps', '--disable', 'plugins', '--model', this.model, '-c', 'model_reasoning_effort="low"',
         '--sandbox', 'read-only', '--skip-git-repo-check', '--ephemeral',
         '-C', dir, '-o', out, chatPrompt(history, text, language, context, resumo),
       ], dir, this.timeoutMs);

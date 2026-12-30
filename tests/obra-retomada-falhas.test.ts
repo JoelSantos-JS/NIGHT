@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, renameSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import type { Casa } from '../src/casa/casa.ts';
@@ -100,4 +100,15 @@ test('a linha em inglês traduz os motivos de revisão e preserva o pedido', asy
     'Stopped improvement Parar The review rejected the changes without explanation. Continue',
     'Stopped improvement Parar The program changed again during the review. Continue',
   ]);
+});
+
+test('histórico antigo danificado só retira a retomada da obra', async t => {
+  const { obras, pasta, id, paradasDaObra, retomarObra } = await preparar(t);
+  for (const dados of ['[', '{}']) {
+    writeFileSync(join(pasta, 'obras-retomadas.json'), dados);
+    assert.deepEqual(paradasDaObra(obras, pasta), []);
+    assert.equal(retomarObra(obras, pasta, id, origem, sim), null);
+  }
+  writeFileSync(join(pasta, 'obras-retomadas.json'), '[]');
+  assert.equal(paradasDaObra(obras, pasta)[0]?.id, id);
 });

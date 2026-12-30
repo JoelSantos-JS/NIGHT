@@ -56,22 +56,46 @@ test('intercepta inclusive GET, beacon, pixel local e socket sem encaminhar nenh
   assert.match(falhas.join(' '), /Link quebrado.*quebrou/);
 });
 
-test('verificar-design também isola a rede antes do primeiro print', async () => {
-  let bloqueados = 0;
-  const ctx = {
-    route: (re: RegExp, tratar: (r: object) => void) => {
-      assert.ok(re.test('https://fora.example/pixel'));
-      tratar({ fulfill: () => bloqueados++ });
-    },
-    routeWebSocket: () => bloqueados++,
-  };
+test('verificar-design abre as telas em paralelo e isola a rede em cada uma antes do primeiro print', async () => {
+  const { pasta, arquivo } = pagina('<h1>Amostra</h1>');
+  const abertas: string[] = [], prints: string[] = [];
+  let fechou = 0;
   const browser = {
-    newPage(opts: { offline: boolean }) {
+    newPage(opts: { offline: boolean; viewport: { width: number } }) {
       assert.ok(opts.offline);
-      return { context: () => ctx, on() {}, goto() { assert.equal(bloqueados, 2); throw Error('primeira abertura'); } };
-    }, close() {},
+      const largura = opts.viewport.width;
+      let bloqueados = 0;
+      const ctx = {
+        route: (re: RegExp, tratar: (r: object) => void) => {
+          assert.ok(re.test('https://fora.example/pixel'));
+          tratar({ fulfill: () => bloqueados++ });
+        },
+        routeWebSocket: () => bloqueados++,
+      };
+      return {
+        context: () => ctx, on() {},
+        goto(url: string) {
+          assert.equal(bloqueados, 2);
+          abertas.push(url.split('/').at(-1) + '-' + largura);
+        },
+        evaluate: () => ({ pagina: largura, tela: largura, texto: 'Amostra', botao: true, imagem: true }),
+        screenshot({ path }: { path?: string }) {
+          if (!path) return Buffer.from('foto');
+          assert.equal(abertas.length, fechou ? 3 : 4, 'todas já abriram antes do primeiro print');
+          prints.push(path.split(/[\\/]/).at(-1)!);
+        },
+      };
+    }, close() { fechou++; },
   };
-  await assert.rejects(checarNavegador('index.html', '.', '', { chromium: { launch: () => browser } }, false), /primeira abertura/);
+  const pw = { chromium: { launch: () => browser } };
+  await checarNavegador(null, pasta, '', pw, false, true);
+  assert.deepEqual(abertas.sort(), ['a.html-1440', 'a.html-390', 'b.html-1440', 'b.html-390']);
+  assert.deepEqual(prints.sort(), ['a-1440.png', 'a-390.png', 'b-1440.png', 'b-390.png']);
+  abertas.length = prints.length = 0;
+  const itens = await checarNavegador(arquivo, pasta, '', pw, true);
+  assert.deepEqual(prints.sort(), ['primeira-tela-360.png', 'primeira-tela-pc.png', 'primeira-tela.png', 'print-1440.png', 'print-390.png']);
+  assert.equal(itens.length, 10);
+  assert.equal(fechou, 2);
 });
 
 test('porta, recibo e conferência com Playwright simulado — a correção é testada pelo caminho salvo', async t => {
@@ -96,7 +120,7 @@ test('porta, recibo e conferência com Playwright simulado — a correção é t
     perguntar: async () => { chamados++; return JSON.stringify(perfis.map(p => ({ perfil: p.nome, frase: 'Detalhes', duvida: '' }))); },
   } as unknown as OpcoesDaPorta);
   const bot = carregarBots('bots').bots.get('design')!;
-  const s = (await porta.abrir(bot, 'teste'))!;
+  const s = (await porta.abrir(bot, 'teste', { partePagina: true }))!;
   t.after(() => s.fechar());
   const usar = async (arquivo: string) => (await porta.atender(s.token, { id: 1, method: 'tools/call', params: { name: 'testar_clientes', arguments: { arquivo } } }) as any).result;
   assert.equal((await usar('https://fora.example/')).isError, true);
@@ -128,6 +152,7 @@ test('porta, recibo e conferência com Playwright simulado — a correção é t
     { perfil: 'desconfiado', frase: 'Inventada', duvida: 'Sem prova' },
   ]) });
   assert.equal(parcial.leituras.length, 1);
+  assert.equal(parcial.passou, false, 'leitura incompleta não comprova');
   assert.match(parcial.aviso, /incompleta/);
   assert.equal(parcial.achados.length, 1);
   assert.match(parcial.achados[0]!.motivo, /Detalhes de quê/);
@@ -136,7 +161,7 @@ test('porta, recibo e conferência com Playwright simulado — a correção é t
   removido = true;
   const semBotao = await testarClientes({ arquivo });
   assert.equal(semBotao.achados.length, 0);
-  assert.ok(semBotao.passou && semBotao.historico.every(a => a.obsoleto));
+  assert.ok(semBotao.passou && semBotao.historico.every(a => a.obsoleto || a.leitura));
   const proxima = await testarClientes({ arquivo });
   assert.equal(proxima.repetidos, 0);
   assert.equal(proxima.acoes, perfis.length, 'cada perfil abre só a página atual');
@@ -243,6 +268,7 @@ test('Edge real — navegador isolado, pagamento intocado e leitura única com p
   assert.equal(r.leituras.length, 10);
   assert.equal(r.achados.length, 1, JSON.stringify(r.achados));
   assert.match(r.achados[0]!.motivo, /Quando chega/);
+  assert.equal(r.passou, true, 'dúvida de leitor não reprova');
   assert.ok(r.bloqueados >= 40);
   assert.ok(r.paradas >= 20);
 });

@@ -54,8 +54,9 @@ export async function pesquisar(pedido: string, o: OpcoesDaPesquisa, escolha?: s
           const atual = (await o.contas.listar('consumo')).find(x => x.id === c.id);
           sinal.throwIfAborted();
           if (!atual?.ligada || atual.estado !== 'pronto' || atual.limiteAte) return null;
-          return criar(ia, o.contas.ambiente(c.id)).ask(pedido, 'pt-BR');
+          return criar(ia, o.contas.ambiente(c.id)).ask(pedido, 'pt-BR', undefined, { sinal });
         });
+        sinal.throwIfAborted();
         if (!r) { avisos.push(`${c.nome} indisponível`); continue; }
         return { ia, texto: `${r.answer}\n(Pesquisa feita na conta ${c.nome}, ${NOME[ia]}.${avisos.length ? ` Antes: ${avisos.join('; ')}.` : ''})` };
       } catch (e) {

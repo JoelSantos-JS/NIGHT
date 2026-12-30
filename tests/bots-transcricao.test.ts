@@ -71,3 +71,10 @@ describe('gravação da rodada', () => {
     assert.equal(lerBlocoFinal('**Status:** Bloqueado').status, 'bloqueado');
   });
 });
+
+test('a recusa de uma ferramenta da casa guarda o motivo; a de um app de fora não', () => {
+  const chamada = (tool: string, text: string) => JSON.stringify({ type: 'item.completed', item: { type: 'mcp_tool_call', server: 'night', tool, arguments: {}, result: { isError: true, content: [{ type: 'text', text }] } } });
+  const t = lerJsonCodex([chamada('garimpo_propor', 'x'.repeat(500)), chamada('gmail__ler', 'conteúdo do e-mail'), chamada('app_usar', 'conteúdo do app')].join('\n'));
+  assert.deepEqual(t.ferramentas.map(f => f.motivo?.length), [200, undefined, undefined]);
+  assert.ok(t.ferramentas.every(f => f.erro));
+});

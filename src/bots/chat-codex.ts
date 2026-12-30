@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { avisoDeLotacao, livre, lotou } from '../agents/lotacao.ts';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { setTimeout as esperar } from 'node:timers/promises';
@@ -22,13 +23,17 @@ interface Rodada {
   codexModelo?: string; codexEsforco?: string; prompt: string; pedido: string;
   imagens?: string[]; pastas?: string[]; sessao?: { id: string; retomar: boolean } | null;
   porta?: PortaChat | null;
-  sinal: AbortSignal; esperando(): boolean; aoSair(linha: string): void; mudancas: string[];
+  recadoDaParte?(): string;
+  sinal: AbortSignal; esperando(): boolean; aoSair(linha: string): void; mudancas: string[]; /** Um turno novo vai continuar o pedido: o que já tinha começado precisa ser conferido antes de repetir. */ aoRetomar?(): void;
 }
 interface Erro { message?: string; codexErrorInfo?: unknown }
 interface Turno { id: string; status: string; error?: Erro }
 interface Uso { inputTokens: number; cachedInputTokens: number; outputTokens: number }
 interface SaidaChat extends Saida { ultima: string; avisoCorrecao?: string }
 type Recusar = () => void;
+/** Em 425 respostas medidas, o primeiro sinal da IA levou até 29 s, e 99% vieram em até 11 s. Mudo além disto é conexão parada. */
+const SILENCIO_MS = 45_000;
+export const CONTINUA = '(Do DarkLune: a conexão com a IA falhou no meio. Continue o pedido acima de onde parou, sem repetir o que já foi feito e sem comentar a falha.)';
 const entrada = (text: string, imagens?: string[]) => [
   { type: 'text', text, text_elements: [] }, ...(imagens ?? []).map(path => ({ type: 'localImage', path })),
 ];
@@ -155,11 +160,15 @@ class Servidor {
   ocupado = false;
   /** O Codex demora a descarregar um fio solto. Só outro processo o abre com a configuração nova. */
   preso = false;
+  /** Recebeu o pedido e não deu sinal nenhum. Nada foi feito, então outro processo pode refazer. */
+  mudo = false;
+  /** Ferramentas pessoais de quem usa o computador. O bot usa as da casa, e abrir as outras atrasa e pode travar a conversa. */
+  private semMcp?: Promise<Record<string, { enabled: false }>>;
 
   constructor(r: Rodada, criar: CriarRpc, varPorta: string, private readonly fios: Map<string, Servidor>, private readonly remover: () => void) {
     const env = { ...r.env };
     for (const k of Object.keys(env)) if (k.toUpperCase() === varPorta) delete env[k];
-    const args = ['app-server'];
+    const args = ['app-server', '--disable', 'apps', '--disable', 'plugins'];
     if (process.platform === 'win32') args.push('-c', 'windows.sandbox="unelevated"');
     const rpc = this.rpc = criar(r.bin, path.dirname(path.resolve(r.pasta)), { args, env });
     rpc.on('pedido', m => rpc.responderErro(m.id!, -32601, 'Sem autorização.'));
@@ -228,6 +237,13 @@ class Servidor {
     }
   }
 
+  private pessoais() {
+    return this.semMcp ??= this.rpc.pedir('config/read', { includeLayers: false }, 3000).then(r => {
+      const lista = (r.config as { mcp_servers?: unknown } | undefined)?.mcp_servers;
+      return Object.fromEntries(Object.keys(lista && typeof lista === 'object' ? lista : {}).map(nome => [nome, { enabled: false as const }]));
+    }).catch(() => { this.semMcp = undefined; return {}; });
+  }
+
   private async abrir(r: Rodada) {
     const retomar = r.sessao?.retomar ? r.sessao.id : undefined;
     if (retomar) this.fios.set(retomar, this);
@@ -265,10 +281,10 @@ class Servidor {
       url: r.porta.url, http_headers: { Authorization: 'Bearer ' + r.porta.token },
       tool_timeout_sec: 43500, default_tools_approval_mode: 'approve',
     } : undefined;
-    const config = { ...(night ? { mcp_servers: { night } } : {}), ...(r.bot.web ? { web_search: 'live' } : {}),
+    const config = { mcp_servers: { ...await this.pessoais(), ...(night ? { night } : {}) }, ...(r.bot.web ? { web_search: 'live' } : {}),
       ...(r.codexEsforco ? { model_reasoning_effort: r.codexEsforco } : {}) };
     const params = {
-      cwd, model: r.bot.modelo ?? r.codexModelo, approvalPolicy: 'never', developerInstructions: r.prompt,
+      cwd, model: livre(r.bot.modelo ?? r.codexModelo), approvalPolicy: 'never', developerInstructions: r.prompt,
       sandbox: leitura ? 'read-only' : 'workspace-write', config,
       ...(r.pastas?.length ? { runtimeWorkspaceRoots: [cwd, ...r.pastas.map(p => path.resolve(p))] } : {}),
     };
@@ -311,7 +327,7 @@ class Servidor {
     return fio.id;
   }
 
-  async rodar(r: Rodada, tempo: number, ativos: Map<string, TurnoVivo>): Promise<SaidaChat | null> {
+  async rodar(r: Rodada, tempo: number, ativos: Map<string, TurnoVivo>, silencio: number, refazer: boolean): Promise<SaidaChat | null> {
     this.ocupado = true;
     clearTimeout(this.relogio);
     this.relogio = undefined;
@@ -329,7 +345,8 @@ class Servidor {
       const vivo = new TurnoVivo(this.rpc, id, r, this.fechar);
       this.notificar = AsyncLocalStorage.bind(vivo.receber);
       ativos.set(r.bot.nome, vivo);
-      const saida = await vivo.rodar(tempo).finally(() => {
+      const saida = await vivo.rodar(tempo, silencio, refazer).finally(() => {
+        this.mudo = vivo.mudo;
         this.notificar = undefined;
         ativos.delete(r.bot.nome);
       });
@@ -353,6 +370,14 @@ class TurnoVivo {
   private readonly eventos: Eventos;
   private readonly fim = Promise.withResolvers<Turno | undefined>();
   private terminado = false;
+  mudo = false;
+  private espera?: NodeJS.Timeout;
+  private aberto = false;
+  private tropeco?: NodeJS.Timeout;
+  private paciencia = 0;
+  private retomando = false;
+  private retomadas = 0;
+  private modelo?: string;
   private cortado = false;
   private prazo?: NodeJS.Timeout;
   private fila = Promise.resolve();
@@ -369,7 +394,9 @@ class TurnoVivo {
   private iniciar(id: string) {
     if (this.id || !id || this.terminado) return;
     this.id = id;
-    this.eventos.escrever({ type: 'thread.started', thread_id: this.threadId });
+    if (!this.aberto) this.eventos.escrever({ type: 'thread.started', thread_id: this.threadId });
+    this.aberto = true;
+    if (this.retomadas) this.largarEm(this.paciencia);
     if (this.cortado) this.interromper();
     for (const m of this.adiantadas.splice(0)) this.receber(m);
   }
@@ -378,7 +405,7 @@ class TurnoVivo {
     if (this.terminado) return;
     if (!m) {
       this.terminado = true;
-      this.r.porta?.desvincular?.(!!this.id);
+      this.r.porta?.desvincular?.(!!this.id && !this.mudo);
       this.fim.resolve(undefined);
       return;
     }
@@ -391,7 +418,17 @@ class TurnoVivo {
     if (!this.id && (p.turnId || turno?.id)) this.adiantadas.push(m);
     if (!this.id || (turno?.id ?? p.turnId) !== this.id) return;
     const item = p.item as { type: string; clientId?: string } | undefined;
+    if (m.method === 'error' && p.willRetry) this.vigiarTropeco(avisoDeLotacao(p.error));
+    else if (m.method === 'turn/completed' || (m.method!.startsWith('item/') && item?.type !== 'userMessage')) {
+      clearTimeout(this.espera);
+      clearTimeout(this.tropeco);
+    }
     if (item?.type === 'userMessage' && item.clientId === this.recibo) this.recibo = undefined;
+    if (m.method === 'turn/completed' && this.retomando) {
+      this.retomando = false;
+      clearTimeout(this.prazo);
+      if (turno?.status === 'interrupted' && !this.cortado) return this.continuar();
+    }
     if (m.method === 'turn/completed' && turno) {
       this.terminado = true;
       this.r.porta?.desvincular?.(true);
@@ -400,7 +437,7 @@ class TurnoVivo {
   };
 
   corrigir(texto: string, imagens: string[] | undefined, recusar: Recusar) {
-    if (!this.id || this.cortado || this.r.sinal.aborted || (this.terminado && !this.pendentes.length)) return false;
+    if (!this.id || this.retomando || this.cortado || this.r.sinal.aborted || (this.terminado && !this.pendentes.length)) return false;
     this.eventos.limpar();
     this.pendentes.push(recusar);
     // O fim da rodada espera o recibo. Duas correções seguidas têm a mesma ordem no steer e na nota.
@@ -418,6 +455,7 @@ class TurnoVivo {
       if (!this.recibo || (resposta && resposta.turnId === this.id)) {
         this.pendentes.shift();
         this.r.mudancas.push(texto);
+        this.r.imagens?.push(...imagens ?? []);
       } else {
         if (incerto) {
           // Só a primeira pode ter sido executada. As demais ainda não saíram.
@@ -431,6 +469,46 @@ class TurnoVivo {
     return true;
   }
 
+  /** Com o servidor lotado, o Codex dorme minutos antes de tentar de novo, e um pedido novo é atendido na hora. */
+  private vigiarTropeco(lotado: boolean) {
+    // Lotado, a saída é o outro modelo, e ele já está livre. Queda de rede ganha a vez do próprio Codex primeiro.
+    if (lotado) lotou(this.modelo);
+    const outro = lotado && livre(this.modelo) !== this.modelo;
+    this.largarEm(outro ? Math.min(500, this.paciencia / 5) : this.paciencia / 5 * 2 ** this.retomadas);
+  }
+
+  /** Se nada andar até lá, larga este turno e continua em outro. */
+  private largarEm(ms: number) {
+    clearTimeout(this.tropeco);
+    this.tropeco = setTimeout(() => {
+      if (this.terminado || this.cortado || this.retomando || !this.id) return;
+      // A correção do dono está a caminho deste turno. Espere o recibo dela.
+      if (this.pendentes.length) return this.largarEm(ms);
+      if (this.retomadas >= 5) return this.matar();
+      marca('ia.lotada');
+      this.retomadas++;
+      this.retomando = true;
+      clearTimeout(this.prazo);
+      // Recomeçar do zero em outro processo custa mais que esperar um computador lento confirmar.
+      this.prazo = setTimeout(this.matar, 8000);
+      this.interromper();
+    }, ms);
+  }
+
+  /** Mesma conversa, turno novo: o que ele já leu e fez continua lá. */
+  private continuar() {
+    this.r.aoRetomar?.();
+    this.id = undefined;
+    void this.rpc.pedir('turn/start', { threadId: this.threadId, model: this.escolher(), effort: this.r.codexEsforco, input: entrada(CONTINUA + (this.r.recadoDaParte?.() ?? '')) }, 10000).then(res => {
+      const turno = res.turn as Turno;
+      if (this.terminado) return;
+      if (!turno?.id) return this.matar();
+      this.iniciar(turno.id);
+    }).catch(() => { if (!this.id && !this.terminado) this.matar(); });
+  }
+
+  private escolher() { return this.modelo = livre(this.r.bot.modelo ?? this.r.codexModelo); }
+
   private interromper() {
     void this.rpc.pedir('turn/interrupt', { threadId: this.threadId, turnId: this.id }, 2000).catch(() => {});
   }
@@ -440,12 +518,20 @@ class TurnoVivo {
     this.cortado = true;
     this.r.porta?.desvincular?.(true);
     this.eventos.limpar();
+    clearTimeout(this.prazo);
     this.prazo = setTimeout(this.matar, 3000);
-    if (this.id) this.interromper();
+    if (this.id && !this.retomando) this.interromper();
   };
 
-  async rodar(tempo: number): Promise<SaidaChat | null> {
+  async rodar(tempo: number, silencio: number, refazer: boolean): Promise<SaidaChat | null> {
     const r = this.r;
+    this.paciencia = silencio;
+    if (refazer) this.espera = setTimeout(() => {
+      if (this.terminado || this.cortado || this.pendentes.length) return;
+      this.mudo = true;
+      marca('ia.muda');
+      this.matar();
+    }, silencio);
     r.sinal.addEventListener('abort', this.cortar, { once: true });
     let resta = tempo;
     const passo = Math.min(5000, tempo);
@@ -456,7 +542,7 @@ class TurnoVivo {
     try {
       let recusado = false;
       marca('turn/start', undefined, { instrucoesChars: r.prompt.length, entradaChars: r.pedido.length });
-      void this.rpc.pedir('turn/start', { threadId: this.threadId, effort: r.codexEsforco,
+      void this.rpc.pedir('turn/start', { threadId: this.threadId, model: this.escolher(), effort: r.codexEsforco,
         input: entrada(r.pedido, r.imagens) }, 10000).then(res => {
         const turno = res.turn as Turno;
         if (this.terminado) return;
@@ -470,7 +556,7 @@ class TurnoVivo {
       });
       const turno = await this.fim.promise;
       while (this.pendentes.length && !this.cortado && !r.sinal.aborted) await this.fila;
-      if (recusado && !this.id && !this.cortado) return null;
+      if (this.mudo || (recusado && !this.id && !this.cortado)) return null;
       if (this.incerto) {
         const avisoCorrecao = 'O ChatGPT não confirmou a correção, então confira o que já foi feito antes de repetir.';
         const saida = this.eventos.terminar({ id: this.id!, status: 'failed', error: { message: avisoCorrecao } });
@@ -480,6 +566,8 @@ class TurnoVivo {
     } finally {
       clearInterval(timer);
       clearTimeout(this.prazo);
+      clearTimeout(this.espera);
+      clearTimeout(this.tropeco);
       r.sinal.removeEventListener('abort', this.cortar);
     }
   }
@@ -492,7 +580,7 @@ export class ChatCodex {
   private fechado = false;
 
   constructor(private readonly varPorta: string, private readonly tempo: number,
-    private readonly criar: CriarRpc = (bin, cwd, op) => new CodexRpc(bin, cwd, { ...op, matarArvore })) {}
+    private readonly criar: CriarRpc = (bin, cwd, op) => new CodexRpc(bin, cwd, { ...op, matarArvore }), private readonly silencio = SILENCIO_MS) {}
 
   corrigir(bot: string, texto: string, imagens: string[] | undefined, recusar: Recusar): boolean {
     return this.ativos.get(bot)?.corrigir(texto, imagens, recusar) ?? false;
@@ -520,7 +608,11 @@ export class ChatCodex {
         marca('app-server', iniciar);
       } catch { return null; }
     }
-    const saida = await servidor.rodar(r, this.tempo, this.ativos);
+    const saida = await servidor.rodar(r, this.tempo, this.ativos, this.silencio, denovo);
+    // Só uma vez: na segunda, espera o quanto precisar.
+    if (!saida && servidor.mudo && denovo && !this.fechado && !r.sinal.aborted) {
+      return this.rodar({ ...r, pedido: [r.pedido, ...r.mudancas].join('\n\n') }, false);
+    }
     if (!saida && servidor.preso && denovo && !this.fechado && !r.sinal.aborted) return this.rodar(r, false);
     return !saida && this.fechado ? { code: null, stdout: '', stderr: '', morto: true, ultima: '' } : saida;
   }

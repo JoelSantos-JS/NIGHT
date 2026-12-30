@@ -3,14 +3,14 @@
 // Código de saída: 0 passou, 1 falhou, 2 sem navegador (só a checagem do HTML rodou), 3 erro de uso.
 // Sem dependência própria: o playwright-core vem do DarkLune (variável NIGHT_ROOT, que o DarkLune passa ao bot).
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { execFileSync } from 'node:child_process';
 
 export const TELAS = [{ nome: 'celular', largura: 390, altura: 844 }, { nome: 'pc', largura: 1440, altura: 900 }];
-const MODELO = /lorem ipsum|R\$\s*X{2,}|\[inserir|\bTODO\b|\bXXX\b|\[CONFIRMAR|imagem de (?:apresenta[çc][ãa]o|exemplo)|placeholder/i;
+const MODELO = /lorem ipsum|R\$\s*X{2,}|\[inserir|\bTODO:|\[TODO\b|\bXXX\b|\[CONFIRMAR|imagem de (?:apresenta[çc][ãa]o|exemplo)|placeholder/i;
 
 /** Página que vende tem preço ou compra. Jogo, ferramenta e tela de app não precisam de botão de compra nem de foto. */
 export const ehPaginaDeVenda = (html) => /R\$\s?\d|\bcomprar\b|checkout|\bquero (?:o|a|meu|minha)\b/i.test(html);
@@ -22,12 +22,16 @@ export function checarHtml(html, pasta) {
   add('title', /<title>\s*[^<\s][^<]*<\/title>/i.test(html), 'a página precisa de <title>');
   add('viewport', /<meta[^>]+name=["']viewport["']/i.test(html), 'falta <meta name="viewport"> (sem ela o celular mostra a página miniatura)');
   add('lang', /<html[^>]+lang=["'][^"']+["']/i.test(html), 'falta lang no <html>');
-  const modelo = html.replace(/\splaceholder=/gi, ' ').match(MODELO);
+  // Foto embutida é letra solta, e "o dia todo" é português.
+  const modelo = html.replace(/data:[\w/+.-]+;base64,[\w+/=]*/g, ' ').replace(/\splaceholder=|::placeholder|:placeholder-shown/gi, ' ').match(MODELO);
   add('sem texto de modelo', !modelo, modelo ? `sobrou "${modelo[0]}"` : '');
-  const imgs = [...html.matchAll(/<img\b[^>]*>/gi)].map((m) => m[0]);
+  // O que o script escreve não é página pronta: a foto montada nele ainda não tem nome nem descrição.
+  const parada = html.replace(/(<script\b[^>]*>)[\s\S]*?<\/script>/gi, '$1');
+  const imgs = [...parada.matchAll(/<img\b[^>]*>/gi)].map((m) => m[0]);
   const semAlt = imgs.filter((t) => !/\balt=["'][^"']*["']/i.test(t));
   add('imagens com alt', semAlt.length === 0, semAlt.length ? `${semAlt.length} imagem(ns) sem alt` : '');
-  const locais = [...html.matchAll(/\b(?:href|src)=["']([^"']+)["']/gi)].map((m) => m[1])
+  // data-src não é arquivo.
+  const locais = [...parada.matchAll(/\s(?:href|src)=["']([^"']+)["']/gi)].map((m) => m[1])
     .filter((u) => !/^(https?:|mailto:|tel:|data:|#|\/\/|javascript:)/i.test(u));
   const faltando = locais.filter((u) => !existsSync(path.join(pasta, decodeURI(u.split(/[?#]/)[0]))));
   add('arquivos locais existem', faltando.length === 0, faltando.length ? `não existem: ${[...new Set(faltando)].join(', ')}` : '');
@@ -80,11 +84,17 @@ const PRIMEIRA_TELA = () => {
   };
 };
 
-export async function checarNavegador(arquivo, saida, executablePath, pw, vende) {
-  const r = [];
+/** Em `fotos` ficam os recortes leves para o bot ver na resposta da ferramenta. */
+export async function checarNavegador(arquivo, saida, executablePath, pw, vende, aberturas = false, fotos = [], sinal = undefined) {
+  sinal?.throwIfAborted();
   const browser = await pw.chromium.launch({ executablePath, headless: true });
+  const fechar = () => void browser.close().catch(() => {});
+  sinal?.addEventListener('abort', fechar, { once: true });
+  if (sinal?.aborted) fechar();
+  const leve = async (page, nome, clip) => fotos.push({ nome, dados: await page.screenshot({ type: 'jpeg', quality: 60, ...(clip ? { fullPage: true, clip } : {}) }) });
   try {
-    for (const tela of TELAS) {
+    const capturar = async (tela, variante) => {
+      const r = [];
       const page = await browser.newPage({ viewport: { width: tela.largura, height: tela.altura }, offline: true, serviceWorkers: 'block' });
       // Até a abertura para o print poderia disparar um pixel de venda.
       await page.context().route(/^https?:/i, rota => rota.fulfill({ status: 204, headers: { 'Access-Control-Allow-Origin': '*' } }));
@@ -95,14 +105,28 @@ export async function checarNavegador(arquivo, saida, executablePath, pw, vende)
       page.on('console', (m) => { if (m.type() === 'error') erros.push(m.text()); });
       page.on('requestfailed', (req) => falhas.push(req.url()));
       const t0 = Date.now();
-      await page.goto(pathToFileURL(arquivo).href, { waitUntil: 'load', timeout: 30_000 });
+      const alvo = variante ? path.join(saida, variante + '.html') : arquivo;
+      await page.goto(pathToFileURL(alvo).href, { waitUntil: 'load', timeout: 30_000 });
       const ms = Date.now() - t0;
+      if (variante) {
+        await page.screenshot({ path: path.join(saida, `${variante}-${tela.largura}.png`) });
+        await leve(page, `${variante}-${tela.largura}`);
+        return r;
+      }
+      if (tela.nome === 'baixo') {
+        await page.screenshot({ path: path.join(saida, 'primeira-tela-360.png') });
+        await leve(page, 'primeira-tela-360');
+        return r;
+      }
       await page.evaluate(async () => { for (let y = 0; y < document.body.scrollHeight; y += 600) { window.scrollTo(0, y); await new Promise((ok) => setTimeout(ok, 30)); } window.scrollTo(0, 0); });
       const larguras = await page.evaluate(() => ({ pagina: document.documentElement.scrollWidth, tela: window.innerWidth }));
       await page.screenshot({ path: path.join(saida, `print-${tela.largura}.png`), fullPage: true });
+      await page.screenshot({ path: path.join(saida, tela.nome === 'celular' ? 'primeira-tela.png' : 'primeira-tela-pc.png') });
+      await leve(page, tela.nome === 'celular' ? 'primeira-tela' : 'primeira-tela-pc');
       if (tela.nome === 'celular') {
         // O que se lê sem rolar: é o que o leitor_frio lê.
-        await page.screenshot({ path: path.join(saida, 'primeira-tela.png') });
+        const alto = await page.evaluate(() => document.documentElement.scrollHeight);
+        for (let y = tela.altura, n = 1; y < alto && n <= 4; y += 2000, n++) await leve(page, `celular-${n}`, { x: 0, y, width: tela.largura, height: Math.min(2000, alto - y) });
         const vista = await page.evaluate(PRIMEIRA_TELA);
         writeFileSync(path.join(saida, 'primeira-tela.txt'), `${vista.texto}\n`);
         if (vende) r.push({ nome: 'primeira tela: botão sem rolar', passou: vista.botao, detalhe: vista.botao ? '' : 'o botão de compra só aparece depois de rolar' });
@@ -112,36 +136,50 @@ export async function checarNavegador(arquivo, saida, executablePath, pw, vende)
       r.push({ nome: `${tela.nome}: tudo carregou`, passou: falhas.length === 0, detalhe: falhas.slice(0, 5).join(', ') });
       r.push({ nome: `${tela.nome}: cabe na largura`, passou: larguras.pagina <= larguras.tela + 1, detalhe: `página ${larguras.pagina}px, tela ${larguras.tela}px` });
       r.push({ nome: `${tela.nome}: tempo de carga`, passou: ms < 5000, detalhe: `${ms} ms` });
-      await page.close();
-    }
+      return r;
+    };
+    const capturas = aberturas
+      ? ['a', 'b'].flatMap(v => TELAS.map(tela => capturar(tela, v)))
+      : [...TELAS, { nome: 'baixo', largura: 360, altura: 640 }].map(tela => capturar(tela));
+    return (await Promise.all(capturas)).flat();
   } finally {
+    sinal?.removeEventListener('abort', fechar);
     await browser.close();
   }
-  return r;
 }
 
-async function main() {
-  const alvo = process.argv[2];
-  if (!alvo) { console.error('uso: node verificar-pagina.mjs <pasta-com-index.html>'); process.exit(3); }
-  const pasta = path.resolve(alvo);
+/** Código 0 passou, 1 falhou, 2 sem navegador, 3 erro de uso. O DarkLune chama esta função; o terminal, o main. */
+export async function verificar(alvo, { aberturas = false, navegador = acharNavegador(), pw = navegador ? carregarPlaywright() : null, sinal } = {}) {
+  const pasta = path.resolve(alvo), fotos = [];
+  if (aberturas) {
+    for (const nome of ['a.html', 'b.html']) if (!existsSync(path.join(pasta, nome))) return { codigo: 3, linhas: [`não achei ${nome} em ${pasta}`], fotos };
+    if (!pw) return { codigo: 2, linhas: ['Falta navegador ou playwright-core.'], fotos };
+    await checarNavegador(null, pasta, navegador, pw, false, true, fotos, sinal);
+    return { codigo: 0, linhas: ['Compare a-390.png, b-390.png, a-1440.png e b-1440.png. Falta verificar a página final.'], fotos };
+  }
   const arquivo = path.join(pasta, 'index.html');
-  if (!existsSync(arquivo)) { console.error(`não achei ${arquivo}`); process.exit(3); }
+  if (!existsSync(arquivo)) return { codigo: 3, linhas: [`não achei ${arquivo}`], fotos };
   const saida = path.join(pasta, 'verificacao');
+  if (existsSync(saida) && lstatSync(saida).isSymbolicLink()) return { codigo: 3, linhas: ['a pasta verificacao aponta para outro lugar: apague o atalho'], fotos };
   mkdirSync(saida, { recursive: true });
-  const checagens = checarHtml(readFileSync(arquivo, 'utf8'), pasta);
-  const navegador = acharNavegador();
-  const pw = navegador ? carregarPlaywright() : null;
+  const html = readFileSync(arquivo, 'utf8'), checagens = checarHtml(html, pasta);
   let semNavegador = null;
   if (!navegador) semNavegador = 'não achei Edge nem Chrome (defina NIGHT_BROWSER)';
   else if (!pw) semNavegador = 'não achei o playwright-core do DarkLune (NIGHT_ROOT)';
-  else checagens.push(...await checarNavegador(arquivo, saida, navegador, pw, ehPaginaDeVenda(readFileSync(arquivo, 'utf8'))));
+  else checagens.push(...await checarNavegador(arquivo, saida, navegador, pw, ehPaginaDeVenda(html), false, fotos, sinal));
   const passou = checagens.every((c) => c.passou);
   const relatorio = { pagina: arquivo, quando: new Date().toISOString(), passou: passou && !semNavegador, semNavegador, checagens };
   writeFileSync(path.join(saida, 'relatorio.json'), `${JSON.stringify(relatorio, null, 2)}\n`);
-  for (const c of checagens) console.log(`${c.passou ? 'OK ' : 'FALHOU'} ${c.nome}${c.detalhe ? ` (${c.detalhe})` : ''}`);
-  if (semNavegador) console.log(`SEM NAVEGADOR: ${semNavegador}`);
-  console.log(`relatório: ${path.join(saida, 'relatorio.json')}`);
-  process.exit(!passou ? 1 : semNavegador ? 2 : 0);
+  return { codigo: !passou ? 1 : semNavegador ? 2 : 0, fotos, linhas: [
+    ...checagens.map(c => `${c.passou ? 'OK ' : 'FALHOU'} ${c.nome}${c.detalhe ? ` (${c.detalhe})` : ''}`),
+    ...(semNavegador ? [`SEM NAVEGADOR: ${semNavegador}`] : []), `relatório: ${path.join(saida, 'relatorio.json')}`] };
+}
+
+async function main() {
+  if (!process.argv[2]) { console.error('uso: node verificar-pagina.mjs <pasta> [--aberturas]'); process.exit(3); }
+  const { codigo, linhas } = await verificar(process.argv[2], { aberturas: process.argv[3] === '--aberturas' });
+  (codigo === 3 ? console.error : console.log)(linhas.join('\n'));
+  process.exit(codigo);
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) main();

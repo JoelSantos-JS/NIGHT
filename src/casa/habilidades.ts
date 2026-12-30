@@ -1,7 +1,7 @@
 // Habilidades (SKILL.md) pelo painel: ver, escrever, instalar de um zip ou de um link do GitHub, e guardar as que não
 // usa mais. Instalar só copia arquivos depois que o Joel viu o que vem; nada roda na instalação.
 
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { lerAte } from './baixar.ts';
@@ -95,11 +95,12 @@ export class Habilidades {
   }
 
   /** Escreve uma habilidade. Mudar uma que vem com o DarkLune cria a versão do Joel com outro nome. */
-  escrever(nome: string, texto: string, procedencia?: Procedencia): void {
+  escrever(nome: string, texto: string, procedencia?: Procedencia, origem?: string): void {
     if (!NOME.test(nome)) throw new Error('nome inválido: minúsculas, números e hífen');
     if (!descricaoDaSkill(texto)) throw new Error('falta a linha "description:" no começo: é por ela que o bot sabe quando usar');
     if (texto.length > 100_000) throw new Error('texto grande demais');
     const p = this.onde(nome);
+    if (origem && p) throw new Error('Escolha um nome novo.');
     if (p && path.dirname(p) !== this.minhas) throw new Error('essa veio com o DarkLune; salve com outro nome');
     const pasta = path.join(this.minhas, nome);
     const anterior = this.versaoAprendida(nome);
@@ -120,6 +121,31 @@ export class Habilidades {
         throw e;
       }
       return;
+    }
+    if (origem) {
+      const de = this.onde(origem);
+      if (!de || path.dirname(de) === this.minhas) throw new Error('Habilidade não encontrada.');
+      mkdirSync(this.minhas, { recursive: true });
+      mkdirSync(pasta);
+      const ajustar = (s: string) => s.replaceAll('/' + origem + '/', '/' + nome + '/')
+        .replaceAll('\\' + origem + '\\', '\\' + nome + '\\');
+      try {
+        cpSync(de, pasta, { recursive: true, filter: arquivo => !lstatSync(arquivo).isSymbolicLink() });
+        for (const item of readdirSync(pasta, { recursive: true, withFileTypes: true })) {
+          if (!item.isFile() || item.name === 'SKILL.md') continue;
+          const arquivo = path.join(item.parentPath, item.name);
+          const dados = readFileSync(arquivo);
+          const antes = dados.toString('utf8'), depois = ajustar(antes);
+          if (antes !== depois && !dados.includes(0) && Buffer.from(antes).equals(dados)) writeFileSync(arquivo, depois);
+        }
+        texto = ajustar(texto).replace('name: ' + origem + '\n', 'name: ' + nome + '\n');
+        writeFileSync(path.join(pasta, 'SKILL.md'), texto);
+        this.marcarLocal(nome, texto);
+        return;
+      } catch (erro) {
+        rmSync(pasta, { recursive: true, force: true });
+        throw erro;
+      }
     }
     mkdirSync(pasta, { recursive: true });
     if (p) this.copiar(nome);

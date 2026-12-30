@@ -1,7 +1,7 @@
 import { createInterface } from 'node:readline';
 
 const enviar = obj => process.stdout.write(JSON.stringify(obj) + '\n');
-let threadId, turnId, texto, token, n = 0, ocupado = 0;
+let threadId, turnId, texto, token, n = 0, ocupado = 0, lotado = 0;
 const evento = (method, dados) => enviar({ method, params: { threadId, turnId, ...dados } });
 const item = dados => evento('item/completed', { item: dados });
 function fim(status, error) {
@@ -22,6 +22,7 @@ createInterface({ input: process.stdin }).on('line', linha => {
     item({ type: 'agentMessage', id: 'final', phase: 'final_answer', text: 'Gato.\n```night_mandar\n[]\n```\nStatus: pronto\nProva: interna' });
     return fim('completed');
   }
+  if (method === 'config/read') return ok({ config: { mcp_servers: { pessoal: { command: 'x' } } } });
   if (method === 'thread/loaded/list') return ok({ data: threadId ? [threadId] : [] });
   if (method === 'thread/unsubscribe') {
     // O Codex real continua listando o fio por um bom tempo depois de soltá-lo.
@@ -48,6 +49,14 @@ createInterface({ input: process.stdin }).on('line', linha => {
     texto = p.input[0].text;
     ok({ turn: { id: turnId } });
     evento('turn/started', { turn: { id: turnId } });
+    item({ type: 'userMessage', clientId: 'eco' });
+    if (process.env.FALHA === 'mudo') return;
+    if (process.env.FALHA === 'lotado e mudo' && lotado++) return;
+    if (process.env.FALHA === 'lotado e mudo') return evento('error', { willRetry: true, error: { codexErrorInfo: 'serverOverloaded' } });
+    if (process.env.FALHA === 'lotado' && ++lotado < 3) {
+      if (lotado === 2) item({ type: 'commandExecution', command: 'node uma-vez.mjs', exitCode: 0 });
+      return evento('error', { willRetry: true, error: { message: 'Reconnecting... 1/5', codexErrorInfo: 'serverOverloaded' } });
+    }
     item({ type: 'agentMessage', phase: 'commentary', text: 'Começando.' });
     if (texto.includes('rascunho')) {
       if (texto.includes('refazer')) {
@@ -86,6 +95,7 @@ createInterface({ input: process.stdin }).on('line', linha => {
   }
   if (method === 'turn/steer') {
     if (p.expectedTurnId !== turnId || p.threadId !== threadId || texto.includes('recuse')) return recusar();
+    if (process.env.FALHA === 'mudo') return ok({ turnId });
     if (texto.includes('aceite e caia')) {
       ok({ turnId });
       return process.stdout.write('', () => process.exit(1));

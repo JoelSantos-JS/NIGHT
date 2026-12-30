@@ -24,7 +24,7 @@ function montar(t: TestContext, corrigir = false) {
       reserva: async () => ({ limite: 0, ate: estado.ligada && estado.esperar ? Date.now() + 86_400_000 : 0 }) } : null,
   };
   const runner = new BotRunner({
-    registro, store, casa, pastaTrabalho, pastaSkills: [], juiz: () => null, codexBin: 'falso',
+    registro, store, casa, pastaTrabalho, pastaSkills: [], juiz: () => null, codexBin: 'falso', pedirLink: async () => new Response(),
     conferirLicoes: () => corrigir && chamadas.length === 1 ? ['Confira o total'] : [],
     executar: async cmd => {
       chamadas.push(cmd);
@@ -131,7 +131,7 @@ test('agenda preserva o horário se a leitura rejeita ou a CLI dá erro e retoma
   assert.equal((await agenda.listar())[0]!.problema, null);
 });
 
-test('na fila do teto a rotina cede o bot à conversa, sem marcar o horário', { timeout: 3000 }, async t => {
+for (const quem of ['direta', 'daVezDoDono'] as const) test('na fila do teto a rotina cede o bot à conversa, sem marcar o horário: ' + quem, { timeout: 3000 }, async t => {
   const { runner, estado, chamadas } = montar(t);
   estado.esperar = false;
   let ocupada = true, marcas = 0;
@@ -142,7 +142,7 @@ test('na fila do teto a rotina cede o bot à conversa, sem marcar o horário', {
   await turno();
   assert.ok(runner.cedeAoDono('chefe'));
   assert.equal(marcas, 0);
-  await runner.rodar('chefe', 'agora', { modo: 'conversa', direta: true });
+  await runner.rodar('chefe', 'agora', { modo: 'conversa', [quem]: true });
   assert.equal(chamadas.length, 1);
   estado.esperar = ocupada = false;
   await rotina;

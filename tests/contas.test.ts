@@ -1,6 +1,7 @@
 import { leitoresDaCasa, olhoDaCasa } from '../src/transcricao/visao.ts';
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
+import { contaDoAmbiente } from '../src/agents/uso.ts';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import {
@@ -11,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { Contas, lerLimite, type AbrirConta } from '../src/agents/contas.ts';
+import { comandoDeInstalar } from '../src/agents/instalar-ia.ts';
 
 const URL_CLAUDE = 'https://claude.com/cai/oauth/authorize?code=true&state=abc';
 const URL_CODEX = 'https://auth.openai.com/oauth/authorize?state=abc&client_id=teste';
@@ -151,6 +153,24 @@ function preparar(t: TestContext) {
   };
 }
 
+test('login cai de madrugada, avisa uma vez e a conta pronta assume', async t => {
+  const f = preparar(t);
+  const avisos: string[] = [];
+  const contas = new Contas({ ...f.opcoes, aoDesconectar: c => avisos.push(c.id) });
+  const pasta = f.pasta('turno');
+  const a = await contas.cadastrar('claude', 'Turno', pasta);
+  const b = await contas.cadastrar('claude', 'Reserva', f.pasta('reserva'));
+  await contas.listar();
+  assert.equal(contas.escolher('claude', a.id)?.id, a.id);
+  f.conectadas.delete(pasta);
+  f.avancar(10 * 3600000);
+  await contas.listar();
+  assert.equal(contas.escolher('claude', a.id)?.id, b.id);
+  f.avancar(61000);
+  await contas.listar();
+  assert.deepEqual(avisos, [a.id]);
+});
+
 test('as duas contas padrão aparecem mesmo sem login', async (t) => {
   const { contas } = preparar(t);
   const lista = await contas.listar();
@@ -168,6 +188,33 @@ test('as duas contas padrão aparecem mesmo sem login', async (t) => {
   }
   assert.equal(contas.escolher('claude'), null);
   assert.equal(contas.escolher('codex'), null);
+});
+
+test('conferir de novo percebe a queda de login antes de vencer o cache', async t => {
+  const f = preparar(t);
+  f.status(c => { c.processo.stdout.write('{"loggedIn":true}'); c.processo.sair(); });
+  assert.equal((await f.contas.listar())[0]!.estado, 'pronto');
+  f.status(c => { c.processo.stdout.write('{"loggedIn":false}'); c.processo.sair(); });
+  assert.equal((await f.contas.listar('atualizar'))[0]!.estado, 'sem-login');
+  await f.contas.listar();
+  assert.equal(f.chamadas.length, 8);
+});
+
+test('Começar aproveita a consulta e só reconfirma a conta escolhida quando vence', async t => {
+  const f = preparar(t);
+  const conta = await f.contas.cadastrar('claude', 'Projeto', f.pasta('projeto'));
+  await f.contas.listar();
+  f.chamadas.length = 0;
+  const conferir = () => f.contas.listar(undefined, conta.id);
+  assert.equal((await conferir()).find(c => c.id === conta.id)?.estado, 'pronto');
+  assert.equal(f.chamadas.length, 0);
+  f.avancar(60000);
+  f.conectadas.clear();
+  const [a, b] = await Promise.all([conferir(), conferir()]);
+  for (const lista of [a, b, await conferir()]) {
+    assert.deepEqual(lista.map(c => [c.id, c.estado]), [[conta.id, 'sem-login']]);
+  }
+  assert.deepEqual(f.chamadas.map(c => c.bin), ['claude', 'claude']);
 });
 
 test('cache de 60 segundos compartilha consultas e devolve cópias', async (t) => {
@@ -368,6 +415,7 @@ test('lê somente e-mail e plano do id_token do Codex', async (t) => {
   assert.equal(c.plano, 'plus');
   assert.equal(c.estado, 'pronto');
   assert.deepEqual(f.contas.ambiente(c.id), { CODEX_HOME: c.pasta });
+  assert.equal(contaDoAmbiente(f.contas.ambiente(c.id)), c.id);
 
   const lista = JSON.stringify(await f.contas.listar());
   const json = readFileSync(f.arquivo, 'utf8');
@@ -574,6 +622,41 @@ test('CLI ausente tem estado próprio e não impede a outra IA', async (t) => {
   assert.equal(lista.find((c) => c.ia === 'codex')?.estado, 'nao-instalado');
   assert.equal(lista.find((c) => c.ia === 'claude')?.estado, 'sem-login');
   await assert.rejects(contas.entrar('codex'), /não está instalado/);
+});
+
+test('instala com o programa oficial uma vez só, mostra o andamento e acha a IA sem reiniciar', async (t) => {
+  const f = preparar(t);
+  const abertos: { bin: string; args: string[]; processo: Processo }[] = [];
+  let bin: string | null = null;
+  const contas = new Contas({ ...f.opcoes, get codexBin() { return bin; }, abrir: (b, args, o) => {
+    if (!args.at(-1)?.includes('chatgpt.com/codex/install')) return f.opcoes.abrir(b, args, o);
+    const processo = new Processo();
+    abertos.push({ bin: b, args, processo });
+    return processo as unknown as ChildProcessWithoutNullStreams;
+  } });
+  const codex = async () => (await contas.listar()).find((c) => c.ia === 'codex')!;
+  assert.equal((await codex()).instalacao, undefined);
+  contas.instalar('codex');
+  contas.instalar('codex');
+  assert.equal(abertos.length, 1);
+  assert.equal((await codex()).instalacao, 'andando');
+  abertos[0]!.processo.stderr.write('sem espaço no disco');
+  await new Promise((ok) => setImmediate(ok));
+  abertos[0]!.processo.sair(1);
+  await new Promise((ok) => setImmediate(ok));
+  assert.deepEqual((await codex()).instalacao, { erro: 'sem espaço no disco' });
+
+  contas.instalar('codex');
+  bin = 'codex';
+  abertos[1]!.processo.sair(0);
+  await new Promise((ok) => setImmediate(ok));
+  assert.equal((await codex()).instalacao, undefined);
+  assert.equal((await codex()).estado, 'sem-login');
+});
+
+test('o instalador é o oficial em cada sistema', () => {
+  assert.match(comandoDeInstalar('claude', 'win32').args.at(-1)!, /irm https:\/\/claude\.ai\/install\.ps1 \| iex$/);
+  assert.match(comandoDeInstalar('codex', 'darwin').args.at(-1)!, /^curl -fsSL https:\/\/chatgpt\.com\/codex\/install\.sh \| bash$/);
 });
 
 test('ambiente dos processos não herda chaves nem tokens', async (t) => {

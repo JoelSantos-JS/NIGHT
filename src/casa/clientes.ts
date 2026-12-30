@@ -118,7 +118,7 @@ export async function testarClientes(o: Opcoes): Promise<Resultado> {
       for (const p of processInfo) {
         try { setPriority(p.id, constants.priority.PRIORITY_BELOW_NORMAL); } catch { /* processo já fechado ou protegido */ }
       }
-      for (const caso of [...historico.filter(a => !a.obsoleto), ...perfis.map(p => ({ perfil: p.nome, semente, roteiro: undefined }))]) {
+      for (const caso of [...historico.filter(a => !a.obsoleto && !a.leitura), ...perfis.map(p => ({ perfil: p.nome, semente, roteiro: undefined }))]) {
         await pausa();
         const perfil = perfis.find(p => p.nome === caso.perfil)!;
         const repetir = caso.roteiro;
@@ -141,10 +141,13 @@ export async function testarClientes(o: Opcoes): Promise<Resultado> {
         r.leituras = lerPerfis(resposta, telas);
       } catch { /* a falha de leitura não apaga a prova mecânica */ }
       if (r.leituras.length !== perfis.length) r.aviso = 'Leitura incompleta ou sem prova literal.';
+      // As dúvidas de antes foram lidas de novo agora: só valem as que continuam.
+      else for (const a of historico) if (a.leitura) a.obsoleto = true;
       for (const l of r.leituras) if (l.duvida.trim()) achou(l.duvida + ' — “' + l.frase + '”', telas.get(l.frase)!.find(p => p.perfil === l.perfil)!, true);
     } else r.aviso = 'Somente teste mecânico.';
     sinal.throwIfAborted();
-    r.passou = !r.achados.length && (!o.perguntar ? !historico.some(x => x.leitura && !x.obsoleto) : !r.aviso);
+    // Dúvida de leitor é opinião sobre o texto: melhora a página, mas não é defeito.
+    r.passou = !r.achados.some(a => !a.leitura) && (!o.perguntar || !r.aviso);
     if (lstatSync(path.join(dir, 'resultado.json.novo'), { throwIfNoEntry: false })?.isSymbolicLink()) throw Error('Destino de prova inválido');
     new Guarda(path.join(dir, 'resultado.json'), () => r).gravar(r);
     return r;

@@ -2,8 +2,31 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { lerDeFora, textoDaTela } from '../src/casa/leitor-frio.ts';
 import { escolherIA, tiposDoTrabalho } from '../src/bots/quem-faz.ts';
+import { capacidade } from '../src/bots/capacidade.ts';
+import { carregarBots } from '../src/bots/registry.ts';
+import { PortaDeFerramentas, type OpcoesDaPorta } from '../src/casa/porta-de-ferramentas.ts';
 
 describe('leitor frio: a primeira tela lida por quem não sabe nada', () => {
+  test('a leitura do anúncio libera a vaga até receber as duas respostas', { timeout: 3000 }, async () => {
+    const pedido = { conta: 'leitura', tipo: 'fundo' as const, unica: true, sinal: AbortSignal.timeout(2000) };
+    let leituras = 0;
+    const porta = new PortaDeFerramentas({
+      base: () => 'local', arquivos: {}, conectores: { listar: () => [] },
+      perguntar: () => capacidade.usar(pedido, async () => ++leituras === 1 ? 'VENDE: livro' : 'VEREDITO: PASSOU'),
+    } as unknown as OpcoesDaPorta);
+    const bot = carregarBots('bots').bots.get('dr-night')!;
+    await capacidade.usar(pedido, async () => {
+      const s = (await porta.abrir(bot, 'anúncio'))!;
+      try {
+        const r = await porta.atender(s.token, { id: 1, method: 'tools/call', params: {
+          name: 'leitor_frio', arguments: { texto: 'Livro de receitas para famílias', vende: 'livro', para_quem: 'famílias' },
+        } });
+        assert.match(JSON.stringify(r), /PASSOU/);
+        assert.equal(leituras, 2);
+      } finally { s.fechar(); }
+    });
+  });
+
   test('o primeiro leitor não recebe a verdade; o segundo compara e diz o que falta', async () => {
     const pedidos: string[] = [];
     const r = await lerDeFora('Ele lê CA. Lê MA.', 'kit de folhas em PDF para ensinar a ler', 'mães de criança de 5 a 7 anos', async (p) => {

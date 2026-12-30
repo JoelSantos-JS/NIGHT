@@ -51,6 +51,8 @@ describe('ronda: percebe sozinho', () => {
     const m = (id: string, texto: string, em: string, origem = 'bot') => ({ id, bot: 'x', texto, origem, criadoEm: em, mudouEm: em });
     assert.deepEqual(repetidas([m('1', 'O público dele são mães de crianças pequenas', '2026-01-01'), m('2', 'O público são mães de crianças pequenas', '2026-02-01'), m('3', 'Ele vende por R$ 27', '2026-02-01')]).map((x) => x.id), ['1']);
     assert.deepEqual(repetidas([m('1', 'O público dele são mães de crianças pequenas', '2026-01-01', 'joel'), m('2', 'O público são mães de crianças pequenas', '2026-02-01')]).map((x) => x.id), ['2']);
+    for (const [a, b] of [['O dono quer publicar a campanha de Natal amanhã', 'O dono não quer publicar a campanha de Natal amanhã'], ['Preço final do ebook novo de sobremesas geladas sem forno: R$ 19', 'Preço final do ebook novo de sobremesas geladas sem forno: R$ 27']] as const)
+      assert.deepEqual(repetidas([m('1', a, '2026-01-01'), m('2', b, '2026-02-01')]), [], a);
   });
 });
 

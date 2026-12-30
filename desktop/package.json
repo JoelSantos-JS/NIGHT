@@ -3,14 +3,15 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "DarkLune para computador: o servidor, o banco e os bots num app só",
-  "author": "Joel Santos",
+  "description": "Sua equipe de IA no computador: você pede, os bots fazem e mostram o resultado.",
+  "author": "DarkLune",
   "main": "main.mjs",
   "scripts": {
     "preparar": "node scripts/preparar.mjs",
     "start": "npm run preparar && electron .",
     "test": "node --test \"tests/*.test.mjs\"",
     "dist": "npm run preparar && electron-builder --win nsis --publish never",
+    "loja": "npm run preparar && electron-builder --win appx --publish never",
     "release": "npm run preparar && electron-builder --win nsis --publish always",
     "pasta": "npm run preparar && electron-builder --dir --publish never",
     "provar": "node scripts/provar.mjs"
@@ -23,9 +24,9 @@
     "electron-updater": "6.8.11"
   },
   "build": {
-    "appId": "com.joelsantos.night",
+    "appId": "com.darklune.app",
     "productName": "DarkLune",
-    "copyright": "Joel Santos",
+    "copyright": "DarkLune",
     "directories": {
       "output": "release",
       "buildResources": "recursos"
@@ -74,6 +75,19 @@
       "installerLanguages": [
         "pt_BR"
       ]
+    },
+    "appx": {
+      "applicationId": "DarkLune",
+      "identityName": "DarkLune",
+      "publisher": "CN=DarkLune",
+      "publisherDisplayName": "DarkLune",
+      "displayName": "DarkLune",
+      "backgroundColor": "#0b0b0d",
+      "languages": [
+        "pt-BR",
+        "en-US"
+      ],
+      "artifactName": "DarkLune-Loja-${version}.${ext}"
     },
     "electronLanguages": [
       "pt-BR",

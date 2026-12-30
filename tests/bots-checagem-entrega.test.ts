@@ -1,11 +1,12 @@
 ﻿import assert from 'node:assert/strict';
-import { mkdtempSync, unlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { conferir, conferirPorRegras, type EntradaDaConferencia } from '../src/bots/checagem.ts';
 import { carregarBots } from '../src/bots/registry.ts';
 import { regrasDuras } from '../src/bots/runner.ts';
+import { conferirLinks } from '../src/bots/conferir-arquivos.ts';
 import { lerJsonCodex } from '../src/bots/transcricao.ts';
 
 const bots = carregarBots(join(import.meta.dirname, '..', 'bots')).bots;
@@ -17,6 +18,27 @@ function entrega(nome: string, pedido: string, texto: string, resultado: string,
   const gravacao = itens.map(item => JSON.stringify({ type: 'item.completed', item })).join('\n');
   return { pedido, modo: 'entrega', bot: { ...bots.get(nome)!, motor: 'codex' }, skills: [], falhou: false, transcricao: lerJsonCodex(gravacao, Infinity) };
 }
+
+test('gravação confirmada pela porta vale como trabalho, sem servir de prova de envio', () => {
+  for (const nome of ['mcp:night/arquivo_escrever', 'mcp__night__arquivo_escrever']) {
+    const e = entrega('dr-night', 'Prepare a lista', 'Gravei a lista.', 'lista.txt');
+    e.transcricao.ferramentas = [{ nome, alvo: '{"arquivo":"lista.txt"}' }];
+    assert.equal(conferirPorRegras(e).veredito, 'pronto');
+    e.transcricao.resultado = 'Status: pronto\nResultado: enviei a lista\nProva: lista.txt';
+    assert.notEqual(conferirPorRegras(e).veredito, 'pronto');
+  }
+});
+
+test('trabalho em segundo plano só dispensa a volta depois da confirmação', () => {
+  const e = entrega('dr-night', 'Estude', '', '');
+  e.modo = 'conversa';
+  e.transcricao.resultado = 'Status: continuar';
+  const f = { nome: 'mcp__night__aprender', alvo: '{}' };
+  e.transcricao.ferramentas = [{ ...f, pendente: true }];
+  assert.equal(conferirPorRegras(e).veredito, 'continuar');
+  e.transcricao.ferramentas = [f];
+  assert.equal(conferirPorRegras(e).veredito, 'pronto');
+});
 
 test('juiz avalia uma alteração em código sem exigir skill nem anúncio', async () => {
   const e = entrega('marketing', 'Troque o preço no script', 'Preço atualizado.', 'script.ts', 'script.ts');
@@ -40,12 +62,12 @@ test('leitura com resposta passa pelo juiz sem exigir a página padrão do desig
   assert.equal(c.veredito, 'pronto');
 });
 
-test('três ganchos na resposta bastam e a skill fica registrada', async () => {
+test('três ganchos na resposta bastam, sem acusar habilidade', async () => {
   const e = entrega('marketing', 'Escreve três ganchos curtos de anúncio para um livro de receitas',
     '1. Jantar pronto em quinze minutos?\n2. Três ingredientes, uma festa.\n3. Transforme as sobras em almoço.', 'Três ganchos acima.');
   const c = await conferir(e, { id: 'teste', motor: 'claude', perguntar: async () => '{"veredito":"pronto","skill_ignorada":null}' });
   assert.equal(c.veredito, 'pronto');
-  assert.equal(c.skillIgnorada, 'copywriting');
+  assert.equal(c.skillIgnorada, null);
 });
 
 test('sumário completo tem prova na gravação e o disco decide se existe', async () => {
@@ -63,6 +85,66 @@ test('sumário completo tem prova na gravação e o disco decide se existe', asy
   assert.ok(prompt.includes(texto));
   unlinkSync(join(pasta, 'sumario.md'));
   assert.equal(conferirDisco().veredito, 'continuar');
+});
+
+test('arquivo com zero bytes não é entrega, inclusive em subpasta', () => {
+  const pasta = mkdtempSync(join(tmpdir(), 'vazio-'));
+  const e = entrega('produto', 'Escreva', 'Pronto.', 'sumario.md', 'sumario.md');
+  const c = conferirPorRegras(e);
+  mkdirSync(join(pasta, 'sub'));
+  writeFileSync(join(pasta, 'sub', 'sumario.md'), '');
+  assert.equal(regrasDuras(e.bot, pasta, e.transcricao, c, 0).veredito, 'continuar');
+  writeFileSync(join(pasta, 'sub', 'sumario.md'), 'Texto.');
+  assert.equal(regrasDuras(e.bot, pasta, e.transcricao, c, 0).veredito, 'pronto');
+});
+
+test('link entregue que redireciona para 404 não comprova o resultado', async () => {
+  const e = entrega('produto', 'Dê o endereço', 'Página.', '[Abrir](https://pagina.test/entrega)');
+  const c = conferirPorRegras(e);
+  const vistos: string[] = [];
+  const r = await conferirLinks(e.transcricao.resultado, c, AbortSignal.timeout(5000), async url => {
+    vistos.push(url);
+    return vistos.length === 1 ? Response.redirect('https://pagina.test/fim') : new Response(null, { status: 404 });
+  });
+  assert.deepEqual(vistos, ['https://pagina.test/entrega', 'https://pagina.test/fim', 'https://pagina.test/fim']);
+  assert.deepEqual(r.falta, ['Este endereço não abre: https://pagina.test/entrega']);
+  assert.equal(r.veredito, 'continuar');
+  assert.equal((await conferirLinks(e.transcricao.resultado, c, AbortSignal.timeout(5000), async () => new Response())).veredito, 'pronto');
+});
+
+test('só 404 e 410 confirmados por GET invalidam a entrega, sem baixar o corpo', async () => {
+  const e = entrega('produto', 'Dê o endereço', 'Página.', 'https://pagina.test/entrega');
+  const c = conferirPorRegras(e);
+  for (const head of [403, 405, 500, 501, 0, 404, 410]) {
+    for (const get of [200, 403, 404, 410, 503, 0]) {
+      const metodos: string[] = [];
+      let cancelou = false;
+      const r = await conferirLinks(e.transcricao.resultado, c, AbortSignal.timeout(5000), async (_, __, ___, metodo) => {
+        metodos.push(metodo!);
+        const status = metodo === 'HEAD' ? head : get;
+        if (!status) throw Error('Sem internet');
+        return new Response(metodo === 'HEAD' ? null : new ReadableStream({ cancel() { cancelou = true; } }), { status });
+      });
+      const confirmar = head === 404 || head === 410;
+      assert.deepEqual(metodos, confirmar ? ['HEAD', 'GET'] : ['HEAD']);
+      assert.equal(cancelou, confirmar && !!get);
+      assert.equal(r.veredito, confirmar && [404, 410].includes(get) ? 'continuar' : 'pronto');
+    }
+  }
+  assert.equal(await conferirLinks(e.transcricao.resultado, c, AbortSignal.abort()), c);
+});
+
+test('sete links válidos podem ser entregues e um arquivo gravado vazio também conta sem o nome na resposta', async () => {
+  const links = Array.from({ length: 7 }, (_, i) => 'https://pagina.test/' + i).join(' ');
+  const e = entrega('produto', 'Faça a lista', 'Pronto.', links, 'lista.md');
+  const c = conferirPorRegras(e);
+  const pasta = mkdtempSync(join(tmpdir(), 'lista-'));
+  writeFileSync(join(pasta, 'lista.md'), '');
+  assert.equal(regrasDuras(e.bot, pasta, e.transcricao, c, 0).veredito, 'continuar');
+  let lidos = 0;
+  const r = await conferirLinks(e.transcricao.resultado, c, AbortSignal.timeout(5000), async () => { lidos++; return new Response(); });
+  assert.equal(r.veredito, 'pronto');
+  assert.equal(lidos, 7);
 });
 
 test('opinião sobre página em modo entrega não exige verificar-design', () => {
@@ -158,12 +240,12 @@ test('o nome da operação não se perde quando o corpo do envio ultrapassa o co
   assert.equal(conferirPorRegras(e).semProva, false);
 });
 
-test('sem juiz, só o anúncio produzido exige verificar-marketing. Skill ausente fica registrada', () => {
+test('sem juiz, só o anúncio produzido exige verificar-marketing. Skill ausente não é cobrada', () => {
   for (const nome of ['anuncios.json', 'script.ts', 'curso/briefing.md']) {
     const e = entrega('marketing', 'Prepare a entrega', 'O material está dividido em três seções.', nome, nome);
     const c = conferirPorRegras(e);
     assert.equal(c.veredito, nome === 'anuncios.json' ? 'continuar' : 'pronto');
-    assert.equal(c.skillIgnorada, 'copywriting');
+    assert.equal(c.skillIgnorada, null);
     assert.ok(!c.falta.some(f => f.includes('SKILL.md')));
     if (nome === 'anuncios.json') assert.ok(c.falta.some(f => f.includes('verificar-marketing')));
   }

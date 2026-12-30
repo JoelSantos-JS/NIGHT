@@ -8,13 +8,17 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import { agentEnv } from './env.ts';
+import { marcarConta } from './uso.ts';
 import { findClaudeBin, findCodexBin } from './research.ts';
+import { instalarIa } from './instalar-ia.ts';
 
 export type Ia = 'claude' | 'codex';
 export class SemConta extends Error {}
 export type EstadoConta = 'pronto' | 'sem-login' | 'erro' | 'nao-instalado';
 
 export interface Conta {
+  /** O instalador oficial está rodando, ou por que ele parou. */
+  instalacao?: 'andando' | { erro: string };
   id: string;
   ia: Ia;
   nome: string;
@@ -40,6 +44,7 @@ export type AbrirConta = (
 ) => ChildProcessWithoutNullStreams;
 
 export interface OpcoesContas {
+  aoDesconectar?: (conta: Conta) => void;
   arquivo: string;
   raiz: string;
   abrir?: AbrirConta;
@@ -257,22 +262,23 @@ export class Contas {
   private readonly raiz: string;
   private readonly abrir: AbrirConta;
   private readonly agora: () => number;
-  private readonly bins: Record<Ia, string | null>;
+  private readonly bins: Record<Ia, () => string | null>;
+  private readonly instalacoes = new Map<Ia, NonNullable<Conta['instalacao']>>();
   private registros: Cadastro[];
   private situacoes = new Map<string, Situacao>();
   private logins = new Map<string, Login>();
   private resultados = new Map<string, Andamento>();
-  private cache?: { em: number; promessa: Promise<Conta[]> };
+  private cache = new Map<string, { em: number; promessa: Promise<void> }>();
   private geracao = 0;
 
-  constructor(o: OpcoesContas) {
+  constructor(private readonly o: OpcoesContas) {
     this.arquivo = resolve(o.arquivo);
     this.raiz = resolve(o.raiz);
     this.abrir = o.abrir ?? ((bin, args, opcoes) => spawn(bin, args, opcoes));
     this.agora = o.agora ?? Date.now;
     this.bins = {
-      claude: o.claudeBin === undefined ? findClaudeBin() : o.claudeBin,
-      codex: o.codexBin === undefined ? findCodexBin() : o.codexBin,
+      claude: () => o.claudeBin === undefined ? findClaudeBin() : o.claudeBin,
+      codex: () => o.codexBin === undefined ? findCodexBin() : o.codexBin,
     };
     this.registros = this.carregar();
   }
@@ -327,7 +333,7 @@ export class Contas {
 
   private invalidar(): void {
     this.geracao++;
-    this.cache = undefined;
+    this.cache.clear();
   }
 
   private salvar(lista: Cadastro[], mudouLogin = true): void {
@@ -360,12 +366,13 @@ export class Contas {
       ...c,
       ...this.situacoes.get(c.id) ?? vazio(),
       padrao: c.pasta === null,
+      ...(this.instalacoes.has(c.ia) ? { instalacao: this.instalacoes.get(c.ia) } : {}),
       limiteAte: c.limiteAte && Date.parse(c.limiteAte) > this.agora() ? c.limiteAte : null,
     };
   }
 
   private perguntar(c: Cadastro, args: string[]): Promise<Resposta> {
-    const bin = this.bins[c.ia];
+    const bin = this.bins[c.ia]();
     const falha = (falta = false): Resposta => ({ code: null, stdout: '', stderr: '', falta });
     if (!bin) return Promise.resolve(falha(true));
 
@@ -407,6 +414,14 @@ export class Contas {
         stderr: stripVTControlCharacters(stderr), falta: false,
       }));
     });
+  }
+
+  /** Volta na hora: baixar pode levar minutos. A lista mostra o andamento, e dois cliques não abrem dois instaladores. */
+  instalar(ia: Ia): void {
+    if (this.instalacoes.get(ia) === 'andando') return;
+    this.instalacoes.set(ia, 'andando');
+    void instalarIa(ia, this.abrir).then(() => { this.instalacoes.delete(ia); },
+      (e: Error) => { this.instalacoes.set(ia, { erro: e.message }); }).finally(() => this.invalidar());
   }
 
   private async consultar(c: Cadastro, versao?: Promise<Resposta>): Promise<Situacao> {
@@ -465,7 +480,8 @@ export class Contas {
       && (ia !== 'codex' || !pessoalDoCodex(c.pasta)));
     if (!candidatas.length) return [];
     const geracao = this.geracao;
-    if (this.cache && this.agora() - this.cache.em < CACHE) await this.cache.promessa;
+    const recentes = candidatas.map(c => this.recente(c.id));
+    if (recentes.every(Boolean)) await Promise.all(recentes);
     else {
       // Nem a consulta de login da obra deve abrir a conta pessoal.
       const versao = this.perguntar(candidatas[0]!, ['--version']);
@@ -476,35 +492,38 @@ export class Contas {
     return candidatas.map(c => ({ ...this.conta(this.registro(c.id)), daVoz: this.daVoz(c) })).filter(c => c.estado === 'pronto');
   }
 
-  async listar(modo?: 'consumo'): Promise<Conta[]> {
+  private recente(id: string) {
+    const x = this.cache.get(id);
+    const agora = this.agora();
+    if (x && agora >= x.em && agora - x.em < CACHE) return x.promessa;
+  }
+
+  async listar(modo?: 'consumo' | 'atualizar', id?: string): Promise<Conta[]> {
+    if (modo === 'atualizar') this.invalidar();
     // O consumo consulta a própria CLI. Evita abrir outra rodada de processos de login e versão.
     if (modo === 'consumo') {
       return this.registros.filter((c) => !this.logins.has(c.id)).map((c) => this.conta(c));
     }
-    const agora = this.agora();
-    if (!this.cache || agora - this.cache.em >= CACHE || agora < this.cache.em) {
-      const geracao = this.geracao;
-      const registros = [...this.registros];
-      const versoes = new Map<Ia, Promise<Resposta>>();
-
-      const promessa = Promise.all(registros.map(async (c) => {
-        let v = versoes.get(c.ia);
-        if (!v) {
-          v = this.perguntar(padrao(c.ia), ['--version']);
-          versoes.set(c.ia, v);
-        }
-        return [c.id, await this.consultar(c, v)] as const;
-      })).then((situacoes) => {
-        if (geracao !== this.geracao) return this.listar();
-        this.situacoes = new Map(situacoes);
-        return this.registros.map((c) => this.conta(c));
+    const geracao = this.geracao;
+    const versoes = new Map<Ia, Promise<Resposta>>();
+    const registros = () => this.registros.filter(c => !id || c.id === id);
+    await Promise.all(registros().map(c => {
+      const recente = this.recente(c.id);
+      if (recente) return recente;
+      const v = versoes.get(c.ia) ?? this.perguntar(padrao(c.ia), ['--version']);
+      versoes.set(c.ia, v);
+      const promessa = this.consultar(c, v).then(situacao => {
+        if (geracao !== this.geracao) return;
+        const antes = this.situacoes.get(c.id);
+        this.situacoes.set(c.id, situacao);
+        if (c.ligada && antes?.estado === 'pronto' && situacao.estado === 'sem-login')
+          this.o.aoDesconectar?.(this.conta(c));
       });
-
-      this.cache = { em: agora, promessa };
-    }
-
-    await this.cache.promessa;
-    return this.registros.map((c) => this.conta(c));
+      this.cache.set(c.id, { em: this.agora(), promessa });
+      return promessa;
+    }));
+    if (geracao !== this.geracao) return this.listar(undefined, id);
+    return registros().map(c => this.conta(c));
   }
 
   unica(ia: Ia): boolean {
@@ -546,7 +565,7 @@ export class Contas {
   }
 
   ambiente(id: string): Record<string, string> {
-    return ambienteDa(this.registro(id));
+    return marcarConta(ambienteDa(this.registro(id)), id);
   }
 
   pasta(id: string): string {
@@ -556,7 +575,7 @@ export class Contas {
 
   processo(id: string, args: string[], cwd: string): ChildProcessWithoutNullStreams {
     const c = this.registro(id);
-    const bin = this.bins[c.ia];
+    const bin = this.bins[c.ia]();
     if (!bin || !c.ligada || this.logins.has(c.id)) throw new Error('Conta indisponível.');
     return this.abrir(bin, args, { cwd, env: ambienteCli(c), windowsHide: true });
   }
@@ -676,7 +695,7 @@ export class Contas {
 
   async entrar(ia: Ia, id?: string): Promise<InicioLogin> {
     conferirIa(ia);
-    const bin = this.bins[ia];
+    const bin = this.bins[ia]();
     if (!bin) throw new Error(`${TITULO[ia]} não está instalado neste computador.`);
 
     const atual = [...this.logins.values()].find((l) =>

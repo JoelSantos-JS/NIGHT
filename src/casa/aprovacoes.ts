@@ -30,7 +30,25 @@ export class Aprovacoes {
   constructor(private readonly store: CasaStore, private readonly eventos: Eventos, private readonly aoPedir?: (a: Aprovacao) => void, private readonly esperaMs = ESPERA_MS) {}
 
   /** Ao abrir: quem pediu antes de o DarkLune fechar não está mais esperando. */
-  async abrir(): Promise<void> { for (const a of await this.store.aprovacoes('esperando', 500)) await this.store.decidirAprovacao(a.id, 'venceu'); }
+  async abrir(): Promise<void> {
+    for (;;) {
+      const lote = await this.store.aprovacoes('esperando', 500);
+      for (const a of lote) await this.expirar(a);
+      if (lote.length < 500) break;
+    }
+  }
+
+  // Reabre o mesmo aviso só no painel. Nunca repassa detalhes ou reenvia pelo celular.
+  private async lembrar(a: Aprovacao, venceu: boolean) {
+    await this.store.avisar({ id: 'aprovar:' + a.id, tipo: venceu ? 'aprovacao-vencida' : 'aprovar', onde: 'inicio', titulo: a.bot,
+      texto: venceu ? 'A aprovação venceu. A ação não foi autorizada.' : 'A aprovação ainda espera sua resposta.' });
+    this.eventos.emitir({ tipo: 'mudou', o: 'avisos' });
+  }
+
+  private async expirar(a: Aprovacao) {
+    if (await this.store.decidirAprovacao(a.id, 'venceu')) await this.lembrar(a, true);
+    this.eventos.emitir({ tipo: 'mudou', o: 'aprovacoes' });
+  }
 
   /** `rascunho`: o que dá para corrigir no cartão. Se ele mudar, o próprio objeto fica com o texto novo. */
   async pedir(p: { bot: string; ferramenta: string; resumo: string; detalhe: string; origem?: Origem }, sinal?: AbortSignal, rascunho?: Rascunho): Promise<Decisao> {
@@ -44,13 +62,15 @@ export class Aprovacoes {
     return new Promise((ok) => {
       const fim = (r: Decisao) => {
         clearTimeout(t);
+        clearTimeout(lembrete);
         sinal?.removeEventListener('abort', desistiu);
         this.esperando.delete(a.id);
         this.pedidos.delete(a.id); this.rascunhos.delete(a.id); this.sinais.delete(a.id);
         ok(r);
       };
-      const vencer = () => { void this.store.decidirAprovacao(a.id, 'venceu').then(() => this.eventos.emitir({ tipo: 'mudou', o: 'aprovacoes' }), () => undefined); fim('venceu'); };
+      const vencer = () => { void this.expirar(a).catch(() => undefined); fim('venceu'); };
       const desistiu = () => vencer();
+      const lembrete = setTimeout(() => { void this.lembrar(a, false).catch(() => undefined); }, 3_600_000).unref();
       const t = setTimeout(vencer, this.esperaMs);
       t.unref();
       this.esperando.set(a.id, (sim, nota) => fim(sim ? 'sim' : nota ? { nao: nota } : 'nao'));
@@ -91,6 +111,8 @@ export class Aprovacoes {
     const sinal = this.sinais.get(id);
     if (sim && ateFim && sinal && a.ferramenta.includes('/')) this.liberadas.set(sinal, (this.liberadas.get(sinal) ?? new Set()).add(a.ferramenta));
     espera(sim, nota.trim().slice(0, 2000));
+    await this.store.lerAvisos({ id: 'aprovar:' + id });
+    this.eventos.emitir({ tipo: 'mudou', o: 'avisos' });
     if (peloDono && a.ferramenta !== 'enviar WhatsApp') this.aoDecidir?.(a, nota.trim().slice(0, 2000));
     this.eventos.emitir({ tipo: 'mudou', o: 'aprovacoes' });
     return a;

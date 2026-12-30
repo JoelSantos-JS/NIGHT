@@ -4,7 +4,7 @@ import { semTraduzir, icone, linhaDaObra, h, ler, fazer, estado, acao, liga, ava
 import { rotinas } from './rotinas.js';
 import { app, doAviso, resumo } from './app.js';
 import { IDIOMAS, idioma } from './idioma.js';
-import { listaDeMemorias } from './equipe.js';
+import { listaDeMemorias } from './memorias.js';
 import { tomDoSom } from './tom.js';
 import { whatsapp } from './whatsapp.js';
 import { contas } from './contas.js';

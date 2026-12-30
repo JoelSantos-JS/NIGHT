@@ -136,7 +136,7 @@ test('Ajustes inclui o cartão de voz com duas barras e retira ao sair', async (
   const itens = await lista();
   assert.deepEqual(itens.map(c => c.id), ['outra', 'chatgpt-voz']);
   const js = readFileSync('src/app/tela/consumo.js', 'utf8');
-  const cartao = runInNewContext(js.slice(js.indexOf('const local'), js.indexOf('export function consumoDasContas')) + '\ncartao',
+  const cartao = runInNewContext(js.slice(js.indexOf('const local'), js.indexOf('const periodo =')) + '\ncartao',
     { h: (...args: unknown[]) => args, marca: () => '', traduzir: (t: string) => t, semTraduzir: (f: () => void) => f() });
   const tela = JSON.stringify(cartao(itens[1]));
   for (const item of ['Conta da voz', 'Plano plus', '5 horas', 'Semana', '20%', '30%']) assert.ok(tela.includes(item));

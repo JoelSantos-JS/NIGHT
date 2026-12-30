@@ -1,13 +1,12 @@
 // DarkLune para computador. Três jeitos de usar: neste PC (servidor, banco e bots aqui dentro), entrando num servidor
 // pelo endereço, ou uma conta na nuvem (ainda não existe). Janela, bandeja, início com o Windows e atualização.
-import { app, BrowserWindow, desktopCapturer, dialog, ipcMain, Menu, nativeImage, session, shell, Tray } from 'electron';
+import { app, BrowserWindow, desktopCapturer, dialog, ipcMain, Menu, nativeImage, powerSaveBlocker, session, shell, Tray } from 'electron';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { atualizarQuandoLivre, conferirSaude } from './lib/atualizar.mjs';
 import { destino } from './lib/dono-do-link.mjs';
-import { abrirEntrar, INSTALAR } from './lib/entrar-cli.mjs';
 import { atualizarEquipe } from './lib/equipe.mjs';
 import { caminhos, copiarBanco, gravarAjustes, lerAjustes, pastaPronta, prepararPasta } from './lib/pasta.mjs';
 import { ambienteDoServidor, criarAtalhoDoNode, Servidor } from './lib/servidor.mjs';
@@ -21,11 +20,11 @@ const PROGRAMA = app.isPackaged ? path.join(process.resourcesPath, 'night') : pa
 const PASTA = process.env.NIGHT_PASTA ?? path.join(homedir(), 'Night');
 const ICONE = path.join(AQUI, 'recursos', 'icone.png');
 
-let janela = null; let bandeja = null; let servidor = null; let origem = null; let saindo = false; let recorte = null;
+let janela = null; let bandeja = null; let servidor = null; let origem = null; let saindo = false; let recorte = null; let acordado = null;
 
 app.setName(NOME);
 app.setPath('userData', path.join(app.getPath('appData'), 'Night'));
-if (process.platform === 'win32') app.setAppUserModelId('com.joelsantos.night');
+if (process.platform === 'win32') app.setAppUserModelId('com.darklune.app');
 if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', () => mostrar());
@@ -127,6 +126,11 @@ async function prepararAqui(avisar) {
   avisar('ligar', 'fazendo');
   servidor = new Servidor({
     programa: PROGRAMA, ambiente: ambienteDoServidor(c), execPath: process.execPath,
+    // O Windows dormia no meio do trabalho de um bot. Só segura enquanto há trabalho, e a tela pode apagar.
+    aoTrabalhar: (sim) => {
+      if (sim) acordado ??= powerSaveBlocker.start('prevent-app-suspension');
+      else if (acordado !== null) { powerSaveBlocker.stop(acordado); acordado = null; }
+    },
     // A ligação renova o token sem perder o microfone quando o servidor volta.
     aoMudar: async (m) => {
       if (m.motivo) dialog.showErrorBox(NOME, m.motivo);
@@ -141,8 +145,6 @@ async function prepararAqui(avisar) {
   return painelUrl;
 }
 
-const importar = (rel) => import(pathToFileURL(path.join(PROGRAMA, rel)).href);
-
 // ---------- O que a tela de montagem pode pedir ----------
 // Só ela: a página do DarkLune (ainda mais a de um servidor de fora) não fala com o computador por aqui.
 function daMontagem(nome, fn) {
@@ -152,14 +154,6 @@ function daMontagem(nome, fn) {
   });
 }
 daMontagem('preparar', async () => ({ painelUrl: await prepararAqui((passo, estado) => janela.webContents.send('passo', { passo, estado })) }));
-daMontagem('conexoes', async () => ({ lista: await (await importar('src/agents/conexoes.js')).verConexoes() }));
-daMontagem('entrar', async (agente) => {
-  const b = await importar('src/agents/research.js');
-  const bin = agente === 'claude' ? b.findClaudeBin() : agente === 'codex' ? b.findCodexBin() : null;
-  if (!bin) throw new Error('Não encontrei esse programa neste computador.');
-  return abrirEntrar(agente, bin);
-});
-daMontagem('instalar', async (agente) => { if (INSTALAR[agente]) await shell.openExternal(INSTALAR[agente]); return {}; });
 daMontagem('abrir', async () => { if (!servidor?.painelUrl) throw new Error('O DarkLune ainda não ligou.'); await abrirNight(servidor.painelUrl); menuDaBandeja(); procurarVersao(); return {}; });
 daMontagem('servidor', async (texto) => {
   const e = lerEndereco(texto);

@@ -76,6 +76,38 @@ describe('prova tirada da gravação (item 6)', () => {
     assert.ok(p.includes('escreveu p/a8.html'));
   });
 
+  test('ver_pagina só comprova a página final com sucesso, nos dois motores', () => {
+    const pasta = 'a'.repeat(310) + '/p';
+    const pronto = 'Status: pronto\nResultado: p/index.html\nProva: conferi';
+    for (const aberturas of [false, true]) {
+      const args = { pasta, ...(aberturas ? { aberturas } : {}) };
+      const claude = conf('design', [chama('Write', { file_path: 'p/index.html' }), chama('mcp__night__ver_pagina', args), fim(pronto)]);
+      const codex = (isError: boolean, texto = 'PASSOU') => conferirPorRegras({ bot: REGISTRO.bots.get('design')!, pedido: 'p', skills: [], falhou: false,
+        transcricao: lerJsonCodex([{ type: 'file_change', changes: [{ path: 'p/index.html' }] },
+          { type: 'mcp_tool_call', server: 'night', tool: 'ver_pagina', arguments: args, result: { isError, content: [{ type: 'text', text: texto }] } },
+          { type: 'agent_message', text: pronto }].map(item => l({ type: 'item.completed', item })).join('\n')) });
+      assert.equal(claude.veredito, aberturas ? 'continuar' : 'pronto');
+      assert.equal(codex(false).veredito, claude.veredito);
+      assert.notEqual(codex(true).veredito, 'pronto');
+      assert.equal(codex(false, 'NÃO PASSOU\nFALHOU contraste').veredito, 'continuar', 'reprovou sem erro de ferramenta');
+    }
+  });
+
+  test('o líder aproveita a página conferida pela parte até voltar a editar', () => {
+    const gravou = { type: 'file_change', changes: [{ path: 'p/index.html' }] };
+    const parte = { type: 'mcp_tool_call', server: 'night', tool: 'parte_com', arguments: { tipo: 'pagina' },
+      result: { structuredContent: { pagina: 'p' } } };
+    const ver = (...itens: object[]) => conferirPorRegras({ bot: REGISTRO.bots.get('design')!, pedido: 'p', skills: [], falhou: false,
+      transcricao: lerJsonCodex([...itens, { type: 'agent_message', text: 'Status: pronto\nResultado: p/index.html\nProva: conferida pela parte' }]
+        .map(item => l({ type: 'item.completed', item })).join('\n')) }).veredito;
+    assert.equal(ver(gravou, parte), 'pronto');
+    assert.equal(ver(gravou, parte, gravou), 'continuar');
+    const outra = { type: 'mcp_tool_call', server: 'night', tool: 'ver_pagina', arguments: { pasta: 'q' }, result: { content: [{ type: 'text', text: 'PASSOU' }] } };
+    assert.equal(ver(gravou, outra), 'continuar', 'a prova de outra página não serve');
+    const ruim = { ...outra, arguments: { pasta: 'p' }, result: { content: [{ type: 'text', text: 'NÃO PASSOU' }] } };
+    assert.equal(ver(gravou, ruim, outra), 'continuar', 'a outra página não apaga a reprovação desta');
+  });
+
   test('verificação que falhou por último não deixa dizer pronto; sem navegador (2) deixa; consertar e rodar de novo deixa', () => {
     const cmd = { command: 'node .claude/skills/verificar-design/scripts/verificar-pagina.mjs p' };
     const base = [chama('Skill', { skill: 'frontend-design' }), chama('Write', { file_path: 'p/index.html' })];
@@ -85,6 +117,26 @@ describe('prova tirada da gravação (item 6)', () => {
     assert.match(ruim.falta[0]!, /verificar-design rodou, ela falhou/);
     assert.equal(conf('design', [...base, chama('Bash', cmd, 'Exit code 2\nSEM NAVEGADOR'), f]).veredito, 'pronto');
     assert.equal(conf('design', [...base, chama('Bash', cmd, 'Exit code 1'), chama('Bash', cmd), f]).veredito, 'pronto');
+  });
+
+  test('uma volta só de texto não apaga a falha do verificador', () => {
+    const cmd = { command: 'node .claude/skills/verificar-design/scripts/verificar-pagina.mjs p' };
+    for (const modo of ['conversa', 'entrega'] as const) {
+      const anteriores = lerStreamClaude(chama('Bash', cmd, 'Exit code 1\nFALHOU contraste')).ferramentas;
+      const verificar = (uso: string) => conferirPorRegras({ modo, anteriores, bot: REGISTRO.bots.get('design')!,
+        pedido: 'p', skills: [], falhou: false, cobrado: true, jaFez: true,
+        transcricao: lerStreamClaude([uso, fim('Status: pronto\nResultado: feito\nProva: passou')].join('\n')) });
+      assert.equal(verificar('').veredito, 'continuar');
+      assert.equal(verificar(chama('Bash', cmd)).veredito, 'pronto');
+      const gravou = { nome: 'arquivo', alvo: 'p/index.html' };
+      const passou = { nome: 'comando', alvo: cmd.command };
+      anteriores.splice(0, anteriores.length, gravou);
+      assert.equal(verificar('').veredito, 'continuar', 'faltou conferir');
+      anteriores.push(passou);
+      assert.equal(verificar('').veredito, 'pronto', 'já conferiu');
+      anteriores.push(gravou);
+      assert.equal(verificar('').veredito, 'continuar', 'mudou depois de conferir');
+    }
   });
 
   test('arquivo citado no Resultado tem que existir na pasta; bot que só lê e link ficam de fora', () => {
@@ -119,12 +171,36 @@ describe('bot andando em círculo (item 8)', () => {
     assert.equal(rodar('claude', [1, 2, 3, 4, 5].flatMap((i) => [edita(i), verifica()])), null, 'consertar e conferir é trabalho');
   });
 
+  test('enquanto a parte trabalha, reler a pasta não é círculo, mas repetir outras ações ainda é', () => {
+    let ativa = true;
+    const detector = new DetectorDeCirculo('codex', () => ativa);
+    const listar = () => detector.linha(l({ type: 'item.completed', item: { type: 'command_execution', command: 'Get-ChildItem venda' } }));
+    for (let i = 0; i < 8; i++) assert.equal(listar(), null);
+    const alterar = () => detector.linha(l({ type: 'item.completed', item: { type: 'command_execution', command: 'node mudar.mjs && ls' } }));
+    for (let i = 0; i < 3; i++) assert.equal(alterar(), null);
+    assert.match(alterar()!, /mesma coisa/);
+    ativa = false;
+    for (let i = 0; i < 3; i++) assert.equal(listar(), null);
+    assert.match(listar()!, /mesma coisa/);
+  });
+
   test('mesmo erro 3 vezes (mudando só número) e 10 erros seguidos', () => {
     const e = (i: number) => chama('Bash', { command: `node t${i}.mjs` }, `Exit code 1 erro na linha ${i}`);
     assert.match(rodar('claude', [e(1), e(2), e(3)])!, /mesmo erro 3 vezes/);
     const letras = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'];
     assert.match(rodar('claude', letras.map((x) => chama('Bash', { command: x }, `falta ${x}`)))!, /10 erros seguidos/);
     assert.match(rodar('codex', letras.slice(0, 3).map((x) => l({ type: 'item.completed', item: { type: 'command_execution', command: x, exit_code: 1, aggregated_output: 'sem módulo' } })))!, /mesmo erro/);
+  });
+
+  test('buscas diferentes sem correspondência não são três falhas iguais', () => {
+    const buscas = ['rg alfa', 'grep beta a.txt', 'rg gama'];
+    const codex = (saida: string) => buscas.map(command => l({ type: 'item.completed', item: {
+      type: 'command_execution', command, exit_code: 1, aggregated_output: saida } }));
+    assert.equal(rodar('codex', codex('')), null);
+    assert.equal(rodar('claude', buscas.map(command => chama('Bash', { command }, 'Exit code 1'))), null);
+    assert.match(rodar('codex', codex('permission denied'))!, /mesmo erro/);
+    assert.match(rodar('claude', buscas.map(command => chama('Bash', { command }, 'Exit code 1\npermission denied')))!, /mesmo erro/);
+    assert.match(rodar('codex', Array(4).fill(codex('')[0]))!, /mesma coisa 4 vezes/);
   });
 
   /** Bot falso que escreve aos poucos e morre quando o sinal chega, como a CLI. */
@@ -158,6 +234,14 @@ describe('bot andando em círculo (item 8)', () => {
     const primeira = (await store.rodadas()).find((x) => x.volta === 0)!;
     assert.match(primeira.conferencia!.circulo!, /mesma coisa/);
     assert.equal(primeira.estado, 'falhou');
+  });
+
+  test('três buscas vazias distintas chegam à resposta em uma rodada', async () => {
+    const { runner } = montar(() => [...['a', 'b', 'c'].map(x => l({ type: 'item.completed', item: {
+      type: 'command_execution', command: 'rg ' + x, exit_code: 1 } })), resposta('Sem correspondência.\nStatus: pronto\nProva: três buscas')]);
+    const r = await runner.rodar('chefe', 'pesquise', { modo: 'conversa' });
+    assert.equal(r.rodadas, 1);
+    assert.equal(r.status, 'pronto');
   });
 
   test('em círculo de novo: para na segunda rodada e avisa o Joel', async () => {

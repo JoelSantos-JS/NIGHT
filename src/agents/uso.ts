@@ -6,6 +6,10 @@ import path from 'node:path';
 import { AsyncLocalStorage } from 'node:async_hooks';
 
 export interface UsoDeTokens {
+  bot?: string;
+  rotina?: string;
+  rodadaId?: string;
+  contaId?: string;
   /** chat, pesquisa, pesquisa-pc, bot:<nome>, juiz, transcricao, resumo-conversa... */
   origem: string;
   modelo: string;
@@ -15,6 +19,11 @@ export interface UsoDeTokens {
   /** Parte da entrada lida do cache. */
   cache: number;
 }
+
+// O ambiente de uma conta sabe de quem é, sem levar isso para o programa da IA.
+const donas = new WeakMap<object, string>();
+export const marcarConta = <T extends object>(env: T, id: string): T => { donas.set(env, id); return env; };
+export const contaDoAmbiente = (env?: object): string | undefined => env && donas.get(env);
 
 type Ouvinte = (u: UsoDeTokens) => void;
 const ouvintes = new Set<Ouvinte>();

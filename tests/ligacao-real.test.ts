@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test, type TestContext } from 'node:test';
 import { runInNewContext } from 'node:vm';
-import { CallComBots, conversaDaEquipe, type ControleDaLigacao, type DepsDaCall } from '../src/app/call.ts';
+import { CallComBots, conversaDaEquipe, gravarPapo, type ControleDaLigacao, type DepsDaCall } from '../src/app/call.ts';
 import { soCortaSom } from '../src/bots/intencao.ts';
 import { VozAoVivo } from '../src/app/voz-ao-vivo.ts';
 import { VozDireta } from '../src/app/voz-direta.ts';
@@ -16,6 +16,26 @@ const frases = [
   'Escreve aí três ganchos curtos de anúncio para um livro de receitas. Com calma — e me avisa quando terminar',
 ];
 const ciclo = () => new Promise<void>(ok => setImmediate(ok));
+
+test('uma fala já gravada no canal direto dispensa outra marca de leitura e consultas ao grupo', async () => {
+  let leituras = 0, rodadas = 0;
+  const casa = {
+    store: { lerCanal: async () => leituras++, canal: () => assert.fail('canal direto') },
+    conversas: {
+      paradoEm: 0, dizer: async () => ({ criadoEm: new Date().toISOString() }),
+      vez: async () => { rodadas++; return { texto: 'Pronto', estado: 'feita' }; },
+    },
+  } as unknown as Parameters<typeof conversaDaEquipe>[0];
+  const canal = 'bot:' + lead;
+  const responder = conversaDaEquipe(casa);
+  const controle = { aberta: () => true, presentes: () => [lead], mexer: async () => '' };
+  const mensagem = gravarPapo(casa)(canal, 1, 'voce', 'Confira');
+  await responder(canal, 'Confira', [lead], [lead], () => {}, { ...controle, mensagem });
+  assert.equal(leituras, 1);
+  await assert.rejects(responder(canal, 'Outro', [lead], [lead], () => {},
+    { ...controle, mensagem: Promise.resolve(null) }), /guardar a fala/);
+  assert.equal(rodadas, 1);
+});
 
 async function ligar(t: TestContext, responder: DepsDaCall['responder']) {
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
@@ -92,8 +112,32 @@ async function ligar(t: TestContext, responder: DepsDaCall['responder']) {
       fechar: (transcript: string) => enviar({ type: 'turn.done', turn: { ...turn, transcript } }),
     };
   }
-  return { V, call, abrir, lune: await abrir(lead), atualizar, gravadas, enviadas, acabou: () => acabou };
+  return { V, call, principal, abrir, lune: await abrir(lead), atualizar, gravadas, enviadas, acabou: () => acabou };
 }
+
+test('a primeira ferramenta avisa na tela uma vez, sem tomar a voz de dois trabalhos em paralelo', async t => {
+  const a = Promise.withResolvers<void>(), b = Promise.withResolvers<void>();
+  const { lune, principal, atualizar, enviadas } = await ligar(t, async (_, texto, __, ___, ____, controle) => {
+    controle.passo?.(lead, 'web_search');
+    controle.passo?.(lead, 'web_search');
+    await (texto === 'Confira vendas' ? a : b).promise;
+  });
+  const estados = () => principal.eventosDesde(0).flatMap(e => e.tipo === 'trabalho' ? [e.ativo] : []);
+  for (const texto of ['Confira vendas', 'Confira visitas']) {
+    lune.iniciar();
+    lune.entregar(texto);
+    lune.fechar(texto);
+    await atualizar();
+    assert.deepEqual(estados(), [true]);
+  }
+  a.resolve();
+  await atualizar();
+  assert.deepEqual(estados(), [true]);
+  b.resolve();
+  await atualizar();
+  assert.deepEqual(estados(), [true, false]);
+  assert.ok(!enviadas.some(s => s.includes('nada mais:')));
+});
 
 test('15,1 / 40,1 / 58,9 / 79,3 s: quatro entregas antes do fim aos 92,4 s', async t => {
   const pedidos: string[] = [];
@@ -593,6 +637,33 @@ test('Silêncio! preserva o trabalho em andamento e só libera a leitura na reto
   await atualizar(2500);
   await atualizar(1600);
   assert.equal(enviadas.filter(x => x.includes('Terminei a consulta')).length, 1);
+});
+
+test('turno sem áudio solta a voz do servidor sem confirmar a leitura', async t => {
+  const { principal, V, atualizar } = await ligar(t, async () => {});
+  const leitura = principal.dizer('Posso abrir?');
+  await atualizar();
+  const canal = V.canais[V.sessao];
+  V.pc.getReceivers = () => [];
+  canal.onmessage({ data: '{"type":"turn.created","turn":{"role":"assistant","id":"a1"}}' });
+  await atualizar();
+  assert.equal(principal.falandoAgora, true);
+  await atualizar(6000);
+  assert.equal(await leitura, false);
+  assert.equal(principal.falandoAgora, false);
+});
+
+test('a entrega de fundo vai à voz no mesmo ciclo quando a ligação está livre', async t => {
+  let entregar!: (texto: string) => void;
+  const { lune, atualizar, enviadas } = await ligar(t, async (_, __, ___, ____, _falar, controle) => {
+    entregar = controle.resultado!;
+  });
+  lune.iniciar();
+  lune.entregar(JSON.stringify({ tarefa: true, silencio: false, fala: 'Confira vendas' }));
+  await atualizar();
+  entregar('Foram oito vendas.');
+  await atualizar();
+  assert.match(enviadas.at(-1)!, /Foram oito vendas/);
 });
 
 for (const perderAviso of [false, true]) test('após Silêncio! o resultado espera sem duplicar, primeiro aviso perdido = ' + perderAviso, async t => {

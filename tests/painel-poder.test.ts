@@ -80,7 +80,7 @@ test('exclusão com um sim, inclusive arquivado, preserva os outros e não herda
     assert.equal((await c.ler('tarefas')).tarefas.length, 0);
     await c.fazer('bot-salvar', { ficha: ficha(bot) });
     const fichaNova = await c.ler('bot', { nome: bot });
-    assert.deepEqual(fichaNova.memorias, []);
+    assert.deepEqual(await c.ler('memorias', { bot }), []);
     assert.deepEqual(fichaNova.regras, []);
     await c.fazer('bot-apagar', { bot });
     assert.ok(!existsSync(join(c.pastaBots, bot)));

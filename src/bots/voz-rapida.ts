@@ -1,5 +1,7 @@
 // Um processo por conta na ligação. Só o DarkLune conhece o token, que muda a cada fala.
+import { avisoDeLotacao, livre, lotou } from '../agents/lotacao.ts';
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { CONTINUA } from './chat-codex.ts';
 import { SEM_FERRAMENTAS, type RpcCliente, type RpcMensagem } from '../app/voz-ao-vivo.ts';
 import type { Saida } from './runner.ts';
 
@@ -8,7 +10,7 @@ export type PortaVoz = (token: string, pedido: { id: number; method: string; par
 interface Fala {
   bot: string; web?: boolean; modelo: string; prompt: string; texto: string; imagens?: string[];
   sinal: AbortSignal; token?: string; porta?: PortaVoz; sair(linha: string): void; aoPesquisar?(): void;
-  tempo: number; esperando(): boolean; externa?(): boolean;
+  tempo: number; /** Espera pelo primeiro sinal da IA. */ silencio?: number; esperando(): boolean; externa?(): boolean;
 }
 interface Ferramenta { name: string; description?: string; inputSchema: object }
 interface Resultado { structuredContent?: unknown; isError?: boolean; content?: { type: string; text?: string; data?: string; mimeType?: string }[] }
@@ -125,7 +127,7 @@ export class VozRapida {
   /** Devolve o texto dos achados, ou vazio se a busca não respondeu. */
   private async buscar(modelo: string, pergunta: string, sinal: AbortSignal, escrever: (e: object) => void): Promise<string> {
     const r = await this.rpc.pedir('thread/start', {
-      cwd: this.pasta, model: modelo, modelProvider: 'openai', ephemeral: true, sandbox: 'read-only', approvalPolicy: 'never',
+      cwd: this.pasta, model: livre(modelo), modelProvider: 'openai', ephemeral: true, sandbox: 'read-only', approvalPolicy: 'never',
       baseInstructions: INSTRUCAO_DA_BUSCA, developerInstructions: '', dynamicTools: [], environments: [],
       config: { mcp_servers: this.semMcp, web_search: 'live', features: SEM_FERRAMENTAS, agents: { enabled: false } },
     }, 8000);
@@ -186,6 +188,8 @@ export class VozRapida {
     const concluir = (erro = '', morto = false, limite = false) => {
       if (terminou) return;
       terminou = true;
+      clearTimeout(calado);
+      clearTimeout(tropeco);
       buscas.abort();
       this.ativos.delete(threadId);
       if (erro || morto || !resposta || f.externa?.()) this.soltar(f.bot, fio);
@@ -195,6 +199,35 @@ export class VozRapida {
     const cortar = () => {
       if (turnId) void rpc.pedir('turn/interrupt', { threadId, turnId }, 2000).catch(() => {});
       concluir('', true);
+    };
+    // Com o servidor lotado, o Codex dorme minutos antes de tentar de novo. Um pedido novo no mesmo fio é atendido na hora.
+    let tropeco: NodeJS.Timeout | undefined, calado: NodeJS.Timeout | undefined, retomando = false, retomadas = 0, modelo: string | undefined = f.modelo;
+    const paciencia = (f.silencio ?? 20_000) / 6;
+    let final = false;
+    const vigiarTropeco = (lotado: boolean) => {
+      clearTimeout(tropeco);
+      if (retomadas >= 4) return;
+      if (lotado) lotou(modelo);
+      const outro = lotado && livre(modelo) !== modelo;
+      tropeco = setTimeout(async () => {
+        retomando = true;
+        // Uma ferramenta no meio do caminho termina antes, para o turno novo saber o que ela fez.
+        await Promise.allSettled(pendentes);
+        if (terminou) return;
+        retomadas++;
+        clearTimeout(calado);
+        calado = setTimeout(() => concluir('O Codex não respondeu.'), 3000);
+        void rpc.pedir('turn/interrupt', { threadId, turnId }, 2000).catch(() => concluir('O Codex não respondeu.'));
+      }, outro ? 200 : paciencia * 2 ** retomadas);
+    };
+    // Quem está na ligação não espera uma conexão muda, nem uma resposta que começou e travou: outro caminho refaz o pedido.
+    const esperarSinal = (vezes = 1) => {
+      clearTimeout(calado);
+      calado = setTimeout(() => {
+        if (turnId) void rpc.pedir('turn/interrupt', { threadId, turnId }, 2000).catch(() => {});
+        // A resposta final já chegou e só faltou o aviso de fim: ela vale.
+        concluir(final ? '' : 'A IA não deu sinal.');
+      }, (f.silencio ?? 20_000) * vezes);
     };
     const chamadas = new Set<string>();
     const pendentes = new Set<Promise<void>>();
@@ -235,16 +268,35 @@ export class VozRapida {
         if (m.id !== undefined) rpc.responderErro(m.id, -32601, 'Rodada encerrada.');
         return;
       }
+      if (p.item ? (p.item as { type: string }).type !== 'userMessage' : m.method!.startsWith('item/') || m.method === 'turn/completed') {
+        if (!pendentes.size && m.id === undefined && !retomando) esperarSinal(2);
+        clearTimeout(tropeco);
+      }
+      if (m.method === 'error' && p.willRetry) return vigiarTropeco(avisoDeLotacao(p.error));
+      if (m.method === 'turn/completed' && retomando) {
+        retomando = false;
+        if (turno?.status === 'interrupted') {
+          turnId = '';
+          return iniciar([{ type: 'text', text: CONTINUA, text_elements: [] }]);
+        }
+      }
       if (m.id !== undefined) {
         if (m.method !== 'item/tool/call') return rpc.responderErro(m.id, -32601, 'Sem autorização.');
+        // A ferramenta pode estar esperando o dono decidir um cartão.
+        clearTimeout(calado);
         const tarefa = chamar(m.id, p).catch(() => concluir('A ferramenta não respondeu.'));
         pendentes.add(tarefa);
-        void tarefa.finally(() => pendentes.delete(tarefa));
+        void tarefa.finally(() => {
+          pendentes.delete(tarefa);
+          if (!terminou && !pendentes.size) esperarSinal(2);
+        });
       } else if (m.method === 'item/completed') {
         const item = p.item as { type: string; text?: string; phase?: string };
         if (item?.type === 'agentMessage' && item.text && item.phase !== 'commentary') {
           resposta = true;
           escrever({ type: 'item.completed', item: { type: 'agent_message', text: item.text } });
+          final = item.phase === 'final_answer';
+          if (final && !pendentes.size && !retomando) esperarSinal(.25);
         }
       } else if (m.method === 'thread/tokenUsage/updated') {
         const t = (p.tokenUsage as { total: { inputTokens: number; cachedInputTokens: number; outputTokens: number } })?.total;
@@ -265,14 +317,16 @@ export class VozRapida {
       if (!f.esperando()) restante -= passo;
       if (restante <= 0) cortar();
     }, passo);
-    void rpc.pedir('turn/start', { threadId, effort: 'low', input: [
-      { type: 'text', text: f.texto, text_elements: [] }, ...(f.imagens ?? []).map(path => ({ type: 'localImage', path })),
-    ] }, 8000).then(r => {
-      const id = (r.turn as Turno)?.id;
-      if (!id) return concluir('Rodada sem identificação.');
-      if (terminou && !turnId) void rpc.pedir('turn/interrupt', { threadId, turnId: id }).catch(() => {});
-      turnId = id;
-    }).catch(() => concluir('O Codex não iniciou a rodada.'));
+    const iniciar = (input: object[]) => {
+      esperarSinal();
+      void rpc.pedir('turn/start', { threadId, model: modelo = livre(f.modelo), effort: 'low', input }, 8000).then(r => {
+        const id = (r.turn as Turno)?.id;
+        if (!id) return concluir('Rodada sem identificação.');
+        if (terminou && !turnId) void rpc.pedir('turn/interrupt', { threadId, turnId: id }).catch(() => {});
+        turnId = id;
+      }).catch(() => concluir('O Codex não iniciou a rodada.'));
+    };
+    iniciar([{ type: 'text', text: f.texto, text_elements: [] }, ...(f.imagens ?? []).map(path => ({ type: 'localImage', path }))]);
     try { return await fim.promise; }
     finally { clearInterval(timer); f.sinal.removeEventListener('abort', cortar); }
   }

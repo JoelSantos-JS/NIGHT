@@ -4,13 +4,13 @@
 // Fica na pasta de dados (NIGHT_DATA/bots-regras.json), fora do repositório e fora das pastas em que os bots
 // escrevem. Só a conversa do Joel (origem 'dono') cria ou tira: tela, voz ao vivo e texto de bot não.
 
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { termos } from '../casa/busca.ts';
 
 export interface RegraDoDono {
-  texto: string; em: string;
+  texto: string; em: string; canal?: string; editadaEm?: string;
   /** Veio de uma correção na conversa: o que ele disse, e a conferência que impede o erro de voltar. */
   id?: string; correcao?: string; confere?: Confere;
   /** Quantas vezes a conferência pegou o erro antes de o Joel ver, e a última. */
@@ -76,7 +76,11 @@ export class RegrasDoDono {
     if (!existsSync(this.arquivo)) return {};
     // Arquivo estragado não pode sumir com as regras em silêncio: quem chama vê o erro.
     const v = JSON.parse(readFileSync(this.arquivo, 'utf8')) as Record<string, RegraDoDono[]>;
-    return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return {};
+    // Id estável também antes da primeira gravação de um arquivo antigo.
+    for (const [bot, lista] of Object.entries(v)) for (const r of lista)
+      r.id ??= createHash('sha256').update(JSON.stringify([bot, r.em, r.texto])).digest('hex').slice(0, 16);
+    return v;
   }
 
   private gravar(v: Record<string, RegraDoDono[]>): void {
@@ -87,9 +91,9 @@ export class RegrasDoDono {
   }
 
   /** As que valem para este bot no prompt: primeiro as de todos, depois as dele. */
-  doBot(bot: string): string[] {
+  doBot(bot: string, ids?: string[]): string[] {
     const v = this.ler();
-    return [...(v[TODOS] ?? []), ...(v[bot] ?? [])].map((r) => r.texto);
+    return [...(v[TODOS] ?? []), ...(v[bot] ?? [])].map((r) => { ids?.push(r.id!); return r.texto; });
   }
 
   /** Só as deste bot (ou de TODOS), para a tela. */
@@ -103,28 +107,46 @@ export class RegrasDoDono {
     const lista = v[bot] ?? [];
     if (lista.some((r) => r.texto.toLowerCase() === limpo.toLowerCase())) return `${quem(bot)} já tem essa regra.`;
     if (lista.length >= MAX_REGRAS) return `${quem(bot)} já tem ${MAX_REGRAS} regras. Tire uma antes.`;
-    this.gravar({ ...v, [bot]: [...lista, { texto: limpo, em: this.agora().toISOString() }] });
+    this.gravar({ ...v, [bot]: [...lista, { id: randomUUID().slice(0, 16), texto: limpo, em: this.agora().toISOString() }] });
     return `Anotei para ${quem(bot).replace(/^O /, 'o ').replace(/^T/, 't')}: "${limpo}". Vale a partir do próximo pedido.`;
   }
 
   /** Aprende com uma correção. Junta com a regra parecida em vez de empilhar. */
-  aprender(bot: string, r: { texto: string; correcao: string; confere?: Confere; troca?: string }): { id: string; nova: boolean } {
+  aprender(bot: string, r: { canal?: string; texto: string; correcao: string; confere?: Confere; troca?: string }): { id: string; nova: boolean; versao: string; texto: string } {
     const texto = r.texto.replace(/\s+/g, ' ').trim();
     if (texto.length < 8) throw new Error('escreva a regra inteira, em uma frase');
     if (texto.length > MAX_LETRAS) throw new Error(`a regra passou de ${MAX_LETRAS} letras`);
     const v = this.ler(); const lista = v[bot] ?? [];
     const antes = lista.find((x) => (r.troca && x.id === r.troca) || liso(x.texto) === liso(texto));
     if (!antes && lista.length >= MAX_REGRAS) throw new Error(`já são ${MAX_REGRAS} regras: junte duas parecidas, mandando em "troca" o id da que esta substitui`);
-    const nova: RegraDoDono = { ...(antes ?? {}), id: antes?.id ?? randomUUID().slice(0, 8), texto, em: this.agora().toISOString(), correcao: r.correcao.replace(/\s+/g, ' ').trim().slice(0, 300), ...(r.confere ? { confere: r.confere } : {}) };
+    const nova: RegraDoDono = { ...(antes ?? {}), canal: r.canal, id: antes?.id ?? randomUUID().slice(0, 8), texto, em: this.agora().toISOString(), correcao: r.correcao.replace(/\s+/g, ' ').trim().slice(0, 300), ...(r.confere ? { confere: r.confere } : {}) };
+    if (antes) nova.editadaEm = nova.em;
     this.gravar({ ...v, [bot]: antes ? lista.map((x) => (x === antes ? nova : x)) : [...lista, nova] });
-    return { id: nova.id!, nova: !antes };
+    return { id: nova.id!, nova: !antes, versao: nova.em, texto };
+  }
+
+  corrigir(id: string, texto: string) {
+    const v = this.ler();
+    const lista = Object.values(v).find(l => l.some(r => r.id === id));
+    const regra = lista?.find(r => r.id === id);
+    if (!lista || !regra || !texto.trim() || texto.length > MAX_LETRAS) return false;
+    if (texto.trim() === regra.texto) return true;
+    if (lista.some(r => r !== regra && liso(r.texto) === liso(texto.trim()))) return false;
+    // O teste automático conferia o texto antigo.
+    lista[lista.indexOf(regra)] = { id, texto: texto.trim(), em: regra.em, canal: regra.canal, editadaEm: this.agora().toISOString() };
+    this.gravar(v);
+    return true;
   }
 
   /** Desfaz o que foi aprendido, onde estiver. */
-  esquecer(id: string): string {
+  esquecer(id: string, original?: string, versao?: string): string {
     const v = this.ler();
     const b = Object.keys(v).find((k) => v[k]!.some((r) => r.id === id));
     if (!b) return 'Isso já não estava guardado.';
+    const atual = v[b]!.find(r => r.id === id)!;
+    if (original !== undefined && (atual.texto !== original || (versao ? (atual.editadaEm ?? atual.em) !== versao : atual.editadaEm))) {
+      return 'A regra mudou depois desta mensagem. Mantive a versão atual.';
+    }
     this.gravar({ ...v, [b]: v[b]!.filter((r) => r.id !== id) });
     return 'Desfiz: não vale mais.';
   }

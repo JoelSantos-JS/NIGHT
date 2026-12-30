@@ -12,7 +12,7 @@ import { Rodada } from '../aprendizado/leitores.ts';
 import { agentEnv } from '../agents/env.ts';
 import { lerJsonCodex } from '../bots/transcricao.ts';
 import { findClaudeBin, findCodexBin } from '../agents/research.ts';
-import { contarUso, usoDoClaude, usoDoCodex } from '../agents/uso.ts';
+import { contaDoAmbiente, contarUso, usoDoClaude, usoDoCodex } from '../agents/uso.ts';
 import { mmss } from './legendas.ts';
 
 export interface QuadroVisto {
@@ -74,7 +74,8 @@ export function lerVisao(texto: string, quadros: { t: number }[]): QuadroVisto[]
 export class OlhoCodex implements Olho, Leitor {
   readonly processo = true;
   readonly id: string;
-  constructor(private readonly executar: Executar, private readonly modelo = process.env.NIGHT_VISAO_CODEX_MODEL, private readonly bin = findCodexBin(), private readonly conta?: () => Record<string, string>) {
+  private get bin() { return this.binario === undefined ? findCodexBin() : this.binario; }
+  constructor(private readonly executar: Executar, private readonly modelo = process.env.NIGHT_VISAO_CODEX_MODEL, private readonly binario?: string | null, private readonly conta?: () => Record<string, string>) {
     this.id = 'codex:' + (modelo || 'padrao');
   }
 
@@ -86,15 +87,16 @@ export class OlhoCodex implements Olho, Leitor {
   async ler(prompt: string, pasta: string, imagens: string[], sinal: AbortSignal) {
     sinal.throwIfAborted();
     if (!this.bin) throw new Error('Codex não encontrado para ver o vídeo.');
+    const conta = this.conta?.();
     const s = await this.executar({
-      bin: this.bin, cwd: pasta, env: { ...agentEnv(), ...this.conta?.() },
+      bin: this.bin, cwd: pasta, env: { ...agentEnv(), ...conta },
       args: ['exec', '--json', '--ephemeral', '--skip-git-repo-check', '--sandbox', 'read-only',
         '-c', 'web_search="disabled"', '-c', 'mcp_servers={}', ...(this.modelo ? ['--model', this.modelo] : []),
         ...['shell_tool', 'unified_exec', 'apps', 'plugins', 'hooks', 'multi_agent', 'js_repl', 'memories', 'view_image'].flatMap(f => ['-c', 'features.' + f + '=false']),
         ...imagens.map(q => '--image=' + path.resolve(q)), prompt],
     }, sinal);
     const uso = usoDoCodex(s.stdout);
-    if (uso) contarUso({ origem: 'visao', modelo: this.id, ...uso });
+    if (uso) contarUso({ origem: 'visao', modelo: this.id, contaId: s.contaId ?? contaDoAmbiente(conta), ...uso });
     // A transcrição curta do bot cortaria o JSON no meio de um quadro.
     const resultado = lerJsonCodex(s.stdout, 100_000).resultado;
     if (s.code !== 0 || !resultado) throw new Error('O Codex não conseguiu ver os quadros do vídeo.');
@@ -106,7 +108,8 @@ export class OlhoCodex implements Olho, Leitor {
 export class OlhoClaude implements Olho, Leitor {
   readonly processo = true;
   readonly id: string;
-  constructor(private readonly executar: Executar, readonly modelo = process.env.NIGHT_VISAO_MODEL ?? 'haiku', private readonly bin = findClaudeBin(), private readonly conta?: () => Record<string, string>) {
+  private get bin() { return this.binario ?? findClaudeBin(); }
+  constructor(private readonly executar: Executar, readonly modelo = process.env.NIGHT_VISAO_MODEL ?? 'haiku', private readonly binario?: string, private readonly conta?: () => Record<string, string>) {
     this.id = `claude:${modelo}`;
   }
 
@@ -118,6 +121,7 @@ export class OlhoClaude implements Olho, Leitor {
   async ler(prompt: string, pasta: string, imagens: string[], sinal: AbortSignal) {
     sinal.throwIfAborted();
     const temp = mkdtempSync(path.join(tmpdir(), 'night-visao-'));
+    const conta = this.conta?.();
     try {
       const s = await this.executar({
         bin: this.bin,
@@ -125,12 +129,12 @@ export class OlhoClaude implements Olho, Leitor {
           ...(imagens.length ? ['--allowedTools', ...imagens.map(f => 'Read(./' + path.basename(f) + ')')] : []),
           '--disallowedTools', 'Bash', 'Edit', 'Write', 'WebFetch', 'WebSearch',
           '--strict-mcp-config', '--setting-sources', 'project', '--output-format', 'json', '--no-session-persistence'],
-        cwd: pasta, env: { ...agentEnv(), ...this.conta?.(), TMPDIR: temp, CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' },
+        cwd: pasta, env: { ...agentEnv(), ...conta, TMPDIR: temp, CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' },
       }, sinal);
       let j: { result?: string; is_error?: boolean } = {};
       try { j = JSON.parse(s.stdout); } catch { /* erro abaixo */ }
       const uso = usoDoClaude(j);
-      if (uso) contarUso({ origem: 'visao', modelo: this.id, ...uso });
+      if (uso) contarUso({ origem: 'visao', modelo: this.id, contaId: s.contaId ?? contaDoAmbiente(conta), ...uso });
       if (s.code !== 0 || j.is_error || !j.result) throw new Error(`o modelo de visão falhou: ${(j.result ?? s.stderr ?? '').trim().slice(-200) || `código ${s.code}`}`);
       return j.result;
     } finally {
@@ -152,7 +156,7 @@ export function leitoresDaCasa(executar: Executar, contas: Pick<Contas, 'escolhe
     if (!sinal.aborted && (r.code !== 0 || /"is_error"\s*:\s*true/.test(r.stdout)) && limiteDaCli(r.stdout, r.stderr)) {
       contas.limite(c.id, contas.lerLimite(r.stdout + '\n' + r.stderr) ?? undefined);
     }
-    return r;
+    return { ...r, contaId: c.id };
   };
   const claude = typeof modo === 'function' ? modo(pelaConta('claude'))
     : new OlhoClaude(pelaConta('claude'), modo ? process.env.NIGHT_APRENDER_CLAUDE_MODEL || 'sonnet' : undefined);

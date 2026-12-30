@@ -208,3 +208,17 @@ test('cópia impossível reabre a versão anterior e explica. A saúde exige con
   for (const banco of [true, false]) assert.equal(await conferirSaude('http://127.0.0.1/painel',
     async (u: URL) => { assert.equal(u.pathname, '/api/casa/saude'); return Response.json({ vivo: true, banco }); }), banco);
 });
+
+test('o aplicativo sabe quando há trabalho, uma vez por mudança, e solta quando o servidor cai', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout', 'setInterval'] });
+  let filho: any;
+  t.mock.method(childProcess, 'fork', () => filho = Object.assign(new EventEmitter(), { connected: true, kill() {}, send: () => filho.emit('close', 0) }));
+  const mudou: boolean[] = [];
+  const s = new Servidor({ programa: pasta(t), ambiente: {}, aoTrabalhar: (sim: boolean) => mudou.push(sim) });
+  const abriu = s.iniciar();
+  filho.emit('message', { tipo: 'pronto', painelUrl: 'http://localhost/' });
+  await abriu;
+  for (const trabalhando of [false, true, true, false, false, true]) filho.emit('message', { tipo: 'vivo', trabalhando });
+  await s.parar();
+  assert.deepEqual(mudou, [true, false, true, false]);
+});

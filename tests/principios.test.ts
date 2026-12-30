@@ -182,7 +182,7 @@ test('cartão anota motivo e não atribui liberação automática ou cancelament
   const { decisoes } = montar(t);
   let i = 0;
   const pedido = { ferramenta: 'serviço/ação', resumo: 'Enviar arquivo?', detalhe: '', bot: 'design' };
-  const store = { pedirAprovacao: async () => ({ ...pedido, id: String(++i) }),
+  const store = { lerAvisos: async () => {}, pedirAprovacao: async () => ({ ...pedido, id: String(++i) }),
     decidirAprovacao: async (id: string, estado: string) => ({ ...pedido, id, estado, decididoEm: '2030' }) } as unknown as CasaStore;
   const a = new Aprovacoes(store, new Eventos());
   a.aoDecidir = (x: Aprovacao, nota) => decisoes.registrar([cartao(x, nota)]);

@@ -165,13 +165,14 @@ test('limite do Codex tenta a outra conta', async t => {
   assert.deepEqual(chamadas.map(c => c.bin), ['codex', 'codex']);
 });
 
-test('voz com conta pronta não abre processos para listar contas', async t => {
+test('voz e chat com conta pronta não abrem processos para listar contas', async t => {
   let consultas = 0;
   const { runner, chamadas } = montar(t, {
     conta: motor => motor === 'codex' ? { id: 'codex-padrao', env: {} } : null,
     contas: async () => { consultas++; return contas; },
   });
   await runner.rodar(nome, 'oi', voz);
+  await runner.rodar(nome, 'oi', conversa);
   assert.equal(consultas, 0);
   assert.equal(chamadas[0]!.bin, 'codex');
 });
@@ -183,6 +184,9 @@ test('o convidado não ganha terminal, escrita, porta nem sessão', async t => {
   assert.equal(c.bin, 'claude');
   assert.doesNotMatch(c.args[c.args.indexOf('--tools') + 1]!, /Write|Edit|Bash/);
   assert.ok(c.args.includes('--no-session-persistence'));
+  assert.ok(c.args.some(a => a.startsWith('Pedido do convidado:')));
+  const sistema = c.args.join('\n') + (c as { sistema?: string }).sistema;
+  assert.doesNotMatch(sistema, /Pedido do Joel:/);
 });
 
 test('o conferidor de entrega usa Codex e respeita o modo desligado', () => {

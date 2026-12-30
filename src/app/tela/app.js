@@ -81,6 +81,9 @@ function itemDeConversa(c, classe = '') {
 
 export function lado() {
   const r = app.resumo;
+  const abrindo = r.primeiroUso && (!app.tela || app.tela === 'inicio' || app.tela === 'comeco');
+  $('#app').classList.toggle('primeiro-uso', !!abrindo);
+  if (abrindo) { trocar($('#lado')); trocar($('#barra')); return; }
   const porData = (l) => l.sort((a, b) => (b.ultima?.em || '').localeCompare(a.ultima?.em || '') || a.nome.localeCompare(b.nome));
   const chefia = r.canais.find((c) => c.tipo === 'direto' && app.bot(c.nome).comanda);
   const grupos = porData(r.canais.filter((c) => c.tipo === 'grupo')); const diretos = porData(r.canais.filter((c) => c.tipo === 'direto' && c.id !== 'night' && c !== chefia));

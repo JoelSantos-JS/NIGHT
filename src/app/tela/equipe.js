@@ -1,6 +1,7 @@
 // Equipe: todos os bots, a página de cada um (o que ele é, sabe, pode e gastou) e criar um novo.
 import { h, ler, fazer, subir, acao, avatar, cabeca, campo, texto, area, escolha, liga, varias, janela, confirmar, vazio, quando, mil, recado, iconeBtn, tamanho, trocar, nomeDe, icone } from './nucleo.js';
 import { app, desenhar, resumo, faseDe } from './app.js';
+import { listaDeMemorias, linhaDeRegra } from './memorias.js';
 import { editorDeRotina, linhaDeRotina } from './rotinas.js';
 import { andamento, dado } from './principios.js';
 
@@ -90,27 +91,6 @@ async function formulario(f, salvar, novo) {
     h('div.acoes', acao('b.forte', novo ? 'Criar bot' : 'Salvar', () => salvar({ ...f, nome: nome.value.trim(), titulo: titulo.value, motor: motor.value.startsWith('ia:') ? 'claude' : motor.value, provedor: motor.value.startsWith('ia:') ? motor.value.slice(3) : '', modelo: modelo.value.trim(), reserva: reserva.value, autonomia: aut.value, voz: voz.value, cor: corMexida ? cor.value : '', icone: ico.value.trim(), limiteMes: lim.value ? Number(lim.value) * 1000 : null, web: web.i.checked, navegador: nav.i.checked, criaBots: cria.i.checked, skills: hab.valores(), podeFalarCom: fala.valores(), conectores: con.valores(), secoes: { ...f.secoes, ...Object.fromEntries(Object.entries(s).map(([k, e]) => [k, e.value])) } }))));
 }
 
-/** A regra que o programa confere sozinho, e quantas vezes ela já segurou o erro. */
-const selosDaRegra = (r) => (r.confere ? h('small', h('span.selo.vivo-s', 'confere sozinho'), r.pegou ? (r.pegou === 1 ? ' segurou o erro 1 vez' : ` segurou o erro ${r.pegou} vezes`) : '') : null);
-export function listaDeMemorias(ms, bot, refaz) {
-  const t = texto('', { maxLength: 500, placeholder: bot ? 'Algo que ele deve saber sempre' : 'Algo que todos devem saber' });
-  const resumos = ms.filter(m => m.origem === 'resumo');
-  const outras = ms.filter(m => m.origem !== 'resumo');
-  const lista = (itens) => h('ul.memorias', itens.map(m => h('li',
-    h('div', m.canal && h('strong', nomeDe(m.canal), m.fio && ' · ' + m.fio.slice(0, 8)), h('p', m.texto),
-      h('small', m.canal ? quando(m.criadoEm) : `${m.bot ? '' : 'todos, '}${m.origem === 'bot' ? 'aprendeu sozinho' : 'você ensinou'}, ${quando(m.criadoEm)}`)),
-    iconeBtn('docs', 'Mudar', () => {
-      const e = area(m.texto, m.canal ? { rows: 10, maxLength: 1600 } : { rows: 3, maxLength: 500 });
-      janela('Mudar memória', f => [e, h('div.acoes.fim', acao('b.forte', 'Salvar', async () => {
-        await fazer('memoria-mudar', { id: m.id, texto: e.value }); f(); await refaz();
-      }))]);
-    }),
-    iconeBtn('x', 'Esquecer', async () => { const r = await fazer('memoria-tirar', { id: m.id }); await refaz(); return r; }))));
-  return [h('form.em-linha', { onsubmit: async (e) => { e.preventDefault(); if (!t.value.trim()) return; try { await fazer('memoria-por', { texto: t.value, bot }); await refaz(); } catch (er) { recado(er.message, true); } } }, t, h('button.b', 'Guardar')),
-    outras.length ? lista(outras) : !resumos.length && h('p.sub', 'Nada guardado ainda. Ele guarda sozinho o que serve para depois, e você pode ensinar aqui.'),
-    resumos.length ? [h('h3', 'Resumos das conversas'), h('p.sub', 'Cada resumo só vale na conversa de origem.'), lista(resumos)] : null];
-}
-
 export async function paginaDoBot(v, nome, aba = 'geral') {
   const pinta = async () => {
     const d = await ler('bot', { nome }); const f = d.ficha; const b = app.bot(nome);
@@ -133,11 +113,11 @@ export async function paginaDoBot(v, nome, aba = 'geral') {
         h('section.quadro', h('h2', 'Tirar da equipe'), h('p.sub', 'A pasta dele fica guardada e a conversa continua no histórico.'), acao('b.perigo', 'Tirar da equipe', async () => { if (!(await confirmar(`Tirar ${nomeDe(nome)} da equipe?`, 'As rotinas dele param e quem pedia trabalho a ele deixa de pedir. A pasta fica guardada.', 'Tirar', true))) return; const r = await fazer('bot-guardar', { bot: nome }); await resumo(); app.ir('#/equipe'); return r; })));
     } else if (aba === 'memoria') {
       const regra = texto('', { maxLength: 500, placeholder: 'Nunca use a palavra garantido' });
-      c = h('div.estreita', h('section.quadro', h('h2', 'O que ele sabe'), listaDeMemorias(d.memorias, nome, pinta)),
+      c = h('div.estreita', h('section.quadro', h('h2', 'O que ele sabe'), listaDeMemorias(await ler('memorias', { bot: nome }), nome, pinta)),
         h('section.quadro', h('h2', 'O que ele aprendeu com você'), h('p.sub', 'Corrigiu na conversa? A regra aparece aqui sozinha. Com o selo, o programa confere antes de você ver.'), h('form.em-linha', { onsubmit: async (e) => { e.preventDefault(); try { recado((await fazer('regra-por', { bot: nome, texto: regra.value })).texto); await pinta(); } catch (er) { recado(er.message, true); } } }, regra, h('button.b', 'Pôr regra')),
-          h('ul.memorias', d.regras.map((r, i) => h('li', h('div', h('p', r.texto), r.correcao ? h('small', `Você disse: ${r.correcao}`) : null, selosDaRegra(r)), iconeBtn('x', 'Tirar regra', async () => { const x = await fazer('regra-tirar', { bot: nome, numero: i + 1 }); await pinta(); return x; }))), d.regrasDeTodos.map((r) => h('li', h('div', h('p', r.texto), h('small', 'vale para todos'), selosDaRegra(r)))))));
+          h('ul.memorias', d.regras.map(r => linhaDeRegra(r, pinta, nome)), d.regrasDeTodos.map(r => linhaDeRegra({ ...r, todos: true }, pinta, nome)))));
     } else if (aba === 'rotinas') {
-      c = h('div.estreita', h('section.quadro', h('div.quadro-t', h('h2', 'Rotinas'), acao('b', 'Nova rotina', () => { editorDeRotina({ bot: nome }, pinta); })), d.rotinas.length ? d.rotinas.map((r) => linhaDeRotina(r, pinta)) : h('p.sub', 'Nenhuma. Uma rotina faz ele trabalhar sozinho no horário que você escolher.')));
+      c = h('div.estreita', h('section.quadro', h('div.quadro-t', h('h2', 'Rotinas'), acao('b', 'Nova rotina', () => editorDeRotina({ bot: nome }, pinta))), d.rotinas.length ? d.rotinas.map((r) => linhaDeRotina(r, pinta)) : h('p.sub', 'Nenhuma. Uma rotina faz ele trabalhar sozinho no horário que você escolher.')));
     } else {
       const lim = f.limiteMes; const tag = (t) => h('span.chip', t);
       c = h('div.duas', h('div', h('section.quadro', h('h2', 'Papel'), h('p.pre', corrido(f.secoes.Papel)), f.secoes.Personalidade ? [h('h3', 'Jeito de falar'), h('p.pre', corrido(f.secoes.Personalidade))] : null),

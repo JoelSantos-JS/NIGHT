@@ -3,6 +3,7 @@ import childProcess from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { Cofre } from '../src/casa/cofre.ts';
+import { promisify } from 'node:util';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -28,11 +29,13 @@ const entrada = (id: string, texto = 'Mensagem', jid = eu, minha = true) => ({
 function simular(t: TestContext, op: { manual?: boolean; numeros?: string[]; lid?: Awaited<ReturnType<LigarWhatsApp>>['lid']; ligar?: LigarWhatsApp } = {}) {
   // Na sandbox não se pode chamar os utilitários de permissões do Windows.
   if (process.platform === 'win32') {
-    const original = childProcess.execFileSync;
-    const mock = t.mock.method(childProcess, 'execFileSync', (cmd: string, args: string[], op: object) =>
-      basename(cmd) === 'whoami.exe' ? 'S-1-0-0' : basename(cmd) === 'icacls.exe' ? undefined : original(cmd, args, op));
+    const original = childProcess.execFile;
+    childProcess.execFile = Object.defineProperty(original.bind(childProcess), promisify.custom, {
+      value: async (cmd: string, args: string[], op: object) =>
+        basename(cmd) === 'whoami.exe' ? { stdout: 'S-1-0-0' } : basename(cmd) === 'icacls.exe' ? {} : promisify(original)(cmd, args, op),
+    });
     syncBuiltinESMExports();
-    t.after(() => { mock.mock.restore(); syncBuiltinESMExports(); });
+    t.after(() => { childProcess.execFile = original; syncBuiltinESMExports(); });
   }
   const data = mkdtempSync(join(tmpdir(), 'whatsapp-'));
   type Extra = Parameters<Awaited<ReturnType<LigarWhatsApp>>['enviar']>[3];
@@ -97,7 +100,6 @@ test('avisos iguais compartilham a gravação e o resultado incerto por modalida
   const gravar = t.mock.fn(async () => voz);
   const f = await portaDeRecado(t, gravar);
   const respostas = await Promise.all([f.usar(), f.usar()]);
-  respostas.push(await f.usar());
   assert.ok(respostas.every(r => r.isError && /Não repita/.test(r.content[0].text)));
   assert.equal(gravar.mock.callCount(), 1);
   assert.equal(f.mandar.mock.callCount(), 1);
@@ -396,6 +398,27 @@ test('queda antes do ack deixa um envio incerto, sem repetir ao reabrir', async 
   assert.equal(f.w.estado(true).ultimos?.[0]?.enviada, false);
   assert.ok(!f.e.procurado(curto));
   assert.equal(f.enviados.length, 1);
+});
+
+test('4. WhatsApp só repete envio incerto após o aviso e com a mesma identidade', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
+  const f = simular(t, { manual: true, numeros: [curto], lid: async () => amigo });
+  await f.w.conectar();
+  await f.e.abriu(eu, lid);
+  const enviar = (repetir = false) => f.w.enviarContato(f.w.destinatario('(11) 98000-0000'), 'Cheguei', 'pedido', undefined, undefined, repetir);
+  const primeira = enviar();
+  await passar();
+  f.e.confirmou(f.enviados[0]!.id, false);
+  assert.equal(await primeira, false);
+  assert.equal(await enviar(), false);
+  t.mock.timers.tick(1500);
+  const segunda = enviar(true);
+  await passar();
+  assert.equal(f.enviados.length, 2);
+  f.e.confirmou(f.enviados[1]!.id, true);
+  assert.ok(await segunda);
+  assert.ok(await enviar(true));
+  assert.equal(f.enviados.length, 2);
 });
 
 test('não envia se a identidade mudar ou se o contato sair enquanto espera a fila', async t => {

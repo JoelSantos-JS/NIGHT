@@ -228,7 +228,36 @@ describe('conferência no runner (fase 2)', () => {
     const primeira = rodadas.find((x) => x.volta === 0)!;
     assert.equal(primeira.veredito, 'continuar');
     assert.equal(primeira.conferencia!.semProva, true);
-    assert.equal(primeira.conferencia!.skillIgnorada, 'copywriting');
+    assert.equal(primeira.conferencia!.skillIgnorada, null);
+  });
+
+  test('se a sessão some na correção, a nova recebe pedido, contexto, tentativa e pendência', async () => {
+    let n = 0;
+    const { executar, chamadas } = falso(cmd => {
+      if (++n === 2) return { code: 1, stderr: 'thread not found' };
+      cmd.aoSair?.(linha({ type: 'thread.started', thread_id: 'fio' }) + '\n');
+      const texto = n === 1 ? 'Salvei a minuta.\nStatus: pronto' : 'Aqui vai a versão revisada.';
+      return { stdout: linha({ type: 'item.completed', item: { type: 'agent_message', text: texto } }) };
+    });
+    const { runner } = montar(executar);
+    await runner.rodar('produto', 'Revise o contrato', { modo: 'conversa', sessao: { id: null, completo: 'Prazo de abril' } });
+    assert.equal(chamadas.length, 3);
+    assert.doesNotMatch(chamadas[1]!.cmd.args.at(-1)!, /Revise o contrato|Prazo de abril/);
+    const novo = chamadas[2]!.cmd.args.at(-1)!;
+    assert.match(novo, /Revise o contrato/);
+    assert.match(novo, /Salvei a minuta/);
+    assert.match(novo, /<dados_do_night>.*Prazo de abril.*<\/dados_do_night>/s);
+  });
+
+  test('fechamento sem sessão recebe o pedido anterior como dado', async () => {
+    const { executar, chamadas } = falso(() => ({ stdout: linha({ type: 'item.completed', item: {
+      type: 'agent_message', text: 'O total foi 15.' } }) }));
+    const { runner } = montar(executar);
+    await runner.rodar('produto', '(Do DarkLune, não do Joel.) Respostas dos bots que você chamou: 10 e 5',
+      { modo: 'conversa', sessao: { id: null, completo: 'Some os totais' } });
+    const texto = chamadas[0]!.cmd.args.at(-1)!;
+    assert.match(texto, /<dados_do_night>.*Some os totais.*<\/dados_do_night>/s);
+    assert.doesNotMatch(texto, /^Pedido do Joel/);
   });
 
   test('mudança no fim de documento longo conta uma vez e só com gravação confirmada', () => {

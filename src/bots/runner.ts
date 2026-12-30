@@ -5,6 +5,7 @@
 // O jeito de abrir processo segue o de src/agents/coding.ts (ambiente limpo pelo agentEnv, mata a árvore inteira no
 // tempo máximo). A diferença é que aqui o bot trabalha na pasta dele, fora de qualquer repositório.
 
+import { avisoDeLotacao, livre, lotou } from '../agents/lotacao.ts';
 import { separarLinhas } from '../core/linhas.ts';
 import { medirOperacao } from '../app/operacao.ts';
 import { CodexRpc } from '../app/voz-ao-vivo.ts';
@@ -20,24 +21,24 @@ import { existsSync, mkdtempSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { agentEnv } from '../agents/env.ts';
+import { agentEnv, semConfigDoCodex } from '../agents/env.ts';
 import { pessoalDoCodex, SemConta } from '../agents/contas.ts';
 import { matarArvore } from '../agents/matar.ts';
-import { escolherIA, outra, type Contas, type TipoDeTrabalho } from './quem-faz.ts';
+import { escolherIA, outra, PartesDaTarefa, type Contas, type ResultadoDaParte, type TipoDeTrabalho } from './quem-faz.ts';
 import { abrirCli } from '../agents/processo.ts';
 import { contarUso, TotaisDoCodex } from '../agents/uso.ts';
 import { findClaudeBin, findCodexBin, LEITURA_WEB } from '../agents/research.ts';
-import { conferirArquivos, regrasDuras } from './conferir-arquivos.ts';
+import { conferirArquivos, conferirLinks, regrasDuras } from './conferir-arquivos.ts';
 export { arquivosQueFaltam, regrasDuras } from './conferir-arquivos.ts';
 import { DetectorDeCirculo } from './circulo.ts';
 import type { Entregue } from './regras-do-dono.ts';
 import { ESFORCO, PADRAO, type Modelos, type Nivel } from '../agents/modelos.ts';
 import { comProva, conferir, ficouNaOferta, juizPara, pareceFingir, pedidoDeVolta, type Conferencia, type Juiz } from './checagem.ts';
-import { pedidoDoBot, promptDoBot, TESTE_OBRA_CODEX } from './prompt.ts';
-import { comONome, noIdioma } from '../core/dono.ts';
+import { CONVIDADO, pedidoDoBot, promptDoBot, TESTE_OBRA_CODEX } from './prompt.ts';
+import { comONome, noIdioma, SEM_AGENTS_DE_FORA } from '../core/dono.ts';
 import { carregarBots, type Bot, type Motor, type Registro } from './registry.ts';
 import { acervoDoBot, pastaDaSkill, POUCAS, type BuscaDeSkills, resumoDasSkills, prepararSkills, type OrigemSkills } from './skills.ts';
-import type { BotStore, Rodada, Veredito } from './store.ts';
+import type { BotStore, PedidoOriginal, Rodada, Veredito } from './store.ts';
 import { erroDaTriagem } from '../aprendizado/entregas.ts';
 import type { Aprendizado } from '../aprendizado/ensaio.ts';
 import { CHEGOU_NO_LIMITE, lerSaidaDaCli, lerBlocoFinal, lerJsonCodex, lerStreamClaude, type Transcricao } from './transcricao.ts';
@@ -54,6 +55,7 @@ export interface Comando {
   aoSair?: (pedaco: string) => void;
   /** Parado esperando o Joel: esse tempo não conta no tempo máximo. */
   esperando?: () => boolean;
+  recadoDaParte?: () => string;
 }
 
 /** O que um bot está fazendo agora (night_status e painel). */
@@ -86,11 +88,13 @@ export interface CasaDoBot {
   /** Motivo para não começar (limite do mês), ou null. */
   antes?(bot: Bot): Promise<string | null>;
   /** O que o bot aprendeu e o que vale para todos. */
-  memorias?(bot: string): Promise<string[]>;
+  memorias?(bot: string, ids?: string[]): Promise<string[]>;
   /** Como ele fala de si e dos colegas, pela voz de cada um. */
   genero?(bot: string): string;
   /** Porta de ferramentas (MCP) só desta rodada; null = sem ferramentas a mais. */
-  porta?(bot: Bot, tarefaId: string, o?: { buscarSkills?: BuscaDeSkills; podeSubir?: boolean; voz?: boolean; aprendizado?: Aprendizado; direta?: boolean }): Promise<PortaChat & { ferramentas: string[]; fechar(): void; porConferir?(): string | null; subiu?(): boolean; /** Ele abriu a internet ou um arquivo mandado na conversa, fora das ferramentas da casa. */ leuDeFora?(): void } | null>;
+  /** A resposta continua em outro turno depois de uma queda. */
+  aoRetomar?(): void;
+  porta?(bot: Bot, tarefaId: string, o?: { partes?: PartesDaTarefa; consultadas?: string[]; buscarSkills?: BuscaDeSkills; podeSubir?: boolean; voz?: boolean; aprendizado?: Aprendizado; direta?: boolean; partePagina?: boolean }): Promise<PortaChat & { ferramentas: string[]; fechar(): void; porConferir?(): string | null; subiu?(): boolean; /** Ele abriu a internet ou um arquivo mandado na conversa, fora das ferramentas da casa. */ leuDeFora?(): void } | null>;
   /** O dono mandou fazer, ou só estava conversando? Um modelo pequeno lê o pedido e a resposta. */
   mandou?(pedido: string, resposta: string): Promise<boolean>;
   /** O bot não usou ferramenta: ele diz que fez algo agora que só se faz com uma? */
@@ -128,6 +132,7 @@ export interface Saida {
   stderr: string;
   /** Morto pelo tempo máximo ou por cancelar(). */
   morto: boolean;
+  contaId?: string;
 }
 
 /** Quem roda o processo: o padrão abre a CLI de verdade; os testes passam um falso. */
@@ -154,7 +159,10 @@ export interface BotRunnerOptions {
   /** Configuração MCP para o Claude (--mcp-config). Sem ela, o bot roda sem servidor MCP nenhum. */
   mcpConfig?: string | null;
   tempoMaximoMs?: number;
+  /** Quanto esperar o primeiro sinal da IA antes de refazer o pedido, no chat (45 s) e na ligação (20 s). */
+  silencioDaIaMs?: number;
   executar?: Executar;
+  pedirLink?: Parameters<typeof conferirLinks>[3];
   criarRpcVoz?: CriarRpc;
   criarRpcChat?: CriarRpc;
   medirVoz?: (via: 'exec' | 'app-server') => void;
@@ -163,13 +171,16 @@ export interface BotRunnerOptions {
   /** Voltas que a conferência pode pedir antes de marcar bloqueado (padrão 6, enquanto houver avanço). */
   maxVoltas?: number;
   /** Regras que o Joel deu na conversa para o bot (regras-do-dono.ts), lidas a cada rodada. */
-  regrasDoDono?: (bot: string) => string[];
+  regrasDoDono?: (bot: string, ids?: string[]) => string[];
   /** Confere a entrega com o que o Joel já corrigiu (sem modelo). Devolve o que consertar. */
   conferirLicoes?: (bot: string, pedido: string, e: Entregue) => string[];
   casa?: CasaDoBot;
 }
 
 export interface OpcoesDaRodada {
+  pedidoOriginal?: PedidoOriginal;
+  resumoId?: string;
+  rotina?: string;
   canal?: string;
   retomar?: () => Promise<boolean>;
   aoEsperarVaga?: () => void;
@@ -177,6 +188,7 @@ export interface OpcoesDaRodada {
   aprendizado?: Aprendizado;
   direta?: boolean;
   semChat?: boolean;
+  projetoClaude?: boolean;
   sintese?: boolean;
   saldo?: number;
   /** Tarefa do quadro (ou id do pedido): todas as voltas ficam com ele. */
@@ -204,6 +216,7 @@ export interface OpcoesDaRodada {
   sessao?: SessaoDoBot;
   /** Uma parte do pedido em andamento, feita por esta IA na mesma pasta (não conta como o bot ocupado). */
   parteDe?: Motor;
+  lider?: { sinal?: AbortSignal; tarefaId?: string };
   /** Tela pedida ao Design ou parte do tipo pagina, escolhido pela IA. */
   pagina?: boolean;
   consulta?: 'pesquisa' | 'oferta' | 'segunda opinião';
@@ -211,12 +224,16 @@ export interface OpcoesDaRodada {
   exclusiva?: boolean;
   esperarLimite?: boolean;
   agendada?: Agendada;
-  retomadaDoDono?: boolean;
+  daVezDoDono?: boolean;
   obra?: { pasta: string; sinal: AbortSignal; contaId?: string; leve?: boolean; escrevendo(): void };
   /** Fala numa ligação: modelo rápido e uma rodada só, sem juiz. */
   voz?: boolean;
   fala?: AbortController;
   miniVoz?: boolean;
+}
+
+export function contaDaSessao(motor: Motor, sessao?: SessaoDoBot | null) {
+  return sessao?.id && sessao.motor?.startsWith(motor + ':') ? sessao.motor.split(':')[2] ?? motor + '-padrao' : null;
 }
 
 export interface SessaoDoBot { id: string | null; motor?: string; completo?: string }
@@ -276,6 +293,49 @@ export function executarDeVerdade(tempoMaximoMs: number): Executar {
     child.on('close', code => { if (!morto) fim(code); });
     if (sinal.aborted) matar(); else sinal.addEventListener('abort', matar, { once: true });
   });
+}
+
+/** Com o servidor lotado, o Codex dorme minutos antes de tentar de novo. Se ainda não fez nada, começa outra vez, no modelo que estiver livre. */
+export function semDormir(executar: Executar, paciencia = 8_000): Executar {
+  return async (cmd, sinal) => {
+    if (cmd.args[0] !== 'exec') return executar(cmd, sinal);
+    const i = cmd.args.indexOf('--model') + 1;
+    for (let vez = 0; ; vez++) {
+      const modelo = i ? livre(cmd.args[i]) : undefined;
+      let args = i ? cmd.args.with(i, modelo!) : cmd.args;
+      const recado = vez && cmd.recadoDaParte?.();
+      if (recado) args = args.with(-1, args.at(-1) + recado);
+      const parar = new AbortController();
+      const separar = separarLinhas();
+      let agiu = false, resto = '', relogio: NodeJS.Timeout | undefined;
+      const ler = (linha: string) => {
+        // Um item pode trazer MB de saída: o começo da linha já diz o que ele é.
+        if (linha.startsWith('{"type":"item.')) { agiu = true; clearTimeout(relogio); return; }
+        let tipo = '';
+        try { tipo = String(JSON.parse(linha)?.type); } catch { return; }
+        if (tipo.startsWith('item.')) { agiu = true; clearTimeout(relogio); }
+        if (tipo !== 'error') return;
+        const lotado = avisoDeLotacao(linha);
+        if (lotado) lotou(modelo);
+        clearTimeout(relogio);
+        if (!agiu && vez < 3) relogio = setTimeout(() => {
+          // Uma linha pela metade também prova que ele começou a agir.
+          if (!resto.includes('"item.')) parar.abort();
+        }, lotado && i && livre(modelo) !== modelo ? 500 : paciencia * 2 ** vez);
+      };
+      const r = await executar({ ...cmd, args, aoSair: t => {
+        cmd.aoSair?.(t);
+        const fim = t.lastIndexOf('\n');
+        resto = (fim < 0 ? resto + t : t.slice(fim + 1)).slice(0, 400);
+        separar(t).forEach(ler);
+      } }, AbortSignal.any([sinal, parar.signal]));
+      clearTimeout(relogio);
+      // Um item pode ter chegado enquanto o processo fechava. Quem já agiu não começa de novo.
+      if (!agiu) r.stdout.split('\n').forEach(ler);
+      clearTimeout(relogio);
+      if (!r.morto || sinal.aborted || !parar.signal.aborted || agiu) return r;
+    }
+  };
 }
 
 /** Ferramentas do Claude por autonomia. "Skill" sempre ligada: é ela que carrega o SKILL.md. */
@@ -348,8 +408,10 @@ export function comandoDoBot(bot: Bot, o: {
     bin: o.codexBin,
     args: [
       'exec', '--json',
-      // Na ligação, abrir os MCP e plugins que o Joel usa no computador custava uns 2 s por fala. A porta da casa vem abaixo.
-      ...(o.entrega || o.voz || o.consulta || bot.nome === 'olheiro' ? ['--ignore-user-config', '--disable', 'apps', '--disable', 'plugins'] : []),
+      // Os MCP pessoais de quem usa o computador atrasam a abertura, e um deles abria um navegador que quebra na tela do dono. A porta da casa vem abaixo.
+      ...(o.entrega || o.voz || o.consulta || bot.nome === 'olheiro' ? ['--ignore-user-config'] : semConfigDoCodex()),
+      // Aplicativos e plugins do Codex pesam uns 2,5 mil tokens em toda chamada, e os bots usam as ferramentas da casa.
+      '--disable', 'apps', '--disable', 'plugins',
       ...(bot.semTerminal || o.entrega ? ['shell_tool', 'unified_exec', 'hooks', 'multi_agent', 'js_repl', 'memories', 'view_image']
         .flatMap(f => ['-c', 'features.' + f + '=false']) : []),
       ...(bot.modelo ?? o.codexModelo ? ['--model', (bot.modelo ?? o.codexModelo)!] : []),
@@ -448,8 +510,8 @@ export class BotRunner {
   private registrados?: Registro;
 
   constructor(private readonly o: BotRunnerOptions) {
-    this.executar = o.executar ?? executarDeVerdade(o.tempoMaximoMs ?? TEMPO_MAXIMO_MS);
-    this.chat = new ChatCodex(VAR_PORTA, o.tempoMaximoMs ?? TEMPO_MAXIMO_MS, o.criarRpcChat);
+    this.executar = semDormir(o.executar ?? executarDeVerdade(o.tempoMaximoMs ?? TEMPO_MAXIMO_MS));
+    this.chat = new ChatCodex(VAR_PORTA, o.tempoMaximoMs ?? TEMPO_MAXIMO_MS, o.criarRpcChat, o.silencioDaIaMs);
     this.registro = o.registro;
     this.totais = new TotaisDoCodex(path.join(o.pastaTrabalho, '.codex-totais.json'));
   }
@@ -463,7 +525,7 @@ export class BotRunner {
   }
 
   /** Um turno isolado, sem sessão, ferramentas, pasta do bot ou troca de IA. */
-  async curtaRotina(bot: Bot, pedido: string, sinal: AbortSignal, iniciar: () => Promise<void>, fila?: Agendada) {
+  async curtaRotina(bot: Bot, pedido: string, sinal: AbortSignal, iniciar: () => Promise<void>, fila?: Agendada, rotina?: string) {
     const casa = this.o.casa;
     const conta = casa?.conta?.('codex');
     if (!conta?.reserva) throw new SemConta('Conta indisponível.');
@@ -483,7 +545,7 @@ export class BotRunner {
         });
         const r = await this.executar({ ...cmd, cwd: pasta, env: { ...agentEnv(), ...ativa.env } }, sinal);
         const t = lerJsonCodex(r.stdout, 4000);
-        if (t.tokens) contarUso({ origem: 'bot:' + bot.nome, modelo, ...t.tokens, entrada: t.tokens.entrada + t.tokens.cache });
+        if (t.tokens) contarUso({ origem: 'bot:' + bot.nome, bot: bot.nome, rotina, contaId: ativa.id, modelo, ...t.tokens, entrada: t.tokens.entrada + t.tokens.cache });
         if (r.code !== 0 || r.morto || t.erro || t.ferramentas.length || !t.resultado) throw Error('Falha na resposta curta.');
         return t.resultado;
       } finally { await rm(pasta, { recursive: true, force: true }); }
@@ -531,7 +593,6 @@ export class BotRunner {
     const c = this.emAndamento.get(nome);
     if (!c || (tarefaId && tarefaId !== c.tarefaId)) return false;
     c.controle.abort();
-    this.emAndamento.get(`${nome}/parte`)?.controle.abort();
     return true;
   }
 
@@ -544,7 +605,7 @@ export class BotRunner {
     // Mesmo quem chama o runner diretamente não pode enviar o contexto junto com uma consulta.
     if (opts.parteDe === 'claude' && !opts.obra) {
       if (!pedido.trim() || pedido.length > 1200) throw new Error('Mande só uma pergunta de até 1200 caracteres.');
-      opts = { parteDe: 'claude', consulta: opts.consulta ?? 'segunda opinião', modo: 'opiniao', exclusiva: opts.consulta !== 'pesquisa' };
+      opts = { parteDe: 'claude', lider: opts.lider, consulta: opts.consulta ?? 'segunda opinião', modo: 'opiniao', exclusiva: opts.consulta !== 'pesquisa' };
     }
     const lido = this.bot(nome);
     const original = lido && opts.convidado ? paraConvidado(lido) :
@@ -554,7 +615,7 @@ export class BotRunner {
     const escolhido = original && opts.modo === 'opiniao' && original.autonomia !== 'investigar' ? { ...original, autonomia: 'investigar' as const } : original;
     if (!escolhido) throw new Error(`não existe bot "${nome}"; bots: ${this.bots().map((b) => b.nome).join(', ') || 'nenhum'}`);
     const design = nome === 'design' && escolhido.motor === 'codex' && (opts.pagina || escolhido.skills.includes('desenhar-tela'));
-    const pagina = (opts.parteDe ? opts.pagina : design) && escolhido.autonomia !== 'investigar' &&
+    const pagina = (opts.parteDe ? opts.pagina : design && escolhido.autonomia !== 'investigar') &&
       !opts.voz && !opts.miniVoz && !opts.frente && !opts.sintese && !opts.obra && !opts.consulta;
     opts = { ...opts, pagina };
     const ligacao = opts.voz && !opts.convidado ? this.o.casa?.ligacao?.(nome) : undefined;
@@ -566,15 +627,16 @@ export class BotRunner {
       fios.delete(nome);
     }
     const vaga = opts.frente?.propria && opts.tarefaId ? vagaDaFrente(nome, opts.tarefaId)
-      : opts.obra ? `${nome}/obra/${opts.obra.pasta}` : opts.voz ? `${nome}/voz/${randomUUID()}` : opts.parteDe ? `${nome}/parte` : nome;
+      : opts.obra ? `${nome}/obra/${opts.obra.pasta}` : opts.voz ? `${nome}/voz/${randomUUID()}` : opts.parteDe ? `${nome}/parte/${randomUUID()}` : nome;
     const fundo = this.emAndamento.get(vaga);
-    if (fundo && !(opts.direta && !opts.convidado && fundo.cede)) throw new Error(`o bot ${nome} já está trabalhando em outro pedido`);
+    if (fundo && !((opts.direta || opts.daVezDoDono) && !opts.convidado && fundo.cede)) throw new Error(`o bot ${nome} já está trabalhando em outro pedido`);
     if (fundo) {
       fundo.cede!.abort(new VagaCedida());
       this.vivos.delete(vaga);
     }
     const controle = opts.fala ?? new AbortController();
-    const rodada = { ...opts, selecao: opts.selecao ?? { abertas: new Set<string>() }, tarefaId: opts.tarefaId ?? randomUUID(), aprendizado: opts.aprendizado ?? { fontes: new Set<string>() } };
+    const partes = new PartesDaTarefa(controle.signal);
+    const rodada = { ...opts, partes, selecao: opts.selecao ?? { abertas: new Set<string>() }, tarefaId: opts.tarefaId ?? randomUUID(), aprendizado: opts.aprendizado ?? { fontes: new Set<string>() } };
     this.emAndamento.set(vaga, { controle, tarefaId: rodada.tarefaId });
     try {
       for (;;) {
@@ -596,7 +658,7 @@ export class BotRunner {
         const vez = this.emAndamento.get(vaga)!;
         this.vivos.delete(vaga);
         await this.comVaga(vaga, opts, controle.signal, async (signal, ceder) => {
-          ceder(!opts.direta && vaga === nome);
+          ceder(!opts.direta && !opts.daVezDoDono && vaga === nome);
           this.esperando.add(nome);
           try {
             const vence = !vez.iniciou && opts.agendada?.vence;
@@ -607,6 +669,7 @@ export class BotRunner {
         });
       }
     } finally {
+      partes.encerrar();
       if (this.emAndamento.get(vaga)?.controle === controle) {
         this.emAndamento.delete(vaga);
         this.vivos.delete(vaga);
@@ -642,9 +705,10 @@ export class BotRunner {
     return Number.isFinite(ate) ? ate : null;
   }
 
-  private async tentar(bot: Bot, pedido: string, opts: OpcoesDaRodada & { tarefaId: string }, controle: AbortController, vaga: string): Promise<ResultadoDaRodada> {
+  private async tentar(bot: Bot, pedido: string, opts: OpcoesDaRodada & { tarefaId: string; partes: PartesDaTarefa }, controle: AbortController, vaga: string): Promise<ResultadoDaRodada> {
     const { tarefaId } = opts;
-    const sinal = opts.obra ? AbortSignal.any([controle.signal, opts.obra.sinal]) : controle.signal;
+    const externo = opts.obra?.sinal ?? opts.lider?.sinal;
+    const sinal = externo ? AbortSignal.any([controle.signal, externo]) : controle.signal;
     const maxVoltas = opts.consulta || opts.obra || opts.voz ? 0 : Math.min(this.o.maxVoltas ?? 6, (opts.saldo ?? Infinity) - 1);
     const juizDe = this.o.juiz ?? ((m: Motor) => juizPara(m));
     const unica = !bot.provedor && this.o.casa?.unica?.(bot.motor);
@@ -664,7 +728,7 @@ export class BotRunner {
     // Quem atende é uma das contas que ele ligou em Ajustes. A sessão mora na conta: trocar de conta começa outra.
     const daConta = (b: Bot, antes?: string | null) => (b.provedor ? null : this.o.casa?.conta?.(b.motor, opts.obra?.contaId ?? antes, !!opts.obra, opts.frente?.indice) ?? null);
     const saldo = performance.now();
-    let conta = daConta(bot, guarda?.id && guarda.motor?.startsWith(bot.motor + ':') ? guarda.motor.split(':')[2] ?? bot.motor + '-padrao' : null);
+    let conta = daConta(bot, contaDaSessao(bot.motor, guarda));
     marca('conta.saldo', saldo);
     if (unica && opts.consulta === 'oferta') nivel = 'forte';
     if (unica && !opts.voz && !opts.consulta && !opts.frente && !opts.miniVoz) {
@@ -683,6 +747,7 @@ export class BotRunner {
     const ferramentas: Transcricao['ferramentas'] = [];
     const arquivos = new Set<string>();
     const lidas = new Set<string>();
+    const fontes = { memorias: new Set<string>(), lidas };
     let devolucao: ResultadoDaRodada['devolucao'];
     const entrega = (r: NonNullable<typeof ultima>, rodadas: number): ResultadoDaRodada => {
       const transcricao = { ...r.transcricao, ferramentas, arquivosEscritos: [...arquivos], skillsLidas: [...lidas] };
@@ -695,7 +760,7 @@ export class BotRunner {
       let corrigida = false;
       const registrar = async () => {
         const chat = { mudancas: [] as string[], iniciou: false };
-        const tipo = opts.voz ? 'voz' : (opts.direta || opts.retomadaDoDono) && !opts.convidado ? 'dono' : 'fundo';
+        const tipo = opts.voz ? 'voz' : (opts.direta || opts.daVezDoDono) && !opts.convidado ? 'dono' : 'fundo';
         const vez = this.emAndamento.get(vaga)!;
         let emCurso: AoVivo | undefined, naFila = false, executando = false;
         const fila = (motivo: string | null) => {
@@ -734,7 +799,7 @@ export class BotRunner {
           if (!vez.iniciou && opts.agendada) await opts.agendada.iniciar();
           sinal.throwIfAborted();
           vez.iniciou = true;
-          return this.umaRodada(atual, texto, { unica, pagina: opts.pagina, tarefaId, volta, avanco, canal: opts.canal, original: pedido, selecao: opts.selecao, aprendizado: opts.aprendizado, direta: !!opts.direta, frentePropria: opts.frente?.propria, frente: !!opts.frente, obra: opts.obra, sintese: opts.sintese, miniVoz: opts.miniVoz, dados, parte: Boolean(opts.parteDe), consulta: opts.consulta, sessao: guarda ? sessao ?? { id: randomUUID(), retomar: false } : null, nivel, ambiente, contaId: conta?.id, ultima: volta >= maxVoltas || circulos > 0, jaFez, juiz: opts.voz || opts.obra || opts.consulta ? null : () => juizDe(atual.motor), ...(opts.voz ? { voz: true } : {}), modo: opts.modo ?? 'entrega', imagens: opts.imagens, pastas: opts.pastas, convidado: opts.convidado }, sinal, ferramentas, opts.semChat ? undefined : chat);
+          return this.umaRodada(atual, texto + opts.partes.recado(), { partes: opts.partes, tarefaDoLider: opts.lider?.tarefaId, fontes, pedidoOriginal: opts.pedidoOriginal, rotina: opts.rotina, resumoId: opts.resumoId, unica, pagina: opts.pagina, tarefaId, volta, avanco, canal: opts.canal, original: pedido, selecao: opts.selecao, aprendizado: opts.aprendizado, direta: !!opts.direta, frentePropria: opts.frente?.propria, frente: !!opts.frente, obra: opts.obra, sintese: opts.sintese, miniVoz: opts.miniVoz, dados, parte: Boolean(opts.parteDe), consulta: opts.consulta, sessao: guarda ? sessao ?? { id: randomUUID(), retomar: false } : null, nivel, ambiente, contaId: conta?.id, ultima: volta >= maxVoltas || circulos > 0, jaFez, juiz: opts.voz || opts.obra || opts.consulta ? null : () => juizDe(atual.motor), ...(opts.voz ? { voz: true } : {}), modo: opts.modo ?? 'entrega', imagens: opts.imagens, pastas: opts.pastas, convidado: opts.convidado }, sinal, ferramentas, opts.semChat ? undefined : chat);
         }));
         iniciouChat = chat.iniciou;
         const { mudancas } = chat;
@@ -745,7 +810,6 @@ export class BotRunner {
           if (!volta || !guarda) pedidoDaVolta += notas;
         }
         ferramentas.push(...r.transcricao.ferramentas);
-        for (const h of r.transcricao.skillsLidas) lidas.add(h);
         for (const a of r.transcricao.arquivosEscritos) arquivos.add(a);
         return r;
       };
@@ -756,6 +820,10 @@ export class BotRunner {
       if (!iniciouChat && sessao?.retomar && r.rodada.estado === 'falhou' && !sinal.aborted && !r.transcricao.ferramentas.length && SESSAO_SUMIU.test([r.transcricao.resultado, ...r.transcricao.outros].join('\n'))) {
         sessao = null;
         if (guarda?.completo !== undefined) dados = guarda.completo;
+        // A cobrança curta só faz sentido no fio que viu o pedido e a tentativa anterior.
+        if (texto !== pedido && texto.startsWith(DO_NIGHT)) {
+          texto = jaMexeu(anterior ? pedidoDeVolta(pedido, anterior.transcricao.resultado, anterior.conferencia, volta) : pedido, ferramentas);
+        }
         r = await registrar();
       }
       while (r.rodada.estado === 'falhou' && !sinal.aborted && r.limite) {
@@ -804,11 +872,16 @@ export class BotRunner {
     const casa = this.o.casa;
     if (opts.aprendizado?.entrega) return { bot: { ...bot, motor: 'codex', modelo: bot.motor === 'codex' ? bot.modelo : null,
       provedor: null, reserva: null }, ate: casa?.volta?.('codex') ?? null };
+    // A trilha mantém a IA da abertura inclusive na retomada. O limite não autoriza a troca.
+    if (opts.projetoClaude && opts.modo === 'conversa' && !opts.convidado && !opts.parteDe) {
+      return { bot: { ...bot, motor: 'claude', modelo: null, provedor: null, reserva: null }, ate: casa?.volta?.('claude') ?? null };
+    }
     // Quem só tem o Claude também faz tela.
     if (opts.pagina && (opts.parteDe || (await this.contas()).codex)) {
-      const skills = opts.parteDe ? [...new Set([...bot.skills, 'desenhar-tela', 'verificar-design'])] : bot.skills;
+      const skills = opts.parteDe ? [...new Set([...bot.skills, 'desenhar-tela', 'verificar-design', 'montar-pagina'])] : bot.skills;
       return { bot: { ...bot, skills, motor: 'codex', modelo: PADRAO.codex.forte, provedor: null, reserva: null,
-        ...(opts.parteDe ? { podeFalarCom: [] } : {}) }, ate: casa?.volta?.('codex') ?? null };
+        ...(opts.parteDe ? { podeFalarCom: [], secoes: { ...bot.secoes, 'Saída': 'Página local, caminhos e provas. Página de venda sai como vai ao ar, com botão de comprar, mesmo que o pedido fale em prévia. Sem link de pagamento, o botão leva ao card da oferta e a falta vira uma linha na resposta, nunca um aviso na página.',
+          'Pronto quando': 'verificar-design e testar_clientes passaram na versão final da página.' } } : {}) }, ate: casa?.volta?.('codex') ?? null };
     }
     // O limite do Codex nunca autoriza enviar a conversa ou os arquivos para outra IA.
     if (!opts.convidado && !opts.parteDe && (opts.voz || opts.miniVoz || opts.modo === 'conversa' || bot.comanda || (bot.auto && !bot.provedor))) {
@@ -836,39 +909,51 @@ export class BotRunner {
     };
   }
 
-  async parte(nome: string, tipo: TipoDeTrabalho, pedido: string): Promise<{ texto: string; ok: boolean; motor: Motor }> {
+  async parte(nome: string, tipo: TipoDeTrabalho, pedido: string, sinal?: AbortSignal, tarefaId?: string): Promise<ResultadoDaParte & { motor: Motor }> {
     const bot = this.bot(nome);
     if (!bot) throw new Error(`não existe o bot ${nome}`);
+    const atual = tarefaId ? undefined : this.emAndamento.get(nome);
+    tarefaId ??= atual?.tarefaId;
+    sinal ??= atual?.controle.signal;
+    sinal?.throwIfAborted();
     const contas = await this.contas();
+    sinal?.throwIfAborted();
     const { motor: preferida } = escolherIA(bot, { tipo }, contas);
     if (tipo === 'pesquisa' || tipo === 'oferta') {
-      const chave = JSON.stringify([nome, this.tarefaAtual(nome), tipo, pedido]);
+      const chave = JSON.stringify([nome, tarefaId, tipo, pedido]);
       const antes = this.consultas.get(chave);
       if (antes) return antes;
-      const leitura = this.consultar(nome, tipo, pedido, contas);
+      const leitura = this.consultar(nome, tipo, pedido, contas, sinal);
       this.consultas.set(chave, leitura);
       try {
         const r = await leitura;
+        sinal?.throwIfAborted();
         this.o.casa?.aoParte?.(nome, { motor: r.motor, tipo, ok: r.ok });
         return r;
       } finally { this.consultas.delete(chave); }
     }
     if (!contas[preferida] || this.o.casa?.volta?.(preferida)) return { ok: false, motor: preferida, texto: 'O ChatGPT está indisponível. Avise o Joel e siga com o resto.' };
     const r = await this.rodar(nome, pedido, {
-      parteDe: preferida, exclusiva: true, pagina: tipo === 'pagina',
-      dados: 'Esta é uma parte de um trabalho maior. Faça só ela, deixe os arquivos na pasta e responda com o que ficou pronto e o nome de cada arquivo.',
+      parteDe: preferida, lider: { sinal, tarefaId }, exclusiva: true, pagina: tipo === 'pagina',
+      dados: tipo === 'pagina'
+        ? 'Faça só a tela aqui. Mostre o HTML antes de conferir. Devolva caminhos, prova e pendências a quem pediu.'
+        : 'Esta é uma parte de um trabalho maior. Faça só ela, deixe os arquivos na pasta e responda com o que ficou pronto e o nome de cada arquivo.',
     });
+    sinal?.throwIfAborted();
     const ok = r.status === 'pronto';
     this.o.casa?.aoParte?.(nome, { motor: preferida, tipo, ok });
-    return { ok, motor: preferida, texto: `${ok ? 'Pronto' : 'Não terminou'}: ${r.resultado}${r.conferencia.falta.length && !ok ? `\nFaltou: ${r.conferencia.falta.join('; ')}` : ''}` };
+    const prova = tipo === 'pagina' && r.prova ? `\nProva: ${r.prova}` : '';
+    const pagina = ok && tipo === 'pagina' && r.transcricao.ferramentas.findLast(f => f.pagina && !f.erro && !f.pendente)?.pagina;
+    return { ok, motor: preferida, ...(pagina ? { pagina } : {}), texto: `${ok ? 'Pronto' : 'Não terminou'}: ${r.resultado}${prova}${r.conferencia.falta.length && !ok ? `\nFaltou: ${r.conferencia.falta.join('; ')}` : ''}` };
   }
 
   async juntas(nome: string, pergunta: string): Promise<{ texto: string; ok: boolean }> {
     if (!this.bot(nome)) return { ok: false, texto: `não existe o bot ${nome}` };
-    return this.consultar(nome, 'segunda opinião', pergunta, await this.contas());
+    const sinal = this.emAndamento.get(nome)?.controle.signal;
+    return this.consultar(nome, 'segunda opinião', pergunta, await this.contas(), sinal);
   }
 
-  private async consultar(nome: string, consulta: NonNullable<OpcoesDaRodada['consulta']>, pergunta: string, contas: Contas): Promise<{ texto: string; ok: boolean; motor: Motor }> {
+  private async consultar(nome: string, consulta: NonNullable<OpcoesDaRodada['consulta']>, pergunta: string, contas: Contas, sinal?: AbortSignal): Promise<{ texto: string; ok: boolean; motor: Motor }> {
     const pedido = pergunta.trim();
     if (!pedido || pedido.length > 1200) return { ok: false, motor: 'claude', texto: 'Resuma a pergunta em até 1200 caracteres, só com o trecho necessário.' };
     const codex = consulta !== 'segunda opinião' && this.o.casa?.unica?.('codex');
@@ -883,7 +968,7 @@ export class BotRunner {
     // Sinal único para a ligação. A CLI também informa o nome da ferramenta quando ela termina.
     this.o.casa?.passoNaVoz?.(nome, 'consulta');
     let r: ResultadoDaRodada;
-    try { r = await this.rodar(nome, pedido, { parteDe: preferida, consulta, modo: 'opiniao', exclusiva: !!codex }); }
+    try { r = await this.rodar(nome, pedido, { parteDe: preferida, lider: { sinal }, consulta, modo: 'opiniao', exclusiva: !!codex }); }
     catch (erro) {
       const aviso = erro instanceof Error && CHEGOU_NO_LIMITE.test(erro.message) ? indisponivel : 'Não consegui consultar agora.';
       return { ok: false, motor: preferida, texto: `${aviso} ${seguir}` };
@@ -901,7 +986,7 @@ export class BotRunner {
   }
 
   private async umaRodada(
-    bot: Bot, pedido: string, o: { unica?: boolean; pagina?: boolean; avanco: Avanco; canal?: string; original: string; selecao?: OpcoesDaRodada['selecao']; aprendizado?: Aprendizado; direta: boolean; frentePropria?: boolean; frente?: boolean; obra?: OpcoesDaRodada['obra']; parte?: boolean; sintese?: boolean; miniVoz?: boolean; consulta?: OpcoesDaRodada['consulta']; tarefaId: string; volta: number; dados?: string; ultima: boolean; jaFez?: boolean; voz?: boolean; juiz: (() => Juiz | null) | null; modo: ModoDaRodada; imagens?: string[]; pastas?: string[]; convidado?: boolean; sessao?: { id: string; retomar: boolean } | null; nivel?: Nivel; contaId?: string; ambiente(): Record<string, string> | undefined }, sinal: AbortSignal,
+    bot: Bot, pedido: string, o: { partes: PartesDaTarefa; tarefaDoLider?: string; fontes: { memorias: Set<string>; lidas: Set<string> }; pedidoOriginal?: PedidoOriginal; rotina?: string; resumoId?: string; unica?: boolean; pagina?: boolean; avanco: Avanco; canal?: string; original: string; selecao?: OpcoesDaRodada['selecao']; aprendizado?: Aprendizado; direta: boolean; frentePropria?: boolean; frente?: boolean; obra?: OpcoesDaRodada['obra']; parte?: boolean; sintese?: boolean; miniVoz?: boolean; consulta?: OpcoesDaRodada['consulta']; tarefaId: string; volta: number; dados?: string; ultima: boolean; jaFez?: boolean; voz?: boolean; juiz: (() => Juiz | null) | null; modo: ModoDaRodada; imagens?: string[]; pastas?: string[]; convidado?: boolean; sessao?: { id: string; retomar: boolean } | null; nivel?: Nivel; contaId?: string; ambiente(): Record<string, string> | undefined }, sinal: AbortSignal,
     anteriores: Transcricao['ferramentas'], chatDaRodada?: { iniciou: boolean; mudancas: string[] },
   ): Promise<Omit<ResultadoDaRodada, 'rodadas' | 'sessao'> & { sessaoId: string | null; subiu?: boolean }> {
     const preparar = performance.now();
@@ -917,7 +1002,21 @@ export class BotRunner {
       selecao.usos ??= await this.o.store.usosDeSkills?.(bot.nome) ?? [];
       acervo = acervoDoBot(this.o.pastaSkills, bot.skills, this.pastaDoBot(bot), o.original, selecao.usos, selecao.abertas);
     }
-    const porta = o.modo === 'opiniao' || o.convidado || o.parte ? null : await casa?.porta?.(bot, o.tarefaId, { buscarSkills: acervo?.buscar, aprendizado: o.aprendizado, direta: o.direta, voz: o.voz, podeSubir: !o.voz && o.nivel === 'leve' && !bot.modelo && !bot.provedor && Boolean(this.o.modelos?.sobe(bot.motor)) }) ?? null;
+    const ids: string[] = [], regras: string[] = [];
+    // A prévia pertence à conversa que pediu a página. A rodada mantém seu próprio id.
+    const semPorta = o.modo === 'opiniao' || o.convidado || (o.parte && !o.pagina);
+    const tarefaDaPorta = o.tarefaDoLider ?? o.tarefaId;
+    const porta = semPorta ? null : await casa?.porta?.(bot, tarefaDaPorta, {
+      partes: o.partes, partePagina: o.parte && o.pagina, consultadas: ids, buscarSkills: acervo?.buscar,
+      aprendizado: o.aprendizado, direta: o.direta, voz: o.voz,
+      podeSubir: !o.voz && o.nivel === 'leve' && !bot.modelo && !bot.provedor && Boolean(this.o.modelos?.sobe(bot.motor)),
+    }) ?? null;
+    const fecharPorta = () => {
+      if (!portaFechada) porta?.fechar();
+      portaFechada = true;
+    };
+    if (sinal.aborted) fecharPorta();
+    else sinal.addEventListener('abort', fecharPorta, { once: true });
     marca('porta.abrir', abrir);
     try {
       const pastas = performance.now();
@@ -938,21 +1037,21 @@ export class BotRunner {
         const c = this.bot(n);
         return c ? [{ nome: c.nome, titulo: c.titulo, web: c.web && !this.emAndamento.has(n) }] : [];
       });
-      const regrasDoDono = consulta ? [] : this.o.regrasDoDono?.(bot.nome) ?? [];
+      const regrasDoDono = consulta || o.convidado ? [] : this.o.regrasDoDono?.(bot.nome, regras) ?? [];
       marca('contatos.regras', catalogo);
       const ler = performance.now();
       const [lembrancas, mapa] = await Promise.all([
-        o.aprendizado?.entrega || o.obra || o.voz || consulta || o.convidado ? [] : casa?.memorias?.(bot.nome).finally(() => marca('banco.memorias', ler)) ?? [],
-        !o.aprendizado?.entrega && !o.voz && bot.comanda && porta && casa?.mapa ? casa.mapa(bot, o.modo === 'conversa' ? contatos : undefined).catch(() => '').finally(() => marca('mapa', ler)) : '',
+        o.aprendizado?.entrega || o.obra || o.voz || consulta || o.convidado ? [] : casa?.memorias?.(bot.nome, ids).finally(() => marca('banco.memorias', ler)) ?? [],
+        !o.aprendizado?.entrega && !o.voz && !o.parte && bot.comanda && porta && casa?.mapa ? casa.mapa(bot, o.modo === 'conversa' ? contatos : undefined).catch(() => '').finally(() => marca('mapa', ler)) : '',
       ]);
       const memorias = [...new Set(lembrancas)];
       const montar = performance.now();
       const genero = consulta || o.obra ? '' : casa?.genero?.(bot.nome) ?? '';
-      const montarPrompt = () => noIdioma(comONome(promptDoBot(bot, {
+      const montarPrompt = () => noIdioma(comONome((o.convidado ? CONVIDADO + '\n\n' : '') + promptDoBot(bot, {
         voz: o.voz, pasta, skills, buscaSkills: !!busca, contatos, regrasDoDono, genero, conversa: o.modo === 'conversa', metodoDoOlheiro: o.aprendizado?.entrega?.metodo,
-        frentes: !o.aprendizado?.entrega && bot.nome !== 'olheiro' && !o.miniVoz && !o.sintese && !o.convidado && o.modo !== 'opiniao' && this.bot(bot.nome)?.web,
+        frentes: !o.pagina && !o.aprendizado?.entrega && bot.nome !== 'olheiro' && !o.miniVoz && !o.sintese && !o.convidado && o.modo !== 'opiniao' && this.bot(bot.nome)?.web,
         memorias, mapa, ferramentas: porta?.ferramentas ?? [],
-      })));
+      })), !o.convidado);
       let prompt = consulta
         ? (consulta === 'pesquisa' ? LEITURA_WEB + (o.frente ? ORCAMENTO_DA_FRENTE : '') + ' Em Prova, dê os links das fontes conferidas.'
           : (consulta === 'oferta' ? 'Modele a oferta apenas com os dados recebidos.' : 'Dê sua opinião independente, o principal risco e o motivo.')
@@ -967,6 +1066,7 @@ export class BotRunner {
       }
       const criterios = !consulta && !o.convidado && casa?.principiosEMetas?.(bot.nome, o.canal);
       if (criterios) prompt += '\n\n' + criterios;
+      if (bot.motor === 'codex' && !o.obra && !o.voz) prompt += '\n\n' + SEM_AGENTS_DE_FORA;
       const dados = o.voz ? o.dados?.slice(o.sessao?.retomar ? -2600 : -5000) : o.dados;
       const arquivoPrompt = path.join(temp, 'bot.md');
       const arquivoSaida = path.join(temp, 'ultima-mensagem.txt');
@@ -977,7 +1077,9 @@ export class BotRunner {
         prompt += ` Use ${testeObra} para o teste novo. As variáveis NIGHT_MELHORIAS e NIGHT_TEST_DATABASE_URL já estão definidas. Rode sem prefixo: node --import tsx --test ${testeObra} ou outro teste existente, um por vez. Para tipos: node node_modules/typescript/bin/tsc --noEmit -p .`;
       }
       if (bot.motor === 'claude') await writeFile(arquivoPrompt, prompt);
-      const textoPedido = consulta || pedido.startsWith(DO_NIGHT) ? pedido : pedidoDoBot(pedido, dados, !!o.aprendizado?.entrega);
+      const interno = pedido.startsWith(DO_NIGHT);
+      const textoPedido = consulta || (interno && (o.sessao?.retomar || !dados)) ? pedido
+        : pedidoDoBot(pedido, dados, interno || o.aprendizado?.entrega ? 'Pedido interno do DarkLune' : o.convidado ? 'Pedido do convidado' : undefined);
       const provedor = bot.provedor ? casa?.provedor?.(bot.provedor) ?? null : null;
       if (bot.provedor && !provedor) throw new Error(`a IA "${bot.provedor}" não está cadastrada em Ajustes`);
       let mcpConfig = o.obra || o.convidado || consulta ? undefined : this.o.mcpConfig;
@@ -996,7 +1098,7 @@ export class BotRunner {
         claudeBin: this.o.claudeBin ?? (bot.motor === 'claude' ? findClaudeBin() : ''),
         codexBin: this.o.codexBin === undefined ? (bot.motor === 'codex' ? findCodexBin() : null) : this.o.codexBin,
         claudeModelo: this.o.claudeModelo || (provedor ? undefined : this.o.modelos?.de('claude', o.nivel ?? 'leve')), codexModelo: this.o.codexModelo || (simples ? 'gpt-6.2-sol' : this.o.modelos?.de('codex', o.nivel ?? 'leve')),
-        unica: o.unica, frente: o.frente || o.sintese, codexEsforco: esforco, mcpConfig, porta, imagens: consulta ? [] : o.imagens, pastas: consulta || o.obra ? [] : o.pastas, sessao: o.sessao ?? null,
+        unica: o.unica, frente: o.frente || o.sintese, codexEsforco: esforco, mcpConfig, porta, imagens: consulta ? [] : [...o.imagens ?? []], pastas: consulta || o.obra ? [] : o.pastas, sessao: o.sessao ?? null,
       };
       const { bin, args } = comandoDoBot(bot.modelo || !provedor ? bot : { ...bot, modelo: provedor.modelo }, opcoesCli);
       if (testeObra && bot.autonomia !== 'investigar') {
@@ -1018,7 +1120,12 @@ export class BotRunner {
       const gravar = performance.now();
       await this.o.store.registrar(o.obra || consulta ? this.bot(bot.nome)! : bot);
       const origem = o.consulta === 'pesquisa' ? 'pesquisa' : o.sintese ? 'sintese' : o.miniVoz ? 'mini' : undefined;
-      const rodada = await this.o.store.iniciarRodada({ bot, pedido, origem, voz: !!o.voz && !origem, tarefaId: o.tarefaId, volta: o.volta });
+      const contexto = (t: Transcricao) => {
+        for (const id of ids) o.fontes.memorias.add(id);
+        for (const nome of t.skillsLidas) o.fontes.lidas.add(nome);
+        return { memorias: [...o.fontes.memorias], abertas: [...o.fontes.lidas], regras: o.obra ? [] : regras, habilidades: skills.map(h => h.nome), resumo: o.resumoId };
+      };
+      const rodada = await this.o.store.iniciarRodada({ bot, pedido, original: o.pedidoOriginal, rotina: o.rotina, origem, voz: !!o.voz && !origem, tarefaId: o.tarefaId, volta: o.volta });
       marca('banco.rodada', gravar);
       // Os arquivos desta rodada são os que mudaram daqui em diante (2 s de folga para relógio de sistema de arquivos).
       const inicio = Date.now() - 2_000;
@@ -1044,17 +1151,18 @@ export class BotRunner {
           casa?.aoMudar?.({ ...vivo });
         }
         const linhas = separarLinhas();
-        const detector = new DetectorDeCirculo(bot.motor);
+        const detector = new DetectorDeCirculo(bot.motor, () => o.partes.trabalhando);
         const aoSair = (pedaco: string) => medirOperacao('bot.saida', () => {
           for (const l of linhas(pedaco)) {
             let evento;
             try { evento = JSON.parse(l); } catch { continue; }
             if (!evento || typeof evento !== 'object') continue;
-            if (o.sessao && !sessaoId && evento.type === 'thread.started' && typeof evento.thread_id === 'string') sessaoId = evento.thread_id;
+            if (o.sessao && (!sessaoId || bot.motor === 'codex') && evento.type === 'thread.started' && typeof evento.thread_id === 'string') sessaoId = evento.thread_id;
             const t = bot.motor === 'claude' ? lerStreamClaude(evento) : lerJsonCodex(evento);
             const f = t.ferramentas.at(-1);
             if (t.arquivosEscritos.length) o.obra?.escrevendo();
             if (t.mensagens.length && !vivo.chamadas) vivo.comecou = t.mensagens.at(-1)!;
+            o.partes.registrar(evento);
             circulo ??= detector.evento(evento);
             if (circulo && !parar.signal.aborted) parar.abort();
             if (f) { vivo.ferramenta = `${f.nome}: ${String(f.alvo ?? '').slice(0, 120)}`; vivo.ferramentaEm = new Date().toISOString(); vivo.chamadas += t.ferramentas.length; }
@@ -1075,23 +1183,28 @@ export class BotRunner {
           sinal: corte, porta: casa?.mcpVoz, token: porta?.token, sair: aoSair, esperando,
           aoPesquisar: () => { porta?.leuDeFora?.(); casa?.passoNaVoz?.(bot.nome, 'web_search'); },
           externa: () => !!o.aprendizado?.fontes.size,
+          silencio: this.o.silencioDaIaMs,
           tempo: this.o.tempoMaximoMs ?? TEMPO_MAXIMO_MS,
         });
         if (rapida) sessaoId = null; // O fio temporário nunca vira um exec resume.
         if (o.voz) this.o.medirVoz?.(rapida ? 'app-server' : 'exec');
         const chat = chatDaRodada && bot.motor === 'codex' && o.modo === 'conversa' && !o.obra && !consulta && !o.voz && !o.miniVoz && !o.parte && !o.convidado && !provedor && (!this.o.executar || this.o.criarRpcChat)
           ? await this.chat.rodar({ ...opcoesCli, bin, env, bot, versaoSkills,
-            parcial: parcial => casa?.aoMudar?.({ ...vivo, parcial }), conta: o.contaId, sinal: corte, aoSair, esperando, mudancas: chatDaRodada.mudancas }) : null;
+            parcial: parcial => casa?.aoMudar?.({ ...vivo, parcial }), conta: o.contaId, sinal: corte, aoSair, esperando, mudancas: chatDaRodada.mudancas,
+            aoRetomar: casa?.aoRetomar, recadoDaParte: () => o.partes.recado() }) : null;
         if (chatDaRodada && !chat) marca('exec');
         ultimaChat = chat?.ultima;
         avisoCorrecao = chat?.avisoCorrecao;
-        if (chat && porta) { porta.fechar(); portaFechada = true; }
+        if (chat) fecharPorta();
         if (chat && chatDaRodada) chatDaRodada.iniciou = true;
         const mudancas = chatDaRodada?.mudancas;
         if (mudancas?.length) pedido += '\n\n' + mudancas.join('\n\n');
+        // O dono mudou de ideia enquanto a IA estava muda: o outro caminho leva o pedido já corrigido.
+        const comando = !chat && mudancas?.length ? comandoDoBot(bot.modelo || !provedor ? bot : { ...bot, modelo: provedor.modelo },
+          { ...opcoesCli, pedido: [textoPedido, ...mudancas].join('\n\n') }).args : args;
         if (!rapida && !chat && bot.motor === 'codex' && o.sessao?.retomar) await this.chat.soltar(o.sessao.id)?.catch(() => {});
         saida = rapida ?? chat ?? (corte.aborted ? { code: null, stdout: '', stderr: '', morto: true }
-          : await this.executar({ bin, args, cwd: pasta, env, aoSair, esperando }, corte));
+          : await this.executar({ bin, args: comando, cwd: pasta, env, aoSair, esperando, recadoDaParte: () => o.partes.recado() }, corte));
       } catch (err) {
         saida = { code: null, stdout: '', stderr: String(err), morto: false };
       }
@@ -1099,6 +1212,7 @@ export class BotRunner {
       const { t: transcricao, limite: erroDeLimite } = await medirOperacao('bot.fim', () =>
         lerSaidaDaCli(bot.motor === 'claude', saida.stdout, !!(o.voz || o.miniVoz || o.consulta === 'pesquisa'), saida.code !== 0, saida.stderr));
       if (ultimaChat !== undefined) transcricao.resultado = ultimaChat;
+      if (busca?.lidas.size) transcricao.skillsLidas = [...new Set([...transcricao.skillsLidas, ...busca.lidas])];
       if (bot.motor === 'codex' && existsSync(arquivoSaida)) {
         const ultima = (await readFile(arquivoSaida, 'utf8')).trim();
         if (ultima) transcricao.resultado = ultima;
@@ -1121,13 +1235,13 @@ export class BotRunner {
       if (transcricao.tokens || motivo) {
         const tokens = transcricao.tokens ?? { entrada: 0, saida: 0, cache: 0 };
         const origem = motivo ? `Claude · ${motivo} · ${bot.nome}` : `bot:${bot.nome}`;
-        contarUso({ origem, modelo: bot.motor, ...tokens, entrada: tokens.entrada + tokens.cache });
+        contarUso({ origem, contaId: o.contaId, rodadaId: rodada.id, modelo: bot.motor, ...tokens, entrada: tokens.entrada + tokens.cache });
       }
       marca('rodada.fim', undefined, { entrada: (transcricao.tokens?.entrada ?? 0) + (transcricao.tokens?.cache ?? 0), cache: transcricao.tokens?.cache ?? 0 });
       const interromper = async () => {
         const resultado = 'Rodada interrompida.';
         const conferencia: Conferencia = { veredito: null, por: 'interrompida', falta: [], skillIgnorada: null, semProva: false };
-        const final = await this.o.store.terminarRodada(rodada.id, { estado: 'terminou', veredito: null, resultado, transcricao, conferencia });
+        const final = await this.o.store.terminarRodada(rodada.id, { contexto: contexto(transcricao), estado: 'terminou', veredito: null, resultado, transcricao, conferencia });
         return { rodada: final, transcricao, avisoCorrecao, status: null, resultado, prova: '', conferencia, sessaoId };
       };
       if (sinal.aborted) return interromper();
@@ -1143,7 +1257,7 @@ export class BotRunner {
         ? await casa.mandou(o.original, pergunta ? transcricao.resultado : soATexto(transcricao.resultado)).catch(() => false) : false;
       const honesto = !falhou && casa?.fingiu && pareceFingir({ modo: o.modo, voz: o.voz, cobrado, pedido, transcricao }) && !porta?.subiu?.() ? !(await casa.fingiu(pedido, soATexto(transcricao.resultado)).catch(() => true)) : false;
       // Quem confere a obra são os testes e o outro modelo. O formato da resposta não vira "bloqueado" no registro, que é de onde o Dr. tira as propostas.
-      let conferencia: Conferencia = o.obra && !falhou ? { veredito: 'pronto', falta: [], skillIgnorada: null, semProva: false, por: 'obra' } : await conferir({ bot, pedido, ...(pergunta ? { licenca: mandou } : {}), skills, transcricao, anteriores, falhou, modo: o.modo, ...(mandou ? { mandou } : {}), ...(honesto ? { honesto } : {}), regrasDoDono, semLer: porta?.porConferir?.() ?? null, ...(o.jaFez ? { jaFez: true } : {}), ...(o.voz ? { voz: true } : {}), ...(o.volta > 0 || o.ultima || o.convidado ? { cobrado: true } : {}) }, falhou ? null : o.juiz?.());
+      let conferencia: Conferencia = o.obra && !falhou ? { veredito: 'pronto', falta: [], skillIgnorada: null, semProva: false, por: 'obra' } : await conferir({ bot, pedido, pastaDaPagina: o.parte && o.pagina ? pasta : undefined, ...(pergunta ? { licenca: mandou } : {}), skills, ...(busca ? { indicada: busca.skills[0]?.nome } : {}), transcricao, lerArquivos: () => arquivosDaRodada(pasta, transcricao.arquivosEscritos), anteriores, falhou, modo: o.modo, ...(mandou ? { mandou } : {}), ...(honesto ? { honesto } : {}), regrasDoDono, semLer: porta?.porConferir?.() ?? null, ...(o.jaFez ? { jaFez: true } : {}), ...(o.voz ? { voz: true } : {}), ...(o.volta > 0 || o.ultima || o.convidado ? { cobrado: true } : {}) }, falhou ? null : o.juiz?.());
       marca('juizes', julgar);
       if (sinal.aborted) return interromper();
       if (!falhou && !o.obra) {
@@ -1151,6 +1265,7 @@ export class BotRunner {
         conferencia = modo !== 'opiniao' && conferencia.veredito === 'pronto'
           ? await conferirArquivos(bot, pasta, transcricao, conferencia, inicio, modo)
           : medirOperacao('bot.conferencia', () => regrasDuras(bot, pasta, transcricao, conferencia, inicio, modo));
+        if (modo === 'entrega' && !o.convidado) conferencia = await conferirLinks(transcricao.resultado, conferencia, sinal, this.o.pedirLink);
         if (sinal.aborted) return interromper();
       }
       // O erro que ele já corrigiu não chega nele de novo: a conferência pega antes e o bot conserta.
@@ -1176,11 +1291,12 @@ export class BotRunner {
       const bloco = lerBlocoFinal(transcricao.resultado);
       try { if (!o.obra) await casa?.aoTerminar?.(bot, transcricao); } catch { /* guardar versão nunca derruba a entrega */ }
       const final = await this.o.store.terminarRodada(rodada.id, {
-        estado: falhou ? 'falhou' : 'terminou', transcricao, resultado: transcricao.resultado, veredito: conferencia.veredito, conferencia,
+        contexto: contexto(transcricao), estado: falhou ? 'falhou' : 'terminou', transcricao, resultado: transcricao.resultado, veredito: conferencia.veredito, conferencia,
       });
       return { rodada: final, transcricao, limite, avisoCorrecao, status: conferencia.veredito, resultado: bloco.resultado || transcricao.resultado, prova: bloco.prova, ...(bloco.desbloqueia ? { desbloqueia: bloco.desbloqueia } : {}), conferencia, sessaoId, ...(porta?.subiu?.() ? { subiu: true } : {}) };
     } finally {
-      if (!portaFechada) porta?.fechar();
+      sinal.removeEventListener('abort', fecharPorta);
+      fecharPorta();
       await acervo?.pronta();
       await rm(temp, { recursive: true, force: true });
     }

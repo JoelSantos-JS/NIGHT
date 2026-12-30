@@ -41,7 +41,7 @@ export function monitorar(pasta: string) {
     if (agora - aviso < 1000) return;
     aviso = agora;
     rodava = atual;
-    if (process.connected) process.send?.({ tipo: 'vivo', depurando: !!url(), ligacao: atual.includes('ligação') }, () => {});
+    if (process.connected) process.send?.({ tipo: 'vivo', depurando: !!url(), ligacao: atual.includes('ligação'), trabalhando: !atual.includes('livre') && !atual.includes('abertura') }, () => {});
   }, 50).unref();
   return {
     log,

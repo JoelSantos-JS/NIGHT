@@ -4,11 +4,13 @@
 
 import { emFundo } from '../core/em-fundo.ts';
 import { createHash } from 'node:crypto';
-import { textoDoResultado } from './circulo.ts';
+import { comandoDeBusca, semDiagnostico, textoDoResultado } from './circulo.ts';
 import { registrarColeta } from './coleta-rotina.ts';
 import { ACOES_CHROME, consultaChrome, EFEITOS_CHROME, EXIGEM_EFEITO } from '../casa/chrome.ts';
 
 export interface UsoDeFerramenta {
+  /** Pasta verificada na versão final. null é só a comparação de aberturas. */
+  pagina?: string | null;
   fatos?: string;
   clientes?: { arquivo: string; passou: boolean; achados: number; repetidos: number };
   /** Só identificadores da habilidade e do documento, sem a entrada do teste. */
@@ -33,6 +35,8 @@ export interface UsoDeFerramenta {
   alteracaoNaoConfirmada?: true;
   /** Só a classe do diagnóstico, sem gravar o conteúdo lido pela ferramenta. */
   diagnostico?: 'ausente' | 'testes' | 'tecnico';
+  /** O que uma ferramenta do próprio DarkLune respondeu ao recusar. Texto de app de fora não entra. */
+  motivo?: string;
   /** Código de saída do comando que falhou, quando a CLI diz. */
   codigo?: number;
 }
@@ -94,9 +98,25 @@ function skillsEm(texto: string, t: Transcricao) {
   for (const m of texto.matchAll(SKILL_NO_CAMINHO)) addUnico(t.skillsLidas, m[1]!.toLowerCase());
 }
 
+export function verificacaoDaPagina(comando: string) {
+  if (!comando.includes('verificar-pagina.mjs')) return;
+  let pasta: string | null | undefined;
+  for (const trecho of comando.split(/&&|[;\r\n]/)) {
+    const m = /\bnode(?:\.exe)?["']?\s+.*?verificar-pagina\.mjs["']?\s+(?:"([^"]+)"|'([^']+)'|([^\s"']+))/i.exec(trecho);
+    if (!m) continue;
+    if (/--aberturas\b/.test(trecho)) pasta ??= null;
+    else pasta = m[1] ?? m[2] ?? m[3];
+  }
+  return pasta;
+}
+
 function ferramenta(t: Transcricao, nome: string, alvo: string, args?: Record<string, unknown>): UsoDeFerramenta {
   if (/^(?:mcp__night__|mcp:night\/)whatsapp_/.test(nome)) alvo = '';
+  const pagina = nome === 'Bash' || nome === 'comando' ? verificacaoDaPagina(alvo)
+    : (nome === 'mcp:night/ver_pagina' || nome === 'mcp__night__ver_pagina') && typeof args?.pasta === 'string'
+      ? args.aberturas === true ? null : args.pasta : undefined;
   const uso: UsoDeFerramenta = { nome, alvo: corta(alvo, 300) };
+  if (pagina !== undefined) uso.pagina = pagina;
   const acao = /^(?:mcp__night__|mcp:night\/)(\w+)$/.exec(nome)?.[1];
   if (acao === 'habilidade_criar' && typeof args?.nome === 'string') uso.aprendizado = {
     criada: args.nome, estudo: typeof args.estudo === 'string' ? args.estudo : undefined,
@@ -117,13 +137,24 @@ function ferramenta(t: Transcricao, nome: string, alvo: string, args?: Record<st
   return uso;
 }
 
+/** ver_pagina devolve as fotos mesmo quando reprova; a primeira linha dela diz o resultado, com os códigos do script. */
+function codigoDaPagina(uso: UsoDeFerramenta | undefined, saida: string): number | null {
+  if (uso?.nome !== 'mcp:night/ver_pagina' && uso?.nome !== 'mcp__night__ver_pagina') return null;
+  return saida.startsWith('NÃO PASSOU') ? 1 : saida.startsWith('INCOMPLETO') ? 2 : null;
+}
+
 function reciboDeProva(uso: UsoDeFerramenta, resultado: any) {
   const x = uso.aprendizado;
-  if (!x && !['mcp:night/testar_clientes', 'mcp__night__testar_clientes'].includes(uso.nome)) return;
+  const parte = uso.nome === 'mcp:night/parte_com' || uso.nome === 'mcp__night__parte_com';
+  if (!x && !parte && !['mcp:night/testar_clientes', 'mcp__night__testar_clientes'].includes(uso.nome)) return;
   const c = resultado?.content;
   try {
     const r = resultado?.structuredContent ?? resultado?.structured_content ??
       JSON.parse(Array.isArray(c) ? (c[1] ?? c[0])?.text : c);
+    if (parte) {
+      if (typeof r.pagina === 'string') uso.pagina = r.pagina;
+      return;
+    }
     if (!x) {
       if (typeof r.arquivo === 'string' && typeof r.passou === 'boolean' && Number.isInteger(r.achados) && Number.isInteger(r.repetidos)) uso.clientes = r;
       return;
@@ -197,13 +228,6 @@ function registrarNavegacao(botoes: Map<number, string>, uso: UsoDeFerramenta, s
   }
 }
 
-/** Código 1 pertence à busca somente se ela for o comando executado, sem encadeamento. */
-function comandoDeBusca(alvo: string): boolean {
-  const comando = alvo.trim().replace(/^"?(?:[^\s"]*[\\/])?(?:powershell|pwsh|bash|sh)(?:\.exe)?"?\s+-(?:command|l?c)\s+["']?/i, '');
-  if (!/^(?:[^\s"']*[\\/])?(?:rg|grep)(?:\.exe)?(?:\s|$)/i.test(comando)) return false;
-  return !/[|;&\r\n]/.test(comando.replace(/"[^"]*"|'[^']*'/g, ''));
-}
-
 /** null se a ferramenta não for uma busca. Preserve o código bruto na gravação. */
 export function buscaVazia(f: UsoDeFerramenta): boolean | null {
   if ((f.nome !== 'comando' && f.nome !== 'Bash') || !comandoDeBusca(f.alvo)) return null;
@@ -214,10 +238,11 @@ function falhou(uso: UsoDeFerramenta | undefined, codigo: number | null, saida =
   if (!uso) return;
   uso.erro = true;
   if (codigo !== null) uso.codigo = codigo;
+  const [daCasa] = ['mcp:night/', 'mcp__night__'].filter(p => uso.nome.startsWith(p));
+  if (daCasa && saida.trim() && uso.nome !== daCasa + 'app_usar' && !uso.nome.slice(daCasa.length).includes('__')) uso.motivo = corta(saida.trim(), 200);
   if (codigo === 1 && (uso.nome === 'comando' || uso.nome === 'Bash') && comandoDeBusca(uso.alvo)) {
     // Quando a CLI mistura as saídas, desconte apenas o código que ela mesma acrescentou.
-    const erro = typeof stderr === 'string' ? stderr : saida.replace(/^exit code 1\s*$/im, '');
-    if (erro.trim()) uso.diagnostico = 'tecnico';
+    if (!semDiagnostico(saida, stderr)) uso.diagnostico = 'tecnico';
     return;
   }
   if (/EACCES|EPERM|permission denied|access denied|acesso negado|sem permiss[aã]o|timed? ?out|tempo esgotado|command not found|comando n[aã]o encontrado|ECONN|unauthorized|forbidden|missing script/i.test(saida)) uso.diagnostico = 'tecnico';
@@ -288,6 +313,8 @@ export function lerStreamClaude(saida: Saida): Transcricao {
         const uso = porId.get(String(parte.tool_use_id));
         if (uso) delete uso.pendente;
         if (uso) reciboDeProva(uso, ev.tool_use_result?.structuredContent ? ev.tool_use_result : parte);
+        const reprovou = codigoDaPagina(uso, textoDoResultado(parte.content));
+        if (reprovou) { falhou(uso, reprovou, textoDoResultado(parte.content)); continue; }
         const chrome = chamadasChrome.get(String(parte.tool_use_id));
         if (uso && chrome) registrarChrome(uso, chrome, ev.tool_use_result ?? parte);
         if (parte.is_error !== true) {
@@ -351,7 +378,8 @@ export function lerJsonCodex(saida: Saida, limiteMensagem = LIMITE_MENSAGEM): Tr
         reciboDeProva(uso, item.result);
         if (!erro) registrarColeta(uso, textoDoResultado(item.result?.content));
         if (uso.nome === 'mcp:night/chrome') registrarChrome(uso, item.arguments ?? {}, item.result);
-        if (erro) falhou(uso, null, textoDoResultado(item.result?.content) || String(item.error?.message ?? item.error ?? ''));
+        const codigo = codigoDaPagina(uso, textoDoResultado(item.result?.content));
+        if (erro || codigo) falhou(uso, codigo, textoDoResultado(item.result?.content) || String(item.error?.message ?? item.error ?? ''));
         else if (uso.nome.startsWith('mcp:night/navegador_')) registrarNavegacao(botoes, uso, textoDoResultado(item.result?.content));
       } else if (tipo === 'error') {
         t.erro = true;

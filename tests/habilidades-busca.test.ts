@@ -166,8 +166,10 @@ test('runner, checagem e ferramenta compartilham a seleção e só abrem pastas 
       assert.match((await usar({ texto: 'frutíferas' })).content[0].text, /metodo-19/);
       assert.match((await usar({ inicio: 10 })).content[0].text, /metodo-19/);
       assert.ok((await usar({ abrir: '../outra' })).isError);
-      assert.match((await usar({ abrir: 'metodo-0' })).content[0].text, /SKILL.md/);
+      const conteudo = (await usar({ abrir: 'metodo-0' })).content[0].text;
+      assert.match(conteudo, /SKILL.md/);
       assert.ok(existsSync(arquivo));
+      assert.ok(conteudo.includes(readFileSync(arquivo, 'utf8')));
       aberta = true;
       return { code: 0, stdout: JSON.stringify({ type: 'result', subtype: 'success', result: 'Status: pronto\nResultado: ok\nProva: conferido' }), stderr: '', morto: false };
     } });
@@ -176,7 +178,8 @@ test('runner, checagem e ferramenta compartilham a seleção e só abrem pastas 
   assert.match(prompt, /metodo-19/);
   assert.doesNotMatch(prompt, /metodo-0/);
   assert.doesNotMatch(prompt, /privado/);
-  assert.equal(r.conferencia.skillIgnorada, 'metodo-19');
+  assert.deepEqual(r.transcricao.skillsLidas, ['metodo-0']);
+  assert.equal(r.conferencia.skillIgnorada, null);
   const pasta = runner.pastaDoBot(bot);
   const extra = join(pasta, '.agents', 'skills', 'metodo-0', 'nota.md');
   writeFileSync(extra, 'anotação local');

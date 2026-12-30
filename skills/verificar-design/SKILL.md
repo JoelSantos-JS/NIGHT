@@ -5,44 +5,41 @@ description: Use sempre antes de dizer que uma página de vendas, landing page o
 
 # Verificar página
 
-Rode esta verificação toda vez que você criar ou mudar uma página. Sem ela, a entrega não está pronta.
+Use a ferramenta `ver_pagina`. Ela devolve as fotos e as checagens na resposta, em segundos.
+No terminal o navegador não abre. Não procure outro, nem Playwright, nem perfil próprio.
 
-## Abrir
-A página fica numa subpasta da sua pasta de trabalho, com `index.html`. Rode, a partir da sua pasta de trabalho:
+## Aberturas de desenhar-tela
 
-```
-node .claude/skills/verificar-design/scripts/verificar-pagina.mjs <subpasta>
-```
+Com a.html e b.html em estudo, chame uma vez `ver_pagina` com `pasta` igual a
+`<subpasta>/estudo` e `aberturas` true. As 4 fotos chegam juntas e ficam nessa pasta.
+Essa comparação não verifica a página final.
 
-No Codex o caminho é `.agents/skills/verificar-design/scripts/verificar-pagina.mjs`.
+## Uma leva por versão completa
 
-## Saúde
-O script falha (código 1) quando:
-- falta `<title>`, `<meta name="viewport">` ou `lang` no `<html>`;
-- um link ou imagem local aponta para arquivo que não existe, ou um link `#ancora` não tem o alvo;
-- sobrou texto de modelo: "lorem ipsum", "R$ XX", "[inserir", "TODO";
-- imagem sem `alt`;
-- no navegador: erro de JavaScript, recurso que não carregou, ou a página mais larga que a tela no celular.
+Assim que mostrar a prévia, inicie juntos `ver_pagina` com `pasta` igual a
+`<subpasta>` e `testar_clientes` com `arquivo` igual a `<subpasta>/index.html`.
+Enquanto os dez perfis usam a página, confira as fotos e faça o teste do leigo
+de desenhar-tela.
 
-## Dirigir
-Chame `testar_clientes` com `arquivo` apontando para o HTML final. Rode de novo a cada versão.
-Registre o resultado e os casos repetidos na Prova. Mostre os achados ao dono em Arquivos,
-com o perfil e os passos. Ele decide cada ajuste. Se a ferramenta faltar, diga o que ficou sem testar.
+Tudo fica em `<subpasta>/verificacao/`. A ferramenta já mede HTML, links locais,
+âncoras, texto de modelo, alt, erros, carga e largura em 390 × 844 e 1440 × 900.
+Em venda confere também imagem real e botão na primeira tela do celular.
+Não repita essas medidas.
 
-O script abre a página em 390 × 844 e 1440 × 900, rola até o fim e conta botões e links de ação. Ele não clica em
-link externo nem em checkout.
+- `primeira-tela.png`, `primeira-tela-pc.png` e `primeira-tela-360.png` mostram
+  a abertura no celular, no PC e no celular baixo (360 × 640).
+- `print-390.png` e `print-1440.png` mostram a página inteira.
+- `relatorio.json` traz cada checagem e o resultado. INCOMPLETO indica que só o
+  HTML foi conferido. Use Status: perguntar e diga que falta Edge ou Chrome.
 
-É um programa, e não só uma página? O print não basta. Use como quem comprou: abra num navegador limpo, faça o caminho até o ponto antes de
-pagar, aperte o botão principal e confira se o resultado usa o que você digitou.
+Sem a ferramenta, rode
+`node .claude/skills/verificar-design/scripts/verificar-pagina.mjs <subpasta>`,
+com `--aberturas` para comparar a.html e b.html. No Codex o caminho é
+`.agents/skills/verificar-design/scripts/verificar-pagina.mjs`.
 
-## Prova
-Grava em `<subpasta>/verificacao/`:
-- `print-390.png` e `print-1440.png` (página inteira);
-- `relatorio.json` com cada checagem, `passou` true/false e o tempo de carga.
-
-Na sua resposta final, ponha na linha Prova o caminho do `relatorio.json` e se passou.
-Código 2 quer dizer que não achou navegador: a checagem sem navegador rodou, mas a entrega fica com Status: perguntar
-e você diz ao Joel que falta o navegador (Edge ou Chrome, ou a variável NIGHT_BROWSER).
-
-## Limpeza
-Nada a limpar: os prints ficam como prova. Se refizer a página, rode de novo; o script sobrescreve a pasta verificacao/.
+Na Prova, informe o caminho do relatório, resultado, casos repetidos e pendências.
+Defeito se conserta. Dúvida de leitor é opinião: numa só passada, junto dos
+defeitos, aproveite as que deixam o texto mais claro. O que faltar do dono, como
+o link de pagamento, vira uma linha na entrega e não impede a página pronta.
+Mudou a página? Repita a leva na versão nova uma vez. Se ela passar, entregue. Preserve os prints anteriores
+para comparar. Quem recebe a prova só completa o que faltou.

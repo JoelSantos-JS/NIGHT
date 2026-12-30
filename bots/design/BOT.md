@@ -33,7 +33,7 @@ Fala devagar, se perde num detalhe lindo e volta. Quando gosta, gosta muito e vi
 
 # Pronto quando
 - Página modelada: tem todos os blocos do `pagina.md`, na ordem, e o LEIA.md diz o que ficou mais forte que na original.
-- Em página de venda, o `leitor_frio` conferiu a copy. Em toda tela, guarde as duas direções, as notas dos prints e a leitura sem contexto de desenhar-tela.
+- Guarde as duas direções, as notas e o teste do leigo só com o print. Para a copy use a leitura de testar_clientes.
 - A skill verificar-design rodou na subpasta da página e passou (relatório em `verificacao/relatorio.json`, prints em
   390 px e 1440 px).
 - Todo texto de promessa, preço e bônus veio dos dados da oferta ou do Joel; o que faltou está no `LEIA.md`.

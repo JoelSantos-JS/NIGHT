@@ -5,58 +5,54 @@ description: Use antes de criar ou refazer a tela de um programa, webapp ou pág
 
 # Desenhar a primeira tela
 
-Faça o desenho no Codex, gpt-6.3-astra com esforço alto. Se estiver em outra tarefa,
-passe a tela ao Design ou use `parte_com` tipo `pagina` na sua pasta. Inclua público,
-objetivo, dados e restrições. Quem recebeu essa parte já está no modelo certo e executa
-aqui mesmo. Sem ele, adiante a pesquisa e avise o que falta.
+No Codex com gpt-6.3-astra e esforço alto, faça a tela aqui mesmo. Quem recebeu
+a parte já está no modelo certo. Em outra tarefa, passe ao Design ou use
+`parte_com` tipo `pagina` com público, objetivo, dados e restrições.
 
-## Antes do código
+## Comece junto
 
-1. Veja o objeto, o pedido e as palavras de quem usa. Onde essa pessoa está? O que
-   acabou de acontecer? O que ela tem na mão e o que ainda não sabe responder?
-   Escreva uma frase curta com a ação dela e o resultado que vai levar.
-2. Abra no navegador 3 referências reais do mesmo público. Vá até a tela onde a
-   pessoa age. Para cada uma, guarde link, uma escolha que ajuda e o que vai aproveitar.
-   Não copie texto, marca, código nem imagem. Marque o que só deu para ler.
-3. Rascunhe duas direções bem diferentes a partir do assunto. Mude o que domina
-   a tela e como a pessoa começa. Trocar a cor da mesma composição vale uma só.
-   Para cada uma, decida antes de programar e anote em poucas linhas
-   - cores de fundo, leitura, ação e aviso, com valores e contraste. Dê nome ao estado também.
-   - letra e tamanhos do título, da instrução e dos controles. Leia em tamanho real.
-   - alinhamento, intervalos entre coisas relacionadas e entre grupos, forma e tamanho dos alvos.
-   - foto própria ou autorizada, ou desenho fiel do objeto. Mostre o detalhe que decide a escolha.
-4. Monte só as duas aberturas, com dados plausíveis. Guarde prints A e B nos mesmos
-   tamanhos, sem rolar. Compare lado a lado o que se vê primeiro, o que se entende
-   e onde se toca. Escolha **uma** direção e diga o que a outra dificultava.
-   Termine a tela seguindo essa escolha até o resultado.
+1. Veja o objeto e as palavras de quem usa. Em uma frase, diga quem chega,
+   com o quê, o que precisa fazer e o que vai levar.
+2. Peça já as imagens independentes em paralelo. Abra de uma vez 3 referências
+   reais do mesmo público até a ação, com teto de 20 s para a leva. Enquanto
+   carregam, leia verificar-design e, em venda, montar-pagina. Adiante o texto e
+   o corpo comum. Guarde link, escolha útil e aplicação por referência. Marque o
+   que só leu ou não abriu. Não copie texto, marca, código nem imagem.
+3. Planeje duas direções com focos e primeiros gestos diferentes. Defina em cada
+   uma fundo, leitura, ação e aviso com cores, contraste e estados, letra e tamanhos
+   de título, texto e controles, alinhamento, intervalos, forma e tamanho dos alvos.
+   Mostre o detalhe decisivo com foto própria ou autorizada ou desenho fiel.
 
-## O que cabe nos primeiros 5 segundos
+## Compare só as aberturas
 
-- Mostre para quem é, o que a pessoa consegue e como começar. Use palavras que
-  ela usaria ao pedir ajuda. Explique qualquer termo técnico onde ele aparece.
-- Programa começa com a primeira decisão possível. Mostre as opções reconhecíveis.
-  Peça cada dado quando fizer diferença. Deixe as tarefas secundárias para depois.
-- Página mostra o produto em uso, o que se recebe e um botão que diz o que acontece.
-  Mostre o preço e a frequência de cobrança antes de confirmar uma compra.
-- Confira a primeira ação sem rolar no celular pequeno. Afaste o que compete com ela.
+- Faça só o primeiro recorte A e B com dados reais em `estudo/a.html` e
+  `estudo/b.html`. Chame `ver_pagina` com `aberturas` true. Veja juntos os
+  4 prints sem rolar em 390 e 1440 px. Compare o que chama atenção, o que se
+  entende em 5 segundos e onde se toca. Escolha uma e diga onde a outra perde.
+- Deixe claro para quem é, o ganho e como começar. Use palavras da pessoa e
+  explique termos no lugar. Em programa, mostre a primeira escolha e peça
+  cada dado só quando fizer diferença. Em venda, mostre produto em uso, entrega,
+  preço, frequência de cobrança e um botão que diz o que acontece.
+- Escreva uma única página completa com a abertura escolhida. Assim que abrir,
+  use `mostrar` com o index.html como prévia, antes de conferir. Mire 3 minutos
+  para o HTML e 5 para a entrega. Deixe o relatório para o fim.
 
-## Olhe como crítico
+## Confira em paralelo
 
-1. Rode `verificar-design` para a parte técnica. Abra os prints de 390 e 1440 px
-   em tamanho real. Confira o primeiro recorte, depois a página inteira e o resultado.
-2. Dê nota de 0 a 2 por item em cada tamanho. 0 é ausente ou errado, 1 exige
-   esforço, 2 é claro de primeira. Cite o detalhe visível que sustenta cada nota.
-   Avalie público e resultado, ordem do olhar, palavras, imagem, cores e contraste,
-   tamanho da letra, espaço entre grupos, ação e conforto para tocar.
-   Refaça cada 0 ou 1, tire novos prints e compare com os anteriores.
-3. Teste do leigo. Em sessão nova, dê a outro agente sem contexto **só o print**
-   da primeira tela, sem nome de projeto, descrição ou resposta esperada.
+1. Rode a leva de verificar-design. Assim que sair `primeira-tela.png`, passe
+   **só o print** a outro agente em sessão nova, sem nome, contexto ou pistas.
    Pergunte “O que é? Para quem é? O que você apertaria primeiro e para quê?”.
-   Compare com a frase inicial. Errou uma resposta? Refaça a abertura e repita
-   com outro olhar sem contexto. Leitura só de texto não vale para este teste.
-4. Faça a tarefa de verdade, incluindo um erro e uma volta. Confira se o resultado
-   usa a entrada. Um primeiro olhar claro não prova que o programa funciona.
+   Compare com a frase inicial. Texto sozinho não vale como teste do leigo.
+2. Enquanto ele lê, abra os prints juntos em tamanho real. Veja a primeira ação
+   sem rolar em 360 px. Em 390 e 1440 px, dê notas por detalhe visível na
+   abertura e no todo. Avalie público e resultado, ordem do olhar, palavras,
+   imagem, cores e contraste, letra, espaço entre grupos, ação e conforto ao tocar.
+   Use 0 para errado ou ausente, 1 para difícil e 2 para claro de primeira.
+3. Em programa faça a tarefa, provoque um erro e volte. Confira se o resultado
+   usa a entrada. Junte as correções dos achados, das notas 0 ou 1 e dos erros
+   do leigo numa única correção. Repita a leva nessa versão, compare os prints e
+   entregue. O que ainda der para melhorar vira uma linha na entrega.
 
-Guarde a frase, referências, decisões, prints, notas antes e depois e resposta literal
-no relatório da entrega, fora da pasta pública. Sem navegador ou leitor de imagem,
-entregue o que fez e marque cada prova pendente, sem inventar nota ou aprovação.
+Fora da pasta pública, guarde em um relatório curto a frase, referências, decisões,
+prints, notas com motivos antes e depois e resposta literal do leigo. Sem navegador
+ou leitor de imagem, marque a prova pendente. Não invente nota ou aprovação.

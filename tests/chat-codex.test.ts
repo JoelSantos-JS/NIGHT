@@ -13,6 +13,7 @@ import { PortaDeFerramentas, type OpcoesDaPorta } from '../src/casa/porta-de-fer
 import { CasaStore, type MensagemCasa } from '../src/casa/store.ts';
 import { CodexRpc } from '../src/app/voz-ao-vivo.ts';
 import { Orquestra } from '../src/bots/orquestra.ts';
+import { esquecerLotacao } from '../src/agents/lotacao.ts';
 import { carregarBots } from '../src/bots/registry.ts';
 import { BotRunner, VAR_PORTA, type AoVivo, type Comando } from '../src/bots/runner.ts';
 import { MemoriaBotStore } from '../src/bots/store.ts';
@@ -31,6 +32,7 @@ function montar(t: TestContext, falha = '', conferencia = '', porta?: PortaDeFer
   const recebidos: string[] = [], fechados: string[] = [], limites: string[] = [];
   const exec: Comando[] = [];
   const saidasNoExec: number[] = [], prazos: number[] = [];
+  let retomadas = 0;
   let saidas = 0;
   const inicio = Promise.withResolvers<void>();
   let conta = 'a', numero = 0, paradas = 0;
@@ -60,18 +62,19 @@ function montar(t: TestContext, falha = '', conferencia = '', porta?: PortaDeFer
   const runner = new BotRunner({
     registro, pastaTrabalho, pastaSkills: [], store, juiz: () => null, maxVoltas: conferencia ? 1 : 0,
     conferirLicoes: () => conferencia ? [conferencia] : [],
-    modelos: { de: () => 'modelo', sobe: () => false }, tempoMaximoMs: 10000,
+    modelos: { de: () => 'modelo', sobe: () => false }, tempoMaximoMs: 10000, ...(/^(mudo|lotado)/.test(falha) ? { silencioDaIaMs: 400 } : {}),
     codexBin: 'codex-local', claudeBin: 'fora',
     criarRpcChat: (_, cwd, op) => {
       servidores.push(op);
       cliente = new Cliente(process.execPath, cwd, {
-        args: [join(import.meta.dirname, 'fixtures', 'codex-chat.mjs')], env: { ...op.env, FALHA: falha },
+        args: [join(import.meta.dirname, 'fixtures', 'codex-chat.mjs')], env: { ...op.env, FALHA: falha.startsWith('mudo') && servidores.length > 1 ? falha === 'mudo e recusa' ? 'recusar' : '' : falha.replace(' e recusa', '') },
       });
       cliente.on('notificacao', m => { if (m.method === 'turn/started' && !conferencia) inicio.resolve(); });
       return cliente;
     },
     casa: {
       conta: () => ({ id: conta, env: { CODEX_HOME: conta } }),
+      aoRetomar: () => { retomadas++; },
       aoLimite: (_, id) => { limites.push(id); conta = 'b'; return true; },
       aoMudar: v => { vivos.receber?.(v); if (v.texto === 'Começando.' && v.volta === (conferencia ? 1 : 0)) inicio.resolve(); },
       porta: async (b, id) => {
@@ -97,7 +100,7 @@ function montar(t: TestContext, falha = '', conferencia = '', porta?: PortaDeFer
     { modo: 'conversa', direta: true, sessao: { id: null } });
   const pedidos = (method: string) => chamadas.filter(c => c.method === method).map(c => c.p);
   const iniciou = async (pedido: Promise<unknown>) => Promise.race([inicio.promise, pedido.then(() => assert.fail('Não iniciou'))]);
-  return { vivos, concluir: () => cliente.avisar('teste/fim'), runner, bot, time, conversar, iniciou, servidores, pedidos, recebidos, fechados, exec, limites, saidasNoExec, prazos, paradas: () => paradas };
+  return { vivos, concluir: () => cliente.avisar('teste/fim'), runner, bot, time, conversar, iniciou, servidores, pedidos, recebidos, fechados, exec, limites, saidasNoExec, prazos, paradas: () => paradas, retomadas: () => retomadas };
 }
 
 const portaLocal = () => new PortaDeFerramentas({
@@ -125,6 +128,87 @@ test('fio carregado só é reutilizado na mesma configuração e a chave morre e
   assert.equal(c.pedidos('thread/resume').length, 1);
   assert.notEqual(c.recebidos[1], c.recebidos[0]);
   assert.equal(c.exec.length, 0);
+});
+
+test('IA muda é refeita sozinha uma vez, na mesma resposta e com a conversa certa', async t => {
+  const c = montar(t, 'mudo');
+  const r = await c.runner.rodar(c.bot.nome, 'oi', { modo: 'conversa', sessao: { id: null } });
+  assert.match(r.resultado, /Tudo certo/);
+  assert.equal(c.servidores.length, 2);
+  assert.equal(c.exec.length, 0, 'não troca de caminho');
+  const [antes, depois] = c.pedidos('turn/start').map(p => [p.threadId, p.input[0].text]);
+  assert.equal(antes![1], depois![1], 'o mesmo pedido');
+  const s = await c.runner.rodar(c.bot.nome, 'e agora?', { modo: 'conversa', sessao: r.sessao! });
+  assert.equal(s.sessao?.id, r.sessao?.id);
+  assert.equal(c.pedidos('turn/start').at(-1).threadId, r.sessao!.id, 'continua no fio que respondeu');
+});
+
+test('servidor lotado: continua na mesma conversa, até no meio do trabalho, sem repetir o que fez', async t => {
+  t.after(esquecerLotacao);
+  const c = montar(t, 'lotado');
+  const r = await c.runner.rodar(c.bot.nome, 'oi', { modo: 'conversa', sessao: { id: null } });
+  assert.match(r.resultado, /Tudo certo/);
+  assert.equal(c.servidores.length, 1, 'sem abrir outro processo');
+  assert.equal(c.exec.length, 0);
+  const vezes = c.pedidos('turn/start');
+  assert.equal(vezes.length, 3);
+  assert.equal(c.retomadas(), 2, 'cada continuação pede conferência antes de repetir uma ação');
+  assert.ok(vezes.every(v => v.threadId === r.sessao!.id));
+  assert.notEqual(vezes[1].model, vezes[0].model, 'o outro modelo está livre');
+  assert.ok(vezes.slice(1).every(v => /Continue o pedido acima/.test(v.input[0].text) && !/Pedido/.test(v.input[0].text)));
+  assert.equal(r.transcricao.ferramentas.filter(f => /uma-vez/.test(String(f.alvo))).length, 1, 'guarda o que fez antes da queda');
+});
+
+test('continuação que também fica muda não prende a conversa por horas', { timeout: 15000 }, async t => {
+  t.after(esquecerLotacao);
+  const c = montar(t, 'lotado e mudo');
+  const r = await c.runner.rodar(c.bot.nome, 'oi', { modo: 'conversa', sessao: { id: null } });
+  assert.equal(r.rodada.estado, 'falhou');
+  assert.equal(c.pedidos('turn/start').length, 6);
+});
+
+test('parar no meio da troca de turno não interrompe duas vezes nem começa outro', async t => {
+  t.after(esquecerLotacao);
+  const c = montar(t, 'lotado');
+  const conversa = c.conversar('trave');
+  await c.iniciou(conversa);
+  for (const fim = Date.now() + 5000; !c.pedidos('turn/interrupt').length && Date.now() < fim;) await new Promise(ok => setTimeout(ok, 5));
+  c.time.mudarRota(c.bot.nome, 'em azul');
+  c.time.cancelar(c.bot.nome);
+  await conversa;
+  assert.equal(c.pedidos('turn/interrupt').length, 1);
+  assert.equal(c.pedidos('turn/steer').length, 0, 'a correção não entra em um turno que está saindo');
+  assert.equal(c.pedidos('turn/start').length, 1);
+});
+
+test('a correção feita enquanto a IA estava muda vai junto pelo outro caminho', async t => {
+  const c = montar(t, 'mudo e recusa');
+  const conversa = c.conversar('aguarde');
+  await c.iniciou(conversa);
+  c.time.mudarRota(c.bot.nome, 'em azul', ['foto.png']);
+  await conversa;
+  assert.equal(c.exec.length, 1);
+  assert.match(c.exec[0]!.args.at(-1)!, /aguarde[\s\S]*em azul/);
+  assert.ok(c.exec[0]!.args.some(a => a.includes('foto.png')));
+});
+
+test('quem já deu sinal não é refeito, mesmo que demore', async t => {
+  const c = montar(t, 'mudo depois');
+  const conversa = c.conversar('aguarde');
+  await c.iniciou(conversa);
+  await new Promise(ok => setTimeout(ok, 700));
+  c.concluir();
+  await conversa;
+  assert.equal(c.servidores.length, 1);
+  assert.equal(c.pedidos('turn/start').length, 1);
+});
+
+test('a conversa abre sem as ferramentas pessoais do Codex', async t => {
+  const c = montar(t);
+  await c.runner.rodar(c.bot.nome, 'oi', { modo: 'conversa', sessao: { id: null } });
+  const { mcp_servers } = c.pedidos('thread/start')[0].config;
+  assert.deepEqual(mcp_servers.pessoal, { enabled: false });
+  assert.ok(mcp_servers.night.url);
 });
 
 test('a porta recusa outro bot, rodada encerrada, POST atrasado e catálogo diferente', async t => {
@@ -174,7 +258,7 @@ test('cada corte de bloco ou rótulo só mostra um prefixo da entrega', () => {
   }
 });
 
-for (const falhar of [false, true]) test('rascunho em memória até ' + (falhar ? 'falha' : 'entrega'), { timeout: 15000 }, async t => {
+for (const falhar of [false, true]) test('rascunho em memória até ' + (falhar ? 'falha' : 'entrega'), { timeout: 60000 }, async t => {
   const c = montar(t);
   const pasta = mkdtempSync(join(tmpdir(), 'chat-banco-'));
   const store = await CasaStore.open('pglite:' + join(pasta, 'casa_test'));

@@ -1342,7 +1342,7 @@ export class WhatsApp {
     if (!this.pronto) { if (!arquivo) this.colocar(texto, tipo, undefined, undefined, sinal); return false; }
     return new Promise(resolve => { if (!this.colocar(texto, tipo, resolve, arquivo && { arquivo }, sinal)) resolve(false); });
   }
-  async enviarContato(c: Contato, texto: string, pedido: string, arquivo?: Anexo, sinal?: AbortSignal) {
+  async enviarContato(c: Contato, texto: string, pedido: string, arquivo?: Anexo, sinal?: AbortSignal, repetirIncerto = false) {
     const l = this.ativa, socket = l?.socket;
     if (!l || !socket || !this.pronto || sinal?.aborted) throw new Error('WhatsApp indisponível.');
     if (!arquivo?.voz && (!texto.trim() || texto.length > (arquivo ? 1024 : 50_000))) throw new Error('Confira o tamanho da mensagem ou legenda.');
@@ -1364,8 +1364,8 @@ export class WhatsApp {
     const chave = createHash('sha256').update(JSON.stringify([pedido, texto, arquivo?.nome])).update(arquivo?.voz ? '' : arquivo?.dados ?? '').digest('hex');
     // O LID pode ter chegado entre o primeiro envio e a retomada.
     const repetido = (r: Recado) => r.chave === chave && ((!!lid && r.lid === lid) || (!!pn && r.pn === pn));
-    const anterior = s.recados?.find(repetido);
-    if (anterior) return !anterior.fechado && !!anterior.confirmado;
+    const anterior = s.recados?.findLast(repetido);
+    if (anterior && (anterior.confirmado || anterior.fechado || !repetirIncerto)) return !anterior.fechado && !!anterior.confirmado;
     const recado: Recado = { pn, original: c.pn, lid, nome: c.nome, chave, id: '', em: 0 };
     const valido = () => !recado.fechado && l === this.ativa && socket === l.socket && this.pronto && !sinal?.aborted && s.pausa <= Date.now() &&
       (!c.id || !!l.contatos?.some(x => x.id === c.id && x.nome === c.nome && x.pn === c.pn && x.lid === c.lid));

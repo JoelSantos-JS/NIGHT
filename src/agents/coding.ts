@@ -175,7 +175,8 @@ function runCollect(bin: string, args: string[], cwd: string, timeoutMs: number,
 
 export class ClaudeReviewer implements Reviewer {
   readonly name = 'claude' as const;
-  constructor(private readonly bin = findClaudeBin(), private readonly timeoutMs = 15 * 60_000) {}
+  private get bin() { return this.binario ?? findClaudeBin(); }
+  constructor(private readonly binario?: string, private readonly timeoutMs = 15 * 60_000) {}
   async review(worktree: Worktree, prompt: string, signal?: AbortSignal): Promise<string> {
     const r = await runCollect(this.bin, [
       // --tools define o que EXISTE na sessão; --allowedTools só pré-aprova (revisão do Codex, 04/11).
@@ -194,7 +195,8 @@ export class ClaudeReviewer implements Reviewer {
 
 export class CodexReviewer implements Reviewer {
   readonly name = 'codex' as const;
-  constructor(private readonly bin = findCodexBin(), private readonly model = process.env.NIGHT_CODE_CODEX_MODEL ?? 'gpt-6-astra', private readonly timeoutMs = 15 * 60_000) {}
+  private get bin() { return this.binario === undefined ? findCodexBin() : this.binario; }
+  constructor(private readonly binario?: string | null, private readonly model = process.env.NIGHT_CODE_CODEX_MODEL ?? 'gpt-6-astra', private readonly timeoutMs = 15 * 60_000) {}
   async review(worktree: Worktree, prompt: string, signal?: AbortSignal): Promise<string> {
     if (!this.bin) throw new Error('Codex não encontrado');
     const scratch = await mkdtemp(path.join(tmpdir(), 'night-review-'));
@@ -215,7 +217,8 @@ export class CodexReviewer implements Reviewer {
 
 export class ClaudeCodingAgent extends CliCodingAgent {
   readonly name = 'claude' as const;
-  constructor(private readonly bin = findClaudeBin(), private readonly model = process.env.NIGHT_CODE_CLAUDE_MODEL ?? '', timeoutMs?: number) {
+  private get bin() { return this.binario ?? findClaudeBin(); }
+  constructor(private readonly binario?: string, private readonly model = process.env.NIGHT_CODE_CLAUDE_MODEL ?? '', timeoutMs?: number) {
     super(timeoutMs);
   }
 
@@ -249,7 +252,8 @@ export class ClaudeCodingAgent extends CliCodingAgent {
 
 export class CodexCodingAgent extends CliCodingAgent {
   readonly name = 'codex' as const;
-  constructor(private readonly bin = findCodexBin(), private readonly model = process.env.NIGHT_CODE_CODEX_MODEL ?? 'gpt-6-astra', timeoutMs?: number) {
+  private get bin() { return this.binario === undefined ? findCodexBin() : this.binario; }
+  constructor(private readonly binario?: string | null, private readonly model = process.env.NIGHT_CODE_CODEX_MODEL ?? 'gpt-6-astra', timeoutMs?: number) {
     super(timeoutMs);
   }
 

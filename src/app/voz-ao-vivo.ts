@@ -11,7 +11,7 @@
 //   numa pasta temporária vazia, só leitura, sem aprovações.
 // - Tudo o que vai para a OpenAI passa por redactKeyLike antes.
 
-import { comONome } from '../core/dono.ts';
+import { comONome, quemEDono } from '../core/dono.ts';
 import { semMarcaInterna } from '../casa/comprovantes.ts';
 import { soCortaSom } from '../bots/intencao.ts';
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -99,6 +99,7 @@ export type EventoVoz =
   | { n: number; tipo: 'vozes'; bots: string[] }
   | { n: number; tipo: 'palavra'; bot: string }
   | { n: number; tipo: 'falando'; bot: string | null }
+  | { n: number; tipo: 'trabalho'; ativo: boolean }
   | { n: number; tipo: 'textoPronto'; bot: string; ms: number }
   | { n: number; tipo: 'gravarRecado'; em: number; pedido: string }
   | { n: number; tipo: 'ritmo'; ritmo: string }
@@ -327,7 +328,7 @@ interface Sessao {
   voz: string | null;
   /** Quem espera a fala atual acabar (dizer). */
   fimDaFala: (() => void) | null;
-  turno?: (id: unknown, terminou: boolean, som?: number) => void;
+  turno?: (id: unknown, terminou: boolean, som?: number, semAudio?: boolean) => void;
   perguntaRecebida?: string;
   aguardaPainel?: (terminou: boolean, descartar?: unknown, silencio?: boolean) => void;
   escutas: Map<string, (texto: string) => Promise<RespostaNight>>;
@@ -375,7 +376,7 @@ export class VozAoVivo {
   get direta(): boolean { return !!this.sessao?.rpc.direta; }
 
   private regra(o: OpcoesDaSessao): string {
-    return comONome([o.regra ?? REGRA_VOZ, this.deps.ritmo?.()].filter(Boolean).join('\n'));
+    return [comONome(o.regra ?? REGRA_VOZ), quemEDono(), comONome(this.deps.ritmo?.() ?? '')].filter(Boolean).join('\n');
   }
 
   get falandoAgora(): boolean {
@@ -497,6 +498,10 @@ export class VozAoVivo {
       if (s.opcoes.temPalavra && !s.opcoes.temPalavra() &&
           (e.type === 'delegation.created' || e.type === 'turn.created' || e.type === 'turn.done')) continue;
       if (e.type === 'som.acabou') {
+        if (e.semAudio === true) {
+          if (typeof e.id === 'string' && s.falando.delete(e.id)) s.turno?.(e.id, true, undefined, true);
+          continue;
+        }
         s.opcoes.somAcabou?.(e.id);
         continue;
       }
@@ -567,7 +572,11 @@ export class VozAoVivo {
           timer = setTimeout(ok, terminou ? this.deps.esperaInicioMs ?? 6_000 : 120_000);
         };
         s.aguardaPainel(true);
-        s.turno = meu.turno = (id, terminou, som) => {
+        s.turno = meu.turno = (id, terminou, som, semAudio) => {
+          if (semAudio) {
+            if (turno === id) { comecou = false; ok(); }
+            return;
+          }
           if (som !== undefined && som !== entregaId) return;
           if (turno !== undefined && id !== undefined && turno !== id) return;
           // O áudio pode chegar antes da legenda ou só depois de turn.done.
@@ -648,7 +657,7 @@ export class VozAoVivo {
   private registrar(e: DistEventoVoz): void {
     if (e.tipo === 'transcricao' || e.tipo === 'textoPronto') this.sessao?.opcoes.aoEvento?.(e);
     const evento = { ...e, n: ++this.n } as EventoVoz;
-    if (e.tipo === 'chamar' || e.tipo === 'vozes' || e.tipo === 'palavra') this.participantes.set(e.tipo, evento);
+    if (e.tipo === 'chamar' || e.tipo === 'vozes' || e.tipo === 'palavra' || e.tipo === 'trabalho') this.participantes.set(e.tipo, evento);
     this.eventos.push(evento);
     if (this.eventos.length > MAX_EVENTOS) this.eventos = this.eventos.slice(-MAX_EVENTOS);
     sino.emit('novo');

@@ -54,7 +54,7 @@ export function argumentosDaCli(args: string[], plataforma = process.platform): 
     : args;
 }
 
-export function abrirCli(bin: string, argumentos: string[], o: { cwd: string; env: NodeJS.ProcessEnv; detached?: boolean }): CliAberta {
+export function abrirCli(bin: string, argumentos: string[], o: { cwd: string; env: NodeJS.ProcessEnv; detached?: boolean; signal?: AbortSignal }): CliAberta {
   const { args, entrada } = pedidoPelaEntrada(argumentosDaCli(argumentos), bin);
   const child = spawn(bin, args, { ...o, stdio: [entrada === null ? 'ignore' : 'pipe', 'pipe', 'pipe'], windowsHide: true }) as CliAberta;
   child.stdout.setEncoding('utf8');

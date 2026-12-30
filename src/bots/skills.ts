@@ -6,6 +6,7 @@
 import { emFundo } from '../core/em-fundo.ts';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { SkillResumo } from './prompt.ts';
 import type { Rodada } from './store.ts';
@@ -52,6 +53,7 @@ export function acervoDoBot(origem: OrigemSkills, nomes: string[], pasta: string
   const skills = procurar(pedido).slice(0, 5);
   for (const s of skills) abertas.add(s.nome);
   const ligadas = [...abertas].filter(n => nomes.includes(n));
+  const lidas = new Set<string>();
   let fila = Promise.resolve();
   const buscar: BuscaDeSkills = async (consulta, inicio, abrir) => {
     if (abrir) {
@@ -64,13 +66,17 @@ export function acervoDoBot(origem: OrigemSkills, nomes: string[], pasta: string
       });
       fila = vez.catch(() => {});
       await vez;
-      return 'Abra ' + PASTAS_DE_SKILL.map(p => p + '/' + abrir + '/SKILL.md').join(' ou ');
+      const fonte = pastaDaSkill(origem, abrir);
+      if (!fonte) throw Error('SKILL.md indisponível para ' + abrir);
+      const texto = await readFile(path.join(fonte, 'SKILL.md'), 'utf8');
+      lidas.add(abrir);
+      return PASTAS_DE_SKILL.map(p => p + '/' + abrir + '/SKILL.md').join(' ou ') + '\n\n' + texto;
     }
     const lista = consulta ? procurar(consulta) : todas;
     return lista.slice(inicio, inicio + 10).map(s => '- ' + s.nome + ': ' + s.descricao.slice(0, 400)).join('\n') +
       (lista.length > inicio + 10 ? '\nMais com inicio=' + (inicio + 10) : '') || 'Nenhuma encontrada.';
   };
-  return { skills, buscar, ligadas, pronta: () => fila };
+  return { skills, buscar, ligadas, lidas, pronta: () => fila };
 }
 
 /** As duas pastas, relativas à pasta de trabalho do bot. */

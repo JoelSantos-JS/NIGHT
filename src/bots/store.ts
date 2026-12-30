@@ -13,7 +13,17 @@ import type { Transcricao } from './transcricao.ts';
 export type EstadoRodada = 'rodando' | 'terminou' | 'falhou';
 export type Veredito = 'pronto' | 'continuar' | 'perguntar' | 'bloqueado';
 
+export interface ContextoDaRodada {
+  memorias: string[];
+  regras: string[];
+  habilidades: string[];
+  abertas?: string[];
+  resumo?: string;
+}
+
 export interface Rodada {
+  contexto?: ContextoDaRodada;
+  rotina?: string;
   origem?: 'mini' | 'pesquisa' | 'sintese';
   /** Trabalho normal feito na ligação: ensina e conta como os outros, mas não recebe habilidades para abrir. */
   voz?: true;
@@ -37,7 +47,11 @@ export interface Rodada {
   fim: string | null;
 }
 
+export interface PedidoOriginal { id: string; bot: string; texto: string }
+
 export interface NovaRodada {
+  original?: PedidoOriginal;
+  rotina?: string;
   origem?: Rodada['origem'];
   voz?: boolean;
   bot: Bot;
@@ -47,6 +61,7 @@ export interface NovaRodada {
 }
 
 export interface FimDaRodada {
+  contexto?: ContextoDaRodada;
   estado: Exclude<EstadoRodada, 'rodando'>;
   transcricao: Transcricao;
   resultado: string;
@@ -120,13 +135,22 @@ export interface BotStore {
   moverTarefa(id: string, estado: EstadoTarefa, por: string, motivo?: string | null): Promise<TarefaBot>;
   tarefa(id: string): Promise<TarefaBot | null>;
   /** Mais nova primeiro. */
-  tarefas(filtro?: { pai?: string; dono?: string; estados?: EstadoTarefa[]; limite?: number }): Promise<TarefaBot[]>;
+  tarefas(filtro?: { pai?: string; dono?: string; estados?: EstadoTarefa[]; limite?: number; quadro?: boolean }): Promise<TarefaBot[]>;
   /** Com id já existente, não grava de novo (criada=false). */
   criarMensagem(m: { id: string; tarefaId: string | null; de: string; para: string; corpo: Record<string, unknown> }): Promise<{ mensagem: MensagemBot; criada: boolean }>;
   responderMensagem(id: string, resposta: NonNullable<MensagemBot['resposta']>): Promise<void>;
   /** Mais nova primeiro. bot = mensagens de ou para ele. */
   mensagens(filtro?: { tarefaId?: string; bot?: string; limite?: number; entregas?: 'todas' | 'diretas'; excluirDestinos?: string[] }): Promise<MensagemBot[]>;
   close(): Promise<void>;
+}
+
+function iniciar(nova: NovaRodada, id: string, inicio: Date): Rodada {
+  return {
+    id, bot: nova.bot.nome, botHash: nova.bot.hash, tarefaId: nova.tarefaId ?? null, motor: nova.bot.motor,
+    rotina: nova.rotina, pedido: nova.pedido, origem: nova.origem, ...(nova.voz ? { voz: true } : {}),
+    estado: 'rodando', transcricao: {}, skillsLidas: [], resultado: null, veredito: null,
+    correcaoDoDono: null, volta: nova.volta ?? 0, conferencia: null, tokens: null, inicio: inicio.toISOString(), fim: null,
+  };
 }
 
 export class MemoriaBotStore implements BotStore {
@@ -149,11 +173,7 @@ export class MemoriaBotStore implements BotStore {
 
   async iniciarRodada(nova: NovaRodada): Promise<Rodada> {
     if (!this.bots.has(nova.bot.nome)) throw new Error(`bot "${nova.bot.nome}" não registrado`);
-    const r: Rodada = {
-      id: randomUUID(), bot: nova.bot.nome, botHash: nova.bot.hash, tarefaId: nova.tarefaId ?? null, motor: nova.bot.motor,
-      pedido: nova.pedido, origem: nova.origem, ...(nova.voz ? { voz: true as const } : {}), estado: 'rodando', transcricao: {}, skillsLidas: [], resultado: null, veredito: null,
-      correcaoDoDono: null, volta: nova.volta ?? 0, conferencia: null, tokens: null, inicio: new Date().toISOString(), fim: null,
-    };
+    const r = iniciar(nova, randomUUID(), new Date());
     this.lista.push(r);
     return { ...r };
   }
@@ -163,7 +183,7 @@ export class MemoriaBotStore implements BotStore {
     if (!r) throw new Error(`rodada ${id} não existe`);
     if (r.estado !== 'rodando') throw new Error(`rodada ${id} já terminou`);
     Object.assign(r, {
-      estado: fim.estado, transcricao: fim.transcricao, skillsLidas: fim.transcricao.skillsLidas, resultado: fim.resultado,
+      contexto: fim.contexto, estado: fim.estado, transcricao: fim.transcricao, skillsLidas: fim.transcricao.skillsLidas, resultado: fim.resultado,
       veredito: fim.veredito, conferencia: fim.conferencia ?? null, tokens: fim.transcricao.tokens, fim: new Date().toISOString(),
     });
     return { ...r };
@@ -218,8 +238,8 @@ export class MemoriaBotStore implements BotStore {
     return t ? { ...t } : null;
   }
 
-  async tarefas(f: { pai?: string; dono?: string; estados?: EstadoTarefa[]; limite?: number } = {}): Promise<TarefaBot[]> {
-    return this.quadro.filter((t) => (f.pai === undefined || t.pai === f.pai) && (!f.dono || t.dono === f.dono) && (!f.estados || f.estados.includes(t.estado)))
+  async tarefas(f: { pai?: string; dono?: string; estados?: EstadoTarefa[]; limite?: number; quadro?: boolean } = {}): Promise<TarefaBot[]> {
+    return this.quadro.filter((t) => (f.pai === undefined || t.pai === f.pai) && (!f.dono || t.dono === f.dono) && (!f.estados || f.estados.includes(t.estado)) && (!f.quadro || (!t.pai && !t.id.startsWith('conversa-'))))
       .reverse().slice(0, f.limite ?? 50).map((t) => ({ ...t }));
   }
 
@@ -259,7 +279,7 @@ type Row = Record<string, any>;
 const iso = (d: Date | null): string | null => (d ? d.toISOString() : null);
 
 const paraRodada = (r: Row): Rodada => ({
-  id: r.id, bot: r.bot, botHash: r.bot_hash, tarefaId: r.tarefa_id, motor: r.motor, pedido: r.pedido, origem: r.origem === 'voz' ? undefined : r.origem ?? undefined, ...(r.origem === 'voz' ? { voz: true as const } : {}), estado: r.estado,
+  id: r.id, bot: r.bot, botHash: r.bot_hash, tarefaId: r.tarefa_id, motor: r.motor, contexto: r.contexto ?? undefined, rotina: r.rotina ?? undefined, pedido: r.pedido, origem: r.origem === 'voz' ? undefined : r.origem ?? undefined, ...(r.origem === 'voz' ? { voz: true as const } : {}), estado: r.estado,
   transcricao: r.transcricao ?? {}, skillsLidas: r.skills_lidas ?? [], resultado: r.resultado, veredito: r.veredito,
   correcaoDoDono: r.correcao_do_dono, volta: r.volta ?? 0, conferencia: r.conferencia ?? null,
   tokens: r.tokens_entrada === null ? null : { entrada: r.tokens_entrada, saida: r.tokens_saida ?? 0, cache: r.tokens_cache ?? 0 },
@@ -296,22 +316,33 @@ export class PgBotStore implements BotStore {
   }
 
   async iniciarRodada(nova: NovaRodada): Promise<Rodada> {
+    const id = randomUUID();
     const { rows } = await this.pool.query(
-      `INSERT INTO bots_rodadas (id, bot, bot_hash, tarefa_id, motor, pedido, volta, origem) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
-      [randomUUID(), nova.bot.nome, nova.bot.hash, nova.tarefaId ?? null, nova.bot.motor, nova.pedido, nova.volta ?? 0, nova.origem ?? (nova.voz ? 'voz' : null)],
+      `INSERT INTO bots_rodadas (id, bot, bot_hash, tarefa_id, motor, pedido, volta, origem, rotina, pedido_id, pedido_bot, pedido_texto)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING inicio`,
+      [id, nova.bot.nome, nova.bot.hash, nova.tarefaId ?? null, nova.bot.motor, nova.pedido, nova.volta ?? 0, nova.origem ?? (nova.voz ? 'voz' : null), nova.rotina ?? null,
+        nova.original?.id ?? nova.tarefaId ?? id, nova.original?.bot ?? nova.bot.nome, nova.original?.texto.slice(0, 140) ?? null],
     );
-    return paraRodada(rows[0]!);
+    return iniciar(nova, id, rows[0]!.inicio);
   }
 
   async terminarRodada(id: string, fim: FimDaRodada): Promise<Rodada> {
     const t = fim.transcricao;
     const { rows } = await this.pool.query(
-      `UPDATE bots_rodadas SET estado = $2, transcricao = $3, skills_lidas = $4, resultado = $5, veredito = $6,
-         tokens_entrada = $7, tokens_saida = $8, tokens_cache = $9, conferencia = $10, skill_ignorada = $11, fim = now()
-       WHERE id = $1 AND estado = 'rodando' RETURNING *`,
+      `WITH rodada AS (UPDATE bots_rodadas SET estado = $2, transcricao = $3, skills_lidas = $4, resultado = $5, veredito = $6,
+         tokens_entrada = $7, tokens_saida = $8, tokens_cache = $9, conferencia = $10, skill_ignorada = $11, contexto = $12, fim = now()
+       WHERE id = $1 AND estado = 'rodando' RETURNING *),
+       memorias AS (
+         UPDATE casa_memorias m SET usada_em=greatest(m.usada_em,r.inicio) FROM rodada r
+         WHERE r.estado='terminou' AND m.id=ANY($13::text[])
+       ), resumo AS (
+         UPDATE casa_resumos m SET usada_em=greatest(m.usada_em,r.inicio) FROM rodada r
+         WHERE r.estado='terminou' AND m.id=$14
+       ) SELECT * FROM rodada`,
       [id, fim.estado, JSON.stringify(t), t.skillsLidas, fim.resultado, fim.veredito,
         t.tokens?.entrada ?? null, t.tokens?.saida ?? null, t.tokens?.cache ?? null,
-        fim.conferencia ? JSON.stringify(fim.conferencia) : null, fim.conferencia?.skillIgnorada ?? null],
+        fim.conferencia ? JSON.stringify(fim.conferencia) : null, fim.conferencia?.skillIgnorada ?? null, fim.contexto ?? null,
+        fim.contexto?.memorias ?? [], fim.contexto?.resumo ?? null],
     );
     if (!rows[0]) throw new Error(`rodada ${id} não existe ou já terminou`);
     const rodada = paraRodada(rows[0]);
@@ -417,11 +448,11 @@ export class PgBotStore implements BotStore {
     return rows[0] ? paraTarefa(rows[0]) : null;
   }
 
-  async tarefas(f: { pai?: string; dono?: string; estados?: EstadoTarefa[]; limite?: number } = {}): Promise<TarefaBot[]> {
+  async tarefas(f: { pai?: string; dono?: string; estados?: EstadoTarefa[]; limite?: number; quadro?: boolean } = {}): Promise<TarefaBot[]> {
     const { rows } = await this.pool.query(
       `SELECT * FROM bots_tarefas WHERE ($1::text IS NULL OR pai = $1) AND ($2::text IS NULL OR dono = $2)
-         AND ($3::text[] IS NULL OR estado = ANY($3)) ORDER BY criado_em DESC, id LIMIT $4`,
-      [f.pai ?? null, f.dono ?? null, f.estados ?? null, f.limite ?? 50],
+         AND ($3::text[] IS NULL OR estado = ANY($3)) AND (NOT $5 OR (pai IS NULL AND id NOT LIKE 'conversa-%')) ORDER BY criado_em DESC, id LIMIT $4`,
+      [f.pai ?? null, f.dono ?? null, f.estados ?? null, f.limite ?? 50, !!f.quadro],
     );
     return rows.map(paraTarefa);
   }

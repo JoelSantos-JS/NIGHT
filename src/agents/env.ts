@@ -3,7 +3,7 @@
 // cobrar por API em vez de usar a assinatura (blueprint §9: nunca API paga sem o Joel pedir).
 // Lista fechada do que passa; todo o resto (inclusive NIGHT_DATABASE_URL, PG*, *_TOKEN) fica de fora.
 
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
@@ -22,10 +22,13 @@ export function findCodexBin(): string | null {
       if (existsSync(bin)) return bin;
     }
   }
-  return noPath(process.platform === 'win32' ? 'codex.exe' : 'codex');
+  // O instalador oficial muda o PATH só dos programas abertos depois dele.
+  const oficial = process.platform === 'win32' ? path.join(process.env.LOCALAPPDATA ?? '', 'Programs', 'OpenAI', 'Codex', 'bin', 'codex.exe')
+    : path.join(homedir(), '.local', 'bin', 'codex');
+  return noPath(path.basename(oficial)) ?? (existsSync(oficial) ? oficial : null);
 }
 
-function noPath(nome: string): string | null {
+export function noPath(nome: string): string | null {
   for (const pasta of (process.env.PATH ?? '').split(path.delimiter)) {
     if (pasta && existsSync(path.join(pasta, nome))) return path.join(pasta, nome);
   }
@@ -54,6 +57,22 @@ const ALLOWED = new Set([
   'pnpm_home', 'nvm_home', 'nvm_symlink',
 ]);
 
+/** As chamadas de apoio não levam a configuração da pessoa. Só quem usa outro provedor precisa dela para o modelo existir. */
+export function semConfigDoCodex(pasta = process.env.CODEX_HOME || path.join(homedir(), '.codex')): string[] {
+  try { if (/^\s*model_provider\s*=/m.test(readFileSync(path.join(pasta, 'config.toml'), 'utf8'))) return []; } catch { /* sem configuração */ }
+  return ['--ignore-user-config'];
+}
+
+/**
+ * No Windows a caixa do Codex dá permissão de escrita na pasta temporária inteira, arquivo por arquivo, antes do primeiro
+ * comando. Com 859 mil arquivos nela (visto em 30/12), cada comando esperava mais de um minuto. As IAs ganham uma só delas.
+ */
+export function temporaria(base: string, plataforma = process.platform): string {
+  if (plataforma !== 'win32' || path.basename(base) === 'darklune-ia') return base;
+  const pasta = path.join(base, 'darklune-ia');
+  try { mkdirSync(pasta, { recursive: true }); return pasta; } catch { return base; }
+}
+
 /** Nunca passa, mesmo que alguém ponha na lista acima por engano. */
 const NEVER = /(api_?key|token|secret|password|passwd|credential|auth|cookie|session|database_url|^pg|^aws_|^azure_|^gcp_|^google_|^anthropic|^openai|^claude_code|^claudecode)/i;
 
@@ -63,8 +82,10 @@ export function agentEnv(source: NodeJS.ProcessEnv = process.env, codex = findCo
     if (value === undefined) continue;
     if (ALLOWED.has(key.toLowerCase()) && !NEVER.test(key)) env[key] = value;
   }
+  for (const key of Object.keys(env)) if (/^te?mp$/i.test(key)) env[key] = temporaria(env[key]!);
   if (codex && path.isAbsolute(codex)) {
-    const bin = path.dirname(codex);
+    // O instalador oficial aponta para a versão atual: o rg fica ao lado do arquivo de verdade.
+    const bin = path.dirname(existsSync(codex) ? realpathSync(codex) : codex);
     const rg = [path.join(bin, 'codex-path'), path.join(bin, '..', 'path'), path.join(bin, '..', 'codex-path')]
       .find(dir => existsSync(path.join(dir, 'rg.exe')));
     const key = Object.keys(env).find(k => k.toLowerCase() === 'path') ?? 'PATH';

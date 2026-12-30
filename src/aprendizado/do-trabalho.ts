@@ -8,7 +8,7 @@ import { hash } from './registro.ts';
 // Vocabulário fechado da gravação. Nem o nome de um conector nem chaves livres viram instrução.
 const campos = new Map(Object.entries({
   documento_ler: ['documento'], documento_escrever: ['documento', 'titulo', 'texto'], documentos: [],
-  arquivo_ler: ['bot', 'arquivo'], arquivo_escrever: ['arquivo', 'texto'], arquivos_da_equipe: ['bot'],
+  arquivo_ler: ['bot', 'arquivo'], arquivo_escrever: ['arquivo', 'texto'], imprimir: ['nome', 'html'], ver_pagina: ['pasta', 'aberturas'], arquivos_da_equipe: ['bot'],
   procurar: ['texto'], navegador_abrir: ['endereco'], navegador_ver: [], navegador_clicar: ['item'],
   navegador_escrever: ['item', 'texto'], navegador_rolar: ['para'], navegador_voltar: [], navegador_foto: ['nome'],
   rodar_comando: ['comando'], mostrar: ['arquivo'],

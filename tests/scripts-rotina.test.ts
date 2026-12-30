@@ -6,6 +6,7 @@ import { test, type TestContext } from 'node:test';
 import { setTimeout as esperar } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { Worker } from 'node:worker_threads';
+import { aoUsar, type UsoDeTokens } from '../src/agents/uso.ts';
 import { capacidade } from '../src/bots/capacidade.ts';
 import { coletar, passosDaRodada, permitido, validarScript } from '../src/bots/coleta-rotina.ts';
 import { Orquestra } from '../src/bots/orquestra.ts';
@@ -65,6 +66,7 @@ async function montar(t: TestContext, escrever = false) {
     buscarPagina: async () => { estado.leituras++; return { corpo: '<p>' + estado.pagina + '</p>', tipo: 'text/html' }; },
   } as any);
   const runner = new BotRunner({ registro, store, pastaTrabalho, pastaSkills: [], juiz: () => null, codexBin: 'falso', maxVoltas: 0,
+    pedirLink: async url => { assert.equal(url, args.endereco); return new Response(); },
     casa: { porta: porta.abrir.bind(porta), unica: () => true, conta: () => ({ id: 'simulada', env: {},
       reserva: async () => ({ limite: 0, ate: estado.reservar && estado.cheias >= 3 ? Date.now() + 250 : 0 }) }) },
     executar: async cmd => {
@@ -182,7 +184,10 @@ test('encomenda espera folga em segundo plano, sem prender a voz ou a agenda', a
 test('texto usa uma chamada curta, botão desliga mesmo após reinício', async t => {
   const x = await montar(t, true);
   await x.treinar();
+  const usos: UsoDeTokens[] = [];
+  t.after(aoUsar(u => usos.push(u)));
   assert.match(await x.rodar(), /Está barato/);
+  assert.deepEqual(usos.map(u => [u.bot, u.rotina, u.contaId]), [['chefe', 'cedo', 'simulada']]);
   assert.equal(x.estado.curtas, 1);
   assert.equal(x.estado.cheias, 4);
   const s = (await x.ver()).script!;

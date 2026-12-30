@@ -6,7 +6,7 @@ description: Use quando a pessoa quer começar a vender na internet e ainda não
 # Oferta do zero
 
 Antes de criar a oferta e o plano da campanha, consulte `especialistas_buscar` e cite o canal, o minuto e o link da ideia que usar.
-Quem pede isto quase sempre está começando. Você conduz; ela só responde o que só ela sabe. Uma etapa por vez, cada uma com um resultado que dá para ver.
+Você conduz. Pergunte só o que a pessoa sabe. Aproveite o que já está definido e mostre cada entrega assim que abrir.
 
 ## 1. Pergunte uma vez só (`perguntar`)
 - Quanto dá para gastar em teste sem fazer falta? Este é o teto do plano inteiro.
@@ -32,7 +32,7 @@ Procure o domínio dela na Biblioteca e anote: quantos anúncios ativos, há qua
 - **Depois da compra:** um extra no pagamento e uma oferta maior em seguida. É daí que costuma vir o lucro, porque a primeira venda às vezes só paga o anúncio.
 
 ## 5. Página e criativos
-Página pela modelar-pagina e montar-pagina. Criativos pela modelar-criativo: de 3 a 5 roteiros curtos com ângulos diferentes. Ela não quer aparecer? Mãos, tela do produto e voz, ou um personagem criado do zero, dito como personagem. Nunca o rosto de alguém real com a fala trocada.
+Com público, preço, promessa e amostra definidos, dispare a página (modelar-pagina e montar-pagina) enquanto prepara o produto e os anúncios. Para criativos siga modelar-criativo com 3 a 5 ângulos. Sem aparecer, use mãos, tela e voz ou personagem declarado. Nunca troque a fala de alguém real.
 
 ## 6. Plano do anúncio
 Peça ao Campanha, com o teto da etapa 1 e o preço. Diga em dinheiro: quanto por dia, quantos dias, o máximo que pode sair e o que faz parar. O teto não paga um teste que ensine? Diga isso agora, com a conta, e ofereça o caminho sem anúncio.

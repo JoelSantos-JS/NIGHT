@@ -160,7 +160,7 @@ test('Parar no painel não envia nem guarda o título da janela', async () => {
   const rotas = rotasDoLider({
     telaAoVivo: vivo, emLigacao: () => false, o: { orquestra: { botsCompletos: () => [], aoVivo: () => [] }, erros: () => [] },
     store: { aprovacoes: async () => [], canais: async () => [], avisosNovos: async () => 0 },
-    comeco: { nome: () => 'Joel', idioma: () => 'pt' },
+    comeco: { nome: () => 'Joel', idioma: () => 'pt', primeiroUso: () => false },
   } as unknown as Casa);
   await vivo.comecar(bot);
   const resumo = async () => JSON.stringify(await rotas.ler('resumo', new URLSearchParams()));

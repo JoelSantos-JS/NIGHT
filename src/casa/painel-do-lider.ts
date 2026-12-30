@@ -93,6 +93,7 @@ export const CATALOGO: Entrada[] = [
     ...canal, fio: '?identificador do fio', antes: '?número para buscar mensagens anteriores',
     tarefa: '?id da tarefa para ler só a última resposta do bot nesta conversa direta',
   }),
+  ver('contexto', 'Memória', 'O que entrou na resposta', id, 'nunca', 'Só o dono vê as fontes da resposta.'),
   ver('mensagem', 'Conversas', 'Abrir uma mensagem', id),
   ver('bot', 'Equipe', 'Ficha, regras, memória, versões e uso do bot', nome),
   ver('principios', 'Memória', 'Princípios e metas, diário e prova', {}, 'nunca', 'O diário com as respostas é privado do dono.'),
@@ -132,6 +133,7 @@ export const CATALOGO: Entrada[] = [
   ver('pessoas', 'Acesso', 'Consultar convidados e grupos permitidos, sem chaves de convite'),
   ver('whatsapp', 'Ajustes', 'Consultar a conexão e os avisos do WhatsApp'),
   ver('celular', 'Acesso', 'Consultar acesso pelo celular', {}, 'nunca', acesso),
+  ver('gasto-semana', 'Gastos', 'Pedidos e rotinas dos últimos sete dias', { bot: '?nome do bot' }, 'nunca', 'Só o dono vê os pedidos.'),
   ver('gasto-hoje', 'Gastos', 'Consultar consumo e limite de hoje'),
   ver('consumo', 'Gastos', 'Ver quanto já foi usado de cada conta conectada: porcentagem do plano, tokens, saldo e uso extra', {
     atualizar: '?1 para medir de novo agora',
@@ -184,7 +186,7 @@ export const CATALOGO: Entrada[] = [
   }),
   fazer('comeco-pular', 'Início', 'Pular configuração inicial'),
   fazer('comecar', 'Projetos', 'Começar projeto por uma trilha', {
-    trilha: 'identificador da trilha', respostas: '?objeto com as respostas',
+    trilha: 'identificador da trilha', respostas: '?objeto com as respostas', ia: '?codex ou claude',
   }),
   fazer('projeto-proximo', 'Projetos', 'Avançar etapa do projeto', {
     ...canal, pular: '?booleano para pular a etapa',
@@ -275,6 +277,9 @@ export const CATALOGO: Entrada[] = [
   fazer('memoria-mudar', 'Memória', 'Editar uma lembrança', {
     ...id, texto: 'até 500 caracteres',
   }),
+  fazer('habilidade-do-bot', 'Equipe', 'Trocar ou tirar uma habilidade da ficha', { ...bot, nome: 'habilidade', nova: '?substituta' }, 'nunca', 'Só o dono altera a ficha por aqui.'),
+  fazer('memoria-desfazer', 'Memória', 'Restaurar lembrança apagada', id, 'nunca', 'Só o dono desfaz a exclusão.'),
+  fazer('regra-corrigir', 'Memória', 'Corrigir regra', { ...id, texto: 'regra' }, 'nunca', 'Só o dono corrige a regra.'),
   fazer('memoria-tirar', 'Memória', 'Apagar uma lembrança', id),
 
   // Tarefas
@@ -301,6 +306,7 @@ export const CATALOGO: Entrada[] = [
     ...bot, nome: 'nome de até 31 caracteres', quando: 'frequência da rotina',
     hora: 'horário HH:MM', pedido: 'instrução de até 600 caracteres',
     antiga: '?nome anterior da rotina', ligar: '?booleano, padrão false',
+    titulo: '?nome para mostrar na tela', resumoManha: '?booleano, resumo da manhã',
   }),
   fazer('rotina-tirar', 'Automações', 'Excluir rotina', {
     ...bot, nome: 'nome da rotina',
@@ -430,6 +436,7 @@ export const CATALOGO: Entrada[] = [
     ia: 'claude ou codex', nivel: 'leve ou forte', modelo: 'modelo, veja em contas',
   }),
   fazer('conta-entrar', 'Contas', 'Entrar numa conta do Claude ou do ChatGPT', { ia: 'claude ou codex', id: '?identificador' }, 'nunca', conta),
+  fazer('conta-instalar', 'Contas', 'Instalar o programa do Claude ou do ChatGPT no computador', { ia: 'claude ou codex' }, 'nunca', conta),
   fazer('conta-codigo', 'Contas', 'Entregar o código do login', { ...id, codigo: 'código' }, 'nunca', conta),
   fazer('conta-cancelar', 'Contas', 'Cancelar um login aberto', id, 'nunca', conta),
   fazer('conta-mudar', 'Contas', 'Trocar a conta que os bots usam primeiro (primeira=true), renomear, ligar ou reordenar uma conta já conectada', { ...id, nome: '?nome', ligada: '?booleano', primeira: '?booleano', antes: '?identificador da conta que fica depois' }),
@@ -475,6 +482,7 @@ export const CATALOGO: Entrada[] = [
   fazer('celular-ligar', 'Acesso', 'Ligar ou desligar acesso pelo celular', sim, 'nunca', acesso),
   fazer('celular-tirar', 'Acesso', 'Tirar um aparelho', id, 'nunca', acesso),
   fazer('celular-senha', 'Acesso', 'Esquecer senha do celular', {}, 'nunca', conta),
+  fazer('dispensar-pendencia', 'Início', 'Tirar uma pendência do Início', id, 'nunca', 'Só o dono sabe se o que ficou pendente já foi resolvido.'),
   fazer('avisos-ler', 'Início', 'Marcar avisos como lidos', {
     id: '?identificador do aviso, omita para marcar todos',
   }),
@@ -528,8 +536,12 @@ export const EXCECOES_DO_PAINEL: Record<string, string> = {
 };
 
 export function limitesDoPainel() {
-  const lista = (trava: Trava) => CATALOGO.filter(e => e.trava === trava)
-    .map(e => ({ nome: e.nome, acao: e.oque, motivo: e.porque }));
+  // Um motivo serve a várias ações. Sem repetir, a lista inteira cabe na resposta ao líder.
+  const lista = (trava: Trava) => {
+    const motivos: Record<string, Record<string, string>> = {};
+    for (const e of CATALOGO) if (e.trava === trava) (motivos[e.porque ?? ''] ??= {})[e.nome] = e.oque;
+    return Object.entries(motivos).map(([motivo, acoes]) => ({ motivo, acoes }));
+  };
   return { somenteDono: lista('nunca'), comSeuSim: lista('sim'), outrosLimites: EXCECOES_DO_PAINEL };
 }
 
@@ -652,7 +664,7 @@ function numero(v: unknown): boolean {
 }
 
 const booleanos = new Set([
-  'primeira',
+  'primeira', 'resumoManha',
   'sim', 'ligar', 'pausar', 'pular', 'todos', 'arquivado',
   'ligada', 'aceita', 'sempre', 'ateFim', 'reforca',
 ]);

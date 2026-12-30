@@ -90,7 +90,7 @@ export class ScriptsDeRotina {
       const { valor, medida } = await medirUso(() => this.o.curta(b, pedido, sinal, async () => {
         await conferir();
         if (!vigente()) throw Error();
-      }));
+      }, undefined, r.nome));
       e.criacao = medida;
       if (!vigente()) return;
       const script = JSON.parse(valor);
@@ -100,7 +100,7 @@ export class ScriptsDeRotina {
     await this.salvar();
   }
 
-  async rodar(r: Rotina, b: Bot, normal: Normal, a: Agendada | undefined, conferir: () => Promise<void>, avisar: () => void, dados: string | null = null) {
+  async rodar(r: Rotina, b: Bot, normal: Normal, a: Agendada | undefined, conferir: () => Promise<void>, avisar: () => void, dados: string | null = null, referencia = '') {
     const inicio = Date.now();
     const anterior = this.estados[r.id];
     const e = this.estados[r.id] = anterior?.versao === versao(r, b) ? anterior : novo(r, b);
@@ -127,14 +127,14 @@ export class ScriptsDeRotina {
       try {
         const { valor, medida } = await medirUso(async () => {
           if (e.programa) {
-            const x = await escreverRelatorio(this.o.curta, b, r.pedido, dados!, marcar, a, metas);
+            const x = await escreverRelatorio(this.o.curta, b, r.pedido, dados!, marcar, a, metas, r.nome, referencia);
             medidas = x.medidas;
             return x.texto;
           }
           const c = await ler();
           if (c.forma !== e.forma) throw Error('A forma dos dados mudou.');
           if (c.resultado !== null) return c.resultado;
-          return (await escreverRelatorio(this.o.curta, b, r.pedido, c.dados, marcar, a)).texto;
+          return (await escreverRelatorio(this.o.curta, b, r.pedido, c.dados, marcar, a, [], r.nome, referencia)).texto;
         });
         validar(valor);
         for (const m of medidas) this.o.metas!.atualizar({ ...m, fonte: 'dados do pedido' });
@@ -144,7 +144,7 @@ export class ScriptsDeRotina {
         delete e.motivo;
         await this.salvar();
         const fontes = e.programa ? 'leitura do DarkLune' : e.passos!.map(p => p.args.endereco ?? p.nome).join(', ');
-        return 'O bot ' + b.nome + ' terminou. ' + valor + ' Prova: ' + fontes;
+        return valor === 'SEM_NOVIDADE' ? valor : 'O bot ' + b.nome + ' terminou. ' + valor + ' Prova: ' + fontes;
       } catch (erro) {
         if (erroDaAgenda) throw erroDaAgenda;
         e.motivo = (erro as Error).message;
@@ -160,7 +160,7 @@ export class ScriptsDeRotina {
       const { valor, medida } = await medirUso(() => escreverRelatorio(this.o.curta, b, r.pedido, dados!, async () => {
         await conferir();
         if (!vigente()) throw Error();
-      }, a, metas));
+      }, a, metas, r.nome));
       e.criacao = medida;
       validar(valor.texto);
       return { forma: 'programa', fatos: [], dados: [], resultado: null };

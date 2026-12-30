@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { agentEnv } from '../src/agents/env.ts';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { agentEnv, semConfigDoCodex, temporaria } from '../src/agents/env.ts';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 
@@ -31,4 +31,25 @@ test('agentes não recebem chaves, senhas nem banco (revisão do Codex)', () => 
     PGPASSWORD: 'x', AWS_SECRET_ACCESS_KEY: 'x', CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: 'x', RANDOM_THING: 'x',
   });
   assert.deepEqual(Object.keys(env).sort(), ['APPDATA', 'PATH', 'SystemRoot', 'USERPROFILE']);
+});
+
+test('no Windows as IAs usam uma pasta temporária só delas, para a caixa do Codex não varrer a do computador', t => {
+  const base = mkdtempSync(join(tmpdir(), 'temp-'));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const pasta = join(base, 'darklune-ia');
+  assert.equal(temporaria(base, 'linux'), base);
+  assert.equal(temporaria(base, 'win32'), pasta);
+  assert.ok(existsSync(pasta));
+  assert.equal(temporaria(pasta, 'win32'), pasta, 'não cria uma dentro da outra');
+  assert.equal(temporaria(join(base, 'nao', '\0'), 'win32'), join(base, 'nao', '\0'), 'sem permissão, segue com a de sempre');
+});
+
+test('a configuração do Codex só entra para quem usa outro provedor', t => {
+  const pasta = mkdtempSync(join(tmpdir(), 'cfg-'));
+  t.after(() => rmSync(pasta, { recursive: true, force: true }));
+  assert.deepEqual(semConfigDoCodex(pasta), ['--ignore-user-config']);
+  writeFileSync(join(pasta, 'config.toml'), 'model = "x"\n# model_provider = "y"\n');
+  assert.deepEqual(semConfigDoCodex(pasta), ['--ignore-user-config']);
+  writeFileSync(join(pasta, 'config.toml'), 'model_provider = "meu"\n');
+  assert.deepEqual(semConfigDoCodex(pasta), []);
 });

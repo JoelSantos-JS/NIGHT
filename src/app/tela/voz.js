@@ -148,10 +148,28 @@ function lerProxima() {
   leitura.iniciou = false;
   if (leitura.esperou) voz.contar?.({ type: 'som.aguardando', terminou: true });
   liberarSom(voz.sessao);
-  // Sem turn.created o servidor também desiste desta tentativa após seis segundos.
-  V.limiteLeitura = setTimeout(() => fimDaLeitura(!!V.quieto), 6000);
+  aguardarSom(voz, leitura);
 }
-function fimDaLeitura(preservar = true) {
+// Uma legenda sem áudio também não pode segurar a próxima leitura por dois minutos.
+function aguardarSom(voz, leitura) {
+  clearTimeout(V.limiteLeitura);
+  V.limiteLeitura = setTimeout(() => {
+    if (leitura.iniciou && !leitura.medida && voz.turno) {
+      // O fim atrasado deste turno não pode encerrar a próxima leitura.
+      voz.contar?.({ type: 'som.acabou', id: voz.turno, semAudio: true });
+      voz.informado = null;
+      // O áudio atrasado dele fica mudo até o próximo turno começar.
+      sobrou(voz);
+      acabouSobra(voz);
+    }
+    fimDaLeitura(!!V.quieto, true);
+  }, 6000);
+}
+function aguardarFimDoTurno() {
+  clearTimeout(V.limiteLeitura);
+  V.limiteLeitura = setTimeout(() => fimDaLeitura(true, true), 120000);
+}
+function fimDaLeitura(preservar = true, conferir = false) {
   clearTimeout(V.limiteLeitura);
   const leitura = V.leitura;
   V.leitura = null;
@@ -161,6 +179,8 @@ function fimDaLeitura(preservar = true) {
     V.filaLivre.unshift(leitura);
     const voz = [V, ...Object.values(V.falantes)].find(v => v.sessao === leitura.s);
     voz?.contar?.({ type: 'som.aguardando', silencio: V.quieto });
+  } else if (conferir && leitura && !leitura.medida && V.ligada && !V.quieto && !V.recado && !V.volta && !V.aguardaClique) {
+    recado('Não detectei o som da resposta. Confira a conversa.', true);
   }
   liberarSom(null);
   if (leitura && V.cartao) ajustarSaida();
@@ -347,11 +367,13 @@ function cancelarCauda() {
 }
 function medirCauda(voz, id) {
   cancelarCauda();
+  // Daqui em diante quem encerra a leitura é a cauda.
+  clearTimeout(V.limiteLeitura);
   const cauda = V.cauda = {};
   const fim = cauda.fim = () => {
     if (V.cauda !== cauda || V.som !== voz.sessao) return;
     if (id !== undefined && (!V.leitura || V.leitura.medida)) voz.contar?.({ type: 'som.acabou', id });
-    fimDaLeitura();
+    fimDaLeitura(true, true);
   };
   const silencio = () => {
     cauda.silencio = null;
@@ -417,7 +439,10 @@ function medirSom() {
     V.soou = true;
     // Papo da própria voz não é a resposta de um pedido entregue.
     if (!sessao || papo || leitura?.medida) return;
-    if (leitura) leitura.medida = true;
+    if (leitura) {
+      leitura.medida = true;
+      if (leitura.iniciou) aguardarFimDoTurno();
+    }
     const entregaId = leitura?.partes[0].entregaId;
     if (entregaId) entregasOuvidas.add(entregaId);
     (V.livre ? voz : V).contar?.({ type: 'som.iniciou', entregaId });
@@ -428,7 +453,30 @@ function medirSom() {
 }
 function abrirCanal(pc, dono, quem) {
   const c = pc.createDataChannel('oai-events'); let espera = [];
-  const contar = (e) => { const s = dono.sessao; if (!s) { espera.push(e); return; } const mandar = () => postar('/api/voz/canal', { sessionId: s, eventos: [e] }); V.conta = V.conta.then(() => mandar().catch(() => new Promise((ok) => setTimeout(ok, 500)).then(mandar))).catch(() => {}); };
+  const contar = (e) => {
+    const s = dono.sessao;
+    if (!s) { espera.push(e); return; }
+    // A delegação pode ter acabado de fechar a própria fala. Mande as duas na ordem, sem esperar outra ida e volta.
+    const fim = V.fimPendente;
+    V.fimPendente = null;
+    if (e.type === 'delegation.created' && fim?.canal === c && fim.turno === e.item.turn_id) {
+      fim.eventos.push(e);
+      return;
+    }
+    const eventos = [e];
+    if (e.type === 'turn.done' && e.turn.role === 'user') V.fimPendente = { canal: c, turno: e.turn.id, eventos };
+    const mandar = () => {
+      if (V.fimPendente?.eventos === eventos) V.fimPendente = null;
+      return postar('/api/voz/canal', { sessionId: s, eventos });
+    };
+    V.conta = V.conta.then(async () => {
+      const resposta = await mandar().catch(() => new Promise(ok => setTimeout(ok, 500)).then(mandar).catch(() => null));
+      if (resposta?.ok !== true && V.ligada && dono.pc === pc && dono.sessao === s &&
+          eventos.some(x => x.type === 'delegation.created' || x.turn?.role === 'user' && x.type === 'turn.done')) {
+        recado('Não consegui confirmar o envio da fala. Confira a conversa.', true);
+      }
+    });
+  };
   dono.contar = contar;
   dono.espera = null;
   dono.ordemLivre = null;
@@ -646,10 +694,7 @@ function abrirCanal(pc, dono, quem) {
         if (V.livre && ouve && !V.som) liberarSom(dono.sessao, true);
         if (V.som !== dono.sessao) { sobrou(dono); return; }
         // Tanto o papo como a leitura podem perder o turn.done.
-        if (V.livre && ouve) {
-          clearTimeout(V.limiteLeitura);
-          V.limiteLeitura = setTimeout(fimDaLeitura, 120000);
-        }
+        if (V.livre && ouve) { if (V.leitura && !V.leitura.medida) aguardarSom(dono, V.leitura); else aguardarFimDoTurno(); }
         if (!V.leitura && !dono.ordemLivre && !turnoDoJoel) respondendo = ultimoTurno;
         registrarFala(saida);
       } else if (e.type === 'turn.done') {
@@ -890,7 +935,7 @@ function faixa() {
   };
   const m = V.mudo ? 'Ligar microfone' : 'Mudo';
   if (V.pequena) {
-    const t = titulo.toString(); const diz = V.volta ? 'Reconectando…' : V.avisoUso || (ult?.texto ? comoSeLe(ult) : V.estado);
+    const t = titulo.toString(); const diz = V.volta ? 'Reconectando…' : V.avisoUso || (V.trabalhando ? 'Trabalhando' : ult?.texto ? comoSeLe(ult) : V.estado);
     parte(`a ${fala || lead} ${!!fala}`, () => avatar(app.bot(fala || lead), '', fala ? 'fala' : ''));
     parte(`t ${t} ${diz}`, () => h('button.voz-t', { type: 'button', 'aria-label': 'Abrir a ligação', title: presentes.map(nomeDe).join(', '), onclick: () => mudar(false) }, h('strong', titulo), h('span.sub.uma', diz)));
     parte(m, () => h('button.b.p', { type: 'button', 'aria-pressed': String(V.mudo), dados: { b: 'mudo' }, onclick: mudo }, m));
@@ -900,7 +945,7 @@ function faixa() {
     const astro = (b, k) => h('div.astro', { title: V.livre && V.palavra === b ? 'Com a palavra' : '', class: `${k < 0 ? 'meio' : 'volta'} ${fala === b ? 'fala' : ''} ${V.livre && V.palavra === b ? 'palavra' : ''}`, style: k < 0 ? {} : { '--g': `${-90 + (360 / V.chamados.length) * k}deg` } }, avatar(app.bot(b), k < 0 ? 'grande' : 'medio'), h('span', nomeDe(b)));
     const ids = V.pedidos.map((a) => a.id).join(',');
     f.classList.toggle('com-falas', V.legenda.some((x) => x.texto.trim()));
-    const agora = V.recado ? 'O time não ouve nem fala enquanto você grava.' : V.volta ? 'Reconectando…' : V.ligando ? 'Conectando…' : V.avisoUso || (V.mudo ? 'Seu microfone está desligado' : V.comecou ? duracao(V.comecou) : '');
+    const agora = V.recado ? 'O time não ouve nem fala enquanto você grava.' : V.volta ? 'Reconectando…' : V.ligando ? 'Conectando…' : V.avisoUso || (V.mudo ? 'Seu microfone está desligado' : V.trabalhando ? 'Trabalhando' : V.comecou ? duracao(V.comecou) : '');
     parte(`topo ${titulo} ${ids} ${agora}`, () => h('div.call-topo', h('div', h('strong', titulo), ids && V.chamados.length ? h('span.sub', presentes.map(nomeDe).join(', ')) : null, h('span.sub', agora)), h('button.b', { type: 'button', dados: { b: 'menor' }, disabled: !!V.recado, onclick: () => mudar(true) }, 'Diminuir')));
     parte(ids ? `pedidos ${ids}` : `orbita ${presentes} ${fala} ${V.livre && V.palavra}`, () => ids ? h('div.call-pedidos', { dados: { ids } }, V.pedidos.map((a) => {
       // O próprio cartão guarda assunto, texto e o estado de edição.
@@ -1061,7 +1106,7 @@ export async function desligar(erro) {
   }
   clearInterval(V.rampa);
   clearInterval(V.medindo);
-  V.aguardaLista = V.retomada = false;
+  V.trabalhando = V.aguardaLista = V.retomada = false;
   V.escolha = V.enviando = V.conversa = V.queda = null;
   V.nFala = 0;
   V.palavra = null;
@@ -1073,11 +1118,14 @@ export async function desligar(erro) {
   entregasOuvidas.clear();
   V.surdo?.(); V.surdo = null; V.pc?.close(); V.audio?.remove();
   V.consultando = false;
+  const ultimasFalas = V.conta;
+  V.conta = Promise.resolve();
+  V.fimPendente = null;
   Object.assign(V, { pedidos: [], pc: null, mic: null, audio: null, sessao: null, ligada: false, ligando: false, mudo: false, timer: null, desde: 0, legenda: [], falas: null, chamados: [], pequena: false, comecou: null, canais: {}, guardados: {}, desdeCanal: 0 });
   faixa(); if (erro) recado(`Voz: ${erro}`, true);
   if (s) {
     // Dê tempo à última transcrição que já saiu da caixa, mesmo no clique de desligar.
-    if (livre) await Promise.race([V.conta, new Promise(ok => setTimeout(ok, 800))]);
+    if (livre) await Promise.race([ultimasFalas, new Promise(ok => setTimeout(ok, 800))]);
     await postar('/api/voz/parar', { sessionId: s }).catch(() => {});
   }
 }
@@ -1191,8 +1239,12 @@ async function refazer(volta) {
         partes: partes.map(p => typeof p.entregaId === 'number' ? { ...p, entregaId: V.sessao + ':' + p.entregaId } : p),
       }));
       V.sessao = r.sessionId; V.enviando = null; V.conta = Promise.resolve();
+      // A consulta da sessão antiga pode estar presa. A nova precisa da lista para abrir o microfone.
+      V.consultando = false;
+      setTimeout(consultar, 0);
       V.direta = !!r.direta; V.livre = !!r.livre; V.pelaTranscricao = !!r.pelaTranscricao;
       V.aguardaLista = V.livre;
+      V.trabalhando = false;
       V.palavra = V.livre ? V.lead : null;
       microfones();
     }
@@ -1314,6 +1366,7 @@ async function consultar() {
       }
       else if (e.tipo === 'gravarRecado' && r.ativa && Date.now() - e.em < 15000) gravarNaLigacao(e.pedido);
       else if (e.tipo === 'ritmo') confirmarRitmo(e.ritmo);
+      else if (e.tipo === 'trabalho') V.trabalhando = e.ativo;
       else if (e.tipo === 'palavra') passarPalavra(e.bot);
       else if (e.tipo === 'vozes') ajustarVozes((e.bots || []).map(String));
       else if (e.tipo === 'textoPronto' && V.direta) V.tempos.push(e);
@@ -1327,9 +1380,10 @@ async function consultar() {
     confirmarRitmo(r.ritmo);
     if (V.volta && queda && somPronto()) voltou();
     void enviarRitmo();
-    faixa(); setTimeout(consultar, V.volta ? 750 : 60);
+    // A consulta normal já espera no servidor até chegar um evento.
+    faixa(); setTimeout(consultar, V.volta ? 750 : 0);
   } catch { if (vez === V.vez && sessao === V.sessao) reconectar('eventos'); }
-  finally { if (vez === V.vez) V.consultando = false; }
+  finally { if (vez === V.vez && sessao === V.sessao) V.consultando = false; }
 }
 addEventListener('pagehide', () => { if (V.sessao) fetch('/api/voz/parar', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: V.sessao, token: $('meta[name=night-token]').content }), keepalive: true }).catch(() => {}); });
 

@@ -5,7 +5,6 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, test } from 'node:test';
 import { destino } from '../lib/dono-do-link.mjs';
-import { comandoDeEntrar } from '../lib/entrar-cli.mjs';
 import { atualizarEquipe } from '../lib/equipe.mjs';
 import { copiarBanco, gravarAjustes, lerAjustes, pastaPronta, prepararPasta } from '../lib/pasta.mjs';
 import { ambienteDoServidor, criarAtalhoDoNode, Servidor } from '../lib/servidor.mjs';
@@ -101,12 +100,7 @@ describe('endereços e links', () => {
   test('janela só abre o DarkLune; o resto vai ao navegador ou a lugar nenhum', () => {
     const o = 'http://127.0.0.1:4517';
     assert.equal(destino(`${o}/painel`, o), 'app');
-    assert.equal(destino('https://x.com', o), 'navegador');
+    for (const u of ['https://x.com', 'mailto:a@b.c?subject=x']) assert.equal(destino(u, o), 'navegador');
     for (const u of ['file:///c:/x', 'javascript:1', 'ms-settings:x', 'nada']) assert.equal(destino(u, o), 'nada');
-  });
-  test('comando de entrar no Windows', () => {
-    const c = comandoDeEntrar('claude', 'C:\\a b\\claude.exe', 'win32');
-    assert.equal(c.args.at(-1), '"C:\\a b\\claude.exe" auth login');
-    assert.throws(() => comandoDeEntrar('x', 'y', 'win32'));
   });
 });

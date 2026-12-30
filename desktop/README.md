@@ -15,7 +15,7 @@ ou do Codex logado (a tela de preparo mostra o que falta).
 pnpm install          # na raiz do repositório
 cd desktop
 npm install
-npm run dist          # release/Night-Setup-<versão>.exe
+npm run dist          # release/DarkLune-Setup-<versão>.exe
 ```
 
 `npm start` abre sem empacotar. `npm test` roda os testes. `npm run provar` abre o app de verdade, passa pela montagem,
@@ -36,6 +36,9 @@ fechado: `pnpm night:levar-banco C:\Users\<você>\Night`. O banco antigo só é 
 
 - O nome do produto: `NOME` em `main.mjs`, `productName` e `appId` em `package.json`, telas e ícone.
 - Onde publicar as versões (`build.publish`). Sem isso o app não procura atualização.
-- Assinatura do instalador: sem ela o Windows mostra o aviso do SmartScreen.
+- Assinatura do instalador: sem ela o Windows mostra o aviso do SmartScreen. Dois caminhos:
+  - **Loja da Microsoft** (`npm run loja`, pacote `.appx`): a Microsoft assina, sem custo e sem aviso. A conta de desenvolvedor é grátis em storedeveloper.microsoft.com. Troque `identityName`, `publisher` e `publisherDisplayName` em `package.json` pelos que a loja der.
+    O que a loja cobra na revisão: texto da loja dizendo que o conteúdo é feito por IA; um jeito de denunciar uma resposta ruim, em cada mensagem (regra 11.16, a que mais reprova; está pronto no menu da mensagem e aparece ao preencher `SUPORTE` em `src/app/tela/contato.js`); política de privacidade; uma conta de demonstração, já que o app pede login de IA; e duas frases explicando o `runFullTrust` (o app lê e grava os arquivos que a pessoa pede e abre o Codex ou o Claude dela). Pagamento próprio fora da loja é permitido. Revisão: até 3 dias úteis.
+  - Certificado próprio para baixar do site: a partir de uns 129 dólares ou 209 euros por ano. O aviso só some quando o programa ganha reputação.
 - Os textos falam com quem usa pelo nome dado na primeira tela (`src/core/dono.ts`); sem nome, ainda dizem "Joel".
 - Voz sem ChatGPT (serviço Python) e render de vídeo (Remotion) não vão no pacote.

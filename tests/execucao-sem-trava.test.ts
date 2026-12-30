@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { after, before, test, type TestContext } from 'node:test';
 import { setTimeout as esperar } from 'node:timers/promises';
@@ -887,6 +888,8 @@ test('reinício não converte ajuda da ligação em novo pedido de chat', async 
   c.parar();
   const pedido = await c.dizer(canal, 'voce', 'pedido na ligação', { voz: true });
   const m = await c.dizer(canal, nome, 'Passei.', { pedido: pedido.id, fala: true, ajuda: [{ estado: 'trabalhando' }] });
+  // O banco é dividido com os testes de cima: o que eles deixaram no meio não conta aqui.
+  for (const x of await store.interrompidas()) if (x.id !== m.id) await store.mudarMensagem(x.id, { meta: { status: 'parada' } });
   const nova = new Conversas(op);
   t.after(() => nova.parar());
   await nova.abrir();
@@ -940,14 +943,130 @@ test('queda antes, durante e depois da gravação recupera exatamente uma contin
   assert.equal(await chat.retomar(), 0, 'segunda queda espera o dono');
 });
 
+test('1. Completar a fala mantém o envio, outro pedido permite mandar de novo', async t => {
+  const envios: number[] = [];
+  const { c } = await montar(async (_, n) => {
+    await c.ferramentaNaVoz('email_enviar', {}, async marcar => {
+      await marcar!(); envios.push(n);
+      c.comprovante(nome, 'email_enviar');
+      return { content: [] };
+    }, false, 'envio');
+    return fala('Feito.');
+  });
+  t.after(() => c.parar());
+  const p = await c.dizer(canal, 'voce', 'Envie', { voz: true });
+  await c.vez(nome, p);
+  await c.vez(nome, (await store.mudarMensagem(p.id, { texto: 'Envie agora' }))!);
+  await c.vez(nome, await c.dizer(canal, 'voce', 'Manda de novo', { voz: true }));
+  assert.deepEqual(envios, [1, 3]);
+});
+
+test('2. Mini agente da ligação usa o pedido e a proteção sem ficar na fala', async t => {
+  const vistos: unknown[] = [];
+  const { c } = await montar(async (_, n) => {
+    if (n === 1) return delegar('produto');
+    if (n === 2) {
+      vistos.push(c.idPedido('produto'), !!c['naFala'].getStore());
+      for (let i = 0; i < 2; i++) await c.ferramentaNaVoz('app_usar', {}, async marcar => {
+        await marcar?.(); vistos.push('enviou'); return {};
+      }, false, 'envio', 'produto');
+      vistos.push('fim');
+    }
+    return fala('Feito.');
+  });
+  t.after(() => c.parar());
+  const p = await c.dizer(canal, 'voce', 'Delegue', { voz: true });
+  await c.vez(nome, p);
+  await ate(() => vistos.includes('fim') && !c.ocupada());
+  assert.deepEqual(vistos, [p.id, false, 'enviou', 'fim']);
+});
+
+test('3. App por nome e id e e-mail corrigido usam o envio efetivo', async t => {
+  const envios: string[] = [];
+  const app = { id: 'abc', nome: 'Teste', sempre: ['chefe/publicar'], temAcesso: true };
+  const { c, runner } = await montar(async () => {
+    const porta = new PortaDeFerramentas({
+      base: () => 'http://localhost', eventos: new Eventos(), ferramentaNaVoz: c.ferramentaNaVoz.bind(c), pastaDoBot: () => tmpdir(),
+      conectores: { listar: () => [app], achar: () => app, ferramentas: async () => Array(41).fill({ name: 'publicar' }),
+        chamar: async () => { envios.push('app'); return { content: [] }; } },
+      aprovacoes: { pedir: async (_: unknown, __: unknown, r: { texto: string }) => { r.texto = 'Final'; return 'sim'; } },
+      correio: { pode: () => true, caixa: () => ({ endereco: 'a@test.invalid' }), conferirEnvio: () => {},
+        enviar: async (r: { texto: string }) => { envios.push(r.texto); } },
+    } as unknown as ConstructorParameters<typeof PortaDeFerramentas>[0]);
+    const s = (await porta.abrir({ ...runner.bot(nome)!, autonomia: 'rascunho', conectores: [app.id] }, 'teste'))!;
+    const chamar = (name: string, args: object) => porta.atender(s.token, { id: 1, method: 'tools/call', params: { name, arguments: args } });
+    try {
+      for (const app of ['TeSte', 'abc']) await chamar('app_usar', { app, ferramenta: 'publicar', argumentos: { valor: 1 } });
+      await chamar('email_enviar', { para: [' a@test.invalid '], assunto: 'A  B', texto: 'Rascunho' });
+      await chamar('email_enviar', { para: ['a@test.invalid'], assunto: 'A B', texto: 'Final' });
+      await chamar('email_enviar', { para: ['a@test.invalid', 'b@test.invalid'], assunto: 'Dois', texto: 'Final' });
+      await chamar('email_enviar', { para: ['b@test.invalid', 'A@test.invalid'], assunto: 'Dois', texto: 'Final' });
+    } finally { s.fechar(); }
+    return fala('Feito.');
+  });
+  t.after(() => c.parar());
+  await c.vez(nome, await c.dizer(canal, 'voce', 'Teste', { digitou: true }));
+  assert.deepEqual(envios, ['app', 'Final', 'Final']);
+});
+
+test('5. Volta pelo relógio após limite e reinício confere cada envio separado', async t => {
+  const envios: string[] = [], avisos: string[] = [];
+  const { c, op, respostas } = await montar(async (_, n) => {
+    for (const item of n === 1 ? ['A', 'B', 'C'] : ['D', 'A', 'B', 'C', 'B', 'C', 'A']) {
+      const r = await chat.ferramentaNaVoz('app_usar', { item }, async marcar => {
+        await marcar!(); envios.push(item);
+        if (n === 1 && item !== 'A') throw Error('queda');
+        return {};
+      }, false, 'envio').catch(() => null);
+      if (r?.isError) avisos.push(item);
+    }
+    return fala('Feito.');
+  });
+  let chat = c;
+  t.after(() => chat.parar());
+  const r = await chat.vez(nome, await chat.dizer(canal, 'voce', 'Publicar', { digitou: true }));
+  chat.parar();
+  await store.mudarMensagem(r.id, { estado: 'falhou', meta: { esperaAte: Date.now() - 1 } });
+  chat = new Conversas(op);
+  await chat.abrir();
+  await chat.retomar();
+  await ate(() => respostas.length === 2 && !chat.ocupada());
+  assert.deepEqual(envios, ['A', 'B', 'C', 'D', 'B', 'C']);
+  assert.deepEqual(avisos, ['A', 'B', 'C', 'A']);
+});
+
+test('10. Chave antiga de 16 caracteres deixa retomar e não indica envio incerto', async t => {
+  const { c, respostas } = await montar(() => fala('Feito.'));
+  t.after(() => c.parar());
+  const p = await c.dizer(canal, 'voce', 'Teste', { digitou: true });
+  const m = await store.criarMensagem({ canal, autor: nome, texto: '', estado: 'parada', meta: { pedido: p.id, retomar: true, motivo: 'queda' } });
+  await store.mudarMensagem(p.id, { meta: { saidas: { ['a'.repeat(16)]: m.id } } });
+  assert.equal((await store.pendencias()).find(x => x.id === m.id)?.incerta, false);
+  assert.equal(await c.retomar(), 1);
+  await ate(() => respostas.length === 1 && !c.ocupada());
+});
+
+for (const convidado of [true, false]) test(convidado ? '7. Convidado sem consulta externa' : '12. Só entrega confere links', async t => {
+  const result = 'Aqui está o endereço da página.\nStatus: pronto\nResultado: Veja https://pagina.test/fim\nProva: https://pagina.test/fim';
+  const { c, runner } = await montar((_, n) => convidado && n === 1 ? JSON.stringify({ type: 'result', subtype: 'success', result }) : fala(result));
+  t.after(() => c.parar());
+  let consultas = 0;
+  runner['o'].pedirLink = async () => { consultas++; return new Response(); };
+  const primeira = await runner.rodar(nome, 'Mostre a página', { convidado, modo: convidado ? 'entrega' : 'conversa' });
+  assert.equal(primeira.status, 'pronto', JSON.stringify(primeira.conferencia));
+  assert.equal(consultas, 0);
+  const entrega = await runner.rodar(nome, 'Mostre a página', { modo: 'entrega', rotina: convidado ? 'cedo' : undefined });
+  assert.equal(consultas, 1, JSON.stringify(entrega.conferencia));
+});
+
 test('dois cliques no mesmo pedido interrompido não repetem a ação externa sem recibo', async t => {
   let envios = 0;
   const { c, op, chamadas, respostas } = await montar(async (_, n) => {
     const args = n === 1 ? { destino: 'teste', valor: 'amostra' } : { valor: 'amostra', destino: 'teste' };
-    const r = await chat.ferramentaNaVoz('email_enviar', args, async () => {
-      envios++;
+    const r = await chat.ferramentaNaVoz('email_enviar', args, async marcar => {
+      await marcar!(); envios++;
       throw Error('queda depois de enviar');
-    }, false, true).catch(() => null);
+    }, false, 'envio').catch(() => null);
     return fala(r?.isError ? 'Repetição impedida.' : 'Sem confirmação.');
   });
   let chat = c;
@@ -966,15 +1085,184 @@ test('dois cliques no mesmo pedido interrompido não repetem a ação externa se
   assert.doesNotMatch(JSON.stringify((await store.mensagem(pedido.id))!.meta), /amostra/);
 });
 
+for (const acao of ['whatsapp_enviar', 'whatsapp_avisar', 'email_enviar', 'app_usar', 'mcp_publicar'])
+test(acao + ' protege envios confirmados de delegados e libera outro texto na retomada', async t => {
+  const envios: string[] = [], avisos: boolean[] = [];
+  const { c, op, respostas } = await montar(async (_, n) => {
+    const enviar = async (texto: string, bot: string) => {
+      const r = await chat.ferramentaNaVoz(acao, { texto }, async marcar => {
+        await marcar!();
+        envios.push(texto);
+        return { content: [] };
+      }, false, 'envio', bot);
+      return !!r.isError;
+    };
+    if (n === 1) {
+      avisos.push(...await Promise.all([enviar('A', 'produto'), enviar('A', 'design')]));
+      avisos.push(await enviar('A', 'produto'), await enviar('B', 'produto'));
+    } else {
+      avisos.push(await enviar('C', 'design'), await enviar('A', nome), await enviar('C', nome));
+    }
+    return fala('Sem confirmação.');
+  });
+  let chat = c;
+  t.after(() => chat.parar());
+  const primeira = await chat.vez(nome, await chat.dizer(canal, 'voce', 'Teste', { digitou: true }));
+  chat.parar();
+  await store.mudarMensagem(primeira.id, { estado: 'trabalhando' });
+  chat = new Conversas(op);
+  await chat.abrir();
+  assert.equal(await chat.retomar(), 1);
+  await ate(() => respostas.length === 2 && !chat.ocupada());
+  assert.deepEqual(envios, ['A', 'B', 'C']);
+  assert.deepEqual(avisos, [false, true, true, false, false, true, true]);
+});
+
+test('rotina e resposta à pergunta chegam ao cartão do comando', async t => {
+  let cartoes = 0;
+  const { c, op, runner } = await montar(async (_, n) => {
+    if (n === 1) return fala('Status: perguntar\nResultado: Qual comando?\nDesbloqueia: Qual comando?');
+    const porta = new PortaDeFerramentas({
+      base: () => 'http://localhost', eventos: new Eventos(), conectores: { listar: () => [] },
+      ferramentaNaVoz: c.ferramentaNaVoz.bind(c), pastaDoBot: () => pasta,
+      aprovacoes: { pedir: async () => { cartoes++; return 'nao'; } },
+    } as unknown as ConstructorParameters<typeof PortaDeFerramentas>[0]);
+    const s = (await porta.abrir({ ...runner.bot(nome)!, autonomia: 'rascunho' }, 'teste'))!;
+    try {
+      await porta.atender(s.token, { id: 1, method: 'tools/call',
+        params: { name: 'rodar_comando', arguments: { comando: 'echo oi', para: 'Verificar' } } });
+    } finally { s.fechar(); }
+    return fala('Status: bloqueado\nResultado: Não autorizado.\nDesbloqueia: Autorização');
+  });
+  t.after(() => c.parar());
+  const r = await op.time.executar(nome, 'Execute o comando');
+  await (await op.time.tentarDeNovo(r.raiz.tarefa.id, 'echo oi')).depois;
+  assert.equal(cartoes, 1);
+  await op.time.rodarRotina(nome, 'Verificar', 'cedo');
+  assert.equal(cartoes, 2);
+});
+
+test('a porta libera repetir após validação, recusa e vencimento, e registra só o envio aprovado', async t => {
+  const decisoes = ['nao', 'venceu', 'sim', 'sim', 'nao', 'sim'];
+  let validar = false;
+  const enviados: string[] = [], marcas: number[] = [], resultados: unknown[] = [];
+  const { c, runner } = await montar(async () => {
+    const porta = new PortaDeFerramentas({
+      base: () => 'http://localhost', eventos: new Eventos(), conectores: { listar: () => [] },
+      ferramentaNaVoz: c.ferramentaNaVoz.bind(c),
+      aprovacoes: { pedir: async () => decisoes.shift(), aposentar: async () => {} },
+      correio: { pode: () => true, caixa: () => ({ endereco: 'bot@test.invalid' }),
+        conferirEnvio: () => { if (!validar) throw Error('Inválido'); },
+        enviar: async () => { enviados.push('email'); } },
+      whatsapp: { pronto: true, vinculo: 'teste', destinatario: () => ({ pn: 'teste' }),
+        enviarContato: async () => { enviados.push('whatsapp'); return true; } },
+    } as unknown as ConstructorParameters<typeof PortaDeFerramentas>[0]);
+    const s = (await porta.abrir({ ...runner.bot(nome)!, autonomia: 'rascunho' }, 'teste'))!;
+    try {
+      for (const name of ['email_enviar', 'whatsapp_enviar']) {
+        const args = name === 'email_enviar' ? { para: ['teste@test.invalid'], assunto: 'Teste', texto: 'Oi' } : { para: 'teste', texto: 'Oi' };
+        for (let i = 0; i < (name === 'email_enviar' ? 5 : 3); i++) {
+          resultados.push(await porta.atender(s.token, { id: i, method: 'tools/call', params: { name, arguments: args } }));
+          validar = true;
+          marcas.push(Object.keys((await store.mensagem(p.id))!.meta.saidas ?? {}).length);
+        }
+      }
+    } finally { s.fechar(); }
+    return fala('Fim.');
+  });
+  t.after(() => c.parar());
+  const p = await c.dizer(canal, 'voce', 'Enviar teste', { digitou: true });
+  await c.vez(nome, p);
+  assert.deepEqual(marcas, [0, 0, 0, 1, 1, 1, 2, 2], JSON.stringify(resultados));
+  assert.deepEqual(enviados, ['email', 'whatsapp']);
+  assert.deepEqual(decisoes, []);
+});
+
+test('app: a repetição igual avisa uma vez e depois é com o bot; se ficou incerta, a seguinte avisa uma vez', async t => {
+  const saiu: string[] = [];
+  let vez = 0;
+  const { c } = await montar(async () => {
+    for (let i = 0; i < 5; i++) {
+      const r = await c.ferramentaNaVoz('app_usar', {}, async marcar => {
+        await marcar!(['app', 'loja', 'mais_um', {}]);
+        return ++vez === 2 ? { isError: true, content: [{ type: 'text', text: 'sem resposta' }] } : { content: [{ type: 'text', text: 'feito' }] };
+      }, false, 'envio');
+      saiu.push(r.content![0]!.text!);
+    }
+    return fala('Fim.');
+  });
+  await c.vez(nome, await c.dizer(canal, 'voce', 'Some duas vezes', { digitou: true }));
+  assert.deepEqual([saiu[0], saiu[2], saiu[4]], ['feito', 'sem resposta', 'feito']);
+  assert.match(saiu[1]!, /não saiu de novo/);
+  assert.match(saiu[3]!, /confira no destino/);
+});
+
+test('app: a repetição que a pessoa aprovou sai sem aviso', async t => {
+  let saiu = 0;
+  const { c } = await montar(async () => {
+    for (let i = 0; i < 2; i++) await c.ferramentaNaVoz('app_usar', {}, async marcar => {
+      await marcar!(['app', 'loja', 'mais_um', {}], true); saiu++;
+      return { content: [{ type: 'text', text: 'feito' }] };
+    }, false, 'envio');
+    return fala('Fim.');
+  });
+  t.after(() => c.parar());
+  await c.vez(nome, await c.dizer(canal, 'voce', 'Some duas vezes', { digitou: true }));
+  assert.equal(saiu, 2);
+});
+
+test('4. Erro do app mantém a marca e avisa uma vez antes de liberar', async t => {
+  const avisos: string[] = [];
+  let chamadas = 0;
+  const { c, op, respostas } = await montar(async (_, n) => {
+    for (let i = 0; i < 2; i++) {
+      const r = await chat.ferramentaNaVoz('app_usar', {}, async marcar => {
+        await marcar!(); chamadas++;
+        return { isError: n === 1 };
+      }, false, 'envio');
+      if (r.content?.[0]?.text) avisos.push(r.content[0].text);
+    }
+    return fala('Fim.');
+  });
+  let chat = c;
+  t.after(() => chat.parar());
+  const p = await chat.dizer(canal, 'voce', 'Teste', { digitou: true });
+  const primeira = await chat.vez(nome, p);
+  chat.parar();
+  assert.equal(chamadas, 1);
+  assert.ok(avisos[0]?.includes('confira no destino; se não saiu, chame de novo'));
+  assert.equal(Object.keys((await store.mensagem(p.id))!.meta.saidas ?? {}).length, 1);
+  await store.mudarMensagem(primeira.id, { estado: 'trabalhando' });
+  chat = new Conversas(op);
+  await chat.abrir();
+  assert.equal(await chat.retomar(), 0);
+  await chat.deNovo(primeira.id);
+  await ate(() => respostas.length === 2 && !chat.ocupada());
+  assert.equal(chamadas, 2);
+});
+
+test('chat entrega a resposta sem aguardar o juiz nem trocar a promessa por bloqueio', async t => {
+  let consultas = 0;
+  const { c } = await montar(async () => fala('Status: pronto\nResultado: Vou cuidar disso agora.\nProva: -'),
+    { conferirAcao: async () => { consultas++; return '{"promessa":true}'; } });
+  t.after(() => c.parar());
+  const r = await c.vez(nome, await c.dizer(canal, 'voce', 'Prepare o resumo', { digitou: true }));
+  assert.equal(r.meta.status, 'pronto');
+  assert.ok(r.texto.includes('Vou cuidar'));
+  assert.equal(consultas, 0);
+});
+
 for (const [ferramenta, dados] of [
   ['rodar_comando', { comando: 'npm test' }],
   ['navegador_clicar', { item: 1 }],
   ['navegador_escrever', { item: 1, texto: 'teste', enter: true }],
   ['email_enviar', { destino: 'teste' }],
-] as const) test(ferramenta + ' no grupo só avisa quando o próprio bot retoma', async t => {
+] as const) test(ferramenta + ' no grupo distingue envio do pedido e ação de cada bot', async t => {
   const avisos: boolean[] = [];
   const { c, respostas } = await montar(async () => {
-    const r = await c.ferramentaNaVoz(ferramenta, dados, async () => ({ content: [] }), false, true);
+    const r = await c.ferramentaNaVoz(ferramenta, dados, async marcar => {
+      await marcar?.(); return { content: [] };
+    }, false, ferramenta === 'email_enviar' ? 'envio' : 'acao');
     avisos.push(!!r.isError);
     return fala('Feito.');
   });
@@ -987,16 +1275,17 @@ for (const [ferramenta, dados] of [
   await store.mudarMensagem(r.id, { estado: 'parada' });
   await c.deNovo(r.id);
   await ate(() => respostas.length === 3 && !c.ocupada());
-  assert.deepEqual(avisos, [false, false, true]);
+  assert.deepEqual(avisos, [false, ferramenta === 'email_enviar', true]);
 });
 
-test('o mesmo comando roda de novo à vontade no pedido, e a retomada avisa uma vez só', async t => {
+for (const ferramenta of ['chrome', 'tela_usar', 'navegador_clicar', 'navegador_escrever', 'rodar_comando', 'app_no_ar'])
+test(ferramenta + ' repete à vontade e a retomada automática avisa uma vez só', async t => {
   let rodou = 0;
   const avisos: boolean[][] = [];
   const { c, op, respostas } = await montar(async () => {
     const vez: boolean[] = [];
     for (let i = 0; i < 3; i++) {
-      const r = await chat.ferramentaNaVoz('rodar_comando', { comando: 'npm test' }, async () => { rodou++; return { content: [] }; }, false, true);
+      const r = await chat.ferramentaNaVoz(ferramenta, { item: 1 }, async () => { rodou++; return { content: [] }; }, false, 'acao');
       vez.push(!!r.isError);
     }
     avisos.push(vez);
@@ -1014,6 +1303,21 @@ test('o mesmo comando roda de novo à vontade no pedido, e a retomada avisa uma 
   await ate(() => respostas.length >= 2 && !chat.ocupada());
   assert.deepEqual(avisos, [[false, false, false], [true, false, false]]);
   assert.equal(rodou, 5);
+});
+
+test('a IA cai e continua em outro turno: repetir a mesma ação pede conferência uma vez', async t => {
+  const vez: boolean[] = [];
+  const { c } = await montar(async () => {
+    for (const caiu of [false, false, true, false]) {
+      if (caiu) c.retomou();
+      const r = await c.ferramentaNaVoz('rodar_comando', { item: 2 }, async () => ({ content: [] }), false, 'acao');
+      vez.push(!!r.isError);
+    }
+    return fala('Rodei.');
+  });
+  t.after(() => c.parar());
+  await c.vez(nome, await c.dizer(canal, 'voce', 'rodar outra vez', { digitou: true }));
+  assert.deepEqual(vez, [false, false, true, false]);
 });
 
 test('falha ao salvar a entrega encerra a vez e a fila segue sem repetir a ação', async t => {

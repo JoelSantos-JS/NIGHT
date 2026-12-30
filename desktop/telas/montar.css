@@ -26,7 +26,5 @@ input{width:100%;height:46px;padding:0 14px;border-radius:12px;border:1px solid 
 #passos li[data-estado=feito]{color:var(--txt)}#passos li[data-estado=feito]::before{background:var(--sim);border-color:var(--sim)}
 #passos li[data-estado=falta]{color:var(--txt)}#passos li[data-estado=falta]::before{border-color:#ffcf7a}
 #passos li[data-estado=falhou]::before{background:var(--nao);border-color:var(--nao)}
-.ia{display:flex;align-items:center;gap:12px;padding:14px 0;border-top:1px solid var(--linha)}
-.ia div{flex:1;min-width:0}.ia b{font-weight:600}.ia span{display:block;color:var(--sub);font-size:.94rem;overflow-wrap:anywhere}.ia .ok{color:var(--sim)}
 @keyframes gira{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){#passos li[data-estado=fazendo]::before{animation:none;border-top-color:var(--luz)}}

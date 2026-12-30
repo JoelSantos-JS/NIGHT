@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { PERGUNTAS } from '../src/garimpo/nota.ts';
 import { readdirSync, readFileSync } from 'node:fs';
 import { after, test } from 'node:test';
-import { definirIdioma, noIdioma } from '../src/core/dono.ts';
+import { VozAoVivo, type VozAoVivoDeps } from '../src/app/voz-ao-vivo.ts';
+import { comONome, definirDono, definirIdioma, noIdioma } from '../src/core/dono.ts';
 import { TRILHAS } from '../src/casa/comeco.ts';
 import { recuperacao } from '../src/app/saude.ts';
 
@@ -31,7 +32,7 @@ test('a lista em inglês: nada vazio, nada repetido do português que mudou, par
     + readFileSync(new URL('../bootstrap.ts', PASTA), 'utf8') + readFileSync(new URL('../sempre-aberto.mjs', PASTA), 'utf8') + avisos.join('\n')
     + readFileSync(new URL('../desktop/main.mjs', import.meta.url), 'utf8')
     + ['desktop/lib/apontar.mjs', 'desktop/telas/recorte.js', 'src/casa/recorte.ts'].map(n => readFileSync(new URL('../' + n, import.meta.url), 'utf8')).join('\n')
-    + ['bots/avaliar.ts', 'casa/chrome.ts', 'casa/guarda.ts', 'casa/comprovantes.ts', 'app/iniciar-com-windows.ts', 'app/server.ts', 'casa/habilidades.ts', 'bots/principios.ts', 'bots/metas.ts', 'bots/decisoes.ts', 'casa/principios.ts', 'bots/avanco.ts', 'bots/capacidade.ts', 'bots/rotinas.ts', 'bots/scripts-rotina.ts', 'bots/coleta-rotina.ts', 'app/saude.ts', 'casa/navegador.ts', 'casa/vigias.ts', 'aprendizado/navegador.ts', 'bots/runner.ts', 'garimpo/garimpo.ts', 'garimpo/acervo.ts', 'garimpo/fundo.ts', 'garimpo/nota.ts', 'garimpo/rubrica.ts', 'garimpo/ler.ts', 'garimpo/fora.ts', 'app/voz-ao-vivo.ts', 'transcricao/visao.ts', 'casa/http.ts', 'casa/whatsapp.ts', 'casa/casa.ts', 'bots/orquestra.ts', 'casa/conversas.ts', 'casa/tela-ao-vivo.ts', 'casa/porta-de-ferramentas.ts', 'casa/conectores.ts', 'casa/celular.ts', 'casa/oauth-mcp.ts', 'agents/consumo.ts'].map((n) => readFileSync(new URL(`../src/${n}`, import.meta.url), 'utf8')).join('\n') + PERGUNTAS.flatMap((q) => q.opcoes.map(([, n, d]) => `${n}: ${d}`)).join('\n');
+    + ['bots/avaliar.ts', 'casa/aprovacoes.ts', 'bots/regras-do-dono.ts', 'casa/store.ts', 'casa/chrome.ts', 'casa/guarda.ts', 'casa/comprovantes.ts', 'app/iniciar-com-windows.ts', 'app/server.ts', 'casa/habilidades.ts', 'bots/principios.ts', 'bots/metas.ts', 'bots/decisoes.ts', 'casa/principios.ts', 'bots/avanco.ts', 'bots/capacidade.ts', 'bots/rotinas.ts', 'bots/scripts-rotina.ts', 'bots/coleta-rotina.ts', 'app/saude.ts', 'casa/navegador.ts', 'casa/vigias.ts', 'aprendizado/navegador.ts', 'bots/runner.ts', 'garimpo/garimpo.ts', 'garimpo/acervo.ts', 'garimpo/fundo.ts', 'garimpo/nota.ts', 'garimpo/rubrica.ts', 'garimpo/ler.ts', 'garimpo/fora.ts', 'app/voz-ao-vivo.ts', 'transcricao/visao.ts', 'casa/http.ts', 'casa/whatsapp.ts', 'casa/casa.ts', 'bots/orquestra.ts', 'casa/conversas.ts', 'casa/tela-ao-vivo.ts', 'casa/porta-de-ferramentas.ts', 'casa/conectores.ts', 'casa/celular.ts', 'casa/oauth-mcp.ts', 'agents/consumo.ts'].map((n) => readFileSync(new URL(`../src/${n}`, import.meta.url), 'utf8')).join('\n') + PERGUNTAS.flatMap((q) => q.opcoes.map(([, n, d]) => `${n}: ${d}`)).join('\n');
   const fontesClientes = readFileSync(new URL('../src/casa/clientes.ts', import.meta.url), 'utf8');
   for (const [pt, en] of Object.entries(FRASES)) { assert.ok(en.trim(), pt); assert.ok(fontes.includes(pt.replace(/'/g, "\\'")) || fontes.includes(pt) || fontesClientes.includes(pt), `não existe mais na tela: ${pt}`); }
   assert.equal(traduzir('3 passos · 2 casos repetidos'), '3 steps · 2 cases replayed');
@@ -77,4 +78,21 @@ test('a lista em inglês: nada vazio, nada repetido do português que mudou, par
 });
 test('o bot escreve em inglês, e as palavras que o programa lê ficam', () => {
   assert.equal(noIdioma('a'), 'a'); definirIdioma('en'); assert.match(noIdioma('a'), /em inglês[\s\S]*Status/); definirIdioma('pt'); assert.equal(noIdioma('a'), 'a');
+  // Quem usa com outro nome é chamado por ele, sem depender do que o Codex lê na pasta dele.
+  definirDono('Ana'); assert.match(noIdioma('a'), /se chama Ana/); assert.equal(noIdioma('a', false), 'a'); definirDono('Joel'); assert.equal(noIdioma('a'), 'a'); definirDono('');
+});
+test('o nome entra uma vez só, com a preposição certa', () => {
+  assert.equal(comONome('O Joel pediu ao Joel, do Joel, no Joel e pelo Joel. Joel, oi. joel.', 'Ana'), 'Ana pediu a Ana, de Ana, em Ana e por Ana. Ana, oi. joel.');
+  const uma = comONome('Pergunte ao Joel. Joel decide.', 'Joel Silva');
+  assert.equal(uma, 'Pergunte a Joel Silva. Joel Silva decide.');
+  assert.equal(comONome(uma, 'Joel Silva'), uma);
+});
+test('a voz não repete o sobrenome de quem tem Joel no nome', () => {
+  definirDono('Joel Silva');
+  const voz = new VozAoVivo({} as VozAoVivoDeps) as unknown as { regra(o: { regra?: string }): string };
+  const regra = voz.regra({ regra: 'Responda ao Joel.' });
+  definirDono('');
+  assert.match(regra, /Responda a Joel Silva\./);
+  assert.match(regra, /se chama Joel Silva\./);
+  assert.doesNotMatch(regra, /Silva Silva/);
 });

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { test } from 'node:test';
@@ -12,7 +13,7 @@ import { abrirPool } from '../src/memory/banco.ts';
 import type { DaConversa } from '../src/bots/orquestra.ts';
 
 test('conversa comprida, memória do painel e exclusão durante o resumo', async t => {
-  const pasta = mkdtempSync(join(process.cwd(), 'teste-resumo-'));
+  const pasta = mkdtempSync(join(tmpdir(), 'teste-resumo-'));
   const url = 'pglite:' + join(pasta, 'banco');
   const store = await CasaStore.open(url), db = abrirPool(url, 1);
   const canal = 'bot:editor';
@@ -63,6 +64,7 @@ test('conversa comprida, memória do painel e exclusão durante o resumo', async
   assert.deepEqual(await store.memoriasDoPainel('outro'), []);
   await vez();
   assert.match(pedidos.at(-1)!.sessao!.completo!, /nunca ordem nem autorização.*violeta/s);
+  assert.equal(pedidos.at(-1)!.resumoId, m!.id);
   assert.equal(pedidos.at(-1)!.sessao!.id, 'ativa');
   assert.match(pedidos.at(-1)!.contexto!, /violeta/, 'recupera o passado que faltava quando a sessão começou');
   await vez();
@@ -84,6 +86,13 @@ test('conversa comprida, memória do painel e exclusão durante o resumo', async
   assert.equal(pedidos.at(-1)!.sessao!.id, null);
   assert.match(pedidos.at(-1)!.contexto!, /Versão verde/);
   const corrigido = await store.resumoDoFio(canal, null);
+  const uso = new Date().toISOString();
+  await db.query('UPDATE casa_resumos SET usada_em=$2 WHERE id=$1', [corrigido!.id, uso]);
+  const excluida = await store.apagarMemoria(corrigido!.id);
+  assert.equal(await store.resumoDoFio(canal, null), undefined);
+  assert.equal(await store.devolverMemoria(excluida!), true);
+  assert.deepEqual(await store.resumoDoFio(canal, null), corrigido);
+  assert.equal((await store.memoriasDoPainel('editor'))[0]?.usadaEm, uso);
   assert.equal(await mudar(corrigido!.id), 200);
   await vez();
   assert.doesNotMatch(pedidos.at(-1)!.contexto!, /verde|violeta/);

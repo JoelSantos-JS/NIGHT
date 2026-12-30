@@ -103,6 +103,38 @@ class Quem implements QuemRodaRotina {
 describe('rotinas por bot: nascem pausadas e só rodam depois do sim', () => {
   const bot = botCom('- manha: seg-sex 07:30 | Leia ontem.');
 
+  test('relógio e Rodar agora comparam só a mesma rotina, inclusive depois de uma falha e de dois dias calmos', async () => {
+    const agora = new Date(2026, 11, 14, 6);
+    const pedidos: string[] = [], entregas: [string, boolean | undefined][] = [];
+    const store = new MemoriaRotinaStore(() => agora);
+    const id = 'trafego/manha';
+    await store.decidir('outro/manha', 'outro', 'pausada');
+    await store.guardarResultado('outro/manha', 'outro bot');
+    const respostas = ['Pendência 42' + 'a'.repeat(600) + 'fim do trecho', null, 'SEM_NOVIDADE', 'SEM_NOVIDADE', 'Nova entrega'];
+    const agenda = new AgendaDosBots({
+      bots: () => [bot], rodando: () => [],
+      rodarRotina: async (_, p) => { pedidos.push(p); const x = respostas.shift(); if (x === null) throw Error('sem rede'); return x!; },
+    }, store, { agora: () => agora, aoTerminar: (_, t, quieta) => entregas.push([t, quieta]) });
+    await agenda.decidir(id, 'ligar');
+    for (let i = 0; i < 4; i++) {
+      agora.setDate(agora.getDate() + 1);
+      agora.setHours(8);
+      assert.deepEqual(await agenda.tick(), [id]);
+    }
+    await (await agenda.rodarJa(id)).depois;
+    assert.doesNotMatch(pedidos[0]!, /Referência anterior/);
+    for (const p of pedidos.slice(1)) {
+      assert.match(p, /Pendência 42/);
+      assert.doesNotMatch(p, /fim do trecho|outro bot/);
+      assert.match(p, /relatório completo/);
+      assert.ok(p.endsWith('Leia ontem.'));
+    }
+    assert.match(entregas[1]![0], /sem rede/);
+    assert.ok(entregas.slice(2, 4).every(([t, quieta]) => t.startsWith('Nada mudou desde a última vez.') && quieta));
+    assert.equal(entregas[4]![1], false);
+    assert.equal((await agenda.listar())[0]!.ultimoResultado, 'Nova entrega');
+  });
+
   test('nova fica pausada e nunca roda sem o sim', async () => {
     let agora = new Date(2026, 11, 16, 8, 0);
     const quem = new Quem([bot]);
@@ -126,7 +158,7 @@ describe('rotinas por bot: nascem pausadas e só rodam depois do sim', () => {
     assert.deepEqual(await agenda.tick(), [], 'não repete no mesmo horário');
     assert.equal(quem.feitos.length, 1);
     assert.match(quem.feitos[0]!.pedido, /sem o Joel olhando/);
-    assert.deepEqual(avisos, ['Rotina manha (trafego): pronto trafego']);
+    assert.deepEqual(avisos, ['Rotina Manha (trafego): pronto trafego']);
     assert.equal((await agenda.listar())[0]!.ultimoResultado, 'pronto trafego');
   });
 
@@ -190,7 +222,7 @@ describe('rotinas por bot no painel', () => {
       memory: { listJobs: async () => [], listTasks: async () => [], listPendingApprovals: async () => [], getProject: async () => null },
       rotinas: { listar: () => agenda.listar(), decidir: (id, a) => agenda.decidir(id, a) },
     };
-    const s = await startNightServer(deps, { port: 0 });
+    const s = await startNightServer(deps, { port: Number(process.env.NIGHT_TEST_PORT) || 0 });
     try {
       const token = /name="night-token" content="([0-9a-f]+)"/.exec((await http(s.port, 'GET', '/painel')).body)![1]!;
       const origin = `http://127.0.0.1:${s.port}`;
@@ -220,12 +252,16 @@ describe('rotinas por bot no PostgreSQL', () => {
     const store = await PgRotinaStore.open(TEST_URL);
     try {
       const id = `teste/r${Date.now() % 100000}`;
-      await store.decidir(id, 'h1', 'ligada');
+      const preferencias = { titulo: 'Resumo da manhã', whatsapp: true, resumoManha: true };
+      await store.decidir(id, 'h1', 'ligada', preferencias);
+      await store.decidir(id, 'h1', 'pausada');
+      assert.deepEqual((await store.todos()).find(r => r.id === id)?.preferencias, preferencias);
       await store.marcarExecucao(id, '2026-12-16T10:30:00.000Z');
       await store.guardarResultado(id, 'feito');
       await store.decidir(id, 'h2', 'pausada');
       const r = (await store.todos()).find((x) => x.id === id)!;
       assert.equal(r.hash, 'h2');
+      assert.equal(r.preferencias, undefined);
       assert.equal(r.estado, 'pausada');
       assert.equal(r.ultimaExecucao, '2026-12-16T10:30:00.000Z');
       assert.equal(r.ultimoResultado, 'feito');
@@ -272,7 +308,7 @@ describe('teto de tokens e pausa geral das rotinas (lista do DougBot, item 9)', 
     assert.deepEqual(await agenda.tick(), ['trafego/manha']);
     assert.deepEqual(await agenda.tick(), []);
     assert.equal(quem.feitos.length, 0);
-    assert.deepEqual(avisos, ['Rotina manha (trafego) não rodou: o teto de 100 tokens em 24 horas foi atingido']);
+    assert.deepEqual(avisos, ['Rotina Manha (trafego) não rodou: o teto de 100 tokens em 24 horas foi atingido']);
   });
 
   test('o teto conta só os tokens novos (sem cache) das últimas 24 horas; sem teto, nunca para', async () => {

@@ -70,6 +70,7 @@ import { PgDrStore } from '../bots/dr/store.ts';
 import { PgBotStore } from '../bots/store.ts';
 import type { CasaDoBot } from '../bots/runner.ts';
 import { Casa } from '../casa/casa.ts';
+import { textoDaConversa } from '../casa/conversas.ts';
 import { CasaStore } from '../casa/store.ts';
 import { testadorDeProposta } from '../bots/avaliar.ts';
 import { JuizCodex, JuizClaude } from '../bots/checagem.ts';
@@ -269,7 +270,12 @@ export async function createNight(opts: CreateNightOptions = {}) {
   const regrasDosBots = new RegrasDoDono(join(nightPaths().data, 'bots-regras.json'));
   const modelos = new Modelos(join(nightPaths().data, 'modelos.json'));
   // As contas do Claude e do Codex que atendem os bots: login de verdade, pelo programa de cada um.
-  const contasDeIA = new Contas({ arquivo: join(nightPaths().data, 'contas.json'), raiz: join(nightPaths().data, 'contas') });
+  const contasDeIA = new Contas({ arquivo: join(nightPaths().data, 'contas.json'), raiz: join(nightPaths().data, 'contas'),
+    aoDesconectar: c => {
+      void casa?.avisar({ id: 'login:' + c.id, tipo: 'conta', local: true, onde: 'inicio', titulo: c.nome,
+        texto: 'A conta de IA desconectou. Entre de novo em Ajustes.' }).catch(() => undefined);
+    },
+  });
   // Sem isto, o primeiro pedido depois de abrir não sabe quais contas estão prontas.
   void contasDeIA.listar().catch(() => null);
   const consumo = new Consumo({ contas: contasDeIA, dados: nightPaths().data, outras: () => casa?.contasComChave() ?? [] });
@@ -287,7 +293,7 @@ export async function createNight(opts: CreateNightOptions = {}) {
     pastaSkills: pastasSkills,
     raizNight,
     pastaTrabalho: join(nightPaths().data, 'bots'),
-    regrasDoDono: (bot) => regrasDosBots.doBot(bot), conferirLicoes: (b, p, e) => regrasDosBots.conferir(b, p, e),
+    regrasDoDono: (bot, ids) => regrasDosBots.doBot(bot, ids), conferirLicoes: (b, p, e) => regrasDosBots.conferir(b, p, e),
     casa: casaDosBots,
     juiz,
     claudeModelo: process.env.NIGHT_BOTS_CLAUDE_MODEL ?? '',
@@ -300,7 +306,13 @@ export async function createNight(opts: CreateNightOptions = {}) {
   let leituraTrafego: LeituraDoTrafego | null = null;
   const orquestra = new Orquestra(bots, botStore, {
     regras: regrasDosBots,
-    dados: async (bot, pedido, rotina) => (bot === 'trafego' && leituraTrafego ? leituraTrafego.dados(pedido, rotina) : null),
+    textoDaRotina: textoDaConversa,
+    dados: async (bot, pedido, rotina) => {
+      if (bot === 'trafego' && leituraTrafego) return leituraTrafego.dados(pedido, rotina);
+      if (rotina && casa?.bot(bot)?.comanda && (await casa.o.agenda.listar()).some(r => r.bot === bot && r.nome === rotina && r.resumoManha))
+        return casa.dadosDaManha();
+      return null;
+    },
   });
   let casa: Casa | null = null;
   // Fase 4: o Dr. Lune lê as rodadas e conserta o que é só texto, com histórico e desfazer. O resto espera no painel.
@@ -372,9 +384,9 @@ export async function createNight(opts: CreateNightOptions = {}) {
         confere: (r, resposta) => !regrasDosBots.conferir(r.bot, r.pedido, { resposta, arquivos: [] }).length,
         pode: (b, desde) => !!casa && bots.bot(b.nome)?.hash === b.hash && orquestra.podeSeguir(b.nome, desde),
       }),
-      aoTerminar: (r, texto) => {
-        for (const fn of ouvintesDasRotinas) fn(texto);
-        void casa?.contarFim(r.bot, texto, { rotina: r.id }).catch(() => undefined);
+      aoTerminar: (r, texto, silenciosa) => {
+        if (!silenciosa) for (const fn of ouvintesDasRotinas) fn(texto);
+        void casa?.contarFim(r.bot, texto, { rotina: r.id }, { silenciosa, whatsapp: r.whatsapp }).catch(() => undefined);
       },
       // Lista do DougBot, item 9: o teto só para o que roda sem o Joel (as rotinas).
       get teto() { return limites.tetoDia > 0 ? () => motivoDoTeto(usoStore, limites.tetoDia) : undefined; },
@@ -573,12 +585,13 @@ export async function createNight(opts: CreateNightOptions = {}) {
     criarBot: (d) => drNight.criarBot(d),
     propostaDr: (bloco, rodada) => drNight.propostaDaConversa(bloco, rodada),
     // A consulta recebe só a pergunta. O runner normal inclui a ficha, as memórias e a pasta do bot.
-    parte: async (b, tipo, pedido, conta, sinal) => {
-      if (tipo !== 'pesquisa' && tipo !== 'oferta') return bots.parte(b, tipo, pedido);
+    parte: async (b, tipo, pedido, conta, sinal, tarefaId) => {
+      if (tipo !== 'pesquisa' && tipo !== 'oferta') return bots.parte(b, tipo, pedido, sinal, tarefaId);
       const { texto, ia } = tipo === 'pesquisa'
         ? await pesquisar(pedido, { contas: contasDeIA, sinal, usado: id => consumo.usado(id),
           reserva: (c, modelo) => consumo.reserva(c, modelo) }, conta)
-        : { ia: 'claude' as const, texto: await new JuizClaude(undefined, undefined, 120_000, 'oferta', contaDo('claude')).perguntar(pedido) };
+        : { ia: 'claude' as const, texto: await new JuizClaude(undefined, undefined, 120_000, 'oferta', contaDo('claude')).perguntar(pedido, sinal) };
+      sinal?.throwIfAborted();
       casaDosBots.aoParte?.(b, { motor: ia, tipo, ok: true });
       return { ok: true, texto };
     },

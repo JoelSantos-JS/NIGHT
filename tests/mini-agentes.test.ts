@@ -48,7 +48,8 @@ async function montar(t: TestContext, canal: string) {
     executar: async (cmd, sinal) => {
       motores.push(cmd.bin);
       let text = resposta;
-      if (cmd.args.includes('--ignore-user-config')) {
+      // O radar também só lê, mas no trabalho dele.
+      if (cmd.args.includes('read-only') && !/radar$/.test(cmd.cwd)) {
         voz.push(cmd.args.at(-1)!);
         if (cortar) text = await conversas.pararOutros('dr-night', ['dr-night'], cortar);
       } else {
@@ -337,10 +338,11 @@ test('parar o pedido interrompe a síntese do ajudante', async t => {
         sintese = sinal;
         sinal.addEventListener('abort', () => liberar.resolve(), { once: true });
         await liberar.promise;
+      } else if (pedido.includes('consulte uma fonte')) {
+        // O ajudante também recebe o pedido original: a parte dele vem antes na conferência.
+        text += '\n' + bloco([proprias[0]!]);
       } else if (pedido.includes('delegue')) {
         text = bloco([{ para: 'radar', tipo: 'opiniao', objetivo: 'consulte uma fonte' }]);
-      } else if (pedido.includes('consulte uma fonte')) {
-        text += '\n' + bloco([proprias[0]!]);
       }
       return { code: 0, stdout: JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text } }), stderr: '', morto: sinal.aborted };
     },

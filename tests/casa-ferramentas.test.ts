@@ -343,6 +343,8 @@ describe('porta de ferramentas do bot', () => {
     const sistema = async () => { await comPorta('leitor', async () => null); return c.chamadas.at(-1)!.sistema; };
     let x = await sistema(); assert.match(x, /tabela curta/); assert.doesNotMatch(x, /pixel antigo/);
     await comPorta('leitor', async ({ porta }) => { assert.match((await porta.usar('procurar', { texto: 'pixel antigo' })).texto, /campanha azul/); });
+    const buscada = (await c.ler('memorias', { bot: 'leitor' })).find((m: any) => m.texto.includes('pixel antigo'));
+    assert.ok(buscada.usadaEm, 'a busca durante a rodada também conta como uso');
     x = await sistema(); assert.match(x, /pixel antigo/); assert.match(x, /tabela curta/);
   });
 

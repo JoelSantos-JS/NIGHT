@@ -11,20 +11,21 @@ interface PassoDaTrilha { titulo: string; explica: string; /** O primeiro que ex
 export interface Trilha { id: string; titulo: string; explica: string; grupo: string; perguntas: Pergunta[]; palavras: [string, string][]; passos: PassoDaTrilha[] }
 
 const SEM_GASTO = 'Não publique, não gaste e não prometa resultado garantido.';
-const SIMPLES = 'Escreva para quem nunca fez isso: palavras simples, e explique em uma linha todo termo novo.';
+const SIMPLES = 'Escreva para quem nunca fez isso: palavras simples, e explique em uma linha todo termo novo. Não cite nomes de habilidades nem de ferramentas, e não use etiquetas entre colchetes como [Fato].';
+const rascunho = (exemplo: string) => `Antes de usar qualquer ferramenta, mande já uma mensagem curta nesta conversa, com até 3 frases. Use o que eu contei para dar ${exemplo}. Se eu estiver sem ideia, escolha um exemplo fácil de testar. A tela já avisa que falta conferir na internet. Sem esperar resposta, faça a pesquisa a seguir. No final, comece pela recomendação e diferencie o que encontrou do que é sugestão. Se precisar de uma escolha minha, use a ferramenta perguntar. ${SIMPLES}`;
 
 export const TRILHAS: Trilha[] = [
   {
-    id: 'produto', titulo: 'Vender um produto digital barato', explica: 'Um PDF, planilha ou mini curso de R$ 10 a R$ 50. Do assunto até a página e os anúncios.', grupo: 'Meu primeiro produto',
+    id: 'produto', titulo: 'Criar algo para vender pela internet', explica: 'Um PDF, planilha ou mini curso de R$ 10 a R$ 50. Do assunto até a página e os anúncios.', grupo: 'Meu primeiro produto',
     perguntas: [
-      { id: 'assunto', rotulo: 'Sobre o que você quer vender?', exemplo: 'organizar o dinheiro, receitas, inglês... ou "não sei"' },
-      { id: 'publico', rotulo: 'Para quem?', exemplo: 'mães que trabalham fora', opcional: true },
-      { id: 'sabe', rotulo: 'O que você sabe fazer que pode ajudar?', exemplo: 'sou manicure há 8 anos', opcional: true },
+      { id: 'assunto', rotulo: 'O que você gostaria de ensinar?', exemplo: 'Ex. Unhas decoradas ou “ainda não sei”' },
+      { id: 'publico', rotulo: 'Para quem?', exemplo: 'Ex. Quem faz as unhas em casa', opcional: true },
+      { id: 'sabe', rotulo: 'O que você já sabe fazer?', exemplo: 'Ex. Sou manicure há 8 anos', opcional: true },
     ],
     palavras: [['Low ticket', 'produto barato, que a pessoa compra sem pensar muito.'], ['Oferta', 'o que a pessoa leva, por quanto e com qual garantia.'], ['Criativo', 'a imagem ou o vídeo do anúncio.'], ['Copy', 'o texto que explica e vende.']],
     passos: [
-      { titulo: 'Ver o que já vende', explica: 'O radar olha produtos parecidos à venda hoje e aponta onde tem espaço.', bots: ['radar'], pedido: `Pesquise na internet 5 produtos digitais baratos que já vendem hoje no Brasil nesse assunto, com preço, promessa e link. Depois sugira 3 ideias de produto para mim, da melhor para a mais fraca, com o motivo de cada uma. Se eu não disse o assunto, sugira 3 assuntos antes. ${SIMPLES}` },
-      { titulo: 'Definir o produto', explica: 'O bot de produto transforma a ideia escolhida em um plano: o que entra, o nome e o preço.', bots: ['produto'], pedido: `Use a ideia que escolhi nesta conversa (se não escolhi, use a primeira e diga isso). Monte o produto: nome, promessa honesta, o que entra, bônus, preço e o que eu preciso fazer com as minhas mãos. ${SIMPLES}` },
+      { titulo: 'Ideias de produto', explica: 'Receba 3 ideias de guias ou aulas para vender, mesmo que ainda não saiba o tema.', bots: ['radar'], pedido: `${rascunho('um título de guia ou aula, para quem serve e um exemplo do conteúdo')} Procure 5 produtos digitais baratos à venda no Brasil nesse assunto, com preço, o que oferecem e link. Estar à venda não prova que vendeu. Sugira 3 ideias para mim, em ordem de preferência, com o motivo de cada uma.` },
+      { titulo: 'Definir o produto', explica: 'Veja o nome, o conteúdo e o preço sugerido para a primeira ideia.', bots: ['produto'], pedido: `Use a ideia que escolhi nesta conversa (se não escolhi, use a primeira e diga isso). Monte o produto: nome, promessa honesta, o que entra, bônus, preço e o que eu preciso fazer com as minhas mãos. ${SIMPLES}` },
       { titulo: 'Escrever a página de vendas', explica: 'O texto inteiro da página, na ordem certa, com aviso onde falta uma prova sua.', bots: ['copy', 'marketing'], pedido: `Escreva o texto da página de vendas desse produto. Leia antes o que o bot de produto entregou. Ponha escassez de verdade (vagas, prazo, preço de lançamento ou bônus que acaba) e me peça para confirmar o número. Não invente depoimento nem resultado: marque o que só eu sei. ${SEM_GASTO}` },
       { titulo: 'Montar a página', explica: 'O design transforma o texto numa página pronta para o celular.', bots: ['design'], pedido: 'Monte a página com o texto que já foi escrito nesta conversa. Leia o arquivo do texto. Tem que ficar boa no celular.' },
       { titulo: 'Criar os anúncios', explica: 'Três ideias de anúncio, com texto e imagem descrita, para você escolher.', bots: ['marketing'], pedido: `Crie 3 anúncios para levar gente a essa página, cada um com uma ideia diferente, com texto e a descrição da imagem. Leia a página antes, para anúncio e página falarem a mesma coisa. ${SEM_GASTO}` },
@@ -34,52 +35,55 @@ export const TRILHAS: Trilha[] = [
   {
     id: 'canal', titulo: 'Criar um canal sem aparecer', explica: 'Vídeos para YouTube, TikTok ou Reels em que você não mostra o rosto. Do tema até os primeiros roteiros.', grupo: 'Meu canal',
     perguntas: [
-      { id: 'assunto', rotulo: 'Qual assunto você aguenta falar toda semana?', exemplo: 'curiosidades de história, finanças... ou "não sei"' },
+      { id: 'assunto', rotulo: 'Sobre o que você gostaria de fazer vídeos?', exemplo: 'Ex. Mecânica ou “ainda não sei”' },
       { id: 'onde', rotulo: 'Onde você quer postar?', exemplo: 'YouTube, TikTok ou os dois', opcional: true },
-      { id: 'tempo', rotulo: 'Quantas horas por semana você tem?', exemplo: '4 horas', opcional: true },
+      { id: 'tempo', rotulo: 'Quanto tempo por semana pode dedicar ao canal?', exemplo: '4 horas', opcional: true },
     ],
     palavras: [['Dark channel', 'canal em que o dono não aparece: só voz, imagens e texto.'], ['Nicho', 'o assunto e o público do canal.'], ['Gancho', 'os 3 primeiros segundos, que seguram a pessoa.'], ['Retenção', 'quanto do vídeo as pessoas assistem.']],
     passos: [
-      { titulo: 'Escolher o tema', explica: 'O radar olha canais parecidos e mostra o que cresce e o que está cheio.', bots: ['radar'], pedido: `Pesquise na internet canais em que o dono não aparece, nesse assunto ou perto dele. Traga 5, com link, tipo de vídeo e o que dá para ver de resultado. Depois sugira 3 temas para o meu canal, com o motivo, o risco e quanto trabalho cada um dá. ${SIMPLES}` },
-      { titulo: 'Dar cara ao canal', explica: 'Nome, frase do canal e as regras para todo vídeo parecer do mesmo canal.', bots: ['marketing'], pedido: `Use o tema que escolhi nesta conversa (se não escolhi, use o primeiro e diga isso). Sugira 5 nomes de canal, a frase da descrição, para quem ele é e 10 ideias de vídeo com título. ${SIMPLES}` },
+      { titulo: 'Escolher o tema', explica: 'Compare 3 temas para seus vídeos e veja quanto trabalho cada um dá.', bots: ['radar'], pedido: `${rascunho('um título de vídeo e a primeira cena sem mostrar meu rosto')} Procure 5 canais desse tipo, com link, formato e resultados visíveis. Sugira 3 temas em ordem de preferência, com o motivo, o risco e quanto trabalho cada um dá. Considere meu tempo e onde quero postar.` },
+      { titulo: 'Escolher um nome para o canal', explica: 'Receba 5 sugestões de nome e 10 ideias de vídeo para o primeiro tema.', bots: ['marketing'], pedido: `Use o tema que escolhi nesta conversa (se não escolhi, use o primeiro e diga isso). Sugira 5 nomes de canal, a frase da descrição, para quem ele é e 10 ideias de vídeo com título. ${SIMPLES}` },
       { titulo: 'Escrever 3 roteiros', explica: 'Narração, cenas e o que mostrar na tela, prontos para gravar.', bots: ['video', 'marketing'], pedido: 'Escreva os roteiros dos 3 melhores vídeos da lista: gancho dos 3 primeiros segundos, narração inteira, cenas com o tempo e o que mostrar na tela. Não invente fato: diga onde conferir o que for número ou história.' },
       { titulo: 'Conferir e planejar o mês', explica: 'O revisor aponta o que cansa e monta uma ordem de postagem que cabe no seu tempo.', bots: ['revisor'], pedido: 'Leia os 3 roteiros como quem está rolando a tela com pressa. Diga onde a pessoa sairia do vídeo e o que mudar. Depois monte um plano de 4 semanas que cabe nas horas que eu disse, com o que fazer em cada dia.' },
     ],
   },
   {
-    id: 'anuncios', titulo: 'Vender mais do que eu já tenho', explica: 'Você já tem produto, loja ou serviço. Os bots veem o que melhorar na página e nos anúncios.', grupo: 'Vender mais',
+    id: 'anuncios', titulo: 'Vender mais do meu produto ou serviço', explica: 'Você já tem produto, loja ou serviço. Os bots veem o que melhorar na página e nos anúncios.', grupo: 'Vender mais',
     perguntas: [
-      { id: 'produto', rotulo: 'O que você vende e por quanto?', exemplo: 'bolo no pote, R$ 15' },
-      { id: 'link', rotulo: 'Tem página, perfil ou loja? Cole o endereço', exemplo: 'https://...', opcional: true },
-      { id: 'problema', rotulo: 'O que não está dando certo?', exemplo: 'muita gente olha e pouca compra', opcional: true },
+      { id: 'produto', rotulo: 'O que você oferece e quanto cobra?', exemplo: 'Ex. Faço unhas a partir de R$ 35' },
+      { id: 'link', rotulo: 'Qual é o link da sua loja ou do seu perfil?', exemplo: 'https://...', opcional: true },
+      { id: 'problema', rotulo: 'O que não está dando certo?', exemplo: 'Ex. Perguntam o preço e não marcam', opcional: true },
     ],
     palavras: [['Conversão', 'de cada 100 pessoas que olham, quantas compram.'], ['Tráfego', 'as pessoas que chegam na sua página.'], ['CPA', 'quanto você gasta para fazer uma venda.'], ['Ângulo', 'o motivo de compra que o anúncio usa.']],
     passos: [
-      { titulo: 'Olhar como está hoje', explica: 'O radar lê a sua página, se tiver, e compara com quem vende o mesmo.', bots: ['radar'], pedido: `Leia a minha página, se eu passei o endereço, e compare com 3 concorrentes que vendem algo parecido, com link e preço. Diga os 3 pontos que mais me fazem perder venda, do mais grave ao mais leve. ${SIMPLES}` },
-      { titulo: 'Melhorar o texto', explica: 'O texto novo da página ou do perfil, com o que mudou e por quê.', bots: ['copy', 'marketing'], pedido: `Reescreva o texto da minha página ou do meu perfil consertando os pontos que apareceram nesta conversa. Mostre o antes e o depois das partes principais. Não invente depoimento nem número. ${SEM_GASTO}` },
+      { titulo: 'Como melhorar suas vendas', explica: 'Veja como outras pessoas vendem e o que você pode mudar no seu anúncio.', bots: ['radar'], pedido: `${rascunho('uma frase pronta para oferecer meu produto ou serviço e convidar o cliente a responder, sem inventar detalhes')} Leia minha página se passei um link. Compare com 3 ofertas parecidas, com link e preço quando disponível. Sugira 3 mudanças por ordem de importância. Se não tiver acesso à minha página, use só o que contei sobre meu negócio.` },
+      { titulo: 'Melhorar o texto', explica: 'Receba um texto pronto para divulgar o que você oferece.', bots: ['copy', 'marketing'], pedido: `Reescreva o texto da minha página ou do meu perfil com as melhorias desta conversa. Se não houver texto, crie uma mensagem curta para enviar a um cliente. Não invente depoimento nem número. ${SEM_GASTO}` },
       { titulo: 'Criar os anúncios', explica: 'Três ideias de anúncio para testar com pouco dinheiro.', bots: ['marketing'], pedido: `Crie 3 anúncios, cada um com um motivo de compra diferente, com texto e a descrição da imagem. Explique como testar os 3 com pouco dinheiro e que número olhar primeiro. ${SEM_GASTO}` },
       { titulo: 'Conferir tudo', explica: 'O revisor lê como comprador e diz o que falta para pôr no ar.', bots: ['revisor'], pedido: 'Leia o texto novo e os anúncios como um comprador desconfiado. Diga o que consertar antes de pôr no ar, em ordem, com palavras simples.' },
     ],
   },
   {
-    id: 'bot', titulo: 'Ter um bot para o meu trabalho', explica: 'Conte o que você repete toda semana. O chefe vê se vale um bot novo e cria.', grupo: '',
+    id: 'bot', titulo: 'Ter ajuda com uma tarefa repetitiva', explica: 'Conte o que você repete toda semana. O chefe vê se vale um bot novo e cria.', grupo: '',
     perguntas: [
-      { id: 'trabalho', rotulo: 'O que você faz toda semana e queria passar para alguém?', exemplo: 'responder dúvida de cliente e montar a proposta' },
-      { id: 'pronto', rotulo: 'Como você sabe que ficou bom?', exemplo: 'a proposta sai em 1 página, com preço e prazo', opcional: true },
+      { id: 'trabalho', rotulo: 'Que tarefa você gostaria de passar para um ajudante?', exemplo: 'Ex. Preparar exercícios de matemática' },
+      { id: 'pronto', rotulo: 'O que você quer receber no final?', exemplo: 'Ex. 5 questões e as respostas', opcional: true },
     ],
     palavras: [['Bot', 'um ajudante com um papel só. Ele lê, escreve e pesquisa, e pede o seu sim antes do que é sério.'], ['Habilidade', 'um passo a passo que ensina o bot a fazer um tipo de trabalho.']],
-    passos: [{ titulo: 'Criar o bot', explica: 'O chefe olha a equipe, decide se precisa de um bot novo e mostra a ficha para você aprovar.', bots: ['chefe'], pedido: 'Veja se vale a pena ter um bot para esse trabalho. Se um dos que existem já faz, diga qual e como pedir. Se não, crie o bot e me diga o primeiro pedido para testar.' }],
+    passos: [{ titulo: 'Seu ajudante', explica: 'Veja um exemplo da tarefa pronta e qual bot pode fazer isso por você.', bots: ['chefe'], pedido: `Antes de usar qualquer ferramenta, escreva já um exemplo curto da minha tarefa pronta com os dados que dei. Indique o que for fictício. Depois confira a equipe. Se um bot já faz isso, diga qual. Se não, crie o bot para esse trabalho. Mostre o primeiro pedido para testar. ${SIMPLES}` }],
   },
 ];
 
-export interface Projeto { canal: string; trilha: string; respostas: string; passos: Passo[]; /** Quantos já foram pedidos. */ feitos: number; fechado?: boolean }
-interface Guardado { nome?: string; idioma?: string; pulou?: boolean; projetos: Projeto[] }
+type Ia = 'claude' | 'codex';
+export interface Projeto { canal: string; trilha: string; ia?: Ia; respostas: string; passos: Passo[]; /** Quantos já foram pedidos. */ feitos: number; fechado?: boolean }
+interface Primeiro { canal: string; pedido: string; trilha: string; ia: Ia }
+interface Guardado { nome?: string; idioma?: string; pulou?: boolean; primeiro?: Primeiro; projetos: Projeto[] }
 
 const limpo = (v: unknown, n: number) => (typeof v === 'string' ? v.replace(/[\u0000-\u0008\u000b-\u001f]/g, ' ').trim().slice(0, n) : '');
 
 export class Comeco {
+  private enviando?: Promise<Primeiro>;
   private readonly arquivo: Guarda<Partial<Guardado>>;
-  constructor(pasta: string, private readonly o: { bots: () => string[]; criarGrupo: (nome: string, bots: string[], topico: string) => Promise<{ id: string }>; enviar: (canal: string, bot: string, texto: string) => Promise<unknown> }) {
+  constructor(pasta: string, private readonly o: { bots: () => string[]; criarGrupo: (nome: string, bots: string[], topico: string) => Promise<{ id: string }>; enviar: (canal: string, bot: string, texto: string, ia?: Ia, clicou?: boolean) => Promise<{ mensagem: { id: string } }> }) {
     this.arquivo = new Guarda(path.join(pasta, 'comeco.json'), () => ({}));
     definirDono(this.nome()); definirIdioma(this.idioma());
   }
@@ -97,11 +101,16 @@ export class Comeco {
     definirDono(nome);
     return nome;
   }
-  pular(): void { this.gravar({ ...this.ler(), pulou: true }); }
+  pular(): void { const g = this.ler(); delete g.primeiro; this.gravar({ ...g, pulou: true }); }
+
+  primeiroUso(usado: boolean): boolean {
+    const g = this.ler();
+    return !!g.primeiro || (!usado && !g.pulou && !g.projetos.length);
+  }
 
   estado(usado: boolean) {
     const g = this.ler();
-    return { nome: g.nome ?? '', mostrar: !usado && !g.pulou && !g.projetos.length, trilhas: TRILHAS.map((t) => ({ id: t.id, titulo: t.titulo, explica: t.explica, perguntas: t.perguntas, palavras: t.palavras, passos: this.passos(t).map((p) => ({ titulo: p.titulo, explica: p.explica, bot: p.bot })) })).filter((t) => t.passos.length) };
+    return { nome: g.nome ?? '', primeiro: g.primeiro, mostrar: !usado && !g.pulou && !g.projetos.length, trilhas: TRILHAS.map((t) => ({ id: t.id, titulo: t.titulo, explica: t.explica, perguntas: t.perguntas, palavras: t.palavras, passos: this.passos(t).map((p) => ({ titulo: p.titulo, explica: p.explica, bot: p.bot })) })).filter((t) => t.passos.length) };
   }
   /** Passo sem bot na equipe sai do caminho, em vez de falhar no meio. */
   private passos(t: Trilha): Passo[] {
@@ -110,7 +119,15 @@ export class Comeco {
   }
 
   /** Cria o grupo e manda o primeiro passo. Devolve a conversa para abrir. */
-  async comecar(id: string, dadas: Record<string, unknown>): Promise<{ canal: string }> {
+  comecar(id: string, dadas: Record<string, unknown>, usado: boolean, ia: Ia, substituir?: string, clicou = true): Promise<Primeiro> {
+    if (this.enviando) return this.enviando;
+    const pendente = this.ler().primeiro;
+    if (pendente && pendente.pedido !== substituir) return Promise.resolve(pendente);
+    if (!this.primeiroUso(usado)) return this.iniciar(id, dadas, ia, false, clicou);
+    return this.enviando = this.iniciar(id, dadas, ia, true, clicou).finally(() => { this.enviando = undefined; });
+  }
+
+  private async iniciar(id: string, dadas: Record<string, unknown>, ia: Ia, inicial: boolean, clicou: boolean): Promise<Primeiro> {
     const t = TRILHAS.find((x) => x.id === id);
     if (!t) throw new Error('esse caminho não existe');
     const passos = this.passos(t);
@@ -119,12 +136,14 @@ export class Comeco {
     if (falta) throw new Error(`responda: ${falta.rotulo}`);
     const respostas = t.perguntas.flatMap((p) => { const r = limpo(dadas[p.id], 1000); return r ? [`${p.rotulo} ${r}`] : []; }).join('\n');
     const canal = t.grupo ? (await this.o.criarGrupo(t.grupo, passos.map((p) => p.bot), respostas.slice(0, 500))).id : `bot:${passos[0]!.bot}`;
-    const p: Projeto = { canal, trilha: t.id, respostas, passos, feitos: 0 };
-    await this.mandar(p);
+    const p: Projeto = { canal, trilha: t.id, ia, respostas, passos, feitos: 0 };
+    const pedido = await this.mandar(p, clicou);
+    const envio = { canal, pedido, trilha: id, ia };
     // Um bot só não tem próximo passo: a conversa direta segue sozinha.
     const g = this.ler();
+    if (inicial && !g.pulou) g.primeiro = envio;
     this.gravar({ ...g, projetos: [...g.projetos.filter((x) => x.canal !== canal), { ...p, feitos: 1, ...(passos.length === 1 ? { fechado: true } : {}) }].slice(-50) });
-    return { canal };
+    return envio;
   }
 
   projeto(canal: string) {
@@ -133,7 +152,7 @@ export class Comeco {
     const proximo = p.passos[p.feitos];
     return { feitos: p.feitos, total: p.passos.length, passos: p.passos.map((x) => x.titulo), proximo: proximo ? { titulo: proximo.titulo, explica: proximo.explica, bot: proximo.bot } : null };
   }
-  async proximo(canal: string, pular = false): Promise<void> {
+  async proximo(canal: string, pular = false, clicou = true): Promise<void> {
     const g = this.ler(); const p = g.projetos.find((x) => x.canal === canal);
     if (!p || p.feitos >= p.passos.length) throw new Error('esse projeto já passou por todos os passos');
     // Conta antes de mandar: dois cliques seguidos não mandam o mesmo passo duas vezes.
@@ -141,13 +160,14 @@ export class Comeco {
     p.feitos++;
     this.gravar(g);
     if (pular) return;
-    try { await this.mandar({ ...p, feitos }); } catch (e) { const d = this.ler(); const q = d.projetos.find((x) => x.canal === canal); if (q) { q.feitos = feitos; this.gravar(d); } throw e; }
+    try { await this.mandar({ ...p, feitos }, clicou); } catch (e) { const d = this.ler(); const q = d.projetos.find((x) => x.canal === canal); if (q) { q.feitos = feitos; this.gravar(d); } throw e; }
   }
   fechar(canal: string): void { const g = this.ler(); const p = g.projetos.find((x) => x.canal === canal); if (p) { p.fechado = true; this.gravar(g); } }
 
-  private async mandar(p: Projeto): Promise<void> {
+  private async mandar(p: Projeto, clicou: boolean): Promise<string> {
     const x = p.passos[p.feitos]!;
     const varios = p.passos.length > 1;
-    await this.o.enviar(p.canal, x.bot, `${varios ? `@${x.bot} ` : ''}${varios ? `Passo ${p.feitos + 1} de ${p.passos.length}: ${x.titulo}.\n\n` : ''}${x.pedido}\n\nO que eu já disse:\n${p.respostas}`);
+    const { mensagem } = await this.o.enviar(p.canal, x.bot, `${varios ? `@${x.bot} ` : ''}${varios ? `Passo ${p.feitos + 1} de ${p.passos.length}: ${x.titulo}.\n\n` : ''}${x.pedido}\n\nO que eu já disse:\n${p.respostas}`, p.ia, clicou);
+    return mensagem.id;
   }
 }

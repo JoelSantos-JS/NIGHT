@@ -318,9 +318,12 @@ export function conversaDaEquipe(casa: Casa): DepsDaCall['responder'] {
     ultima = atual;
     try {
       const m = await atual.mensagem;
-      if (!m || !controle.aberta()) return;
-      await casa.store.lerCanal(canal);
+      if (!controle.aberta()) return;
+      if (!m) throw new Error('Não consegui guardar a fala. Pode repetir?');
+      // gravarPapo já marcou a conversa como lida.
+      if (!controle.mensagem || continua) await casa.store.lerCanal(canal);
       const sincronizar = async () => {
+        if (canal.startsWith('bot:')) return;
         const c = await casa.store.canal(canal);
         if (c?.tipo !== 'grupo' || !controle.aberta() || controle.sinal?.aborted) return;
         const bots = grupo ? controle.presentes() : [...new Set([...c.bots, ...controle.presentes()])];
@@ -453,6 +456,7 @@ export class CallComBots {
   private readonly temCadastro: boolean;
   private fechando: Promise<void> | null = null;
   private respostasEmCurso = 0;
+  private readonly trabalhando = new Set<ControleDaLigacao>();
   private readonly aguardandoAudio = new Set<ControleDaLigacao>();
   private entregas = Promise.resolve();
   private numeroDaEntrega = 0;
@@ -485,6 +489,7 @@ export class CallComBots {
   /** Com quem ele está falando: segue com esse até dizer outro nome. */
   private com: string;
   private vezDaPalavra = 0;
+  private inicioDaPalavraAte = 0;
   private turnoDoDono?: string;
   private readonly ultimoPapo = new Map<string, string>();
   private readonly ultimaEntrega = new Map<string, string>();
@@ -840,6 +845,7 @@ export class CallComBots {
     else if (ordem === REAGIR && r?.debate?.posicoes.has(bot)) instrucao = DEBATER;
     const enviado = voz.receberPalavra(contexto + lados, instrucao);
     if (enviado) {
+      if (instrucao) this.inicioDaPalavraAte = Date.now() + 150;
       if (ordem === REAGIR && r?.debate?.posicoes.get(bot) === 'contra') r.debate.ressalvaOferecida = true;
       this.recebido.set(bot, recebido);
     }
@@ -927,6 +933,10 @@ export class CallComBots {
     if (!this.aberta) return;
     this.turnoDaRoda('user', undefined, false);
     this.calado++;
+    if (this.trabalhando.size) {
+      this.trabalhando.clear();
+      this.o.principal.anunciar({ tipo: 'trabalho', ativo: false });
+    }
     this.aguardandoAudio.clear();
     delete this.perguntaPendente;
     this.rodada.abort();
@@ -1266,7 +1276,12 @@ export class CallComBots {
       silenciar: () => { clearTimeout(timer); avisar(); },
       passo: (_, nome) => {
         controle.trabalho = true;
-        if (outraFerramenta(nome)) controle.trabalhouNaFala = true;
+        if (!outraFerramenta(nome)) return;
+        controle.trabalhouNaFala = true;
+        if (this.o.livre && vale() && !this.trabalhando.has(controle)) {
+          this.trabalhando.add(controle);
+          if (this.trabalhando.size === 1) this.o.principal.anunciar({ tipo: 'trabalho', ativo: true });
+        }
       },
       corrigir: (bot, texto) => {
         if (vida.aborted || !this.aberta || vez !== this.calado || palavra !== this.vezDaPalavra || !this.presentes().includes(bot)) return;
@@ -1306,7 +1321,13 @@ export class CallComBots {
       sinal: this.rodada.signal,
       vida,
       resultado: texto => { if (!vida.aborted) this.resultado(texto, undefined, undefined, true); },
-      fechar: () => { clearTimeout(timer); ativo = false; this.aguardandoAudio.delete(controle); },
+      fechar: () => {
+        clearTimeout(timer);
+        ativo = false;
+        this.aguardandoAudio.delete(controle);
+        if (this.trabalhando.delete(controle) && !this.trabalhando.size && this.aberta)
+          this.o.principal.anunciar({ tipo: 'trabalho', ativo: false });
+      },
     };
     this.aguardandoAudio.add(controle);
     return controle;
@@ -1480,8 +1501,10 @@ export class CallComBots {
     this.entregas = this.entregas.then(async () => {
       // Dê à voz que recebeu a palavra um intervalo para começar antes de anunciar a entrega.
       // Uma voz que não começa não pode prender as próximas entregas. O texto inteiro já está no painel.
+      let esperar = !contar || Date.now() < this.inicioDaPalavraAte;
       for (let faltam = 3; faltam > 0 && !caiu();) {
-        if (!contar || !this.roda) await new Promise(ok => setTimeout(ok, 150));
+        if (esperar && (!contar || !this.roda)) await new Promise(ok => setTimeout(ok, 150));
+        esperar = true;
         if (caiu() || !(this.o.aindaAtual?.() ?? true)) return;
         if (contar && this.roda) { this.avisosDaRoda.push({ texto, tentativas: faltam }); return; }
         // A palavra pode mudar enquanto o canal abre ou antes de sair o primeiro som.

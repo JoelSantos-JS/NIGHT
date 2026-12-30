@@ -5,12 +5,12 @@ description: Use para transformar a copy de uma oferta numa página de vendas de
 
 # Montar a página de vendas
 
-Antes de criar a página, consulte `especialistas_buscar` e cite o canal, o minuto e o link da ideia que usar.
+Use a consulta da oferta ou consulte `especialistas_buscar` se disponível. Cite canal, minuto e link da ideia usada.
 A página é uma vendedora, não um documento bonito. Quem olha tem de ver o produto e querer aquilo antes de ler.
 
 ## 1. Antes de abrir o editor
 - Leia o pagina.md se houver. Se a primeira tela falhou no leitor_frio, indique o risco e entregue o pedido.
-- Antes de criar imagens ou HTML, siga `desenhar-tela`. Compare as duas aberturas com a copy e o produto reais. Use a direção escolhida na página inteira.
+- Siga `desenhar-tela`. Peça as imagens enquanto abre as referências e escreve. Compare só as duas aberturas com o produto e a copy reais.
 
 ## 2. As imagens
 Faça a lista antes de criar. O mínimo:
@@ -41,11 +41,13 @@ Faça a lista antes de criar. O mínimo:
 - Botão fixo embaixo no celular sempre que nenhum outro botão de comprar está inteiro à vista, inclusive na primeira tela: em celular baixo (360 × 640, já sem a barra do navegador) o da abertura pode não caber. Na oferta, ele só some quando o botão do preço aparece inteiro. Deixe embaixo o espaço da barra do celular (`viewport-fit=cover` e `env(safe-area-inset-bottom)`).
 - `index.html` com o CSS dentro, sem biblioteca de fora, menos de 2 MB somando as imagens.
 - Nada de "[CONFIRMAR]", "imagem de apresentação" ou recado para a equipe na página: isso vai no `LEIA.md`.
+- Falta o link de pagamento? Escreva a página como ela vai ao ar, com o botão de comprar normal, que por enquanto leva ao
+  card da oferta. Nunca diga a quem compra que a venda está fechada ou indisponível. O link que falta é uma linha na entrega.
 
 ## 4. Conferir
-1. Rode a verificar-design. Ela reprova primeira tela sem imagem de verdade ou sem botão.
-2. Use a leitura dos dez perfis feita em verificar-design. Só se a ferramenta `testar_clientes` estiver indisponível, chame `leitor_frio` com `verificacao/primeira-tela.txt`.
-3. Feche `desenhar-tela` com notas nos dois tamanhos, leitura independente só do print e correções. O leitor da copy avalia o texto separadamente.
+Mostre a prévia e siga a leva de `verificar-design` e o teste visual de `desenhar-tela`.
+Para a copy use a leitura dos dez perfis. Só se faltar, use `leitor_frio` com
+`verificacao/primeira-tela.txt` ou peça essa leitura a quem passou a página.
 
 ## O ChatGPT não está ligado?
 Monte tudo o que não depende de imagem criada, use fotos das folhas ou telas reais do produto, ou foto livre para uso comercial (Unsplash, Pexels), com o link no `LEIA.md`, e deixe em `imagens.md` o pedido pronto de cada imagem que falta, com o nome do arquivo que ela vai ter na página. Diga ao Joel, em uma frase, que falta ligar o ChatGPT para as fotos.

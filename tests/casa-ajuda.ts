@@ -14,6 +14,7 @@ import { AgendaDosBots, MemoriaRotinaStore } from '../src/bots/rotinas.ts';
 import { BotRunner, type CasaDoBot, type Comando, type Saida } from '../src/bots/runner.ts';
 import { PgBotStore } from '../src/bots/store.ts';
 import { Casa, type OpcoesDaCasa } from '../src/casa/casa.ts';
+import { textoDaConversa } from '../src/casa/conversas.ts';
 import { escreverBot, type FichaDoBot } from '../src/casa/equipe.ts';
 import { CasaStore } from '../src/casa/store.ts';
 import { resetTestDb, TEST_URL } from './helpers.ts';
@@ -87,7 +88,8 @@ export async function montarCasa(roteiro: Roteiro, bots: FichaDoBot[] = [ficha('
   const parar = aoUsar((u) => { uso.gravar(u).catch(() => undefined); });
   const botStore = await PgBotStore.open(TEST_URL);
   const regras = new RegrasDoDono(join(data, 'bots-regras.json'));
-  const registro = carregarBots(pastaBots, [join(data, 'habilidades')]);
+  const pastaSkills = [...opcoes.habilidadesProntas ?? [], join(data, 'habilidades')];
+  const registro = carregarBots(pastaBots, pastaSkills);
   const casaDoBot: CasaDoBot = {};
   const chamadas: { pedido: string; sistema: string; cmd: Comando; fio?: string }[] = [];
   const totais = new Map<string, { entrada: number; cache: number; saida: number }>();
@@ -109,12 +111,12 @@ export async function montarCasa(roteiro: Roteiro, bots: FichaDoBot[] = [ficha('
     sair(await roteiro({ pedido, sistema, cmd, sinal, porta: portaDe(cmd), sair }));
     return { code: sinal.aborted ? null : 0, stdout: linhas.join('\n'), stderr: '', morto: sinal.aborted };
   };
-  const runner = new BotRunner({ registro, pastaBots, store: botStore, pastaSkills: [join(data, 'habilidades')], pastaTrabalho: join(data, 'bots'), claudeBin: 'c', codexBin: 'x', executar, juiz: () => null, regrasDoDono: (b) => regras.doBot(b), conferirLicoes: (b, p, e) => regras.conferir(b, p, e), casa: casaDoBot, ...(opcoes.modelos ? { modelos: opcoes.modelos } : {}) });
-  const orquestra = new Orquestra(runner, botStore, { regras });
+  const runner = new BotRunner({ registro, pastaBots, store: botStore, pastaSkills, pastaTrabalho: join(data, 'bots'), claudeBin: 'c', codexBin: 'x', executar, juiz: () => null, regrasDoDono: (b, ids) => regras.doBot(b, ids), conferirLicoes: (b, p, e) => regras.conferir(b, p, e), casa: casaDoBot, ...(opcoes.modelos ? { modelos: opcoes.modelos } : {}) });
+  const orquestra = new Orquestra(runner, botStore, { regras, textoDaRotina: textoDaConversa });
   const agenda = new AgendaDosBots({ bots: () => orquestra.botsCompletos(), rodando: () => orquestra.rodando(), rodarRotina: (b, p, r) => orquestra.rodarRotina(b, p, r) }, new MemoriaRotinaStore());
   const casa = new Casa({
     store: await CasaStore.open(TEST_URL), botStore, orquestra, agenda, uso, limites: new LimitesDeGasto(join(data, 'gasto.json'), 0), regras, data, pastaBots, habilidadesProntas: [], recarregar: () => runner.recarregar(), erros: () => runner.erros(), pastaDoBot: (b) => runner.pastaDoBot(b),
-    night: async (t) => ({ texto: `DarkLune: ${t}` }), navegador: false, juntarMs: 0, parte: (b, t, x) => runner.parte(b, t, x), ...opcoes,
+    night: async (t) => ({ texto: `DarkLune: ${t}` }), navegador: false, juntarMs: 0, parte: (b, t, x, _, sinal, id) => runner.parte(b, t, x, sinal, id), ...opcoes,
   });
   casa.ligar(casaDoBot);
   await casa.abrir();
@@ -123,7 +125,7 @@ export async function montarCasa(roteiro: Roteiro, bots: FichaDoBot[] = [ficha('
     criarCoordenador: () => ({ handle: async () => ({ text: '', language: 'pt', intent: 'chat', model: 'x' }), decidir: async () => ({ text: '' }), pendingRunInfo: () => null }),
     bots: orquestra, casa,
   } as unknown as ServerDeps;
-  const s = await startNightServer(deps, { port: 0, ...servidor });
+  const s = await startNightServer(deps, { port: Number(process.env.NIGHT_TEST_PORT) || 0, ...servidor });
   const base = `http://127.0.0.1:${s.port}`;
   const token = /name="night-token" content="([0-9a-f]+)"/.exec(await (await fetch(`${base}/painel`)).text())![1]!;
   const ler = async (oque: string, q: Record<string, string> = {}): Promise<any> => { const r = await fetch(`${base}/api/casa/${oque}?${new URLSearchParams(q)}`); const v = await r.json() as any; if (!r.ok) throw new Error(v.texto); return v; };

@@ -50,6 +50,16 @@ test('a pesquisa usa a fila da conta e, cancelada na espera, não chama a IA', a
   assert.equal(chamadas, 0);
 });
 
+test('o sinal de parada chega à pesquisa em execução', async () => {
+  const fim = new AbortController();
+  let recebido: AbortSignal | undefined;
+  const p = pesquisar('x', { contas: lista(contas).contas, sinal: fim.signal, criar: () => ({
+    ask: async (_, __, ___, op) => { recebido = op?.sinal; fim.abort(); return { answer: 'tarde', ms: 1 }; },
+  }) });
+  await assert.rejects(p, { name: 'AbortError' });
+  assert.equal(recebido, fim.signal);
+});
+
 test('a pesquisa automática respeita a reserva da conta escolhida', async () => {
   const fim = new AbortController(), leituras: string[] = [];
   let chamadas = 0;

@@ -13,7 +13,7 @@ import type { Scene, VideoManifest } from './manifest.ts';
 import { buildImagePromptForScene } from './openai-image.ts';
 
 /** Pasta raiz padrão: fora do repositório, no disco de dados do DarkLune. */
-export const FLOW_FOLDER_PADRAO = 'D:/NIGHT-data/flow-import';
+export const FLOW_FOLDER_PADRAO = join(process.env.NIGHT_DATA ?? 'D:/NIGHT-data', 'flow-import');
 
 const EXTENSOES = ['.png', '.jpg', '.jpeg', '.webp'] as const;
 

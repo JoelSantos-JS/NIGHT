@@ -580,6 +580,27 @@ test('Claude prefere o instante mais recente e o maior total em empate', async (
   assert.equal(tokens.ver('a')?.hoje, 100);
 });
 
+test('o ranking mantém a última leitura válida entre atualizações', async t => {
+  let agora = AGORA;
+  let falha = false;
+  const dados = pasta(t);
+  const consumo = new Consumo({ dados, agora: () => agora, contas: {
+    listar: async () => [conta('a')], pasta: () => dados,
+    processo: () => new Processo((q, f) => {
+      f.dizer({ id: q.id, result: q.id === 2 && !falha ? limites : {} });
+    }).filho(),
+  } });
+  const lista = await consumo.ver();
+  agora += 299_999;
+  assert.equal(consumo.leituras()[0]?.janelas[0]?.usado, 38);
+  falha = true;
+  await consumo.ver();
+  assert.equal(consumo.leituras()[0]?.em, lista[0]?.em);
+  falha = false;
+  await consumo.ver(true);
+  assert.notEqual(consumo.leituras()[0]?.em, lista[0]?.em);
+});
+
 test('fundo e obra consultam só a conta escolhida e dividem a leitura por 60 segundos', async t => {
   let agora = AGORA, chamadas = 0;
   const dados = pasta(t);
@@ -601,6 +622,7 @@ test('fundo e obra consultam só a conta escolhida e dividem a leitura por 60 se
   const r = { ate: UNIX * 1000, limite: 0 };
   assert.deepEqual(await Promise.all([consumo.reserva(c), consumo.reserva(c)]), [r, r]);
   agora += 59_999;
+  assert.equal((await consumo.previa(c))[0]?.janelas[0]?.usado, 95);
   assert.deepEqual(await consumo.reserva(c), r);
   assert.equal(chamadas, 1);
   agora++;

@@ -136,13 +136,12 @@ test('sem pedido claro e sem sim nada sai, mesmo que o áudio dê uma ordem', as
   assert.equal(f.enviarContato.mock.callCount(), 0);
 });
 
-test('sem transcrição ainda envia se pedido, envio incerto não se repete', async t => {
+test('sem transcrição ainda envia se pedido, envio incerto avisa em vez de dizer que saiu', async t => {
   const f = await preparar(t);
   const ouvir = t.mock.method(WhisperDoNight.prototype, 'transcrever', async () => { throw Error(); });
   assert.match(await f.conversas['pedidoComAnexos'](f.mensagem), /Não consegui transcrever/);
   f.autorizou.mock.mockImplementation(async () => true);
   f.enviarContato.mock.mockImplementation(async () => false);
-  assert.match(await f.enviar(), /incerto/);
   assert.match(await f.enviar(), /incerto/);
   assert.equal(f.pedir.mock.callCount(), 0);
   assert.equal(f.enviarContato.mock.callCount(), 1);

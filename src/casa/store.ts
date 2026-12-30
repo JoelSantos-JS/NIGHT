@@ -16,7 +16,7 @@ export interface MensagemCasa {
   estado: EstadoMensagem; meta: Record<string, unknown>; reacoes: { emoji: string; quem: string }[]; criadoEm: string; mudouEm: string;
 }
 export interface Aviso { id: string; tipo: string; titulo: string; texto: string; onde: string; lidoEm: string | null; criadoEm: string }
-export interface Memoria { id: string; bot: string; texto: string; origem: string; criadoEm: string; mudouEm: string }
+export interface Memoria { canalId?: string; id: string; bot: string; texto: string; origem: string; criadoEm: string; mudouEm: string }
 export interface Doc { id: string; titulo: string; corpo: string; versao: number; autor: string; arquivado: boolean; criadoEm: string; mudouEm: string }
 export interface Nota { id: string; bot: string; arquivo: string; autor: string; texto: string; x: number | null; y: number | null; segundo: number | null; resolvida: boolean; criadoEm: string }
 export type EstadoAprovacao = 'esperando' | 'sim' | 'nao' | 'venceu';
@@ -35,7 +35,7 @@ const mensagem = (r: Row): MensagemCasa => ({
   meta: r.meta, reacoes: r.reacoes, criadoEm: iso(r.criado_em)!, mudouEm: iso(r.mudou_em)!,
 });
 const aviso = (r: Row): Aviso => ({ id: r.id, tipo: r.tipo, titulo: r.titulo, texto: r.texto, onde: r.onde, lidoEm: iso(r.lido_em), criadoEm: iso(r.criado_em)! });
-const memoria = (r: Row): Memoria => ({ id: r.id, bot: r.bot, texto: r.texto, origem: r.origem, criadoEm: iso(r.criado_em)!, mudouEm: iso(r.mudou_em)! });
+const memoria = (r: Row): Memoria => ({ canalId: r.canal ?? undefined, id: r.id, bot: r.bot, texto: r.texto, origem: r.origem, criadoEm: iso(r.criado_em)!, mudouEm: iso(r.mudou_em)! });
 const doc = (r: Row): Doc => ({ id: r.id, titulo: r.titulo, corpo: r.corpo, versao: r.versao, autor: r.autor, arquivado: r.arquivado, criadoEm: iso(r.criado_em)!, mudouEm: iso(r.mudou_em)! });
 const nota = (r: Row): Nota => ({ id: r.id, bot: r.bot, arquivo: r.arquivo, autor: r.autor, texto: r.texto, x: r.x, y: r.y, segundo: r.segundo, resolvida: r.resolvida, criadoEm: iso(r.criado_em)! });
 const aprovacao = (r: Row): Aprovacao => ({ id: r.id, bot: r.bot, ferramenta: r.ferramenta, resumo: r.resumo, detalhe: r.detalhe, estado: r.estado, criadoEm: iso(r.criado_em)!, decididoEm: iso(r.decidido_em) });
@@ -49,6 +49,28 @@ export const sha = (s: string): string => createHash('sha256').update(s).digest(
 // A correção usa a fila normal, mas só aparece no chat quando tem algo a dizer.
 const visivel = `NOT (meta @> '{"semNovidade":true}' OR
   (estado IN ('fila','trabalhando') AND (meta @> '{"refaz":true}' OR meta @> '{"correcaoAcao":true}')))`;
+
+/** Pares com uma palavra diferente, a mais ou a menos. Só sugere comparação. */
+export function paraComparar(ms: Pick<Memoria, 'id' | 'texto'>[]) {
+  const palavras = new Intl.Segmenter('pt', { granularity: 'word' });
+  const vistos = new Map<string, string>(), pares = new Map<string, string>();
+  for (const m of ms) {
+    const p = Array.from(palavras.segment(m.texto.toLowerCase())).filter(x => x.isWordLike).map(x => x.segment);
+    if (p.length < 2) continue;
+    const chaves = [p.join(' '), ...p.map((_, i) => p.toSpliced(i, 1).join(' '))];
+    for (const chave of chaves) {
+      const outro = vistos.get(chave);
+      if (outro) { pares.set(m.id, outro); pares.set(outro, m.id); break; }
+    }
+    for (const chave of chaves) vistos.set(chave, m.id);
+  }
+  return pares;
+}
+
+// As chaves antigas de 16 caracteres misturavam comandos e envios.
+const envioIncerto = `EXISTS (SELECT 1 FROM jsonb_each_text(p.meta->'saidas') s
+  WHERE length(s.key) <> 16 AND s.value IN (m.id, 'avisada:' || m.id,
+    m.meta->>'respostaOriginal', 'avisada:' || (m.meta->>'respostaOriginal')))`;
 
 export class CasaStore {
   private constructor(private readonly pool: pg.Pool) {}
@@ -263,28 +285,86 @@ export class CasaStore {
   }
 
   async interrompidas(): Promise<MensagemCasa[]> {
-    return (await this.q(`SELECT * FROM casa_mensagens WHERE meta @> '{"retomar":true}'
-      AND NOT (meta ? 'seguiu') AND criado_em > now() - interval '12 hours' ORDER BY seq`)).map(mensagem);
+    return (await this.q(`SELECT m.* FROM casa_mensagens m JOIN casa_mensagens p ON p.id=m.meta->>'pedido'
+      WHERE m.meta @> '{"retomar":true}' AND NOT (m.meta ? 'seguiu')
+      AND m.criado_em > now() - interval '12 hours' AND NOT ${envioIncerto} ORDER BY m.seq`)).map(mensagem);
+  }
+
+  /** Só respostas que o botão Continuar ainda pode assumir. Nunca devolva argumentos ou destinatários. */
+  async pendencias() {
+    // LIMIT 1 em cada busca evita varrer o histórico inteiro para juntar pedidos e comparar fios.
+    const linhas = await this.q(`SELECT m.id, m.autor AS bot, m.canal, m.criado_em,
+      m.meta->>'motivo' AS motivo, m.meta->'falta'->>0 AS falta, m.texto,
+      e.incerta, left(p.texto, 100) AS pedido
+      FROM casa_mensagens m
+      JOIN LATERAL (SELECT meta, texto FROM casa_mensagens WHERE id=m.meta->>'pedido' LIMIT 1) p ON true
+      CROSS JOIN LATERAL (SELECT ${envioIncerto} AS incerta) e
+      WHERE (e.incerta AND NOT EXISTS (
+          SELECT 1 FROM casa_mensagens f WHERE f.canal=m.canal AND f.autor=m.autor AND f.seq>m.seq
+          AND f.meta->>'pedido'=m.meta->>'pedido' AND (
+            (f.estado='feita' AND COALESCE(f.meta->>'status','pronto')='pronto' AND NOT f.meta @> '{"ajudaPendente":true}')
+            OR (f.meta->>'respostaOriginal'=COALESCE(m.meta->>'respostaOriginal',m.id)
+              AND (f.estado='falhou' OR (f.estado='parada' AND f.meta ? 'motivo')
+                OR (f.estado='feita' AND f.meta->>'status' IN ('continuar','bloqueado'))))))
+        OR NOT e.incerta AND NOT m.meta ? 'seguiu' AND m.criado_em >= now() - interval '3 days' AND CASE WHEN m.fio IS NULL THEN
+          (SELECT 1 FROM casa_mensagens WHERE canal=m.canal AND fio IS NULL AND seq>m.seq ORDER BY seq DESC LIMIT 1)
+        ELSE
+          (SELECT 1 FROM casa_mensagens WHERE canal=m.canal AND fio=m.fio AND seq>m.seq ORDER BY seq DESC LIMIT 1)
+        END IS NULL)
+        AND NOT (m.meta ? 'dispensada' OR m.meta ? 'semNovidade' OR m.meta ? 'instrucao' OR p.meta ? 'pessoaId')
+        AND (m.estado='falhou' OR (m.estado='parada' AND m.meta ? 'motivo')
+          OR (m.estado='feita' AND m.meta->>'status' IN ('continuar','bloqueado')))
+      ORDER BY m.seq DESC LIMIT 50`);
+    return linhas.map(m => {
+      const incerta = m.incerta;
+      return {
+        id: m.id, bot: m.bot, canal: m.canal, em: iso(m.criado_em), incerta,
+        pedido: incerta ? '' : m.pedido,
+        motivo: incerta ? 'A ação pode já ter saído. Confira no destino antes de fazer outro pedido.' :
+          m.motivo || m.falta || m.texto.slice(0, 240) || 'O pedido ficou sem resultado.',
+      };
+    });
   }
 
   /** Reinício e botão disputam a mesma linha. Se o INSERT falhar, o UPDATE também volta. */
-  async continuarResposta(id: string, meta: MensagemCasa['meta']): Promise<MensagemCasa | null> {
+  async continuarResposta(id: string, meta: MensagemCasa['meta'], estado: 'fila' | 'trabalhando' = 'fila'): Promise<MensagemCasa | null> {
     const r = await this.q(`WITH anterior AS (
       UPDATE casa_mensagens SET meta=(meta - 'retomar') || '{"seguiu":true}', mudou_em=now()
       WHERE id=$1 AND NOT (meta ? 'seguiu') AND (estado IN ('parada','falhou')
         OR (estado='feita' AND meta->>'status' IN ('continuar','bloqueado'))) RETURNING *
     ) INSERT INTO casa_mensagens (id, canal, fio, autor, texto, estado, meta)
-      SELECT $2, canal, fio, autor, '', 'fila', $3::jsonb FROM anterior RETURNING *`, [id, randomUUID(), JSON.stringify(meta)]);
+      SELECT $2, canal, fio, autor, '', $4, $3::jsonb FROM anterior RETURNING *`, [id, randomUUID(), JSON.stringify(meta), estado]);
     return r[0] ? mensagem(r[0]) : null;
   }
 
-  /** Marca antes de sair e devolve a tentativa que já tinha começado esta ação, se houve. */
+  // Ações repetíveis ficam separadas dos envios, inclusive quando o mesmo bot faz as duas.
   async marcarAcao(pedido: string, chave: string, tentativa: string): Promise<string | null> {
-    const r = await this.q(`WITH antes AS (SELECT meta->'saidas'->>$2 AS de FROM casa_mensagens WHERE id=$1),
-      marca AS (UPDATE casa_mensagens SET meta=jsonb_set(meta,'{saidas}',
-        COALESCE(meta->'saidas','{}'::jsonb) || jsonb_build_object($2::text,$3::text)) WHERE id=$1)
+    const r = await this.q(`WITH antes AS (SELECT COALESCE(meta->'acoes'->>$2,meta->'saidas'->>$2) AS de FROM casa_mensagens WHERE id=$1 FOR UPDATE),
+      marca AS (UPDATE casa_mensagens SET meta=jsonb_set(meta,'{acoes}',
+        COALESCE(meta->'acoes','{}'::jsonb) || jsonb_build_object($2::text,$3::text)) FROM antes WHERE id=$1)
       SELECT de FROM antes`, [pedido, chave.slice(0, 16), tentativa]);
     return r[0]?.de ?? null;
+  }
+
+  // Antes da chamada fica o id da resposta. Uma repetição incerta consome só o aviso desta operação.
+  async marcarEnvio(pedido: string, chave: string, tentativa: string, repetir = false) {
+    const r = await this.q(`WITH antes AS (
+      SELECT meta->'saidas'->>$2 AS marca FROM casa_mensagens WHERE id=$1 FOR UPDATE
+    ) UPDATE casa_mensagens SET meta=jsonb_set(meta,'{saidas}',
+      COALESCE(meta->'saidas','{}'::jsonb) || jsonb_build_object($2::text, CASE
+        WHEN marca IS NULL OR marca LIKE 'avisada:%' OR ($4 AND marca='ok') THEN $3::text
+        WHEN marca='ok' THEN marca ELSE 'avisada:' || marca END))
+      FROM antes WHERE id=$1 RETURNING marca`, [pedido, chave, tentativa, repetir]);
+    if (!r.length) throw Error('Não consegui guardar a ação.');
+    const marca = r[0]!.marca;
+    if (!marca || (repetir && marca === 'ok')) return 'enviar';
+    if (marca === 'ok') return 'confirmada';
+    return marca.startsWith('avisada:') ? 'repetir' : 'conferir';
+  }
+
+  async confirmarEnvio(pedido: string, chave: string, tentativa: string): Promise<void> {
+    await this.q(`UPDATE casa_mensagens SET meta=jsonb_set(meta,ARRAY['saidas',$2::text], '"ok"')
+      WHERE id=$1 AND meta->'saidas'->>$2=$3`, [pedido, chave, tentativa]);
   }
 
   /** A opção do Joel disputa a mesma resposta com o relógio e o botão Continuar. */
@@ -329,7 +409,7 @@ export class CasaStore {
   /** Mesmo id = o mesmo assunto: atualiza e volta a ficar como não lido, sem repetir na lista. */
   async avisar(a: { id?: string; tipo: string; titulo: string; texto?: string; onde?: string }): Promise<Aviso> {
     const r = await this.q(`INSERT INTO casa_avisos (id, tipo, titulo, texto, onde) VALUES ($1,$2,$3,$4,$5)
-      ON CONFLICT (id) DO UPDATE SET titulo=EXCLUDED.titulo, texto=EXCLUDED.texto, onde=EXCLUDED.onde, lido_em=NULL, criado_em=now() RETURNING *`,
+      ON CONFLICT (id) DO UPDATE SET tipo=EXCLUDED.tipo, titulo=EXCLUDED.titulo, texto=EXCLUDED.texto, onde=EXCLUDED.onde, lido_em=NULL, criado_em=now() RETURNING *`,
     [a.id ?? randomUUID(), a.tipo, a.titulo.slice(0, 300), (a.texto ?? '').slice(0, 2000), a.onde ?? '']);
     return aviso(r[0]!);
   }
@@ -340,10 +420,10 @@ export class CasaStore {
 
   // ---------- Memória ----------
 
-  async lembrar(m: { bot: string; texto: string; origem: string }): Promise<{ memoria: Memoria; nova: boolean }> {
+  async lembrar(m: { canal?: string; bot: string; texto: string; origem: string }): Promise<{ memoria: Memoria; nova: boolean }> {
     const igual = await this.q('SELECT * FROM casa_memorias WHERE bot=$1 AND lower(texto)=lower($2)', [m.bot, m.texto]);
     if (igual[0]) return { memoria: memoria(igual[0]), nova: false };
-    const r = await this.q('INSERT INTO casa_memorias (id, bot, texto, origem) VALUES ($1,$2,$3,$4) RETURNING *', [randomUUID(), m.bot, m.texto, m.origem]);
+    const r = await this.q('INSERT INTO casa_memorias (id, bot, texto, origem, canal) VALUES ($1,$2,$3,$4,$5) RETURNING *', [randomUUID(), m.bot, m.texto, m.origem, m.canal || null]);
     return { memoria: memoria(r[0]!), nova: true };
   }
   /** As do bot e as de todos; sem bot = todas. */
@@ -372,15 +452,52 @@ export class CasaStore {
   }
 
   async mudarResumo(id: string, texto: string) {
-    return (await this.q("UPDATE casa_resumos SET id='resumo:' || gen_random_uuid(), texto=$2, mudou_em=now() WHERE id=$1 RETURNING id", [id, texto])).length === 1;
+    return (await this.q("UPDATE casa_resumos SET id='resumo:' || gen_random_uuid(), usada_em=NULL, texto=$2, mudou_em=now() WHERE id=$1 RETURNING id", [id, texto])).length === 1;
   }
 
-  async memoriasDoPainel(bot?: string) {
-    const resumos = await this.q(`SELECT r.id,r.texto,c.nome,r.fio,r.mudou_em,r.mudou_em AS criado_em,
+  // O prompt só precisa destes dois campos. O histórico é lido apenas ao abrir o painel.
+  async paraContexto(bot: string) {
+    return await this.q(`SELECT id,texto FROM casa_memorias WHERE bot=$1 OR bot='' ORDER BY (origem='joel') DESC, mudou_em DESC LIMIT 40`, [bot]) as { id: string; texto: string }[];
+  }
+
+  async memoriasDoPainel(bot?: string, ids?: string[]) {
+    const itens = await this.q(`SELECT m.*,c.nome,'' AS fio FROM casa_memorias m LEFT JOIN casa_canais c ON c.id=m.canal
+      WHERE ($1::text IS NULL OR m.bot=$1 OR m.bot='') AND ($2::text[] IS NULL OR m.id=ANY($2))
+      ORDER BY m.mudou_em DESC`, [bot ?? null, ids ?? null]);
+    const resumos = await this.q(`SELECT r.id,r.texto,r.canal,c.nome,r.fio,r.usada_em,r.mudou_em,r.mudou_em AS criado_em,'resumo' AS origem,
       CASE WHEN c.tipo='direto' THEN substr(c.id,5) ELSE '' END AS bot
       FROM casa_resumos r JOIN casa_canais c ON c.id=r.canal WHERE r.texto<>''
-      AND ($1::text IS NULL OR c.id='bot:' || $1 OR ($1='' AND c.tipo='grupo')) ORDER BY r.mudou_em DESC`, [bot ?? null]);
-    return [...resumos.map(r => ({ ...memoria(r), origem: 'resumo', canal: r.nome, fio: r.fio })), ...await this.memorias(bot)];
+      AND ($1::text IS NULL OR c.id='bot:' || $1 OR ($1='' AND c.tipo='grupo'))
+      AND ($2::text[] IS NULL OR r.id=ANY($2)) ORDER BY r.mudou_em DESC`, [bot ?? null, ids ?? null]);
+    const pares = ids ? null : paraComparar(itens.filter(m => bot || !m.bot).map(memoria));
+    return [...resumos, ...itens].map(r => ({ ...memoria(r), comparar: pares?.get(r.id), editadaEm: iso(r.editada_em), canal: r.nome, fio: r.fio, usadaEm: iso(r.usada_em) }));
+  }
+
+  // Só durante o prazo do botão. O navegador não pode escolher o texto, a origem nem o id restaurado.
+  private excluidas = new Map<string, () => Promise<Row[]>>();
+  async apagarMemoria(id: string, original?: string) {
+    const resumo = id.startsWith('resumo:');
+    const chave = randomUUID();
+    const [m] = resumo
+      ? await this.q(`WITH antigo AS (SELECT * FROM casa_resumos WHERE id=$1 FOR UPDATE)
+          UPDATE casa_resumos r SET id='resumo:' || $2, usada_em=NULL, texto='', mudou_em=now()
+          FROM antigo a WHERE r.id=a.id RETURNING a.*`, [id, chave])
+      : await this.q('DELETE FROM casa_memorias WHERE id=$1 AND ($2::text IS NULL OR (texto=$2 AND editada_em IS NULL)) RETURNING *', [id, original ?? null]);
+    if (!m) return;
+    this.excluidas.set(chave, () => resumo
+      ? this.q(`UPDATE casa_resumos SET id=$1,texto=$2,mudou_em=$3,usada_em=$5 WHERE id=$4 AND texto='' RETURNING id`,
+          [id, m.texto, m.mudou_em, 'resumo:' + chave, m.usada_em])
+      : this.q(`INSERT INTO casa_memorias (id,bot,texto,origem,canal,criado_em,mudou_em,editada_em,usada_em)
+          SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9 WHERE NOT EXISTS (SELECT FROM casa_memorias WHERE bot=$2 AND lower(texto)=lower($3)) RETURNING id`,
+          [id, m.bot, m.texto, m.origem, m.canal, m.criado_em, m.mudou_em, m.editada_em, m.usada_em]));
+    setTimeout(() => this.excluidas.delete(chave), 30_000).unref();
+    return chave;
+  }
+
+  async devolverMemoria(chave: string) {
+    const devolver = this.excluidas.get(chave);
+    this.excluidas.delete(chave);
+    return !!devolver && (await devolver()).length === 1;
   }
 
   async memorias(bot?: string, limite = 200): Promise<Memoria[]> { return (await this.q(`SELECT * FROM casa_memorias WHERE $1::text IS NULL OR bot=$1 OR bot='' ORDER BY mudou_em DESC LIMIT $2`, [bot ?? null, limite])).map(memoria); }
@@ -388,7 +505,7 @@ export class CasaStore {
   async memoriasEmUso(bot: string, limite: number): Promise<Memoria[]> { return (await this.q(`SELECT * FROM casa_memorias WHERE bot=$1 OR bot='' ORDER BY (origem='joel') DESC, mudou_em DESC LIMIT $2`, [bot, limite])).map(memoria); }
   async usouMemorias(ids: string[]): Promise<void> { if (ids.length) await this.q('UPDATE casa_memorias SET mudou_em=now() WHERE id=ANY($1)', [ids]); }
   async memoria(id: string): Promise<Memoria | null> { const r = await this.q('SELECT * FROM casa_memorias WHERE id=$1', [id]); return r[0] ? memoria(r[0]) : null; }
-  async mudarMemoria(id: string, texto: string): Promise<boolean> { return (await this.q('UPDATE casa_memorias SET texto=$2, mudou_em=now() WHERE id=$1 RETURNING id', [id, texto])).length === 1; }
+  async mudarMemoria(id: string, texto: string): Promise<boolean> { return (await this.q('UPDATE casa_memorias SET texto=$2, editada_em=now(), mudou_em=now() WHERE id=$1 RETURNING id', [id, texto])).length === 1; }
   async esquecer(id: string): Promise<boolean> { return (await this.q('DELETE FROM casa_memorias WHERE id=$1 RETURNING id', [id])).length === 1; }
   /** Uma edição posterior da pessoa já não é a lição que o bot pode retirar. */
   async retirarLicao(id: string, bot: string, texto: string): Promise<boolean> {
@@ -449,6 +566,18 @@ export class CasaStore {
 
   // ---------- O bot principal ----------
 
+  async fontesDasHabilidades(nomes: string[], ate: string) {
+    if (!nomes.length) return new Map();
+    const rs = await this.q(`WITH ultimas AS MATERIALIZED (
+      SELECT DISTINCT ON (alvo) alvo,id,criado_em FROM casa_mudancas
+      WHERE tipo IN ('habilidade','habilidade-nova') AND alvo=ANY($1) AND criado_em <= $2
+        AND (desfeita_em IS NULL OR desfeita_em > $2) ORDER BY alvo,criado_em DESC
+    ) SELECT d.alvo,d.criado_em,m.canal FROM ultimas d LEFT JOIN LATERAL (
+      SELECT canal FROM casa_mensagens WHERE meta->'mudancas' @> jsonb_build_array(jsonb_build_object('id',d.id)) LIMIT 1
+    ) m ON true`, [nomes, ate]);
+    return new Map(rs.map(r => [r.alvo, { canal: r.canal, em: iso(r.criado_em) }]));
+  }
+
   async criarMudanca(m: Omit<Mudanca, 'id' | 'criadoEm' | 'desfeitaEm'>): Promise<Mudanca> { return mudanca((await this.q('INSERT INTO casa_mudancas (id,quem,tipo,alvo,resumo,motivo,antes,depois) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *', [randomUUID(), m.quem, m.tipo, m.alvo, m.resumo, m.motivo, m.antes, m.depois]))[0]!); }
   async mudancas(limite = 50): Promise<Mudanca[]> { return (await this.q('SELECT * FROM casa_mudancas ORDER BY criado_em DESC LIMIT $1', [limite])).map(mudanca); }
   async mudanca(id: string): Promise<Mudanca | null> { const r = await this.q('SELECT * FROM casa_mudancas WHERE id=$1', [id]); return r[0] ? mudanca(r[0]) : null; }
@@ -495,6 +624,14 @@ export class CasaStore {
   /** Respostas que falharam nos últimos dias e ninguém pediu de novo. */
   async falharam(dias: number): Promise<{ id: string; autor: string; texto: string; pedido: string }[]> {
     return (await this.q(`SELECT m.id, m.autor, m.texto, p.texto AS pedido FROM casa_mensagens m JOIN casa_mensagens p ON p.id = m.meta->>'pedido' WHERE m.estado='falhou' AND m.meta->>'seguiu' IS NULL AND NOT (m.meta ? 'esperaAte') AND m.criado_em > now() - make_interval(days => $1) AND NOT EXISTS (SELECT 1 FROM casa_mensagens d WHERE d.canal=m.canal AND d.autor=m.autor AND d.seq > m.seq AND d.estado='feita') ORDER BY m.seq DESC LIMIT 10`, [dias])) as { id: string; autor: string; texto: string; pedido: string }[];
+  }
+  /** Entregas em conversas diretas do dono, sem saudações, avisos ou outras rotinas. */
+  async entregasDaManha(desde: Date, ate: Date) {
+    const linhas = await this.q(`SELECT autor, left(texto, 140) AS trecho FROM casa_mensagens
+      WHERE canal LIKE 'bot:%' AND autor <> 'voce' AND estado='feita' AND meta->>'status'='pronto'
+        AND meta ? 'pedido' AND mudou_em >= $1 AND mudou_em < $2 AND texto <> ''
+      ORDER BY seq DESC LIMIT 6`, [desde.toISOString(), ate.toISOString()]);
+    return linhas.map(m => [m.autor, m.trecho]);
   }
   /** O que o dono pediu direto a um bot desde uma data. */
   async pedidosDoDono(desde: string): Promise<{ texto: string; quando: string; canal: string }[]> {

@@ -1,5 +1,5 @@
 import {
-  h, acao, recado, fazer, ler, janela, confirmar, texto, campo, liga, hora, escolha
+  h, acao, recado, fazer, ler, janela, confirmar, texto, campo, liga, hora, escolha, trocar
 } from './nucleo.js';
 
 import { marca } from './marcas.js';
@@ -14,6 +14,60 @@ const ESTADOS = {
 };
 
 const abertas = new Map();
+
+const noLimite = c => c.limiteAte && Date.parse(c.limiteAte) > Date.now();
+export const disponivel = c => c.ligada && c.estado === 'pronto' && !noLimite(c);
+
+export function identificacao(c) {
+  return h('span.ia-nome', marca({ id: c.ia, nome: NOMES[c.ia] }), h('strong', NOMES[c.ia]),
+    c.email || !c.padrao ? h('span.sub', c.email || c.nome) : null);
+}
+
+/** O programa da IA vem do instalador oficial dela. O andamento só troca este pedaço, sem redesenhar a tela. */
+function instalador(c, pinta) {
+  const aviso = h('p.sub', { role: 'status' });
+  const mostrar = (instalacao, texto = 'O programa desta IA ainda não está neste computador.') => {
+    const andando = instalacao === 'andando';
+    botao.hidden = andando;
+    trocar(aviso, andando ? 'Baixando do site oficial e instalando. Pode levar alguns minutos.'
+      : instalacao ? ['Não consegui instalar.', ' ', instalacao.erro] : texto);
+    if (andando) setTimeout(ver, 3000);
+  };
+  const ver = async () => {
+    if (!aviso.isConnected) return;
+    let agora;
+    try { agora = (await ler('contas')).contas.find(x => x.id === c.id); } catch { return mostrar('andando'); }
+    if (agora?.estado !== 'nao-instalado') return pinta();
+    mostrar(agora.instalacao, 'Instalei, mas não achei o programa. Feche e abra o DarkLune.');
+  };
+  const botao = acao('b.forte', 'Instalar', async () => { await fazer('conta-instalar', { ia: c.ia }); mostrar('andando'); });
+  mostrar(c.instalacao);
+  return [aviso, h('div.acoes', botao)];
+}
+
+// Quem entra com plano sem direito ao uso só descobriria na primeira resposta que não vem.
+export const planoCurto = c => /^(free|go)$/i.test(c.plano || '');
+function planoServe(c) {
+  if (c.estado === 'pronto' && !planoCurto(c)) return null;
+  return h('p.sub', c.ia === 'claude'
+    ? 'Precisa de um plano pago do Claude, a partir do Pro. O grátis não funciona aqui.'
+    : 'O plano Plus do ChatGPT, ou maior, dá conta do dia a dia. No grátis e no Go, o uso acaba rápido.');
+}
+
+export function conectar(c, pinta) {
+  const falta = c.estado === 'nao-instalado';
+  const limite = noLimite(c);
+  const ativar = async () => { await fazer('conta-mudar', { id: c.id, ligada: true }); await pinta(); };
+  return h('section.quadro.ia-inicial',
+    h('div.quadro-t', identificacao(c), falta ? null : limite
+      ? acao('b', 'Adicionar conta', () => entrar(c.ia, undefined, pinta))
+      : !c.ligada ? acao('b', 'Usar esta conta', ativar)
+        : acao('b', c.estado === 'pronto' ? 'Entrar de novo' : 'Entrar', () => entrar(c.ia, c.id, pinta))),
+    falta ? instalador(c, pinta)
+      : limite ? h('p.sub', `No limite até ${new Date(c.limiteAte).toLocaleString(document.documentElement.lang)}`)
+        : h('p.sub', c.ligada ? ESTADOS[c.estado] : 'Desligada'),
+    planoServe(c));
+}
 
 async function entrar(ia, id, pinta) {
   const aba = window.open('about:blank', '_blank');
@@ -32,6 +86,8 @@ async function entrar(ia, id, pinta) {
     }
 
     if (aba && !aba.closed) aba.location.replace(url.href);
+    // No aplicativo não existe outra aba: o endereço abre no navegador da pessoa.
+    else window.open(url.href, '_blank', 'noopener,noreferrer');
   } catch (e) {
     aba?.close();
     if (inicio?.id) fazer('conta-cancelar', { id: inicio.id }).catch(() => {});
@@ -118,7 +174,7 @@ async function entrar(ia, id, pinta) {
   const j = janela(`Entrar no ${NOMES[ia]}`, [
     aviso,
     !aba || aba.closed
-      ? h('p', 'O navegador bloqueou a nova aba. ',
+      ? h('p', 'A página de login não abriu? ',
         h('a.b', {
           href: inicio.url,
           target: '_blank',
@@ -214,7 +270,7 @@ function renomear(c, pinta) {
 }
 
 function linha(c, anterior, pinta) {
-  const limite = c.limiteAte && Date.parse(c.limiteAte) > Date.now();
+  const limite = noLimite(c);
   const detalhes = [
     ESTADOS[c.estado] || 'Estado desconhecido',
     c.email,
@@ -247,7 +303,7 @@ function linha(c, anterior, pinta) {
 
   return h('div.lin.rot.conta',
     h('span.estado', {
-      class: c.estado === 'pronto' && !limite && c.ligada ? 'ok' : 'falta',
+      class: disponivel(c) ? 'ok' : 'falta',
     }),
     h('div.lin-t',
       h('strong', c.nome),
@@ -264,7 +320,7 @@ function linha(c, anterior, pinta) {
           'aria-label': `Subir ${c.nome} na ordem`,
         }) : null,
         acao('b.p', 'Renomear', () => renomear(c, pinta)),
-        acao('b.p', c.estado === 'sem-login' ? 'Entrar' : 'Entrar de novo',
+        c.estado === 'nao-instalado' ? null : acao('b.p', c.estado === 'sem-login' ? 'Entrar' : 'Entrar de novo',
           () => entrar(c.ia, c.id, pinta)),
         c.padrao ? null : acao('b.p.perigo', 'Tirar', async () => {
           const sim = await confirmar(
@@ -276,7 +332,8 @@ function linha(c, anterior, pinta) {
           await fazer('conta-tirar', { id: c.id });
           await pinta();
           return null;
-        }))));
+        })),
+      c.estado === 'nao-instalado' ? instalador(c, pinta) : null));
 }
 
 const NIVEIS = [['leve', 'No dia a dia'], ['forte', 'No trabalho difícil']];

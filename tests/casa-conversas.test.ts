@@ -32,7 +32,7 @@ describe('conversas: o que decide', () => {
 
 describe('conversas pelo servidor', () => {
   let c: Awaited<ReturnType<typeof montarCasa>>; let roteiro: Roteiro = () => fim('oi');
-  before(async () => { c = await montarCasa((x) => roteiro(x), undefined, { perguntar: async () => '["escritor"]' }); });
+  before(async () => { c = await montarCasa((x) => roteiro(x), undefined, { perguntar: async () => '["escritor"]' }, { port: Number(process.env.NIGHT_TEST_PORT ?? 0) }); });
   after(() => c.fechar());
 
   test('papo passa direto; a próxima continua na mesma sessão, e sessão sumida volta com a conversa escrita', async () => {
@@ -163,6 +163,52 @@ describe('conversas pelo servidor', () => {
     assert.equal((await c.post('enviar', { canal: 'night', texto: 'x' }, { 'x-night': 'errado' })).status, 403);
     assert.equal((await c.post('enviar', { canal: 'night', texto: 'x' }, { origin: 'https://mau.com' })).status, 403);
     assert.equal((await fetch(`${c.base}/api/casa/enviar`, { method: 'POST', headers: { 'x-night': c.token }, body: '{}' })).status, 403);
+  });
+
+  test('Início reúne o motivo e permite continuar uma vez sem expor o texto de um envio incerto', async () => {
+    const store = c.casa.store;
+    const canal = 'bot:chefe';
+    const p = await store.criarMensagem({ canal, autor: 'voce', texto: 'Teste de entrega', meta: { digitou: true } });
+    const m = await store.criarMensagem({ canal, autor: 'chefe', estado: 'falhou', texto: 'Não consegui terminar.', meta: { pedido: p.id } });
+    const pendente = async () => (await c.ler('inicio')).pendencias.find((x: any) => x.id === m.id);
+    assert.equal((await pendente()).motivo, m.texto);
+    await store.marcarEnvio(p.id, 'a'.repeat(64), m.id);
+    assert.equal((await pendente()).incerta, true);
+    assert.ok(!JSON.stringify(await pendente()).includes(p.texto));
+    const fimDaRetomada = Promise.withResolvers<void>();
+    roteiro = async () => { await fimDaRetomada.promise; return fim('Pronto.'); };
+    try {
+      await Promise.all([c.fazer('de-novo', { id: m.id }), c.fazer('de-novo', { id: m.id })]);
+      assert.equal((await pendente()).incerta, true);
+    } finally { fimDaRetomada.resolve(); }
+    await c.ate(async () => !c.casa.conversas.ocupada());
+    assert.equal(await pendente(), undefined);
+  });
+
+  test('dois cliques numa falha do DarkLune consomem a mesma resposta uma vez', async () => {
+    const store = c.casa.store;
+    const canal = 'night';
+    const p = await store.criarMensagem({ canal, autor: 'voce', texto: 'Repetir' });
+    const m = await store.criarMensagem({ canal, autor: canal, estado: 'falhou', texto: 'Falha', meta: { pedido: p.id } });
+    const tentar = () => c.fazer('de-novo', { id: m.id });
+    await Promise.all([tentar(), tentar()]);
+    const prontas = async () => (await store.mensagens(canal)).filter(x => x.meta.pedido === p.id && x.estado === 'feita');
+    await c.ate(async () => (await prontas()).length > 0);
+    await tentar();
+    assert.equal((await store.mensagem(m.id))!.meta.seguiu, true);
+    assert.equal((await prontas()).length, 1);
+  });
+
+  test('Dispensar retira a pendência do Início e conserva a mensagem', async () => {
+    const store = c.casa.store;
+    const canal = 'bot:chefe';
+    const p = await store.criarMensagem({ canal, autor: 'voce', texto: 'Deixe para depois' });
+    const m = await store.criarMensagem({ canal, autor: 'chefe', estado: 'falhou', texto: 'Falha', meta: { pedido: p.id } });
+    const aparece = async () => (await c.ler('inicio')).pendencias.some((x: any) => x.id === m.id);
+    assert.ok(await aparece());
+    await c.fazer('dispensar-pendencia', { id: m.id });
+    assert.equal(await aparece(), false);
+    assert.equal((await store.mensagem(m.id))!.texto, 'Falha');
   });
 
   test('o que estava no meio quando o DarkLune fechou fica parado, e procurar acha', async () => {

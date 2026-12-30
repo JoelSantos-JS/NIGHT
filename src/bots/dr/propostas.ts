@@ -32,7 +32,7 @@ export function rascunhoFixo(c: Classe, casos: Rodada[]): Rascunho | null {
       corpo: {
         problema: `O bot ${c.bot} entregou sem abrir a skill ${skill} em ${c.pedidos} pedidos.`,
         provas: provas(casos, (r) => `pedido "${r.pedido}" sem abrir ${skill}`),
-        mudanca: { arquivo, acao: 'acrescentar', secao: 'Pronto quando', texto: `- Antes de começar, abri o SKILL.md de ${skill} e segui; se ela não servia, disse por quê na resposta.` },
+        mudanca: { arquivo, acao: 'acrescentar', secao: 'Pronto quando', texto: `- Se o pedido era do assunto da habilidade ${skill}, abri o SKILL.md de ${skill} e segui.` },
         viraChecagem: 'já é checagem da conferência (skill não aberta volta ao bot)',
         metrica: `nenhuma volta da conferência por skill ${skill} não aberta no ${c.bot} na próxima semana`,
       },
@@ -44,7 +44,7 @@ export function rascunhoFixo(c: Classe, casos: Rodada[]): Rascunho | null {
       corpo: {
         problema: `O bot ${c.bot} disse "pronto" sem criar nem rodar nada em ${c.pedidos} pedidos.`,
         provas: provas(casos, (r) => `pedido "${r.pedido}"`),
-        mudanca: { arquivo, acao: 'acrescentar', secao: 'Nunca', texto: '- Dizer pronto sem ter criado o arquivo da saída e conferido ele.' },
+        mudanca: { arquivo, acao: 'acrescentar', secao: 'Nunca', texto: '- Dizer pronto sem ter entregado e conferido o que foi pedido.' },
         viraChecagem: 'já é checagem da conferência (pronto sem prova volta ao bot)',
         metrica: `nenhuma resposta "pronto" sem prova do ${c.bot} na próxima semana`,
       },

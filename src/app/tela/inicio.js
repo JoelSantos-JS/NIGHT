@@ -1,7 +1,8 @@
 // Início: o que espera por você, quem trabalha agora e o que vem a seguir.
-import { h, ler, fazer, postar, estado, acao, avatar, cabeca, duracao, vazio, quando, area, texto, trocar, janela, nomeDe } from './nucleo.js';
+import { h, ler, fazer, postar, estado, acao, avatar, cabeca, duracao, vazio, quando, area, texto, trocar, janela, nomeDe, markdown } from './nucleo.js';
 import { app, resumo, faseDe } from './app.js';
 import { compositor, EXEMPLOS } from './conversa.js';
+import { conviteDaManha } from './rotinas.js';
 
 const DIAS = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
 /** O próximo horário de uma rotina, a partir de agora. */
@@ -17,7 +18,10 @@ export function cartaoDeAprovacao(a, depois) {
   const t = a.rascunho ? area(a.rascunho.texto, { rows: Math.min(14, a.rascunho.texto.split('\n').length + 2), maxLength: 50000 }) : null; const as = a.rascunho?.assunto !== undefined ? texto(a.rascunho.assunto, { maxLength: 300 }) : null; let mudando = false;
   const decidir = (sim, sempre, ateFim) => async () => { const r = await fazer('aprovar', { id: a.id, sim, sempre, ateFim, ...(sim && mudando ? { corrigido: { texto: t.value, ...(as ? { assunto: as.value } : {}) } } : {}) }); depois?.(); return r; };
   const nao = async () => { const n = area('', { rows: 3, maxLength: 2000, placeholder: 'O que ele deve mudar? Pode deixar vazio.' }); janela('Recusar', (fechar) => [n, h('div.acoes.fim', acao('b.forte', 'Recusar', async () => { const r = await fazer('aprovar', { id: a.id, sim: false, nota: n.value }); fechar(); depois?.(); return r; }))]); n.focus(); };
-  const corpo = h('div.pede-corpo', a.detalhe ? h('pre.pede-d', a.detalhe) : null);
+  // Ficha de bot e habilidade: primeiro o que ela diz, com o texto exato a um toque.
+  const [, ficha] = /^---\r?\n[\s\S]*?\n---\r?\n([\s\S]+)$/.exec(a.detalhe || '') || [];
+  const corpo = h('div.pede-corpo', ficha ? [h('div.pede-d.lida', markdown(ficha)), h('details', h('summary', 'Ver o texto exato'), h('pre.pede-d', a.detalhe))]
+    : a.detalhe ? h('pre.pede-d', a.detalhe) : null);
   const corrigir = t ? h('button.b', { type: 'button', onclick: (e) => { mudando = true; trocar(corpo, as ? h('label.campo', h('span', 'Assunto'), as) : null, h('label.campo', h('span', 'Texto'), t)); e.target.remove(); t.focus(); } }, 'Corrigir o texto') : null;
   return h('article.pede', h('div.pede-q', avatar(app.bot(a.bot)), h('div', h('strong', nomeDe(a.bot)), h('span.sub', ` precisa do seu sim, ${quando(a.criadoEm)}`))), h('p.pede-t', a.resumo), corpo,
     h('div.acoes', acao('b.forte', 'Aprovar', decidir(true, false)), corrigir, h('button.b', { type: 'button', onclick: nao }, 'Recusar'), a.ferramenta.includes('/') ? acao('b', 'Aprovar até ele terminar', decidir(true, false, true)) : null, a.ferramenta === 'usar a tela' ? acao('b.lk', 'Aprovar e não perguntar mais', decidir(true, true)) : a.ferramenta.includes('/') ? acao('b.lk', 'Aprovar sempre esta ferramenta', decidir(true, true)) : null));
@@ -36,12 +40,39 @@ export function cartaoDeSugestao(s, depois) {
   return h('article.pede.sugere', h('div.pede-q', avatar(app.bot(s.bot)), h('div', h('strong', s.titulo), h('span.sub', ` com ${nomeDe(s.bot)}`))), h('p.sub', s.porque), h('div.acoes', acao('b.forte', modelar ? 'Modelar ideia' : s.pedido ? 'Pode fazer' : 'Adicionar', vai(true)), acao('b', 'Dispensar', vai(false))));
 }
 
+function pendencias(i, atualizar) {
+  const botao = (acaoId, id, rotulo = 'Rodar agora') => acao('b.p', rotulo, async () => {
+    const r = await fazer(acaoId, { id });
+    await atualizar();
+    return r;
+  });
+  const linha = (titulo, motivo, fazer, detalhe) => h('div.lin',
+    h('span.lin-t', h('strong', titulo), detalhe && h('span.sub', detalhe), h('span', motivo)), fazer);
+  const lista = [
+    ...i.rotinas.filter(r => r.problema).map(r => linha(r.nome, r.problema,
+      r.problema.startsWith(`O bot ${r.bot} tem uma pergunta`)
+        ? h('a.b.p', { href: '#/conversa/' + encodeURIComponent('bot:' + r.bot) }, 'Abrir conversa')
+        : botao('rotina-ja', r.id, r.problema.startsWith('não rodou: o teto de ') ? 'Rodar mesmo com o teto atingido' : 'Rodar agora'),
+      nomeDe(r.bot) + ' · ' + r.hora)),
+    ...i.pendencias.map(p => linha(nomeDe(p.bot), p.motivo, [p.incerta
+      ? h('a.b.p', { href: '#/conversa/' + encodeURIComponent(p.canal) }, 'Abrir conversa')
+      : botao('de-novo', p.id), botao('dispensar-pendencia', p.id, 'Dispensar')], [quando(p.em), p.pedido].filter(Boolean).join(' · '))),
+    ...i.problemas.map(p => linha(p.titulo, p.motivo, p.tipo === 'pergunta'
+      ? h('a.b.p', { href: '#/tarefas' }, 'Tarefas') : botao('tarefa-de-novo', p.id), nomeDe(p.bot))),
+    ...i.avisos.filter(a => a.tipo === 'conta' || a.tipo === 'aprovacao-vencida')
+      .map(a => linha(a.titulo, a.texto, botao('avisos-ler', a.id, 'Entendi'))),
+    i.obra && linha('Obra parada', i.obra.motivo, botao('obra-continuar', i.obra.id), i.obra.pedido),
+    i.garimpo && linha('Garimpo', i.garimpo, botao('garimpo-continuar')),
+  ].filter(Boolean);
+  return lista.length ? h('section.quadro', h('h2', 'O que ficou pendente'), lista) : null;
+}
+
 export async function inicio(v) {
   let relogio = null; let caixa = null;
   const pinta = async () => {
     if (v.contains(document.activeElement) && /TEXTAREA|INPUT/.test(document.activeElement.tagName)) return;
     const [i, e, c] = await Promise.all([ler('inicio'), estado(), ler('comeco')]);
-    if (c.mostrar) { location.replace('#/comeco'); return; }
+    if (c.mostrar || c.primeiro) { location.replace('#/comeco'); return; }
     const nome = c.nome ? `, ${c.nome}` : '';
     const de = (depois) => async () => { await new Promise((ok) => setTimeout(ok, 250)); await Promise.all([pinta(), resumo()]); depois?.(); };
     const rotinasNovas = e.decisoes.filter((d) => d.acoes.some((a) => a.campos.tipo === 'rotina' || a.campos.tipo === 'rotinas-pausa'));
@@ -59,6 +90,8 @@ export async function inicio(v) {
     trocar(v, h('div.pedir', chefe ? avatar(chefe, 'grande', faseDe(chefe.nome)) : null, h('h1', chefe ? `${ola} O que vamos resolver?` : ola), h('p.sub', chefe ? 'Peça do seu jeito. O Dr. Lune faz, ou passa para quem é bom nisso.' : 'Escolha com quem falar.'),
       caixa?.e, h('div.chips', chefe ? EXEMPLOS.map((t) => h('button.chip', { type: 'button', onclick: () => { const ta = caixa.e.querySelector('textarea'); ta.value = t; ta.focus(); ta.dispatchEvent(new Event('input')); } }, t)) : null, h('a.chip', { href: '#/comeco' }, 'Começar com um passo a passo'))),
       pedidos,
+      pendencias(i, de()),
+      conviteDaManha(i.resumoManha, pinta),
       i.paineis?.length ? h('section.bloco', h('div.bloco-t', h('h2', 'Painéis')), i.paineis.map((p) => h('a.lin', { href: `#/arquivo/${p.bot}/${p.arquivo.split('/').map(encodeURIComponent).join('/')}` }, avatar(app.bot(p.bot), 'p'), h('span.lin-t', h('strong', p.nome), h('span.sub', p.erro ? 'Uma fonte não respondeu' : p.atualizado ? `Atualizado ${quando(p.atualizado)}` : 'Ainda sem dado'))))) : null,
       i.sugestoes?.length ? h('section.bloco', h('div.bloco-t', h('h2', 'O Dr. Lune sugere')), i.sugestoes.map((s) => cartaoDeSugestao(s, de()))) : null,
       h('section.bloco', h('div.bloco-t', h('h2', 'O time agora'), i.vivos.length ? acao('b.p.para', 'Parar tudo', () => fazer('parar-tudo', {})) : null, h('a', { href: '#/equipe' }, 'Ver todos')),

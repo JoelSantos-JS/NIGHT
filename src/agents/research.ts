@@ -4,13 +4,13 @@
 // Segurança: as duas rodam só leitura, numa pasta temporária vazia, sem ferramentas de escrita.
 // O texto das páginas é dado não confiável; o prompt manda só responder.
 
-import { contarUso, usoDoClaude, usoDoCodex } from './uso.ts';
+import { contaDoAmbiente, contarUso, usoDoClaude, usoDoCodex } from './uso.ts';
 import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import type { Language } from '../core/types.ts';
-import { agentEnv, findCodexBin } from './env.ts';
+import { agentEnv, findCodexBin, noPath } from './env.ts';
 import { abrirCli } from './processo.ts';
 
 export { findCodexBin };
@@ -25,7 +25,7 @@ export interface ResearchAgent {
   readonly id: string;
   /** `context`: contexto compartilhado do DarkLune (shared-context.ts), para saber da conversa e dos outros agentes. */
   /** `opts.root`: pasta da pesquisa no PC (só os agentes de pesquisa no PC usam). */
-  ask(question: string, language: Language, context?: string, opts?: { root?: string }): Promise<ResearchResult>;
+  ask(question: string, language: Language, context?: string, opts?: { root?: string; sinal?: AbortSignal }): Promise<ResearchResult>;
 }
 
 /** O agente está no limite de uso do plano: tentar o próximo, não repetir. */
@@ -51,10 +51,11 @@ ${ctx}Pergunta: ${question}`;
 }
 
 export function runCli(
-  cmd: string, args: string[], cwd: string, timeoutMs: number, extraEnv: Record<string, string> = {},
+  cmd: string, args: string[], cwd: string, timeoutMs: number, extraEnv: Record<string, string> = {}, signal?: AbortSignal,
 ): Promise<{ code: number | null; stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
-    const child = abrirCli(cmd, args, { cwd, env: { ...agentEnv(), ...extraEnv } });
+    signal?.throwIfAborted();
+    const child = abrirCli(cmd, args, { cwd, signal, env: { ...agentEnv(), ...extraEnv } });
     let stdout = '';
     let stderr = '';
     child.stdout.on('data', (d: Buffer) => { stdout += d.toString(); });
@@ -74,13 +75,16 @@ export function findClaudeBin(): string {
   if (process.env.CLAUDE_BIN) return process.env.CLAUDE_BIN;
   const npm = path.join(process.env.APPDATA ?? '', 'npm', 'node_modules', '@anthropic-ai', 'claude-code', 'bin', 'claude.exe');
   if (process.platform === 'win32' && existsSync(npm)) return npm;
-  return process.platform === 'win32' ? 'claude.exe' : 'claude';
+  const nome = process.platform === 'win32' ? 'claude.exe' : 'claude';
+  const oficial = path.join(homedir(), '.local', 'bin', nome);
+  return !noPath(nome) && existsSync(oficial) ? oficial : nome;
 }
 
 export class CodexResearch implements ResearchAgent {
   readonly id: string;
+  private get bin() { return this.binario === undefined ? findCodexBin() : this.binario; }
   constructor(
-    private readonly bin = findCodexBin(),
+    private readonly binario?: string | null,
     private readonly model = process.env.NIGHT_RESEARCH_CODEX_MODEL ?? 'gpt-6-luna',
     private readonly timeoutMs = 180_000,
     private readonly env: Record<string, string> = {},
@@ -88,7 +92,7 @@ export class CodexResearch implements ResearchAgent {
     this.id = `codex:${model}`;
   }
 
-  async ask(question: string, language: Language, context?: string): Promise<ResearchResult> {
+  async ask(question: string, language: Language, context?: string, opts?: { sinal?: AbortSignal }): Promise<ResearchResult> {
     if (!this.bin) throw new Error('Codex não encontrado (extensão do VS Code ou CODEX_BIN)');
     const dir = await mkdtemp(path.join(tmpdir(), 'night-research-'));
     const out = path.join(dir, 'answer.txt');
@@ -99,9 +103,9 @@ export class CodexResearch implements ResearchAgent {
         '-c', 'web_search="live"',
         '--sandbox', 'read-only', '--skip-git-repo-check', '--ephemeral',
         '-C', dir, '-o', out, researchPrompt(question, language, context),
-      ], dir, this.timeoutMs, this.env);
+      ], dir, this.timeoutMs, this.env, opts?.sinal);
       const uso = usoDoCodex(r.stdout);
-      if (uso) contarUso({ origem: 'pesquisa', modelo: this.id, ...uso });
+      if (uso) contarUso({ origem: 'pesquisa', modelo: this.id, contaId: contaDoAmbiente(this.env), ...uso });
       if (r.code !== 0) {
         const tail = (r.stderr || r.stdout).trim().split('\n').slice(-3).join(' ');
         if (LIMIT_RE.test(tail)) throw new QuotaError(`Codex no limite de uso: ${tail}`);
@@ -118,16 +122,17 @@ export class CodexResearch implements ResearchAgent {
 
 export class ClaudeResearch implements ResearchAgent {
   readonly id: string;
+  private get bin() { return this.binario ?? findClaudeBin(); }
   constructor(
     private readonly model = process.env.NIGHT_RESEARCH_CLAUDE_MODEL ?? 'haiku',
-    private readonly bin = findClaudeBin(),
+    private readonly binario?: string,
     private readonly timeoutMs = 180_000,
     private readonly env: Record<string, string> = {},
   ) {
     this.id = `claude:${model}`;
   }
 
-  async ask(question: string, language: Language, context?: string): Promise<ResearchResult> {
+  async ask(question: string, language: Language, context?: string, opts?: { sinal?: AbortSignal }): Promise<ResearchResult> {
     const dir = await mkdtemp(path.join(tmpdir(), 'night-research-'));
     const t = performance.now();
     try {
@@ -140,11 +145,11 @@ export class ClaudeResearch implements ResearchAgent {
         // Sem bagagem (fase 8): nenhum servidor MCP e nenhuma configuração do usuário (a pasta temporária não tem).
         '--strict-mcp-config', '--setting-sources', 'project',
         '--output-format', 'json', '--no-session-persistence',
-      ], dir, this.timeoutMs, this.env);
+      ], dir, this.timeoutMs, this.env, opts?.sinal);
       let parsed: { result?: string; is_error?: boolean } = {};
       try { parsed = JSON.parse(r.stdout); } catch { /* cai no erro abaixo */ }
       const uso = usoDoClaude(parsed);
-      if (uso) contarUso({ origem: 'pesquisa', modelo: this.id, ...uso });
+      if (uso) contarUso({ origem: 'pesquisa', modelo: this.id, contaId: contaDoAmbiente(this.env), ...uso });
       const answer = (parsed.result ?? '').trim();
       if (r.code !== 0 || parsed.is_error || !answer) {
         const tail = (answer || r.stderr || r.stdout).trim().slice(-300);
@@ -193,9 +198,10 @@ export const NIGHT_ROOT = path.resolve(import.meta.dirname, '..', '..');
 
 export class ClaudeLocalResearch implements ResearchAgent {
   readonly id: string;
+  private get bin() { return this.binario ?? findClaudeBin(); }
   constructor(
     private readonly model = process.env.NIGHT_RESEARCH_PC_CLAUDE_MODEL ?? 'sonnet',
-    private readonly bin = findClaudeBin(),
+    private readonly binario?: string,
     private readonly timeoutMs = 240_000,
   ) {
     this.id = `claude:${model}:pc`;
@@ -233,8 +239,9 @@ export class ClaudeLocalResearch implements ResearchAgent {
 
 export class CodexLocalResearch implements ResearchAgent {
   readonly id: string;
+  private get bin() { return this.binario === undefined ? findCodexBin() : this.binario; }
   constructor(
-    private readonly bin = findCodexBin(),
+    private readonly binario?: string | null,
     private readonly model = process.env.NIGHT_RESEARCH_PC_CODEX_MODEL ?? 'gpt-6-luna',
     private readonly timeoutMs = 240_000,
   ) {

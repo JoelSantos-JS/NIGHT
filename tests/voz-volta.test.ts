@@ -26,7 +26,7 @@ function painel(t: TestContext) {
     }
   }
   const mic = { enabled: false, stop() {}, clone() { return { ...this }; } };
-  const estado: any = { eventos: { ativa: true }, iniciar: { sessionId: 'a', sdp: 'v=0', direta: true, livre: true, ritmo: 'calma' } };
+  const estado: any = { lotes: [], canal: { ok: true }, eventos: { ativa: true }, iniciar: { sessionId: 'a', sdp: 'v=0', direta: true, livre: true, ritmo: 'calma' } };
   const api = runInNewContext(js.slice(js.indexOf('const V ='), js.indexOf('function faixa()')) +
     js.slice(js.indexOf('const RITMOS'), js.indexOf('// ---------- Transcrição ao vivo')) +
     js.slice(js.indexOf('function falando('), js.indexOf("addEventListener('pagehide'")).replace('export ', '') +
@@ -39,7 +39,7 @@ function painel(t: TestContext) {
     postar: async (rota: string, dados: any) => {
       const acao = rota.split('/').at(-1)!;
       if (acao === 'iniciar') pedidos.push(dados);
-      if (acao === 'canal') falas.push(...dados.eventos);
+      if (acao === 'canal') { estado.lotes.push(dados.eventos.length); falas.push(...dados.eventos); }
       if (acao === 'ritmo') return { ok: true, ritmo: dados.ritmo };
       if (estado[acao] instanceof Error) throw estado[acao];
       return estado[acao];
@@ -56,6 +56,78 @@ function painel(t: TestContext) {
   const dizer = () => V.pc.canal.onmessage({ data: JSON.stringify({ type: 'turn.created', turn: { role: 'user', id: 'x' } }) });
   return { ...api, estado, pedidos, falas, leituras, mic, avisos, mudar, dizer, maximo: () => maximo, passar: (ms: number) => t.mock.timers.tick(ms) };
 }
+
+test('o fechamento e a entrega da mesma fala viajam juntos, na ordem e sem espera', async t => {
+  const p = painel(t);
+  p.dizer();
+  await p.V.conta;
+  p.V.pc.canal.onmessage({ data: JSON.stringify({ type: 'delegation.created', item: { id: 'd', turn_id: 'x', content: [{ text: 'Confira' }] } }) });
+  await p.V.conta;
+  assert.deepEqual(p.estado.lotes, [1, 2]);
+  assert.deepEqual(p.falas.map((e: any) => e.type), ['turn.created', 'turn.done', 'delegation.created']);
+  assert.equal(p.falas[1].turn.id, p.falas[2].item.turn_id);
+  assert.deepEqual(p.avisos, []);
+  await p.desligar();
+});
+
+test('recusa do envio não passa em silêncio nem repete a ordem', async t => {
+  const p = painel(t);
+  p.estado.canal = { ok: false };
+  p.dizer();
+  p.V.pc.canal.onmessage({ data: JSON.stringify({ type: 'delegation.created', item: { id: 'd', turn_id: 'x', content: [{ text: 'Confira' }] } }) });
+  await p.V.conta;
+  assert.equal(p.avisos.length, 1);
+  assert.match(p.avisos[0], /envio/);
+  assert.deepEqual(p.estado.lotes, [1, 2]);
+  await p.desligar();
+});
+
+test('uma ligação nova não entra na fila de envio da anterior', async t => {
+  const p = painel(t);
+  const presa = Promise.withResolvers<void>();
+  p.V.conta = presa.promise;
+  const fim = p.desligar();
+  p.passar(800);
+  await fim;
+  await p.ligar('dr-night');
+  p.dizer();
+  await ciclo();
+  assert.equal(p.falas.length, 1);
+  presa.resolve();
+  await p.desligar();
+});
+
+test('o painel volta a escutar o servidor já no ciclo seguinte e mostra o estado do trabalho', async t => {
+  const p = painel(t);
+  p.estado.eventos = { ativa: true, eventos: [{ n: 1, tipo: 'trabalho', ativo: true }] };
+  await p.consultar();
+  assert.equal(p.V.trabalhando, true);
+  p.estado.eventos = { ativa: true, eventos: [{ n: 2, tipo: 'trabalho', ativo: false }] };
+  p.passar(1);
+  await ciclo();
+  assert.equal(p.V.trabalhando, false);
+  await p.desligar();
+});
+
+for (const som of [false, true]) test('a geração sozinha não prende a próxima resposta, áudio presente = ' + som, async t => {
+  const p = painel(t);
+  p.V.audio = { muted: false, volume: 1, remove() {} };
+  p.V.pc.getReceivers = () => [{ track: { kind: 'audio' }, getSynchronizationSources: () => [{ audioLevel: Number(som) }] }];
+  for (const texto of ['Primeira', 'Segunda']) p.porNoCanal('a', { channel: 'speakable', texto });
+  p.V.pc.canal.onmessage({ data: '{"type":"turn.created","turn":{"role":"assistant","id":"a1"}}' });
+  p.passar(6000);
+  assert.deepEqual(p.leituras, som ? ['Primeira'] : ['Primeira', 'Segunda']);
+  assert.equal(p.avisos.length, som ? 0 : 1);
+  if (!som) {
+    assert.match(p.avisos[0], /som/);
+    await p.V.conta;
+    assert.equal(p.falas.find((e: any) => e.type === 'som.acabou' && e.id === 'a1')?.semAudio, true);
+    p.V.pc.canal.onmessage({ data: '{"type":"turn.done","turn":{"role":"assistant","id":"a1"}}' });
+    p.passar(500);
+    assert.equal(p.V.leitura.partes[0].texto, 'Segunda');
+  }
+  await p.desligar();
+});
 
 for (const ouviu of [false, true]) test('troca de transporte após turn.created, áudio medido = ' + ouviu, async t => {
   const p = painel(t);
@@ -304,6 +376,56 @@ test('convidado com a palavra recupera a cópia do microfone numa queda de três
   assert.equal(p.V.falantes.outro?.sessao, 'g');
   assert.equal(p.V.falantes.outro.silencio.enabled, true);
   assert.equal(p.mic.enabled, false);
+  await p.desligar();
+});
+
+for (const caso of ['som depois do prazo', 'fim perto do prazo'] as const) test('o som atrasado fica com a resposta certa: ' + caso, async t => {
+  const p = painel(t);
+  let nivel = 0;
+  p.V.audio = { muted: false, volume: 1, remove() {} };
+  p.V.pc.getReceivers = () => [{ track: { kind: 'audio' }, getSynchronizationSources: () => [{ audioLevel: nivel }] }];
+  for (const [i, texto] of ['Primeira', 'Segunda'].entries()) p.porNoCanal('a', { channel: 'speakable', texto, entregaId: i + 1 });
+  const evento = (type: string, id: string) => p.V.pc.canal.onmessage({ data: JSON.stringify({ type, turn: { role: 'assistant', id } }) });
+  const iniciou = async () => { await p.V.conta; return p.falas.filter((e: any) => e.type === 'som.iniciou').map((e: any) => e.entregaId); };
+  evento('turn.created', 'a1');
+  if (caso === 'fim perto do prazo') {
+    p.passar(5900);
+    evento('turn.done', 'a1');
+    p.passar(150);
+    assert.deepEqual(p.leituras, ['Primeira'], 'a cauda ainda espera o som');
+    nivel = 1;
+    p.passar(120);
+    assert.deepEqual(await iniciou(), [1]);
+  } else {
+    p.passar(6000);
+    nivel = 1;
+    p.passar(200);
+    assert.deepEqual(await iniciou(), [], 'o som velho não conta como a segunda resposta');
+    evento('turn.created', 'a2');
+    p.passar(200);
+    assert.deepEqual(await iniciou(), [2]);
+  }
+  await p.desligar();
+});
+
+test('a lista da sessão nova libera o microfone mesmo com a consulta antiga presa', async t => {
+  const p = painel(t);
+  p.V.mudo = false;
+  const presa = Promise.withResolvers<object>();
+  p.estado.eventos = presa.promise;
+  const antiga = p.consultar();
+  p.estado.iniciar.sessionId = 'b';
+  p.estado.eventos = { ativa: true, eventos: [{ tipo: 'chamar', bots: [] }] };
+  p.mudar('failed');
+  await ciclo();
+  assert.equal(p.mic.enabled, false);
+  p.passar(1);
+  await ciclo();
+  assert.equal(p.mic.enabled, true);
+  assert.equal(p.V.volta, null);
+  presa.resolve({ ativa: false });
+  await antiga;
+  assert.equal(p.V.sessao, 'b');
   await p.desligar();
 });
 

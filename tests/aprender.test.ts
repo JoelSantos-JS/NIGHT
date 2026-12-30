@@ -59,7 +59,7 @@ describe('o mesmo erro não volta', () => {
     roteiro = ({ sair }) => { writeFileSync(alvo, n++ === 0 ? 'Lucro garantido.' : 'Lucro no primeiro mês.'); sair(linha({ type: 'assistant', message: { content: [{ type: 'tool_use', id: `t${n}`, name: 'Write', input: { file_path: alvo } }] } })); return fim('Está no arquivo.\n\nStatus: pronto\nProva: abri.'); };
     await c.conversar('bot:escritor', 'grava a copy'); assert.equal(n, 2);
     // Desfazer: a regra e a conferência somem.
-    assert.match((await c.fazer('licao-desfazer', { id: regra.id })).texto, /não vale mais/);
+    assert.match((await c.fazer('licao-desfazer', { id: regra.id, original: regra.texto, versao: regra.em })).texto, /não vale mais/);
     n = 0; roteiro = () => { n++; return fim('Venda garantida.'); }; await c.conversar('bot:escritor', 'mais um'); assert.equal(n, 1);
   });
   test('só quem comanda ensina outro bot, e o Dr. Lune vê a correção na leitura', async () => {

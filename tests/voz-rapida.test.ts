@@ -5,20 +5,24 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BotRunner, VAR_PORTA } from '../src/bots/runner.ts';
+import { esquecerLotacao } from '../src/agents/lotacao.ts';
 import { carregarBots } from '../src/bots/registry.ts';
 import { MemoriaBotStore } from '../src/bots/store.ts';
 
 class Rpc extends EventEmitter {
   fios: Record<string, unknown>[] = [];
   rodadas: string[] = [];
+  modelos: unknown[] = [];
   cortes: object[] = [];
   fim = false;
   isolado = true;
+  lotou = false;
   config: object | null = { mcp_servers: { 'meu.mcp': { enabled: true }, night: {} } };
   negados: number[] = [];
   iniciou = Promise.withResolvers<void>();
   constructor(readonly op: { env: NodeJS.ProcessEnv; args: string[] }) { super(); }
   iniciar() {}
+  emudece = false;
   parar() { this.fim = true; }
   avisar() {}
   respostas: { success: boolean; contentItems: { text: string }[] }[] = [];
@@ -34,17 +38,24 @@ class Rpc extends EventEmitter {
       return { thread: { id: 'fio' + this.fios.length }, isolatedDynamicTools: this.isolado, modelProvider: 'openai',
         approvalPolicy: p.approvalPolicy, sandbox: { type: 'readOnly', networkAccess: false }, instructionSources: [] };
     }
-    if (method === 'turn/interrupt') this.cortes.push(p);
+    if (method === 'turn/interrupt') {
+      this.cortes.push(p);
+      if (this.lotou) setImmediate(() => this.emit('notificacao', { method: 'turn/completed', params: { threadId: p.threadId, turn: { id: p.turnId, status: 'interrupted' } } }));
+    }
     if (method !== 'turn/start') return {};
     const threadId = String(p.threadId);
+    this.modelos.push(p.model);
     const n = this.rodadas.push(threadId);
     const turnId = 'vez' + n;
     const texto = (p.input as { text: string }[])[0]!.text;
+    this.lotou = texto.includes('lotado');
+    this.emudece ||= texto.includes('e mudo');
     const evento = (method: string, dados: object, id?: number) =>
       this.emit(id ? 'pedido' : 'notificacao', { method, id, params: { threadId, turnId, ...dados } });
     setImmediate(async () => {
       this.iniciou.resolve();
-      if (texto.includes('demora')) return;
+      if (texto.includes('demora') || (this.emudece && n > 1)) return;
+      if (texto.includes('lotado')) return evento('error', { willRetry: true, error: { codexErrorInfo: 'serverOverloaded' } });
       if (texto.includes('falha antes')) return this.emit('saiu');
       if (texto.includes('instale')) {
         const respondeu = new Promise(ok => this.once('respondeu', ok));
@@ -77,7 +88,7 @@ class Rpc extends EventEmitter {
   }
 }
 
-function montar(t: TestContext, comConfig = false) {
+function montar(t: TestContext, comConfig = false, silencioDaIaMs?: number, cartao?: Promise<void>) {
   const vida = new AbortController();
   const pastaTrabalho = mkdtempSync(join(tmpdir(), 'teste-voz-'));
   const servidores: Rpc[] = [], tokens: string[] = [], fechados: string[] = [], exec: string[] = [];
@@ -88,7 +99,7 @@ function montar(t: TestContext, comConfig = false) {
   }
   const runner = new BotRunner({
     registro: carregarBots('bots'), pastaTrabalho, pastaSkills: [], store: new MemoriaBotStore(), juiz: () => null,
-    codexBin: 'codex-local', claudeBin: 'fora',
+    codexBin: 'codex-local', claudeBin: 'fora', silencioDaIaMs,
     criarRpcVoz: (bin, _, op) => {
       assert.equal(bin, 'codex-local');
       const r = new Rpc(op); servidores.push(r); return r;
@@ -108,6 +119,7 @@ function montar(t: TestContext, comConfig = false) {
           nome: 'cores', estudo: 'abc', versao: 'a'.repeat(64), prova: 'doc-1', decisao: 'aprovada',
         }, content: [{ type: 'text', text: 'Pronto.' }] } };
         tokens.push(token);
+        await cartao;
         return { result: { content: [{ type: 'text', text: 'ok' }] } };
       },
     },
@@ -210,6 +222,67 @@ test('erro antes da ferramenta usa exec, depois dela não repete', async t => {
   assert.deepEqual(c.tokens, ['teste-2']);
 });
 
+test('IA muda na ligação: outro caminho responde, sem repetir o que já agiu', async t => {
+  const c = montar(t, false, 300);
+  assert.equal((await c.falar('demora')).resultado, 'Pelo exec.');
+  assert.equal(c.servidores[0]!.cortes.length, 1, 'encerra o pedido mudo');
+  assert.deepEqual(c.exec, ['codex-local']);
+});
+
+for (const agiu of [false, true]) test('silêncio depois do primeiro sinal, ferramenta usada = ' + agiu, async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const cartao = Promise.withResolvers<void>();
+  const c = montar(t, false, 20_000, cartao.promise);
+  const rpc = c.servidores[0]!;
+  const resultado = c.falar('demora');
+  await rpc.iniciou.promise;
+  const ids = { threadId: 'fio1', turnId: 'vez1' };
+  t.mock.timers.tick(15_000);
+  rpc.emit('notificacao', { method: 'item/started', params: { ...ids, item: { type: 'reasoning' } } });
+  if (agiu) {
+    rpc.emit('pedido', { method: 'item/tool/call', id: 9, params: { ...ids, tool: 'ligacao', callId: '1' } });
+    t.mock.timers.tick(60_000);
+    assert.deepEqual(rpc.cortes, [], 'não interrompe a espera pelo cartão');
+    cartao.resolve();
+    await new Promise(ok => setImmediate(ok));
+  }
+  t.mock.timers.tick(39_999);
+  assert.deepEqual(rpc.cortes, []);
+  t.mock.timers.tick(1);
+  assert.deepEqual(rpc.cortes, [ids]);
+  const r = await resultado;
+  assert.deepEqual(c.exec, agiu ? [] : ['codex-local']);
+  assert.equal(agiu ? r.rodada.estado : r.resultado, agiu ? 'falhou' : 'Pelo exec.');
+});
+
+test('servidor lotado na ligação: continua no mesmo fio em vez de ficar calado', async t => {
+  const c = montar(t, false, 300);
+  const r = await c.falar('lotado');
+  assert.equal(r.resultado, 'Tudo certo.');
+  assert.deepEqual(c.exec, []);
+  assert.deepEqual(c.servidores[0]!.rodadas, ['fio1', 'fio1']);
+  assert.deepEqual(c.servidores[0]!.modelos, ['gpt-6.2-sol', 'gpt-6.3-astra']);
+  esquecerLotacao();
+  assert.equal(c.servidores[0]!.cortes.length, 1);
+});
+
+test('continuação muda na ligação passa para o outro caminho', async t => {
+  t.after(esquecerLotacao);
+  const c = montar(t, false, 300);
+  assert.equal((await c.falar('lotado e mudo')).resultado, 'Pelo exec.');
+  assert.deepEqual(c.servidores[0]!.rodadas, ['fio1', 'fio1']);
+});
+
+test('a resposta final chegou e o aviso de fim não: ela vale, sem refazer', async t => {
+  const c = montar(t, false, 300);
+  const rpc = c.servidores[0]!;
+  const r = c.falar('demora');
+  await rpc.iniciou.promise;
+  rpc.emit('notificacao', { method: 'item/completed', params: { threadId: 'fio1', turnId: 'vez1', item: { type: 'agentMessage', phase: 'final_answer', text: 'Chegou.' } } });
+  assert.equal((await r).resultado, 'Chegou.');
+  assert.deepEqual(c.exec, []);
+});
+
 test('sem confirmação de isolamento não manda a fala', async t => {
   const c = montar(t);
   const r = c.servidores[0]!;
@@ -249,7 +322,7 @@ test('no limite abre outro servidor com a outra conta', async t => {
 
 test('corta só a vez atual e fecha depois de dois minutos ocioso', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  const c = montar(t);
+  const c = montar(t, false, 600_000);
   const r = c.servidores[0]!;
   const fala = new AbortController();
   const pendente = c.falar('demora', 'dr-night', fala);

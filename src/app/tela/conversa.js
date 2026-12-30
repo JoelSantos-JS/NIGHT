@@ -5,7 +5,11 @@ import { app, mudarGrupo, rosto, nomeDaConversa } from './app.js';
 import { cartaoDeAprovacao } from './inicio.js';
 import { botaoDeVoz, gravarNaLigacao } from './voz.js';
 import { enviarGravado, gravado, gravarRecado, liberar, prepararAnexo } from './recado.js';
+import { contextoDaResposta } from './memorias.js';
+import { avisoDoPlano } from './consumo.js';
 import { barraDoProjeto } from './comeco.js';
+import { denuncia } from './contato.js';
+import { editorDeRotina } from './rotinas.js';
 
 const EMOJIS = ['👍', '❤️', '🎉', '👀', '✅', '👎'];
 const rascunhos = new Map();
@@ -19,7 +23,18 @@ function anexos(l) {
       : h('a.anexo', { href: anexoUrl(a, true) }, icone('arquivos'), h('span', a.nome), h('small', tamanho(a.bytes)))))) : null;
 }
 const IA = { claude: 'Claude', codex: 'ChatGPT' };
-export const passoCurto = (f) => { const [n, ...r] = String(f || '').split(': '); const alvo = r.join(': ').split(/[\\/]/).slice(-2).join('/').slice(0, 90); const nomes = { Read: 'lendo', Write: 'escrevendo', Edit: 'mudando', Bash: 'rodando', comando: 'rodando', arquivo: 'escrevendo', Skill: 'abrindo a habilidade', WebSearch: 'pesquisando', web_search: 'pesquisando', WebFetch: 'lendo na internet', Glob: 'procurando arquivos', Grep: 'procurando', TodoWrite: 'organizando os passos' }; const m = /^mcp(?:__|:)night(?:__|\/)(.+)$/.exec(n); return m ? `usando ${m[1].replace(/__/g, ', ').replace(/_/g, ' ')}` : `${nomes[n] || n} ${alvo}`.trim(); };
+export const passoCurto = (f, simples) => {
+  const [n, ...r] = String(f || '').split(': ');
+  if (simples) {
+    const ferramenta = n.replace('mcp__night__', '').replace('mcp:night/', '');
+    if (['web_search', 'WebSearch'].includes(ferramenta)) return simples === 'canal' ? 'Procurando canais parecidos'
+      : simples === 'bot' ? 'Pesquisando' : 'Procurando ofertas parecidas';
+    if (['WebFetch', 'pagina_ler', 'navegador_abrir'].includes(ferramenta)) return 'Lendo uma página';
+    if (['arquivo_ler', 'Read'].includes(ferramenta)) return 'Lendo um arquivo';
+    if (['equipe_ver', 'bot_ler'].includes(ferramenta)) return 'Conferindo quem pode ajudar';
+    return { Glob: 'Procurando arquivos', TodoWrite: 'Organizando' }[ferramenta] || 'Preparando sua resposta';
+  }
+  const alvo = r.join(': ').split(/[\\/]/).slice(-2).join('/').slice(0, 90); const nomes = { Read: 'lendo', Write: 'escrevendo', Edit: 'mudando', Bash: 'rodando', comando: 'rodando', arquivo: 'escrevendo', Skill: 'abrindo a habilidade', WebSearch: 'pesquisando', web_search: 'pesquisando', WebFetch: 'lendo na internet', Glob: 'procurando arquivos', Grep: 'procurando', TodoWrite: 'organizando os passos' }; const m = /^mcp(?:__|:)night(?:__|\/)(.+)$/.exec(n); return m ? `usando ${m[1].replace(/__/g, ', ').replace(/_/g, ' ')}` : `${nomes[n] || n} ${alvo}`.trim(); };
 
 const caminhoNaPasta = (bot, a) => { const p = a.replace(/\\/g, '/'); return p.startsWith('/') || /^[a-z]:/i.test(p) ? p.split(new RegExp(`/bots/${bot}/`)).at(-1) : p.replace(/^\.\//, ''); };
 /** Arquivos de um bot, para abrir com um toque. */
@@ -39,12 +54,13 @@ function detalhe(m) {
     x.prova ? ['Como conferiu', x.prova] : null, x.falta ? ['O que faltou', x.falta.join('; ')] : null, x.gravado?.length ? ['Na gravação', x.gravado.join('; ')] : null,
     x.erro ? ['O que o programa disse', x.erro] : null, x.tokens ? ['Gastou', `${mil(x.tokens)} tokens`] : null, x.recusados?.length ? ['Recusado', x.recusados.join('; ')] : null].filter(Boolean);
   for (const f of x.filhos || []) partes.push(h('details.ajudou', h('summary', avatar(app.bot(f.bot)), h('span', `${nomeDe(f.bot)} ajudou`)), markdown(f.texto || 'Sem texto.')));
-  for (const g of x.guardou || []) partes.push(h('p.guardou', icone('habilidades'), h('span', `Guardei: ${g.texto}`), acao('b.lk', 'Desfazer', async (b) => { await fazer('memoria-tirar', { id: g.id }); b.closest('.guardou').replaceChildren('Esqueci.'); })));
-  for (const g of x.aprendeu || []) partes.push(h('p.guardou', icone('certo'), h('span', `Aprendi: ${g.texto}`), acao('b.lk', 'Desfazer', async (b) => { const r = await fazer('licao-desfazer', { id: g.id }); b.closest('.guardou').replaceChildren(r.texto); })));
+  for (const g of x.guardou || []) partes.push(h('p.guardou', icone('habilidades'), h('span', `Guardei: ${g.texto}`), acao('b.lk', 'Desfazer', async (b) => { const r = await fazer('memoria-tirar', { id: g.id, original: g.texto }); b.closest('.guardou').replaceChildren(traduzir(r.texto)); })));
+  for (const g of x.aprendeu || []) partes.push(h('p.guardou', icone('certo'), h('span', `Aprendi: ${g.texto}`), acao('b.lk', 'Desfazer', async (b) => { const r = await fazer('licao-desfazer', { id: g.id, original: g.original ?? g.texto, versao: g.versao }); b.closest('.guardou').replaceChildren(traduzir(r.texto)); })));
   for (const g of x.mudancas || []) partes.push(h('p.guardou', icone('equipe'), h('span', `Mudei no time: ${g.texto}`), acao('b.lk', 'Desfazer', async (b) => { const r = await fazer('desfazer-mudanca', { id: g.id }); b.closest('.guardou').replaceChildren(r.texto); })));
-  if (x.passos?.length || linhas.length) {
-    partes.push(h('details.passos', h('summary', ['Ver o que ele fez', x.segundos >= 60 ? `${Math.round(x.segundos / 60)} min` : null, x.motor ? `com o ${IA[x.motor]}` : null, ...[...new Set((x.partes || []).map((p) => `${p.tipo} com o ${IA[p.motor]}`))]].filter(Boolean).join(', ')),
-      linhas.map(([a, b]) => h('p', h('strong', `${a}: `), b)),
+  const contexto = x.rodada && !app.resumo.pessoa && contextoDaResposta(x.rodada);
+  if (x.passos?.length || linhas.length || contexto) {
+    partes.push(h('details.passos', { ontoggle: contexto?.abrir }, h('summary', ['Ver o que ele fez', x.segundos >= 60 ? `${Math.round(x.segundos / 60)} min` : null, x.motor ? `com o ${IA[x.motor]}` : null, ...[...new Set((x.partes || []).map((p) => `${p.tipo} com o ${IA[p.motor]}`))]].filter(Boolean).join(', ')),
+      contexto?.el, linhas.map(([a, b]) => h('p', h('strong', `${a}: `), b)),
       x.passos ? h('ol', x.passos.map((p) => h('li', { class: p.erro ? 'erro' : '' }, passoCurto(`${p.nome}: ${p.alvo}`)))) : null));
   }
   return partes;
@@ -67,14 +83,14 @@ function vivo(m, v) {
 const ajuda = (a) => h('div.ajuda', { class: a.estado }, avatar(app.bot(a.bot), '', a.estado === 'trabalhando' ? 'anda' : ''), h('span.lin-t', h('strong', a.de === undefined || a.de === a.bot ? nomeDe(a.bot) : `${nomeDe(a.de)} pediu a ${nomeDe(a.bot)}`), h('span.sub.uma', a.objetivo)), a.estado === 'trabalhando' ? h('span.sub', a.ferramenta ? passoCurto(a.ferramenta) : 'trabalhando') : h('span.selo', { class: a.estado === 'feito' ? 'vivo-s' : 'perguntar' }, a.estado === 'feito' ? 'entregou' : 'parou'));
 
 /** Perguntas de tocar: uma por vez; na última, vai tudo junto. Sempre dá para escrever outra resposta. */
-function perguntas(m) {
+export function perguntas(m, depois) {
   const ps = m.meta.perguntas; if (!ps?.length) return null;
   if (m.meta.respondida) return h('div.respondida', ps.map((p, i) => (m.meta.respondida[i] ? h('p', icone('certo'), h('span', ps.length > 1 ? `${p.pergunta} ` : ''), h('strong', m.meta.respondida[i])) : null)));
   if (app.resumo.pessoa) return h('div.perguntas', ps.map((p) => h('p', p.pergunta)));
   const caixa = h('div.perguntas'); const dadas = []; let n = 0;
   const mostra = () => {
     const p = ps[n]; const outra = h('input', { type: 'text', maxLength: 1000, placeholder: 'Outra resposta', 'aria-label': 'Outra resposta' });
-    const da = async (t) => { if (!t) return; dadas[n] = t; if (n < ps.length - 1) { n++; mostra(); } else { try { await fazer('responder-perguntas', { id: m.id, respostas: dadas }); } catch (e) { recado(e.message, true); } } };
+    const da = async (t) => { if (!t) return; dadas[n] = t; if (n < ps.length - 1) { n++; mostra(); } else { try { await fazer('responder-perguntas', { id: m.id, respostas: dadas }); await depois?.(); } catch (e) { recado(e.message, true); } } };
     trocar(caixa, h('p.perg', h('strong', p.pergunta), ps.length > 1 ? h('span.sub', `${n + 1} de ${ps.length}`) : null),
       p.opcoes.map((o, i) => h('button.opcao', { type: 'button', onclick: () => da(o.texto) }, h('span.letra', 'ABCDE'[i]), h('span', h('strong', o.texto), o.detalhe ? h('small', o.detalhe) : null))),
       h('form.em-linha', { onsubmit: (e) => { e.preventDefault(); da(outra.value.trim()); } }, outra, h('button.b', 'Responder')), n ? h('button.b.lk', { type: 'button', onclick: () => { n--; mostra(); } }, 'Voltar') : null);
@@ -84,6 +100,20 @@ function perguntas(m) {
 
 /** Ele já respondeu, mas alguém ainda está com uma parte. */
 const andando = (m) => m.estado === 'feita' && !!m.meta.ajuda?.some((a) => a.estado === 'trabalhando');
+
+function repetirTrabalho(m) {
+  if (app.resumo.pessoa || m.estado !== 'feita' || !m.meta.pedido || andando(m) || m.meta.ajudaPendente ||
+      m.meta.avisoLimite || (m.meta.status && m.meta.status !== 'pronto') || !app.resumo.bots.some(b => b.nome === m.autor)) return;
+  return { texto: 'Repetir este trabalho', fn: async () => {
+    // O pedido pode estar fora da página atual ou ter chegado em partes.
+    const ids = new Set([m.meta.pedido, ...(m.meta.juntos || []), ...(m.meta.rotasWhatsApp || [])]);
+    const partes = await Promise.all([...ids].map(id => ler('mensagem', { id })));
+    const pedido = partes.filter(p => p.autor === 'voce' && p.canal === m.canal && !p.meta.pessoaId)
+      .sort((a, b) => a.seq - b.seq).map(p => p.texto.trim()).join('\n').trim();
+    if (!pedido) throw Error('Não encontrei o texto do pedido original.');
+    await editorDeRotina({ bot: m.autor, titulo: pedido.split('\n')[0].slice(0, 48), pedido });
+  } };
+}
 
 function guardarComoHabilidade(m) {
   if (app.resumo.pessoa || m.estado !== 'feita' || m.meta.status !== 'pronto' || !m.meta.rodada || !m.meta.passos?.length || andando(m)) return;
@@ -112,14 +142,15 @@ function linhaDeMensagem(m, ctx, junto) {
   if (m.meta.desbloqueia && m.meta.status === 'bloqueado') acoes.unshift(h('p.desbloqueia', h('strong', 'Para continuar: '), m.meta.desbloqueia));
   if (m.meta.naoSaiu && !m.meta.seguiu) acoes.unshift(h('p.desbloqueia', 'Parte do trabalho não chegou a quem ia fazer, e ninguém começou. Toque em Continuar.'));
   const pronto = m.estado === 'feita' || m.estado === 'falhou';
-  return h('article.msg', { id: `m-${m.id}`, class: `${meu ? 'minha' : ''} ${junto ? 'junto' : ''}` },
+  const repetir = repetirTrabalho(m); const denunciar = !deGente && denuncia(m.texto, nomeDe(m.autor));
+  return h('article.msg', { id: `m-${m.id}`, dados: repetir ? { repetir: '1' } : undefined, class: `${meu ? 'minha' : ''} ${junto ? 'junto' : ''}` },
     junto ? h('span.av-esp', h('time', hora(m.criadoEm))) : deGente ? h('span.av.eu', { 'aria-hidden': 'true' }, (nomeDele || eu || app.resumo.dono || 'Você')[0].toUpperCase()) : avatar(b, '', m.estado === 'trabalhando' ? (app.resumo.pedindo?.includes(m.autor) ? 'pede' : 'anda') : ''),
     h('div.msg-c', junto ? null : h('div.msg-q', h('strong', meu ? 'Você' : nomeDele || nomeDe(m.autor)), h('time', { title: new Date(m.criadoEm).toLocaleString('pt-BR') }, hora(m.criadoEm)), m.meta.rotina ? h('span.selo', 'rotina') : null), m.meta.whatsapp ? h('span.selo', 'WhatsApp') : null, st,
       corpo, acoes.length ? h('div.acoes', acoes) : null,
       m.reacoes.length ? h('div.reacoes', m.reacoes.map((r) => acao('reacao', r.emoji, () => fazer('reagir', { id: m.id, emoji: r.emoji }).then(() => null), { 'aria-label': `Tirar ${r.emoji}` }))) : null,
       !ctx.noFio && ctx.fios[m.id] ? h('button.lk.abre-fio', { type: 'button', onclick: () => abrirFio({ canal: m.canal, id: m.id }) }, icone('fio'), `${ctx.fios[m.id]} no fio`) : null),
     pronto ? h('div.msg-a', iconeBtn('rir', 'Reagir', (b2) => { menu(b2, EMOJIS.map((e) => ({ texto: e, fn: () => fazer('reagir', { id: m.id, emoji: e }).then(() => null) }))); }), iconeBtn('copiar', 'Copiar', (b2) => { copiar(m.texto, b2); }), ctx.noFio ? null : iconeBtn('fio', 'Responder num fio', () => { abrirFio({ canal: m.canal, id: m.fio || m.id }); }),
-      eu ? null : iconeBtn('pontos', 'Mais', (b2) => { menu(b2, [{ texto: 'Virar tarefa', fn: () => fazer('tarefa-nova', { titulo: m.texto.split('\n')[0].slice(0, 200), detalhe: m.texto, dono: meu ? (ctx.canal.bots[0] || app.resumo.bots[0]?.nome) : m.autor === 'night' ? app.resumo.bots[0]?.nome : m.autor }).then(() => ({ texto: 'Tarefa criada em A fazer.' })) }, { texto: 'Guardar como documento', fn: async () => { const d = await fazer('doc-novo', { titulo: m.texto.split('\n')[0].replace(/[#*]/g, '').trim().slice(0, 80), corpo: m.texto }); app.ir(`#/doc/${d.id}`); } }, guardarComoHabilidade(m), { texto: 'Guardar na memória', fn: () => fazer('memoria-por', { texto: m.texto.slice(0, 500), bot: meu || m.autor === 'night' ? '' : m.autor }) }]); })) : null);
+      eu ? null : iconeBtn('pontos', 'Mais', (b2) => { menu(b2, [repetir, { texto: 'Virar tarefa', fn: () => fazer('tarefa-nova', { titulo: m.texto.split('\n')[0].slice(0, 200), detalhe: m.texto, dono: meu ? (ctx.canal.bots[0] || app.resumo.bots[0]?.nome) : m.autor === 'night' ? app.resumo.bots[0]?.nome : m.autor }).then(() => ({ texto: 'Tarefa criada em A fazer.' })) }, { texto: 'Guardar como documento', fn: async () => { const d = await fazer('doc-novo', { titulo: m.texto.split('\n')[0].replace(/[#*]/g, '').trim().slice(0, 80), corpo: m.texto }); app.ir(`#/doc/${d.id}`); } }, guardarComoHabilidade(m), { texto: 'Guardar na memória', fn: () => fazer('memoria-por', { texto: m.texto.slice(0, 500), bot: meu || m.autor === 'night' ? '' : m.autor }) }, denunciar && { texto: 'Denunciar resposta', fn: () => { open(denunciar, '_blank'); } }]); })) : null);
 }
 /** Lista de mensagens + caixa de escrever; serve para a conversa e para o fio. */
 function painel(raiz, canal, fio) {
@@ -292,7 +323,7 @@ export function compositor(canal, fio, enviar, mensagens) {
       try { await enviar({ texto: t, anexos: antes.map(a => a.anexo) }); }
       catch (er) { ta.value = t; arqs = antes; pintaArqs(); throw er; }
     } catch (er) { recado(er.message, true); } finally { delete f.dataset.indo; altura(); ta.focus(); }
-  } }, sug, chips, h('div.escreve-l', h('button.ib', { type: 'button', title: 'Mandar arquivo', 'aria-label': 'Mandar arquivo', onclick: () => input.click() }, icone('clipe')), input, fotoDaTela(por), ta, mandar), acoes);
+  } }, sug, canal.tipo === 'direto' && !app.resumo.pessoa && avisoDoPlano(ta, canal.nome, fio), chips, h('div.escreve-l', h('button.ib', { type: 'button', title: 'Mandar arquivo', 'aria-label': 'Mandar arquivo', onclick: () => input.click() }, icone('clipe')), input, fotoDaTela(por), ta, mandar), acoes);
   const solta = (e) => { if (!e.dataTransfer?.types.includes('Files')) return; e.preventDefault(); if (e.type === 'drop') por([...e.dataTransfer.files]); };
   const v = $('#vista'); if (!fio) { v.addEventListener('dragover', solta); v.addEventListener('drop', solta); }
   pintaArqs();

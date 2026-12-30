@@ -52,10 +52,16 @@ export function vigia(cadaMs, tempoMs, agora = Date.now()) {
 }
 
 export class Servidor {
-  #filho = null; #parando = false; #timer; #vezes = []; #cancelar;
-  constructor({ programa, ambiente, execPath, aoMudar = () => {}, terminal = false, tempoMs = 180_000, cadaMs = 5000, esperaMs = 1000 }) {
-    Object.assign(this, { programa, ambiente, execPath, aoMudar, terminal, tempoMs, cadaMs, esperaMs });
+  #filho = null; #parando = false; #trabalhando = false; #timer; #vezes = []; #cancelar;
+  constructor({ programa, ambiente, execPath, aoMudar = () => {}, aoTrabalhar = () => {}, terminal = false, tempoMs = 180_000, cadaMs = 5000, esperaMs = 1000 }) {
+    Object.assign(this, { programa, ambiente, execPath, aoMudar, aoTrabalhar, terminal, tempoMs, cadaMs, esperaMs });
     this.painelUrl = null;
+  }
+
+  #trabalho(sim) {
+    if (sim === this.#trabalhando) return;
+    this.#trabalhando = sim;
+    this.aoTrabalhar(sim);
   }
 
   iniciar() {
@@ -98,6 +104,7 @@ export class Servidor {
       if (pronto || m?.tipo === 'pronto') venceu(true);
       if (m?.tipo === 'vivo') {
         depurando = m.depurando === true; ligacao = m.ligacao === true;
+        this.#trabalho(m.trabalhando === true);
         if (pronto && Date.now() - desde >= janela) seguidas = 0;
       }
       if (m?.tipo === 'erro') motivo = m.motivo;
@@ -112,6 +119,7 @@ export class Servidor {
     // close também chega se nem foi possível criar o processo.
     filho.once('close', codigo => {
       clearInterval(timer);
+      this.#trabalho(false);
       this.#filho = this.painelUrl = null;
       if (this.#parando || codigo === 0) {
         if (!pronto) erro(new Error(motivo || 'O DarkLune foi fechado.'));

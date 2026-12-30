@@ -437,6 +437,7 @@ export class Consumo {
   private cache: { em: number; lista: ConsumoDaConta[] } | null = null;
   private lendo: Promise<ConsumoDaConta[]> | null = null;
   private recentes = new Map<string, ConsumoDaConta>();
+  private validas = new Map<string, ConsumoDaConta>();
   private consultas = new Map<string, Promise<ConsumoDaConta>>();
 
   constructor(o: OpcoesConsumo) {
@@ -479,9 +480,22 @@ export class Consumo {
       }
       d = await lendo;
       this.recentes.set(c.id, d);
+      this.guardarLeitura(d);
     }
     return reservar(d.janelas, this.agora(), modelo);
   }
+
+  /** Compartilha a leitura da reserva. A prévia não bloqueia o envio. */
+  async previa(c: Conta) {
+    await this.reserva(c);
+    return this.leituras().filter(x => x.id === c.id);
+  }
+
+  // O prazo para consultar de novo não apaga a última estimativa do ranking.
+  private guardarLeitura(c: ConsumoDaConta) {
+    if (c.janelas.length && (this.validas.get(c.id)?.em ?? '') <= c.em) this.validas.set(c.id, c);
+  }
+  leituras() { return [...this.validas.values()]; }
 
   /** Mesmas janelas de Gasto, sem abrir as outras contas e serviços ao iniciar uma obra. */
   async usoDaObra(contas: Conta[]) {
@@ -509,6 +523,8 @@ export class Consumo {
     }
 
     this.lendo = this.ler().then((lista) => {
+      for (const id of this.validas.keys()) if (!lista.some(c => c.id === id)) this.validas.delete(id);
+      lista.forEach(c => this.guardarLeitura(c));
       this.cache = { em: this.agora(), lista };
       return this.atual(lista);
     }).finally(() => { this.lendo = null; });

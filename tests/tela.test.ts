@@ -25,6 +25,71 @@ test('guardar como habilidade só oferece ao dono e encaminha o ID da rodada pro
   assert.ok(!guardar(m));
 });
 
+test('Repetir busca o pedido vinculado e junta as partes na ordem, sem copiar a resposta', async () => {
+  const app = { resumo: { pessoa: '', bots: [{ nome: 'radar' }] } };
+  const repetir = runInNewContext(js['conversa.js']!.match(/function repetirTrabalho\([\s\S]*?\n}/)![0] + '\nrepetirTrabalho', {
+    app, andando: () => false, editorDeRotina: (r: object) => { recebido = r; },
+    ler: async (_: string, { id }: { id: string }) => ({ canal: 'c', autor: 'voce', meta: {}, texto: id, seq: id === 'Confira' ? 1 : 2 }),
+  });
+  let recebido: any;
+  const m = { canal: 'c', estado: 'feita', autor: 'radar', texto: 'Duas vendas.', meta: { status: 'pronto', pedido: 'as vendas', juntos: ['Confira'] } };
+  await repetir(m).fn();
+  assert.equal(recebido.bot, 'radar');
+  assert.equal(recebido.pedido, 'Confira\nas vendas');
+  assert.equal(recebido.titulo, 'Confira');
+  assert.ok(!repetir({ ...m, estado: 'falhou' }));
+  assert.ok(!repetir({ ...m, meta: {} }));
+  app.resumo.pessoa = 'visita';
+  assert.ok(!repetir(m));
+});
+
+test('convite e editor da manhã usam o líder, sete dias, prévia ao vivo e a escolha de aviso', async () => {
+  const app = { resumo: { pessoa: '', bots: [{ nome: 'dr-night', comanda: true }] } };
+  let dispensou = false, salvar: Function, atualizar: Function, previa = '', salvo: any;
+  const dias: any[] = [], aviso = { checked: false };
+  const h = (tag: string, props: any) => {
+    if (tag === 'input' && props?.type === 'checkbox') { dias.push(props); return props; }
+    return { ...props, tag, remove() {}, reportValidity: () => true };
+  };
+  const convite = runInNewContext(js['rotinas.js']!.replace(/^import .*$/gm, '').replaceAll('export ', '') + '\nconviteDaManha', {
+    app, h, icone() {}, campo: () => ({}), traduzir: (s: string) => s, nomeDe: () => 'Dr. Lune',
+    localStorage: { getItem: () => dispensou, setItem: () => { dispensou = true; } },
+    ler: async () => ({ rotinas: [], whatsapp: { respostas: false } }),
+    fazer: async (_: string, dados: object) => { salvo = dados; },
+    texto: (value: string) => ({ value }), area: (value: string) => ({ value }),
+    escolha: (value: string) => ({ value }), liga: () => ({ i: aviso }),
+    acao: (_: string, nome: string, fn: Function) => { if (nome === 'Salvar e ligar') salvar = fn; if (nome === 'Um resumo toda manhã') abrir = fn; },
+    iconeBtn: (_: string, _nome: string, fn: Function) => { fechar = fn; },
+    trocar: (el: any, s: string) => { if (el.tag === 'p.rt-previa') previa = s; },
+    janela: () => ({ fechar() {}, d: { addEventListener: (_: string, fn: Function) => { atualizar = fn; } } }),
+  });
+  let abrir: Function, fechar: Function;
+  assert.ok(!convite(true));
+  assert.ok(convite(false));
+  await abrir!();
+  assert.equal(dias.filter(d => d.checked).length, 7);
+  assert.match(previa, /Todos os dias às 8h/);
+  await salvar!();
+  assert.equal(salvo.nome, 'resumo-da-manha');
+  assert.equal(salvo.titulo, 'Resumo da manhã');
+  assert.equal(salvo.bot, 'dr-night');
+  assert.equal(salvo.quando, 'todo-dia');
+  assert.equal(salvo.ligar, true);
+  assert.equal(salvo.whatsapp, null);
+  for (const d of dias.slice(1)) d.checked = false;
+  aviso.checked = true;
+  atualizar!();
+  assert.match(previa, /Toda segunda às 8h, o Dr. Lune/);
+  await salvar!();
+  assert.equal(salvo.whatsapp, true);
+  assert.equal(salvo.quando, 'seg');
+  fechar!();
+  assert.ok(!convite(false));
+  dispensou = false;
+  app.resumo.pessoa = 'visita';
+  assert.ok(!convite(false));
+});
+
 test('conclusão fora das últimas 60 busca só a mensagem e limpa o rascunho', async () => {
   const m = { id: 'antiga', seq: 1, estado: 'trabalhando', meta: {} };
   const novas = Array.from({ length: 60 }, (_, i) => ({ ...m, seq: i + 2, id: String(i), estado: 'feita' }));
@@ -224,4 +289,14 @@ test('tudo que a tela pede existe no servidor', () => {
 test('continuação de pesquisa só com referência ao que veio antes', async () => {
   const { FOLLOW_UP } = await import('../src/app/coordinator.ts'); const { normalize } = await import('../src/router/router.ts');
   assert.ok(FOLLOW_UP.test(normalize('Sim, quero que eu pegue os dados daí também'))); assert.ok(FOLLOW_UP.test(normalize('compara com a UTMify'))); assert.ok(!FOLLOW_UP.test(normalize('meus dados estão salvos?')));
+});
+
+test('denunciar abre um rascunho de e-mail, e some enquanto não há contato', async () => {
+  // @ts-expect-error a tela é JS puro
+  const { denuncia } = await import('../src/app/tela/contato.js');
+  assert.equal(denuncia('x', 'Radar', ''), null);
+  const u = new URL(denuncia('Texto & "ruim"\n2ª linha', 'Radar', 'ajuda@example.test'));
+  assert.equal(u.protocol + u.pathname, 'mailto:ajuda@example.test');
+  assert.match(u.searchParams.get('body')!, /Resposta de Radar[\s\S]*Texto & "ruim"\n2ª linha/);
+  assert.ok(denuncia('ç'.repeat(5000), 'Radar', 'a@b.c').length < 8000);
 });

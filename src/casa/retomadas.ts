@@ -11,7 +11,13 @@ const historico = (obras: Obras): Parada[] => obras['historico'];
 export function paradasDaObra(obras: Obras, pasta: string) {
   const paradas = obras.paradas();
   const arquivo = join(pasta, 'obras-retomadas.json');
-  const ids: string[] = paradas.length && existsSync(arquivo) ? JSON.parse(readFileSync(arquivo, 'utf8')) : [];
+  let ids: string[] = [];
+  if (paradas.length && existsSync(arquivo)) {
+    try {
+      ids = JSON.parse(readFileSync(arquivo, 'utf8'));
+      if (!Array.isArray(ids) || ids.some(id => typeof id !== 'string')) return [];
+    } catch { return []; } // Sem histórico confiável, não ofereça retomada.
+  }
   return paradas.map((p, i) => ({ ...p, retomada: historico(obras)[i]?.retomada || ids.includes(p.id) }));
 }
 
