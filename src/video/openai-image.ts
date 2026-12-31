@@ -136,6 +136,8 @@ const TEMPLATE_STYLE_HINTS: Readonly<Record<string, string>> = {
     'warm golden-hour 2D digital storybook interior illustration, fine dark-brown linework, cozy atmospheric lighting, sage green and warm oak palette',
   'dark-science-2d':
     'dramatic 2D atmospheric science graphic novel illustration, bold ink linework, deep slate-teal (#13262F) mood with warm amber rim light',
+  'tech-em-obras':
+    'deadpan archival photograph look, high-contrast black and white with visible halftone grain, one absurd everyday object as the punchline, plain background, ZERO text, keep bottom 22% uncluttered',
   'editorial-flow': 'refined editorial documentary photography or crisp editorial artwork, clean visual focus',
 };
 

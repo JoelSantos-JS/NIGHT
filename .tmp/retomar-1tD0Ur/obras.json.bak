@@ -1,0 +1,38 @@
+{
+ "historico": [
+  {
+   "id": "142b5525-54c3-47b9-9125-d39aba3d2f6c",
+   "pedido": "Corrigir busca",
+   "tamanho": "pequena",
+   "motivo": "Parada pelo dono.",
+   "arquivos": [],
+   "motor": "codex",
+   "retomada": true
+  }
+ ],
+ "fila": [
+  {
+   "bot": "lider",
+   "canal": "bot:lider",
+   "fio": null,
+   "id": "67873f29-4f2a-48c8-813e-90ca99f26aa2",
+   "tamanho": "pequena",
+   "pedido": "Corrigir busca",
+   "criada": 1798759986486,
+   "etapa": "fila",
+   "dele": true,
+   "voltas": 0,
+   "revisoes": 0,
+   "resumo": "",
+   "problemas": "Parada anterior: Parada pelo dono.",
+   "motor": "codex",
+   "arquivos": []
+  }
+ ],
+ "tempos": {
+  "pequena": [],
+  "media": [],
+  "grande": []
+ },
+ "medicoes": []
+}

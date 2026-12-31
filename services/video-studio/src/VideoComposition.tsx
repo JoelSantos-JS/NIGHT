@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { AbsoluteFill, Audio, Series, interpolate, useCurrentFrame, useVideoConfig } from 'remotion';
+import { AbsoluteFill, Audio, Sequence, Series, interpolate, useCurrentFrame, useVideoConfig } from 'remotion';
 import { ProgressBar } from './components/ProgressBar';
 import { resolveStudioTemplate } from './templates/registry';
 import type { SceneTransition, StudioProps, StudioScene } from './types';
@@ -54,11 +54,23 @@ const CLEAN_CHROME_TEMPLATES = new Set([
   'cozy-story-16x9',
   'dark-philosophy-16x9',
   'psych-explainer-16x9',
+  'tech-em-obras',
 ]);
 
 export function VideoComposition(props: StudioProps) {
   const Template = resolveStudioTemplate(props.templateId);
   const hasNarration = props.scenes.some((s) => Boolean(s.audioUrl));
+  // Fora do Series: o fim de um impacto continua soando por cima da cena seguinte.
+  let inicioDaCena = 0;
+  const sons = props.scenes.flatMap((scene) => {
+    const inicio = inicioDaCena;
+    const frames = sceneDurationInFrames(scene, props.fps);
+    inicioDaCena += frames;
+    return (scene.sons ?? []).map((som) => ({
+      ...som,
+      from: inicio + Math.min(frames - 1, Math.round(som.emSec * props.fps)),
+    }));
+  });
   const hideProgressBar = CLEAN_CHROME_TEMPLATES.has(props.templateId);
 
   return (
@@ -84,6 +96,12 @@ export function VideoComposition(props: StudioProps) {
           );
         })}
       </Series>
+
+      {sons.map((som, i) => (
+        <Sequence key={i} from={som.from} layout="none">
+          <Audio src={som.url} volume={som.volume} />
+        </Sequence>
+      ))}
 
       {props.musicUrl ? (
         <Audio src={props.musicUrl} volume={hasNarration ? 0.12 : 0.25} loop />

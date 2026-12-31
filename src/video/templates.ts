@@ -225,6 +225,29 @@ export const VIDEO_TEMPLATES: Readonly<Record<string, VideoTemplateSpec>> = {
       'Escreva frases conversacionais em ritmo ágil; a legenda inferior destaca e amplia automaticamente a palavra-chave falada em amarelo (ou envolva uma palavra com *asteriscos*).',
     ],
   },
+  'tech-em-obras': {
+    id: 'tech-em-obras',
+    nome: 'Tecnologia em Obras',
+    descricao:
+      'Notícia e explicação de tecnologia com humor seco: cone de obra como mascote, fita de manutenção, terminal com erro, lista rolando, painel de status e foto ou filme de arquivo em preto e branco.',
+    motorPadrao: 'remotion',
+    imagens: 'optional',
+    formatos: ['horizontal', 'vertical'],
+    temaPadrao: {
+      background: '#1D1430',
+      primary: '#FF6A1F',
+      accent: '#9BF2C4',
+      text: '#FFF3DC',
+      fontMood: 'bold-sans',
+    },
+    dicasDeRoteiro: [
+      'Cenas de 2 a 6 segundos, uma ideia por cena, e nunca o mesmo cenario duas vezes seguidas. Alterne "manchete", "erro", "lista", "status" e "arquivo".',
+      '"manchete": textoNaTela de 1 a 5 palavras. "erro": textoNaTela é o comando e assets são as linhas que o terminal responde (a última é o erro). "lista": textoNaTela é o título e assets são 4 a 10 itens curtos. "status": assets são 3 a 5 serviços; o primeiro cai.',
+      '"arquivo": foto ou filme antigo que comenta a fala por contraste. promptImagem descreve uma cena inventada; material real só o dono anexa, de domínio público, com a origem em fontes (videoBase por cena e videoBaseAutorizado: true).',
+      'expressao do cone: neutral, happy, surprised ou serious. O humor vem do exagero seco sobre o fato; o fato em si continua certo e com fonte.',
+      'Não cite nem imite canal, personagem ou bordão de outra pessoa.',
+    ],
+  },
 };
 
 const ALIASES: Readonly<Record<string, string>> = {
@@ -282,6 +305,11 @@ const ALIASES: Readonly<Record<string, string>> = {
   aprendizado: 'psych-explainer-16x9',
   'cartoon-explainer': 'psych-explainer-16x9',
   'explicador-psicologia': 'psych-explainer-16x9',
+  'tech-em-obras': 'tech-em-obras',
+  tecnologia: 'tech-em-obras',
+  tech: 'tech-em-obras',
+  programacao: 'tech-em-obras',
+  'humor-tech': 'tech-em-obras',
 };
 
 function normalizarTexto(valor: string): string {

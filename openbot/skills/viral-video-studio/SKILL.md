@@ -16,7 +16,7 @@ Acione quando o usuário pedir para: criar Shorts/Reels/TikTok, gerar animação
 - `brief`: assunto/objetivo (ou referência com permissão de acesso).
 - `duration_seconds`: padrão 45; permitir 15–180 quando tecnicamente compatível.
 - `language`: padrão `pt-BR`.
-- `style`: `stickman-2d` (padrão), `motion-graphics`, `3d-stylized`.
+- `style`: `stickman-2d` (padrão), `motion-graphics`, `3d-stylized`, `tech-em-obras` (tecnologia com humor seco; ver `references/tech-em-obras.md`).
 - `targets`: dentre `instagram_reels`, `facebook_reels`, `tiktok`, `youtube_shorts`.
 - `approval_mode`: por padrão `review_before_publish`.
 - `reference_url` ou `reference_file`: opcional.
@@ -71,11 +71,12 @@ Ver `references/claude-contract.md` e `references/stack.md`.
 - Criar aplicação Remotion em workspace isolado; elementos reproduzíveis por frame, assets reaproveitáveis, composições 1080x1920, FPS 30 padrão. GSAP apenas se sua timeline for renderizável/determinística por frame; preferir `interpolate`, `spring` e primitives Remotion.
 - `Three.js` apenas se a cena realmente exigir 3D e testes confirmarem renderização consistente.
 - Voz TTS em serviço configurado e autorizado; vozes não devem imitar pessoas reais sem consentimento. Legendas baseadas nos tempos reais do áudio; separar vozes/músicas por trilha. Usar somente SFX/música licenciados ou próprios.
+- Efeito sonoro por cena: tocar o `sfx` do storyboard no quadro em que a ação acontece, mais baixo que a voz (volume 0.35). Som sem ação na tela sai. Ver `references/efeitos-sonoros.md`.
 - Gerar prévia de baixa resolução, depois render MP4 H.264 + AAC, `yuv420p`, 1080x1920, 30 FPS, `-movflags +faststart`; se áudio indisponível, parar etapa, não declarar entrega final silenciosa.
 - Executar `scripts/check_media.py` em cada versão e armazenar relatório; corrigir o que for comprovadamente falho.
 
 ### 4. QA e adaptações por rede
-- Verificar: duração vs roteiro, dimensões, áudio presente, sincronismo, finalização, ausência de quadros pretos inesperados, textos dentro da área segura, legendas legíveis, direitos de assets e consistência do personagem.
+- Verificar: cada `sfx` toca junto da ação e não cobre a voz; duração vs roteiro, dimensões, áudio presente, sincronismo, finalização, ausência de quadros pretos inesperados, textos dentro da área segura, legendas legíveis, direitos de assets e consistência do personagem.
 - Checklist visual por amostras de frames; inspeção automática não substitui toda a revisão humana.
 - Uma master vertical e variantes por plataforma quando necessário. Títulos, descrições, hashtags, capa e configurações de privacidade específicos; considerar regras de duração e elegibilidade de Shorts vigentes na data da publicação.
 - Exportar `publish_manifest.json` a partir do template de exemplos. Status inicial `draft`, nunca `published`.
@@ -110,6 +111,8 @@ Parâmetros configuráveis: `max_cost_per_video`, `max_llm_turns_per_video`, `ma
 - `references/codex-contract.md` — contrato do roteirista
 - `references/claude-contract.md` — contrato do animador
 - `references/publishing.md` — publicação com governança
+- `references/efeitos-sonoros.md` — quais sons usar, quando e em que volume
+- `references/tech-em-obras.md` — estilo de tecnologia com humor seco
 - `references/installation.md` — instruções de uso em OpenBot
 - `schemas/storyboard.schema.json` — contrato estruturado
 - `scripts/validate_storyboard.py` — validação básica offline

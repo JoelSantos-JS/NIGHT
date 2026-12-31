@@ -101,11 +101,12 @@ async function startAssetServer(props, silentWavPath) {
     imageUrl: registerLocal(scene.imageUrl),
     videoUrl: registerLocal(scene.videoUrl),
     audioUrl: registerLocal(scene.audioUrl),
+    ...(scene.sons ? { sons: scene.sons.map((som) => ({ ...som, url: registerLocal(som.url) })) } : {}),
   }));
 
   const baseVideoRoute = registerLocal(props.baseVideoUrl);
   let musicRoute = registerLocal(props.musicUrl);
-  const hasAnyAudio = mappedScenes.some((s) => Boolean(s.audioUrl)) || Boolean(musicRoute);
+  const hasAnyAudio = mappedScenes.some((s) => Boolean(s.audioUrl) || Boolean(s.sons?.length)) || Boolean(musicRoute);
   if (!hasAnyAudio && silentWavPath) {
     musicRoute = registerLocal(silentWavPath);
   }
@@ -166,6 +167,7 @@ async function startAssetServer(props, silentWavPath) {
       imageUrl: toUrl(s.imageUrl),
       videoUrl: toUrl(s.videoUrl),
       audioUrl: toUrl(s.audioUrl),
+      ...(s.sons ? { sons: s.sons.map((som) => ({ ...som, url: toUrl(som.url) })) } : {}),
     })),
   };
 

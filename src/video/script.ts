@@ -20,6 +20,7 @@ import {
   type ManifestProblem,
   type VideoManifest,
 } from './manifest.ts';
+import { dicaDeSons } from './sons.ts';
 import { resolveTemplateForStyle } from './templates.ts';
 
 export interface ScriptMessage {
@@ -105,6 +106,7 @@ export function buildScriptPrompt(input: GenerateManifestInput): ScriptMessage[]
         ...(template.id === 'stickman-2d'
           ? ['- Em cada cena stickman-2d, inclua "pose" e "expressao".']
           : []),
+        ...(template.motorPadrao === 'remotion' ? [`- ${dicaDeSons()}`] : []),
         '- A cena 1 deve abrir com gancho forte nos primeiros 3 segundos.',
         ...template.dicasDeRoteiro.map((dica) => `- ${dica}`),
       ];

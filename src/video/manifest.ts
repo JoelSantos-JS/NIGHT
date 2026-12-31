@@ -12,6 +12,7 @@
 
 import { createHash } from 'node:crypto';
 import { validateBrief, type IdiomaVideo, type VideoBrief } from './brief.ts';
+import { MAX_SONS_POR_CENA, SONS, ehSom, momentoDaPalavra, type SomDaCena } from './sons.ts';
 import {
   CAMPAIGN_VIDEO_MODES,
   FONT_MOODS,
@@ -73,6 +74,8 @@ export interface Scene {
   /** Vídeo-base próprio/licenciado por cena (modo overlay-proprio em campanhas). */
   videoBase?: string | null;
   videoStartSec?: number;
+  /** Efeitos sonoros; só o estúdio Remotion toca. */
+  sons?: SomDaCena[];
 }
 
 export interface VideoManifest {
@@ -168,6 +171,37 @@ function validateStyleRecipe(
     }
   }
   return out;
+}
+
+function validateSons(
+  raw: unknown,
+  campo: string,
+  erro: (campo: string, problema: string) => void,
+): SomDaCena[] | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (!Array.isArray(raw)) {
+    erro(campo, 'deve ser uma lista de sons');
+    return undefined;
+  }
+  if (raw.length > MAX_SONS_POR_CENA) erro(campo, `no máximo ${MAX_SONS_POR_CENA} sons por cena`);
+  const fracao = (valor: unknown): valor is number => typeof valor === 'number' && valor >= 0 && valor <= 1;
+  const sons: SomDaCena[] = [];
+  raw.forEach((item, i) => {
+    const c = `${campo}[${i}]`;
+    if (!isPlainObject(item)) { erro(c, 'som deve ser um objeto'); return; }
+    const { som, naPalavra, momento, volume } = item;
+    if (!ehSom(som)) { erro(`${c}.som`, `esperava um de: ${SONS.join(', ')}`); return; }
+    if (naPalavra !== undefined && typeof naPalavra !== 'string') erro(`${c}.naPalavra`, 'deve ser texto');
+    if (momento !== undefined && !fracao(momento)) erro(`${c}.momento`, 'deve ser número de 0 a 1');
+    if (volume !== undefined && !fracao(volume)) erro(`${c}.volume`, 'deve ser número de 0 a 1');
+    sons.push({
+      som,
+      ...(typeof naPalavra === 'string' ? { naPalavra } : {}),
+      ...(fracao(momento) ? { momento } : {}),
+      ...(fracao(volume) ? { volume } : {}),
+    });
+  });
+  return sons;
 }
 
 /** Objeto simples: sem array, sem null e sem classe — só o que vem do JSON. */
@@ -418,6 +452,8 @@ export function validateManifest(
         erro(`${campo}.videoStartSec`, 'deve ser número maior ou igual a zero'); okCena = false;
       }
 
+      const sons = validateSons(item.sons, `${campo}.sons`, erro);
+
       if (okCena) {
         cenas.push({
           n: n as number,
@@ -438,6 +474,7 @@ export function validateManifest(
           ...(cenario !== undefined ? { cenario: cenario as string } : {}),
           ...(sceneVideoBase !== undefined ? { videoBase: sceneVideoBase as string | null } : {}),
           ...(videoStartSec !== undefined ? { videoStartSec: videoStartSec as number } : {}),
+          ...(sons !== undefined ? { sons } : {}),
         });
         totalSeg += duracao as number;
       }
@@ -555,7 +592,17 @@ export function validateManifest(
       'videoBase sem confirmação de autoria/licença (defina videoBaseAutorizado: true apenas para vídeo próprio ou licenciado)',
     );
   }
+  // Mesma regra do agente para escolher o motor.
+  const usaRemotion = motorVisual === 'remotion' || (templateVisual !== undefined && motorVisual !== 'ffmpeg');
+  if (!usaRemotion && cenas.some((c) => c.sons?.length)) {
+    avisos.push('os sons das cenas não tocam no motor ffmpeg; escolha um templateVisual');
+  }
   for (const cena of cenas) {
+    for (const s of cena.sons ?? []) {
+      if (s.naPalavra !== undefined && momentoDaPalavra(cena.narracao, s.naPalavra) === null) {
+        avisos.push(`cena ${cena.n}: "${s.naPalavra}" não está na narração; o som ${s.som} entra por momento (padrão: começo da cena)`);
+      }
+    }
     for (const a of cena.afirmacoes) {
       if ((a.fonte === null || a.fonte.trim() === '') && !a.duvida) {
         avisos.push(`cena ${cena.n}: afirmação sem fonte e sem dúvida: "${resumir(a.texto)}"`);
@@ -622,6 +669,8 @@ export function estimateDuration(texto: string, idioma: IdiomaVideo): number {
 /**
  * Chave de cache por cena (base do V07): muda quando muda a narração, o prompt, o estilo,
  * o idioma, o formato ou a direção visual; as outras cenas mantêm a chave e não são regeradas.
+ * `sons` fica de fora de propósito: a chave também é a da narração, e mexer num efeito
+ * não pode pagar a voz de novo.
  */
 export function sceneCacheKey(scene: Scene, brief: VideoBrief): string {
   const temExtraVisual =

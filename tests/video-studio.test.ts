@@ -74,7 +74,7 @@ function manifestoStickman(jobId = 'video-stickman-1'): VideoManifest {
 }
 
 describe('registro de templates visuais (src/video/templates.ts)', () => {
-  test('lista os 9 templates base e resolve aliases comuns', () => {
+  test('lista os 10 templates base e resolve aliases comuns', () => {
     const ids = listVideoTemplates().map((t) => t.id);
     assert.deepEqual(ids, [
       'editorial-flow',
@@ -86,6 +86,7 @@ describe('registro de templates visuais (src/video/templates.ts)', () => {
       'cozy-story-16x9',
       'dark-philosophy-16x9',
       'psych-explainer-16x9',
+      'tech-em-obras',
     ]);
 
     assert.equal(getVideoTemplate('stickman-2d')?.imagens, 'none');

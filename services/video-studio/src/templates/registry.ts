@@ -14,6 +14,7 @@ import { EditorialFlowTemplate } from './EditorialFlowTemplate';
 import { MotionGraphicsTemplate } from './MotionGraphicsTemplate';
 import { PsychExplainerTemplate } from './PsychExplainerTemplate';
 import { StickmanTemplate } from './StickmanTemplate';
+import { TechEmObrasTemplate } from './TechEmObrasTemplate';
 
 export const TEMPLATE_REGISTRY: Readonly<Record<string, ComponentType<TemplateComponentProps>>> = {
   'stickman-2d': StickmanTemplate,
@@ -25,6 +26,7 @@ export const TEMPLATE_REGISTRY: Readonly<Record<string, ComponentType<TemplateCo
   'cozy-story-16x9': CozyStoryTemplate,
   'dark-philosophy-16x9': DarkPhilosophyTemplate,
   'psych-explainer-16x9': PsychExplainerTemplate,
+  'tech-em-obras': TechEmObrasTemplate,
 };
 
 export function resolveStudioTemplate(id: string): ComponentType<TemplateComponentProps> {

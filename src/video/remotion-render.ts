@@ -6,6 +6,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import type { VideoManifest } from './manifest.ts';
 import { buildSrt, type RenderPlan, type RenderResult } from './render.ts';
+import { VOLUME_SOM_PADRAO, caminhoDoSom, fracaoDoSom, gravarSons } from './sons.ts';
 import {
   getVideoTemplate,
   resolveTemplateForStyle,
@@ -36,6 +37,7 @@ export interface RemotionStudioScene {
   videoUrl?: string | null;
   videoStartSec?: number;
   audioUrl?: string | null;
+  sons?: { url: string; emSec: number; volume: number }[];
   cta?: boolean;
 }
 
@@ -64,6 +66,11 @@ export interface RemotionRenderOptions {
 }
 
 const DEFAULT_STUDIO_DIR = resolve(import.meta.dirname, '..', '..', 'services', 'video-studio');
+
+/** Pasta dos efeitos, ao lado do vídeo. */
+function pastaDosSons(plan: RenderPlan): string {
+  return join(dirname(plan.outPath), 'sons');
+}
 
 /** Monta o JSON de props consumido pelo Composition do Remotion. */
 export function buildRemotionProps(plan: RenderPlan, manifest: VideoManifest): RemotionStudioProps {
@@ -122,6 +129,15 @@ export function buildRemotionProps(plan: RenderPlan, manifest: VideoManifest): R
       ...(origem?.pose !== undefined ? { pose: origem.pose } : {}),
       ...(origem?.expressao !== undefined ? { expressao: origem.expressao } : {}),
       ...(origem?.cenario !== undefined ? { cenario: origem.cenario } : {}),
+      ...(origem?.sons?.length
+        ? {
+            sons: origem.sons.map((s) => ({
+              url: caminhoDoSom(pastaDosSons(plan), s.som),
+              emSec: fracaoDoSom(s, origem.narracao) * scene.durationSec,
+              volume: s.volume ?? VOLUME_SOM_PADRAO,
+            })),
+          }
+        : {}),
       ...(template.id === 'ad-creative' && idx === totalCenas - 1 ? { cta: true } : {}),
     };
   });
@@ -182,6 +198,7 @@ export async function renderWithRemotion(
   await writeFile(plan.subtitlesPath, buildSrt(plan), 'utf8');
   await mkdir(dirname(plan.outPath), { recursive: true });
 
+  await gravarSons(pastaDosSons(plan), manifest.cenas.flatMap((c) => c.sons?.map((s) => s.som) ?? []));
   const props = buildRemotionProps(plan, manifest);
   const propsPath = propsPathPara(plan.outPath);
   await writeFile(propsPath, `${JSON.stringify(props, null, 2)}\n`, 'utf8');

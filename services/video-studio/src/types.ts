@@ -8,6 +8,7 @@ export type VisualTemplateId =
   | 'cozy-story-16x9'
   | 'dark-philosophy-16x9'
   | 'psych-explainer-16x9'
+  | 'tech-em-obras'
   | string;
 
 export type SceneTransition = 'cut' | 'fade' | 'slide' | 'zoom';
@@ -36,6 +37,7 @@ export interface StudioScene {
   videoUrl?: string | null;
   videoStartSec?: number;
   audioUrl?: string | null;
+  sons?: { url: string; emSec: number; volume: number }[];
   cta?: boolean;
 }
 

@@ -7,7 +7,7 @@
     "job_id":{"type":"string","minLength":1},
     "title":{"type":"string","minLength":1},
     "language":{"type":"string"},
-    "style":{"enum":["stickman-2d","motion-graphics","3d-stylized"]},
+    "style":{"enum":["stickman-2d","motion-graphics","3d-stylized","tech-em-obras"]},
     "duration_seconds":{"type":"number","exclusiveMinimum":0,"maximum":180},
     "fps":{"type":"integer","minimum":24,"maximum":60},
     "width":{"type":"integer","minimum":720},
@@ -17,7 +17,11 @@
       "properties":{
         "id":{"type":"string"},"start_seconds":{"type":"number","minimum":0},"end_seconds":{"type":"number","exclusiveMinimum":0},
         "visual":{"type":"string"},"action":{"type":"string"},"voiceover":{"type":"string"},"onscreen_text":{"type":"string"},
-        "assets":{"type":"array","items":{"type":"string"}},"transition":{"type":"string"}
+        "assets":{"type":"array","items":{"type":"string"}},"transition":{"type":"string"},
+        "sfx":{"type":"array","maxItems":4,"items":{"type":"object","required":["sound","at_seconds"],"properties":{
+          "sound":{"enum":["whoosh","pop","clique","teclado","erro","sino","impacto","subida","risco","caixa","glitch","trombone"]},
+          "at_seconds":{"type":"number","minimum":0},"volume":{"type":"number","minimum":0,"maximum":1}
+        }}}
       },"additionalProperties":true
     }}
   },"additionalProperties":true

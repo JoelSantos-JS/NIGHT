@@ -1,0 +1,63 @@
+{
+ "historico": [
+  {
+   "id": "1f2f0c9f-15d2-4139-acde-35999851b723",
+   "pedido": "Consertar\n  a tela detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe ",
+   "tamanho": "pequena",
+   "motivo": "Parada pelo dono.",
+   "arquivos": [],
+   "motor": "codex",
+   "retomada": true
+  },
+  {
+   "id": "debee01d-eea4-44cc-899b-245f1f67c8a4",
+   "pedido": "Antiga",
+   "tamanho": "pequena",
+   "motivo": "Parada pelo dono.",
+   "arquivos": [],
+   "motor": "codex"
+  }
+ ],
+ "fila": [
+  {
+   "bot": "lider",
+   "canal": "bot:lider",
+   "fio": null,
+   "id": "792779d2-6c74-4632-8d6c-7701a722d168",
+   "tamanho": "pequena",
+   "pedido": "Em curso",
+   "criada": 1798760047127,
+   "etapa": "fila",
+   "dele": true,
+   "voltas": 0,
+   "revisoes": 0,
+   "resumo": "",
+   "problemas": "",
+   "motor": "codex",
+   "arquivos": []
+  },
+  {
+   "bot": "lider",
+   "canal": "bot:lider",
+   "fio": null,
+   "id": "e351bba2-f068-453e-a386-d8f38ef36d2c",
+   "tamanho": "pequena",
+   "pedido": "Consertar\n  a tela detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe detalhe ",
+   "criada": 1798760047149,
+   "etapa": "fila",
+   "dele": true,
+   "voltas": 0,
+   "revisoes": 0,
+   "resumo": "",
+   "problemas": "Parada anterior: Parada pelo dono.",
+   "motor": "codex",
+   "arquivos": []
+  }
+ ],
+ "tempos": {
+  "pequena": [],
+  "media": [],
+  "grande": []
+ },
+ "medicoes": []
+}
