@@ -4,16 +4,29 @@
 import { medirOperacao } from '../app/operacao.ts';
 import { setImmediate as ceder } from 'node:timers/promises';
 import { createHash, randomUUID } from 'node:crypto';
+import { mkdir, open, rename, rm, rmdir } from 'node:fs/promises';
 import { copyFileSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Anexo } from './store.ts';
+import { Miniaturas } from './miniaturas.ts';
 
+// A rota de convidados ainda recebe um Buffer inteiro, com seu limite original.
 export const MAX_ANEXO = 25 * 1024 * 1024;
+export const MAX_ANEXO_FLUXO = 100 * 1024 * 1024;
+export const MAX_ANEXOS_MENSAGEM = 10;
+export const LIMITE_ANEXOS = 'Cada mensagem pode ter até 10 anexos, somando no máximo 100 MiB.';
+export class AnexoGrande extends Error {
+  constructor() { super(LIMITE_ANEXOS); }
+}
+export function conferirAnexos(anexos: Anexo[]) {
+  if (anexos.length > MAX_ANEXOS_MENSAGEM || anexos.reduce((s, a) => s + a.bytes, 0) > MAX_ANEXO_FLUXO) throw new AnexoGrande();
+}
 const MAX_VERSAO = 10 * 1024 * 1024;
 const VERSOES = 20;
 
 const TIPOS: Record<string, string> = {
   '.weba': 'audio/webm', '.opus': 'audio/ogg',
+  '.mkv': 'video/x-matroska', '.m4v': 'video/mp4', '.avi': 'video/x-msvideo', '.flac': 'audio/flac', '.aac': 'audio/aac',
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.svg': 'image/svg+xml',
   '.mp4': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.m4a': 'audio/mp4',
   '.pdf': 'application/pdf', '.html': 'text/html; charset=utf-8', '.htm': 'text/html; charset=utf-8', '.md': 'text/markdown; charset=utf-8', '.txt': 'text/plain; charset=utf-8',
@@ -28,18 +41,55 @@ export interface ArquivoDoBot { bot: string; caminho: string; bytes: number; mud
 const recentes = (a: ArquivoDoBot, b: ArquivoDoBot) => b.mudouEm.localeCompare(a.mudouEm);
 
 export class Arquivos {
-  constructor(private readonly pasta: string, private readonly pastaDoBot: (bot: string) => string | null) {}
+  readonly miniaturas: Miniaturas;
+  constructor(private readonly pasta: string, private readonly pastaDoBot: (bot: string) => string | null) {
+    this.miniaturas = new Miniaturas(pasta);
+  }
 
   // ---------- O que o Joel manda ----------
 
+  private novoAnexo(nome: string): Anexo {
+    const limpo = path.basename(nome.replace(/\\/g, '/')).replace(/[\u0000-\u001f<>:"|?*]/g, '').slice(-120).replace(/^\.+|[. ]+$/g, '') || 'arquivo';
+    return { nome: limpo, arquivo: `${randomUUID()}/${limpo}`, tipo: tipoDe(limpo).split(';')[0]!, bytes: 0 };
+  }
   guardarAnexo(nome: string, dados: Buffer): Anexo {
     if (!dados.length) throw new Error('o arquivo veio vazio');
-    if (dados.length > MAX_ANEXO) throw new Error('arquivo grande demais (máximo 25 MB)');
-    const limpo = path.basename(nome.replace(/\\/g, '/')).replace(/[\u0000-\u001f<>:"|?*]/g, '').replace(/^\.+/, '').slice(-120) || 'arquivo';
-    const arquivo = `${randomUUID()}/${limpo}`;
-    mkdirSync(path.join(this.pasta, 'anexos', path.dirname(arquivo)), { recursive: true });
-    writeFileSync(path.join(this.pasta, 'anexos', arquivo), dados);
-    return { nome: limpo, arquivo, tipo: tipoDe(limpo).split(';')[0]!, bytes: dados.length };
+    if (dados.length > MAX_ANEXO) throw new Error('arquivo grande demais (máximo 25 MiB)');
+    const a = this.novoAnexo(nome);
+    const destino = path.join(this.pasta, 'anexos', a.arquivo);
+    mkdirSync(path.dirname(destino), { recursive: true });
+    writeFileSync(destino, dados);
+    return { ...a, bytes: dados.length };
+  }
+
+  async guardarAnexoEmFluxo(nome: string, fluxo: AsyncIterable<Uint8Array>, tamanho?: number): Promise<Anexo> {
+    if (tamanho !== undefined) {
+      if (!Number.isSafeInteger(tamanho) || tamanho < 0) throw new Error('tamanho inválido');
+      if (tamanho > MAX_ANEXO_FLUXO) throw new AnexoGrande();
+    }
+    const a = this.novoAnexo(nome);
+    const destino = path.join(this.pasta, 'anexos', a.arquivo);
+    const pasta = path.dirname(destino);
+    const parcial = path.join(pasta, '.parcial');
+    await mkdir(pasta, { recursive: true });
+    try {
+      const arquivo = await open(parcial, 'wx');
+      try {
+        for await (const parte of fluxo) {
+          a.bytes += parte.byteLength;
+          if (a.bytes > MAX_ANEXO_FLUXO) throw new AnexoGrande();
+          await arquivo.writeFile(parte);
+        }
+      } finally { await arquivo.close(); }
+      if (!a.bytes) throw new Error('o arquivo veio vazio');
+      if (tamanho !== undefined && a.bytes !== tamanho) throw new Error('o arquivo chegou incompleto');
+      await rename(parcial, destino);
+      return a;
+    } catch (erro) {
+      await rm(parcial, { force: true });
+      await rmdir(pasta);
+      throw erro;
+    }
   }
   caminhoDoAnexo(arquivo: string): string { return this.dentro(path.join(this.pasta, 'anexos'), arquivo); }
 

@@ -66,6 +66,8 @@ import { TelaAoVivo, type Captura } from './tela-ao-vivo.ts';
 import { maoDaqui, type Mao } from './computador.ts';
 import { EnsinoPorConversa } from './ensinar-conversando.ts';
 import { PEDIDO_DO_ENSINO } from './ensino.ts';
+import { segundosOciosos } from './acordado.ts';
+import { Turnos } from './turno.ts';
 import { Prazos } from './prazos.ts';
 import { JANELA_MEET, Meet, transcricao, type OpcoesDoMeet } from './meet.ts';
 import { CHAVE, Sites, type OpcoesDosSites } from './sites.ts';
@@ -185,6 +187,7 @@ export class Casa {
   readonly sites: Sites;
   readonly meet: Meet;
   readonly prazos: Prazos;
+  readonly turno: Turnos;
   private readonly ensinos = new Map<string, number>();
   readonly conversas: Conversas;
   readonly gatilhos: Gatilhos;
@@ -336,6 +339,7 @@ export class Casa {
       audioDoDono: (bot, arquivo) => this.conversas.audioDoDono(bot, arquivo),
       pastaFontes: o.data, buscarPagina: o.buscarPagina,
       botStore: o.botStore,
+      regrasAtuais: bot => o.regras.doBot(bot),
       entregar: (dados, pai, doDono) => this.entregas.entregar(dados, pai, doDono),
       ideias: new ColetorDeIdeias({ pasta: o.data, leitor: o.leitor, buscar: o.buscarPagina && (async url => (await o.buscarPagina!(url)).corpo) }),
       chrome: this.chrome,
@@ -437,7 +441,7 @@ Responda só com JSON: {"pediu": true} ou {"pediu": false}`));
       aoGuardar: (bot, m) => this.conversas.guardou(bot, m), aoPerguntar: (bot, ps) => this.conversas.perguntou(bot, ps),
       aoMostrar: async (bot, t, arqs, destino, tarefaId) => { const onde = await this.conversas.mostrar(bot, t, arqs, destino, tarefaId); if (onde) await this.avisar({ id: `mostra:${onde}`, tipo: 'bot', titulo: `${this.equipe.exibicao(bot) ?? nomeDoBot(bot)}: já dá para ver`, texto: t, onde }); return onde; },
       reforco: { nome: () => this.provedores.reforco()?.nome ?? null, pedir: (p) => this.provedores.pedir(p), pecas: new Reforcos(path.join(o.data, 'copys.json')) },
-      get sites() { return casa.sites; }, get meet() { return casa.meet; }, get prazos() { return casa.prazos; }, enderecoDoSite: (n) => this.enderecoDoSite(n), ...(o.tela === false ? {} : { tela: o.tela ?? maoDaqui() }),
+      get sites() { return casa.sites; }, get meet() { return casa.meet; }, get prazos() { return casa.prazos; }, get turno() { return casa.turno; }, enderecoDoSite: (n) => this.enderecoDoSite(n), ...(o.tela === false ? {} : { tela: o.tela ?? maoDaqui() }),
       ensino: {
         conversa: new EnsinoPorConversa(path.join(o.data, 'ensino.json')),
         aberto: (b) => Date.now() - (this.ensinos.get(b) ?? 0) < 3_600_000,
@@ -551,6 +555,27 @@ Responda só com JSON: {"pediu": true} ou {"pediu": false}`));
       if (r.isError) throw new Error(t.slice(0, 200) || 'o app respondeu com erro');
       return t;
     };
+    this.turno = new Turnos({
+      arquivo: path.join(o.data, 'turno.json'), quadro: o.botStore, orquestra: o.orquestra,
+      lider: () => this.principal.bot()?.nome ?? 'dr-night', existe: b => !!this.bot(b),
+      raiz: b => this.arquivos.raiz(b),
+      ocupado: b => !!this.conversas.ondeEsta(b) || o.orquestra.rodando().includes(b) || !!this.ligacao?.aberta()?.includes(b),
+      emUso: () => this.ocupada() || !!this.obras?.ver().length, ocioso: segundosOciosos,
+      aoMudar: () => this.eventos.emitir({ tipo: 'mudou', o: 'turno' }),
+      entregar: async (t, origem, aviso) => {
+        const id = 'turno:' + t.id;
+        const { canal, bot, fio } = origem;
+        const mostras = t.itens.flatMap(i => i.arquivos?.length
+          ? [{ bot: i.bot, texto: i.titulo, arquivos: i.arquivos.slice(0, 3).map(a => a.caminho), em: i.terminou ?? t.ate }] : []);
+        const m = await this.store.criarMensagem({ canal, autor: bot, fio, texto: t.relatorio!, anexos: [], meta: { turno: t.id, mostras } }, id);
+        if (!m.repetida) this.eventos.emitir({ tipo: 'mensagem', canal, id });
+        // O turno só tira da lista o que foi até o fim: se o programa caiu no meio, o aviso sai de novo.
+        const espera = t.itens.filter(i => i.estado === 'esperando').map(i => i.titulo + ': ' + (i.decisao ?? '').replaceAll('\n', ' ').slice(0, 120));
+        const feitas = t.itens.filter(i => i.estado === 'pronto').map(i => i.titulo);
+        await this.avisar({ id, titulo: aviso, texto: [...espera, ...feitas].join('\n'), tipo: 'bot', onde: canal });
+      },
+    });
+    this.aprovacoes.esperarTurno = (id, resumo, espera) => this.turno.esperar(id, resumo, espera);
     this.prazos = new Prazos({ arquivo: path.join(o.data, 'prazos.json'), impede, pedir: (b, t, p, d) => this.pedirPorFora(b, t, p, d), aoMudar: () => this.eventos.emitir({ tipo: 'mudou', o: 'rotinas' }) });
     this.vigias = new Vigias({
       arquivo: path.join(o.data, 'vigias.json'), impede, pausado: b => this.conversas.pausado(b), pedir: async (bot, t, p, d) => {
@@ -756,7 +781,7 @@ Responda só com JSON: {"mandou": true} ou {"mandou": false}`));
       g.aoLimite = (motor, id, mensagem, obra) => { contas.limite(id, contas.lerLimite(mensagem) ?? (obra ? new Date(Date.now() + 900_000) : undefined)); return contas.escolher(motor) !== null; };
     }
     g.provedor = (nome) => this.provedores.endereco(nome);
-    g.esperando = (bot) => this.aprovacoes.esperandoDe(bot);
+    g.esperando = (bot, tarefaId) => this.aprovacoes.esperandoDe(bot, tarefaId);
     g.passoNaVoz = (bot, nome) => this.conversas.passoNaVoz(bot, nome);
     g.aoRetomar = () => this.conversas.retomou();
     g.mcpVoz = (token, pedido) => this.porta.atender(token, pedido);
@@ -869,13 +894,14 @@ Responda só com JSON: {"mandou": true} ou {"mandou": false}`));
   /** O que roda sozinho: vigias e a ronda. Só na janela com a trava. */
   iniciarSozinhos(aoRetomar?: (n: number) => Promise<void>): void {
     this.obras?.iniciar();
+    this.turno.iniciar();
     this.entregas.retomar();
     const impede = async () => (await this.o.agenda.pausadaTudo()) ? 'pausado' : await this.o.teto?.() ?? null;
     void this.porta.retomarTurmas(impede, (bot, desde) => this.conversas.podeSeguir(bot, desde))
       .catch((e: Error) => console.error(`[turma] ${e.message}`));
     void this.conversas.retomar(impede).then(aoRetomar).catch((e: Error) => console.error(`[retomar] ${e.message}`));
     this.vigias.iniciar(); this.prazos.iniciar(); this.paineis.iniciar(); if (process.env.NIGHT_RONDA !== 'off') { this.ronda.iniciar(); this.estudo.iniciar(); this.revisao.iniciar(); } }
-  async fechar(): Promise<void> { this.somAoVivo.parar(); this.entregas.parar(); await this.whatsapp.fechar(); this.soltarNomes(); this.chrome.parar(); this.telaAoVivo.parar(); this.porta.pararCodigo(); await this.obras?.fechar(); this.vigias.parar(); this.prazos.parar(); this.paineis.parar(); this.ronda.parar(); this.estudo.parar(); this.revisao.parar(); this.meet.sair(); this.contaDaVoz.parar(); await this.garimpo.fechar(); this.conversas.parar(); this.conectores.fechar(); await this.navegadores?.fecharTudo(); this.soltarAvisos(); await this.store.close(); }
+  async fechar(): Promise<void> { await this.turno.fechar(); this.somAoVivo.parar(); this.entregas.parar(); await this.whatsapp.fechar(); this.soltarNomes(); this.chrome.parar(); this.telaAoVivo.parar(); this.porta.pararCodigo(); await this.obras?.fechar(); this.vigias.parar(); this.prazos.parar(); this.paineis.parar(); this.ronda.parar(); this.estudo.parar(); this.revisao.parar(); this.meet.sair(); this.contaDaVoz.parar(); await this.garimpo.fechar(); this.conversas.parar(); this.conectores.fechar(); await this.navegadores?.fecharTudo(); this.soltarAvisos(); await this.store.close(); }
 
   private async escolher(texto: string, bots: Bot[]): Promise<string[]> {
     const r = await this.o.perguntar!(`Escolha quem responde a mensagem num grupo. Só os bots abaixo existem.

@@ -1,8 +1,21 @@
 // Início: o que espera por você, quem trabalha agora e o que vem a seguir.
-import { h, ler, fazer, postar, estado, acao, avatar, cabeca, duracao, vazio, quando, area, texto, trocar, janela, nomeDe, markdown } from './nucleo.js';
+import { h, ler, fazer, postar, estado, acao, avatar, cabeca, duracao, vazio, quando, area, texto, trocar, janela, nomeDe, markdown, hora, icone } from './nucleo.js';
 import { app, resumo, faseDe } from './app.js';
 import { compositor, EXEMPLOS } from './conversa.js';
 import { conviteDaManha } from './rotinas.js';
+
+export const TURNO_LIDO = 'night-turno-lido';
+function cartaoDoTurno(t) {
+  if (!t) return null;
+  const marcado = t.estado === 'marcado', andando = t.estado === 'andando';
+  if (!marcado && !andando && (!t.relatorio || localStorage.getItem(TURNO_LIDO) === t.id)) return null;
+  const decisoes = t.itens.filter(i => i.decisao || i.estado === 'esperando').length;
+  return h('a.lin.tn-cartao', { href: '#/turno' }, icone('turno'), h('span.lin-t',
+    h('strong', marcado || andando ? 'Turno da noite' : 'Relatório da manhã'),
+    h('span.sub', marcado ? ['Marcado', ' · ', hora(t.inicio), ' → ', hora(t.ate)]
+      : andando ? ['Em andamento até', ' ', hora(t.ate)] : 'Turno da noite',
+    decisoes ? [' · ', h('span.tn-pede', 'Para você decidir', ' · ', decisoes)] : null)), icone('volta'));
+}
 
 const DIAS = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
 /** O próximo horário de uma rotina, a partir de agora. */
@@ -71,6 +84,13 @@ function pendencias(i, atualizar) {
 
 export async function inicio(v) {
   let relogio = null; let caixa = null;
+  const turno = h('div');
+  let versao = 0;
+  const atualizarTurno = async () => {
+    const vez = ++versao;
+    const dados = await ler('turno').catch(() => null);
+    if (dados && vez === versao && v.isConnected) trocar(turno, cartaoDoTurno(dados.turno));
+  };
   const pinta = async () => {
     if (v.contains(document.activeElement) && /TEXTAREA|INPUT/.test(document.activeElement.tagName)) return;
     const [i, e, c] = await Promise.all([ler('inicio'), estado(), ler('comeco')]);
@@ -91,7 +111,7 @@ export async function inicio(v) {
       pendOb.map((p) => h('article.pede', h('span.olho', 'OpenBot'), h('h3', p.agente), h('p.sub', p.texto), p.tipo === 'aprovacao' ? h('div.acoes', ...[['Aceitar', 'accept', 'b.forte'], ['Recusar', 'decline', 'b']].map(([t, d, c]) => acao(c, t, async () => { const r = await postar('/api/openbot/responder', { agenteId: p.agenteId, pedidoId: p.id, decisao: d }); pinta(); return r; }))) : h('p.sub', 'Responda no OpenBot.')))) : null;
     trocar(v, h('div.pedir', chefe ? avatar(chefe, 'grande', faseDe(chefe.nome)) : null, h('h1', chefe ? `${ola} O que vamos resolver?` : ola), h('p.sub', chefe ? 'Peça do seu jeito. O Dr. Lune faz, ou passa para quem é bom nisso.' : 'Escolha com quem falar.'),
       caixa?.e, h('div.chips', chefe ? EXEMPLOS.map((t) => h('button.chip', { type: 'button', onclick: () => { const ta = caixa.e.querySelector('textarea'); ta.value = t; ta.focus(); ta.dispatchEvent(new Event('input')); } }, t)) : null, h('a.chip', { href: '#/comeco' }, 'Começar com um passo a passo'))),
-      pedidos,
+      turno, pedidos,
       pendencias(i, de()),
       conviteDaManha(i.resumoManha, pinta),
       i.paineis?.length ? h('section.bloco', h('div.bloco-t', h('h2', 'Painéis')), i.paineis.map((p) => h('a.lin', { href: `#/arquivo/${p.bot}/${p.arquivo.split('/').map(encodeURIComponent).join('/')}` }, avatar(app.bot(p.bot), 'p'), h('span.lin-t', h('strong', p.nome), h('span.sub', p.erro ? 'Uma fonte não respondeu' : p.atualizado ? `Atualizado ${quando(p.atualizado)}` : 'Ainda sem dado'))))) : null,
@@ -115,8 +135,13 @@ export async function inicio(v) {
         h('section.quadro', h('h2', 'Tarefas'), i.tarefas.aFazer || i.tarefas.paradas ? [h('a.lin', { href: '#/tarefas' }, h('span.lin-t', `${i.tarefas.aFazer} a fazer`)), i.tarefas.paradas ? h('a.lin', { href: '#/tarefas' }, h('span.lin-t', `${i.tarefas.paradas} parada${i.tarefas.paradas > 1 ? 's' : ''}`)) : null] : h('p.sub', 'Nenhuma tarefa aberta.'))));
   };
   await pinta();
+  atualizarTurno();
   relogio = setInterval(() => { for (const t of v.querySelectorAll('.tempo')) t.textContent = duracao(t.dataset.desde); }, 1000);
   const volta = setInterval(() => { if (document.visibilityState === 'visible') pinta().catch(() => {}); }, 15_000);
   let espera = null;
-  return { ouvir: (e) => { if (e.tipo === 'vivo') return; clearTimeout(espera); espera = setTimeout(() => pinta().catch(() => {}), 400); }, sair: () => { caixa?.sair(); clearInterval(relogio); clearInterval(volta); clearTimeout(espera); } };
+  return { ouvir: (e) => {
+    if (e.tipo === 'mudou' && e.o === 'turno') return atualizarTurno();
+    if (e.tipo === 'vivo') return;
+    clearTimeout(espera); espera = setTimeout(() => pinta().catch(() => {}), 400);
+  }, sair: () => { caixa?.sair(); clearInterval(relogio); clearInterval(volta); clearTimeout(espera); } };
 }

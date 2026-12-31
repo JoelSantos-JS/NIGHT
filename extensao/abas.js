@@ -158,6 +158,11 @@ export class Abas {
     const { tabs } = this.api;
     if (d.acao === 'ver') return { ok: true, texto: 'Abas DarkLune: ' + ([...this.ids].join(', ') || 'nenhuma') };
     if (d.acao === 'pegar') return this.pegar(d);
+    // Quem fecha a aba à mão enquanto a extensão dorme não avisa ninguém: um número morto prendia todo "abrir".
+    if (d.acao === 'abrir' && d.aba === undefined) for (const morta of [...this.ids].reverse()) {
+      if (await tabs.get(morta).then(() => true, () => false)) break;
+      this.soltar(morta);
+    }
     const atual = [...this.ids].at(-1);
     const id = d.aba ?? atual;
     if (d.acao === 'abrir' && id === undefined) return this.abrir(d.endereco, undefined, true, d.observar);

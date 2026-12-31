@@ -1034,6 +1034,7 @@ export async function startNightServer(deps: ServerDeps, opts: ServerOptions = {
     if (url.pathname === '/' && req.method === 'GET') return enviar(res, 302, 'text/plain', '', { Location: '/painel' });
     if (url.pathname === '/painel' && req.method === 'GET') return enviar(res, 200, 'text/html; charset=utf-8', paginaDoPainel(token, { sair: Boolean(publico) }), { 'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; frame-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'" });
     const daTela = req.method === 'GET' ? arquivoDaTela(url.pathname) : null;
+    if (daTela && req.headers['if-none-match'] === daTela.extra.ETag) return enviar(res, 304, daTela.tipo, '', daTela.extra);
     if (daTela) return enviar(res, 200, daTela.tipo, daTela.corpo, daTela.extra);
     if (deps.casa && await rotaDaCasa(deps.casa, req, res, url, { tokenVale: (t) => tokenConfere(t, token), local: !publico, endereco: !publico && host.startsWith('localhost') ? `http://${host}` : endereco })) return;
     if (url.pathname === '/icone.svg' && req.method === 'GET') return enviar(res, 200, 'image/svg+xml', ICONE_NIGHT);

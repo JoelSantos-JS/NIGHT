@@ -1,10 +1,21 @@
 // O gravador só recebe uma faixa sua. Na ligação ela é uma cópia que nunca vai ao WebRTC.
 import { $, h, recado, subir } from './nucleo.js';
 
+export function erroDosAnexos(itens, novos = [], reserva = 0, convidado = false) {
+  const bytes = [...itens, ...novos].map(a => a.size ?? a.bytes ?? a.anexo?.bytes ?? 0);
+  if (convidado && bytes.some(n => n > 25 * 1024 * 1024)) return 'Cada arquivo pode ter até 25 MiB.';
+  if (bytes.length + reserva > 10 || bytes.reduce((s, n) => s + n, 0) > 100 * 1024 * 1024)
+    return 'Cada mensagem pode ter até 10 anexos, somando no máximo 100 MiB.';
+}
+
 export function prepararAnexo(arquivo, atualizar) {
-  const a = { nome: arquivo.name || 'imagem.png' };
+  const a = { nome: arquivo.name || 'imagem.png', bytes: arquivo.size };
   a.subir = () => {
-    a.espera = subir(arquivo).then(anexo => { a.anexo = anexo; }, e => { a.erro = e.message; }).then(atualizar);
+    a.erro = erroDosAnexos([], [arquivo]);
+    if (a.erro) { a.espera = Promise.resolve(); return; }
+    const controle = new AbortController();
+    a.cancelar = () => controle.abort();
+    a.espera = subir(arquivo, controle.signal).then(anexo => { a.anexo = anexo; }, e => { a.erro = e.message; }).then(atualizar);
   };
   a.subir();
   return a;
@@ -17,6 +28,7 @@ export function gravado(arquivo) {
 }
 
 export function liberar(a) {
+  if (!a.anexo) a.cancelar?.();
   if (a.tocador) { a.tocador.pause(); URL.revokeObjectURL(a.tocador.src); }
 }
 

@@ -20,10 +20,13 @@ export function respostaDoNao(r: Exclude<Decisao, 'sim'>, semNota = 'Não tente 
 }
 
 export class Aprovacoes {
+  esperarTurno?: (tarefaId: string, resumo: string, espera: Promise<Decisao>) => Promise<Decisao>;
   aoDecidir?: (a: Aprovacao, nota: string) => void;
   private readonly esperando = new Map<string, (sim: boolean, nota: string) => void>();
   private readonly pedidos = new Map<string, Aprovacao>();
   private readonly rascunhos = new Map<string, Rascunho>();
+  /** Cartões do turno da noite: não param o relógio da conversa que o mesmo bot tem com o dono. */
+  private readonly doTurno = new Map<string, string>();
   /** Ferramentas que o Joel liberou até o fim de uma resposta, pelo sinal daquela rodada. */
   private readonly liberadas = new WeakMap<AbortSignal, Set<string>>();
   private readonly sinais = new Map<string, AbortSignal>();
@@ -59,13 +62,13 @@ export class Aprovacoes {
     // Liberada para este pedido: roda já, e fica no histórico como as outras.
     if (sinal && !sinal.aborted && this.liberadas.get(sinal)?.has(p.ferramenta)) { await this.store.decidirAprovacao(a.id, 'sim'); return 'sim'; }
     this.eventos.emitir({ tipo: 'mudou', o: 'aprovacoes' });
-    return new Promise((ok) => {
+    const espera = new Promise<Decisao>((ok) => {
       const fim = (r: Decisao) => {
         clearTimeout(t);
         clearTimeout(lembrete);
         sinal?.removeEventListener('abort', desistiu);
         this.esperando.delete(a.id);
-        this.pedidos.delete(a.id); this.rascunhos.delete(a.id); this.sinais.delete(a.id);
+        this.pedidos.delete(a.id); this.doTurno.delete(a.id); this.rascunhos.delete(a.id); this.sinais.delete(a.id);
         ok(r);
       };
       const vencer = () => { void this.expirar(a).catch(() => undefined); fim('venceu'); };
@@ -80,6 +83,10 @@ export class Aprovacoes {
       if (sinal?.aborted) vencer();
       else { sinal?.addEventListener('abort', desistiu, { once: true }); this.aoPedir?.(a); }
     });
+    if (!p.tarefaId || !this.esperarTurno) return espera;
+    const noTurno = this.esperarTurno(p.tarefaId, privado ? 'Mandar mensagem pelo WhatsApp' : a.resumo, espera);
+    if (noTurno !== espera && this.pedidos.has(a.id)) this.doTurno.set(a.id, p.tarefaId);
+    return noTurno;
   }
 
   /** Uma versão nova do mesmo recado tira da tela o cartão que ficou de um pedido anterior. */
@@ -96,7 +103,9 @@ export class Aprovacoes {
 
   /** O que dá para corrigir em cada pedido que espera. */
   rascunho(id: string): Rascunho | null { return this.rascunhos.get(id) ?? null; }
-  esperandoDe(bot: string): boolean { return this.doBot(bot).length > 0; }
+  esperandoDe(bot: string, tarefaId?: string): boolean {
+    return this.doBot(bot).some(a => { const t = this.doTurno.get(a.id); return !t || t === tarefaId; });
+  }
 
   /** `ateFim`: a mesma ferramenta não pergunta de novo até ele terminar esta resposta. `nota`: por que não, nas palavras do Joel; volta para o bot. */
   async decidir(id: string, sim: boolean, nota = '', corrigido?: Partial<Rascunho>, ateFim = false, peloDono = true): Promise<Aprovacao | null> {

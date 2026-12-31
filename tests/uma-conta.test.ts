@@ -92,3 +92,21 @@ test('uma conta admite só um fundo e no máximo 64 aguardam, sem barrar a voz',
     assert.equal(await v.usar({ ...fundo, tipo: 'voz' }, async () => 1), 1);
   } finally { soltar.resolve(); await Promise.all(pedidos); }
 });
+
+test('trabalho nascido na conversa não espera a reserva, anda ao lado de outros e passa na frente das rotinas', async () => {
+  const v = new Capacidade(() => 16 * 1024 ** 3, 4, 8, () => 8);
+  const soltar = Promise.withResolvers<void>(), ordem: string[] = [];
+  const guardado = { ...fundo, reserva: async () => ({ ate: Date.now() + 86_400_000, limite: 0 }) };
+  const fim = new AbortController();
+  const rotina = v.usar({ ...guardado, sinal: fim.signal }, async () => { ordem.push('rotina'); }).catch(() => {});
+  const partes = [1, 2, 3].map(n => v.usar({ ...guardado, tipo: 'pedido' as const }, async () => {
+    ordem.push('parte ' + n);
+    // A consulta feita por uma parte também não para na reserva.
+    if (n === 1) await v.ceder(() => v.usar(guardado, async () => { ordem.push('consulta'); }));
+    await soltar.promise;
+  }));
+  await new Promise(ok => setTimeout(ok, 30));
+  assert.deepEqual(ordem.sort(), ['consulta', 'parte 1', 'parte 2', 'parte 3']);
+  soltar.resolve(); await Promise.all(partes);
+  fim.abort(); await rotina;
+});

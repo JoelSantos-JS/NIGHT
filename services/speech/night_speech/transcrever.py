@@ -77,11 +77,18 @@ def som(arquivo: str):
 def local(arquivo: str, idioma: str | None, modelo: str) -> dict:
     from faster_whisper import WhisperModel
 
+    def abrir(nome: str):
+        # O modelo que já está no disco abre sem consultar a internet. Só o que falta é baixado.
+        try:
+            return WhisperModel(nome, device="cpu", compute_type="int8", cpu_threads=THREADS, local_files_only=True)
+        except (OSError, ValueError):
+            return WhisperModel(nome, device="cpu", compute_type="int8", cpu_threads=THREADS)
+
     try:
-        m = WhisperModel(modelo, device="cpu", compute_type="int8", cpu_threads=THREADS)
+        m = abrir(modelo)
     except (RuntimeError, MemoryError):
         modelo = "base"
-        m = WhisperModel(modelo, device="cpu", compute_type="int8", cpu_threads=THREADS)
+        m = abrir(modelo)
     segs, info = m.transcribe(som(arquivo), language=idioma, vad_filter=True, beam_size=5, condition_on_previous_text=False)
     out = [s for s in (segmento(x.start, x.end, x.text, x.avg_logprob, x.no_speech_prob) for x in segs) if s]
     return {"motor": f"faster-whisper:{modelo}", "idioma": info.language, "duracao": round(info.duration, 2), "segmentos": out}

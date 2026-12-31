@@ -147,7 +147,7 @@ describe('o principal no comando', () => {
     assert.match(m.texto, /Três caminhos/); assert.equal(c.chamadas.length, antes + 1);
     const s = c.chamadas.at(-1)!.sistema;
     for (const b of ['radar', 'marketing', 'produto', 'design', 'video']) assert.match(s, new RegExp(`- ${b}: `), 'ele conhece o time inteiro');
-    assert.match(s, /comandar o time, por conta própria/);
+    assert.match(s, /Time, por conta própria: time_ver/);
   });
 
   test('cria um bot sozinho, que já se apresenta; melhora bot e habilidade; tudo com desfazer', async () => {
@@ -354,7 +354,7 @@ describe('o principal no comando', () => {
       ficha = sistema; return pronto('Perguntei a todos.', mandar(['radar', 'marketing', 'produto', 'design', 'video'].map((para) => ({ para, tipo: 'opiniao', objetivo: 'o que você acha deste material?', arquivos: [arq] }))));
     };
     await c.conversar('bot:dr-night', 'joga isso pros bots e vê o que eles pensam'); await c.ate(() => volta);
-    assert.match(ficha, /"tipo": "opiniao"/); assert.equal(Object.keys(vistos).length, 5);
+    assert.match(ficha, /"tipo": ?"opiniao"/); assert.equal(Object.keys(vistos).length, 5);
     for (const [b, v] of Object.entries(vistos)) { assert.match(v, /quer a sua opinião/); assert.ok(v.includes(join(c.data, 'bots', 'dr-night')), `${b} pode abrir o arquivo`); assert.match(volta, new RegExp(`para o ${b}, vale[\\s\\S]*Segunda parte do ${b}`)); }
   });
 

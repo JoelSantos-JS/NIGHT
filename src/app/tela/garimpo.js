@@ -1,5 +1,5 @@
 // O motor pontua e separa as ofertas. A tela só filtra os grupos e mostra a conta.
-import { h, ler, fazer, acao, trocar, cabeca, vazio, texto, escolha, varias, confirmar, icone, semTraduzir, recado } from './nucleo.js';
+import { h, naVista, ler, fazer, acao, trocar, cabeca, vazio, texto, escolha, varias, confirmar, icone, semTraduzir, recado } from './nucleo.js';
 import { app } from './app.js';
 import { filtrarOfertas, lotesDeCartoes, nichosDe, primeiras } from './garimpo-filtro.js';
 import { abrirOferta, cartao, reais } from './garimpo-cartao.js';
@@ -12,7 +12,7 @@ export async function garimpo(v) {
   const assunto = texto('', { placeholder: 'Assunto ou frase de venda', 'aria-label': 'Assunto', maxLength: 200 });
   const buscas = escolha('8', [['8', '8 buscas, uns 8 min'], ['20', '20 buscas, uns 20 min'], ['40', '40 buscas, uns 40 min']], { 'aria-label': 'Tamanho do garimpo' });
   const onde = escolha('BR', [['BR', 'No Brasil'], ['PT,ES,IT,FR,MX,US', 'Em 6 países']], { 'aria-label': 'Onde procurar' });
-  const agora = h('div'); const gosto = h('details.quadro'); const achado = h('div.garimpo-achados'); const tela = h('img', { alt: 'A tela do garimpo, ao vivo', hidden: true });
+  const agora = h('div'); const gosto = h('details.quadro'); const achado = h('div.garimpo-achados'); const tela = h('img', { alt: 'A tela do garimpo, ao vivo', width: 300, height: 188, hidden: true });
   const pais = escolha('', [], { 'aria-label': 'País' });
   const lingua = escolha('', [], { 'aria-label': 'Língua' });
   const nicho = escolha('', [], { 'aria-label': 'Nicho' });
@@ -199,6 +199,6 @@ export async function garimpo(v) {
     if (id !== 'BR') onde.append(h('option', { value: id }, n));
   }
   pintaGosto(); await pintar();
-  const foto = async () => { while (vivo) { if (ANDANDO.includes(d.andamento.fase) && document.visibilityState === 'visible') { const r = await fetch('/api/casa/navegador-tela?bot=garimpo', { cache: 'no-store' }).catch(() => null); if (r?.ok && vivo) { const n = URL.createObjectURL(await r.blob()); tela.src = n; tela.hidden = false; const velha = url; url = n; if (velha) setTimeout(() => URL.revokeObjectURL(velha), 500); } } await new Promise((ok) => setTimeout(ok, 1500)); } }; foto();
+  const foto = async () => { while (vivo) { if (ANDANDO.includes(d.andamento.fase) && document.visibilityState === 'visible' && naVista(tela.parentElement)) { const r = await fetch('/api/casa/navegador-tela?bot=garimpo', { cache: 'no-store' }).catch(() => null); if (r?.ok && vivo) { const n = URL.createObjectURL(await r.blob()); tela.src = n; tela.hidden = false; const velha = url; url = n; if (velha) setTimeout(() => URL.revokeObjectURL(velha), 500); } } await new Promise((ok) => setTimeout(ok, 1500)); } }; foto();
   return { ouvir: (e) => { if (e.tipo === 'mudou' && e.o === 'garimpo') return pega().catch(() => {}); }, sair: () => { vivo = false; aberta?.fechar(); } };
 }

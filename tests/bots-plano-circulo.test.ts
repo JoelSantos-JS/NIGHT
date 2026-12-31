@@ -32,7 +32,7 @@ const conf = (bot: string, linhas: string[]) => conferirPorRegras({ bot: REGISTR
 describe('objetivo e checagens (item 5)', () => {
   test('o prompt pede a abertura e a resposta de cada checagem', () => {
     const p = promptDoBot(REGISTRO.bots.get('chefe')!, { pasta: '/t', skills: [] });
-    assert.match(p, /# Abertura\nAntes de começar[\s\S]*Objetivo:[\s\S]*Checagens:/);
+    assert.match(p, /# Abertura\nTexto curto[\s\S]*antes de começar[\s\S]*Objetivo:[\s\S]*Checagens:/);
     assert.match(p, /Checagem 1: sim ou não/);
     assert.ok(p.indexOf('# Abertura') < p.indexOf('# Resposta'));
   });

@@ -1,7 +1,11 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { availableParallelism, cpus, freemem } from 'node:os';
 
-type Tipo = 'voz' | 'dono' | 'fundo';
+/** 'pedido' é o trabalho em segundo plano que nasceu de uma conversa com o dono; 'fundo' é o que o programa começou sozinho. */
+type Tipo = 'voz' | 'dono' | 'pedido' | 'fundo';
+const ORDEM: Record<Tipo, number> = { voz: 0, dono: 0, pedido: 1, fundo: 2 };
+const atras = (t: Tipo) => t === 'pedido' || t === 'fundo';
+const MEMORIA_POR_PROCESSO = 384 * 1024 ** 2;
 export class EmReserva extends Error {}
 type Pedido = {
   conta: string; tipo: Tipo; sinal: AbortSignal; fila?: (motivo: string | null) => void;
@@ -31,7 +35,7 @@ function nucleosLivres() {
 // Além do fundo, uma vaga para a fala e outra para o chat, na máquina e em cada conta.
 function cabe(ativos: Pedido[], tipo: Tipo, fundo: number) {
   // A memória pode ter diminuído desde a entrada dos trabalhos de fundo.
-  if (tipo !== 'fundo' && !ativos.some(a => a.tipo === tipo)) return true;
+  if (!atras(tipo) && !ativos.some(a => a.tipo === tipo)) return true;
   const reserva = (t: Tipo) => Number(tipo !== t && !ativos.some(a => a.tipo === t));
   return ativos.length < fundo + 2 - reserva('voz') - reserva('dono');
 }
@@ -40,9 +44,30 @@ export class Capacidade {
   private ativos = new Set<Pedido>();
   private fila = new Set<Espera>();
   private timer?: NodeJS.Timeout;
+  private readonly chatsLivres = new Set<() => void>();
+  private vigia?: NodeJS.Timeout;
   private atual = new AsyncLocalStorage<Tipo | { tipo: Tipo; soltar(): void; voltar(): Promise<void> }>();
 
   constructor(private livre = freemem, readonly porConta = 4, private total = 8, private cpu = nucleosLivres, private agora = () => Date.now()) {}
+
+  /** Um processo a mais sem gastar as duas vagas reservadas para conversa e voz. */
+  podeAquecer() { return this.livre() >= 3 * MEMORIA_POR_PROCESSO; }
+
+  chatLivre(fechar: () => void) {
+    // A ordem de inserção é a ordem em que ficaram livres.
+    this.chatsLivres.delete(fechar);
+    this.chatsLivres.add(fechar);
+    this.vigia ??= setInterval(() => {
+      if (!this.podeAquecer()) this.chatsLivres.values().next().value?.();
+    }, 5000).unref();
+  }
+
+  retirarChatLivre(fechar: () => void) {
+    if (this.chatsLivres.delete(fechar) && !this.chatsLivres.size) {
+      clearInterval(this.vigia);
+      this.vigia = undefined;
+    }
+  }
 
   esperas() {
     const grupos = new Map<string, { motivo: string; quantidade: number; desde: number; ate?: number; id?: string; nome?: string }>();
@@ -71,11 +96,11 @@ export class Capacidade {
     if (!this.fila.size) return;
     // Estimativa de 384 MiB por processo. Releia mesmo sem nenhuma saída da fila.
     // Com o PC apertado passa um de cada vez: a fila anda devagar, mas não para.
-    const memoria = Math.floor(this.livre() / (384 * 1024 ** 2));
+    const memoria = Math.floor(this.livre() / MEMORIA_POR_PROCESSO);
     const pc = Math.min(this.total, Math.max(1, this.cpu() - 2));
     const limite = Math.min(pc, Math.max(1, memoria - 2));
     // Mantém a ordem entre pedidos da mesma prioridade, mesmo se a memória acabou de voltar.
-    for (const p of [...this.fila].sort((a, b) => Number(a.tipo === 'fundo') - Number(b.tipo === 'fundo'))) {
+    for (const p of [...this.fila].sort((a, b) => ORDEM[a.tipo] - ORDEM[b.tipo])) {
       if (p.sinal.aborted) continue;
       if (p.vence && p.vence <= this.agora()) {
         this.fila.delete(p);
@@ -85,7 +110,7 @@ export class Capacidade {
       const ativos = [...this.ativos];
       const motivo = p.ate && p.ate > this.agora() ? (p.limite ? 'Conta de IA no limite' : 'Saldo reservado para conversa e voz')
         : p.ocupada?.() ? 'Na fila pelo teto diário das rotinas'
-        : !cabe(ativos.filter(a => a.conta === p.conta), p.tipo, p.unica ? 1 : this.porConta) ? 'Na fila por vaga na conta de IA'
+        : !cabe(ativos.filter(a => a.conta === p.conta), p.tipo, p.unica && p.tipo === 'fundo' ? 1 : this.porConta) ? 'Na fila por vaga na conta de IA'
         : cabe(ativos, p.tipo, limite) ? null : limite < pc ? 'Na fila por memória livre' : 'Na fila por vaga no computador';
       if (!motivo) {
         this.fila.delete(p);
@@ -101,7 +126,7 @@ export class Capacidade {
 
   private entrar(p: Pedido & { desde: number }, reentrada = false) {
     p.sinal.throwIfAborted();
-    if (!reentrada && p.tipo === 'fundo' && [...this.fila].filter(f => f.tipo === 'fundo').length >= 64)
+    if (!reentrada && atras(p.tipo) && [...this.fila].filter(f => atras(f.tipo)).length >= 64)
       throw new Error('Fila de fundo cheia. Tente mais tarde.');
     return new Promise<void>((resolve, reject) => {
       const cancelar = () => {

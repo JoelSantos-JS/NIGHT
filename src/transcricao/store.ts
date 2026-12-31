@@ -10,10 +10,15 @@ import type { Criativo, Ponto } from './resumo.ts';
 
 /** O que o DarkLune viu no vídeo. */
 export interface Visual {
+  temVideo?: boolean;
+  /** Tem som, mas a transcrição falhou. Não é o mesmo que vídeo sem fala, e a próxima consulta tenta de novo. */
+  semOuvir?: boolean;
   formato?: string;
   largura?: number;
   altura?: number;
   cortes?: number;
+  /** Quando cada cena nova começa, em segundos. */
+  cenas?: number[];
   cortesPorMinuto?: number;
   quadros?: number;
   olho?: string;
@@ -103,13 +108,13 @@ export class MemoriaTranscricaoStore implements TranscricaoStore {
     const ps = palavras(texto);
     if (!ps.length) return [];
     const nota = (s: string) => { const w = palavras(s); return ps.filter((p) => w.some((x) => x.startsWith(p))).length; };
-    return [...this.itens.values()].filter((t) => t.estado === 'pronta')
+    return [...this.itens.values()].filter((t) => t.estado === 'pronta' && t.fonte !== 'arquivo')
       .map((t) => ({ t, n: nota(`${t.titulo} ${t.resumoPt} ${t.tags.join(' ')} ${t.uso} ${t.texto} ${t.textoTela}`) }))
       .filter((x) => x.n > 0).sort((a, b) => b.n - a.n).slice(0, limite)
       .map(({ t }) => ({ transcricao: t, trechos: (this.partes.get(t.id) ?? []).map((p) => ({ p, n: nota(p.texto) })).filter((x) => x.n > 0).sort((a, b) => b.n - a.n).slice(0, 3).map((x) => x.p).sort((a, b) => a.inicio - b.inicio) }));
   }
   async trechos(id: string, deS = 0, ateS = Infinity) { return (this.partes.get(id) ?? []).filter((p) => p.fim >= deS && p.inicio <= ateS); }
-  async recentes(limite = 20) { return [...this.itens.values()].sort((a, b) => b.numero - a.numero).slice(0, limite); }
+  async recentes(limite = 20) { return [...this.itens.values()].filter(t => t.fonte !== 'arquivo').sort((a, b) => b.numero - a.numero).slice(0, limite); }
 }
 
 const deLinha = (r: any): Transcricao => ({
@@ -175,7 +180,7 @@ export class PgTranscricaoStore implements TranscricaoStore {
   async buscar(texto: string, limite = 5) {
     const q = "websearch_to_tsquery('portuguese', $1) || websearch_to_tsquery('english', $1)";
     const { rows } = await this.pool.query(
-      `SELECT *, ts_rank(search, ${q}) AS nota FROM transcricoes WHERE estado = 'pronta' AND search @@ (${q})
+      `SELECT *, ts_rank(search, ${q}) AS nota FROM transcricoes WHERE estado = 'pronta' AND fonte <> 'arquivo' AND search @@ (${q})
        ORDER BY nota DESC, criado_em DESC LIMIT $2`, [texto, limite]);
     const out: Achado[] = [];
     for (const r of rows) {
@@ -192,7 +197,7 @@ export class PgTranscricaoStore implements TranscricaoStore {
     return rows.map((t) => ({ inicio: t.inicio_s, fim: t.fim_s, texto: t.texto, tipo: t.tipo }));
   }
   async recentes(limite = 20) {
-    const { rows } = await this.pool.query('SELECT * FROM transcricoes ORDER BY numero DESC LIMIT $1', [limite]);
+    const { rows } = await this.pool.query("SELECT * FROM transcricoes WHERE fonte <> 'arquivo' ORDER BY numero DESC LIMIT $1", [limite]);
     return rows.map(deLinha);
   }
 }

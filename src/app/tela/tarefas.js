@@ -99,7 +99,7 @@ export async function tarefas(v, [destino] = []) {
   const fichas = h('div.tf-filtros', { role: 'group', 'aria-label': 'Filtrar por bot' });
   const painel = h('dialog.tf-detalhe', { 'aria-label': 'Tarefa', oncancel: e => { e.preventDefault(); fechar(); } });
   const nova = () => acao('b.forte', [icone('mais'), 'Nova tarefa'], () => editar());
-  const topo = cabeca('Tarefas', null, nova());
+  const topo = cabeca('Tarefas', null, h('a.b.p', { href: '#/turno' }, icone('turno'), 'Turno da noite'), nova());
   trocar(v, h('div.tf-corpo', h('div.tf-principal', topo, fichas, lista), painel));
 
   function editar(t, passar = false) {

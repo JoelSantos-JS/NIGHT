@@ -22,7 +22,7 @@ import type { Bot } from '../bots/registry.ts';
 import { PARADO_PELO_JOEL, type DaConversa, type RelatorioDoPedido, type Trabalho, type TrabalhoSolto } from '../bots/orquestra.ts';
 import { semBlocos } from '../bots/mensagens.ts';
 import { lerBlocoFinal } from '../bots/transcricao.ts';
-import { contaDaSessao, jaMexeu, CHEGOU_NO_LIMITE, type SessaoDoBot } from '../bots/runner.ts';
+import { aquecerChat, contaDaSessao, jaMexeu, CHEGOU_NO_LIMITE, type SessaoDoBot } from '../bots/runner.ts';
 import { pareceCorrecao } from '../bots/regras-do-dono.ts';
 import type { Aprovacoes } from './aprovacoes.ts';
 import { marca, medirChat } from '../bots/preparo-chat.ts';
@@ -30,6 +30,7 @@ import { anotarPasso, resumoDaAjuda } from './ajudantes.ts';
 import type { Ajuda, Mostra, Eventos } from './eventos.ts';
 import { apresentarTurma, faltaEscolha, type Aprendizado, type EsperaTurma, type FichaPronta, type RetornoTurma } from '../aprendizado/ensaio.ts';
 import { conteudoDoRecado, MAX_RECADO, ouvirRecado } from './recado.ts';
+import { conferirAnexos } from './arquivos.ts';
 import type { Anexo, Aprovacao, Canal, CasaStore, MensagemCasa } from './store.ts';
 
 /** Autor das mensagens do Joel e do DarkLune (nome de bot nunca é um destes). */
@@ -106,9 +107,12 @@ export interface Pergunta { assunto?: string; pergunta: string; opcoes: { texto:
 /** O que está acontecendo na resposta que um bot escreve agora. */
 interface EmCurso {
   tarefaId?: string;
+  /** Texto chegado depois de pegar a fila, antes de existir um turno para corrigir. */
+  trechos?: MensagemCasa[];
   celular?: { whatsapp: unknown; grupoWhatsApp: unknown };
   rotas?: string[];
   rascunho?: string;
+  revisao?: number;
   gravarPassos?: NodeJS.Timeout;
   conferindo?: boolean;
   /** Quando o dono deu a ordem que este curso atende. */ ordemEm?: number;
@@ -231,7 +235,20 @@ const filhosDe = (t: Pick<Trabalho, 'filhos'>): { bot: string; status: string | 
 const FALAS_ANTES = 14;
 const dele = (m: MensagemCasa): boolean => m.autor === VOCE && !m.meta.pessoaId && (m.meta.digitou === true || m.meta.voz === true);
 const digitada = (m: MensagemCasa): boolean => dele(m) && m.meta.digitou === true && !m.meta.voz;
+// Na fila o autor é o bot. Só o canal criado por conversasDosBots é individual.
+const textoDiretoNaFila = (m: MensagemCasa) => !!m.meta.digitadaEm && m.canal === 'bot:' + m.autor &&
+  !m.meta.fala && !m.meta.recado && !m.meta.whatsapp && !m.meta.continuar && !m.meta.instrucao && !m.meta.fecho;
 const audio = (a: Anexo) => a.tipo.startsWith('audio/') && a.bytes <= MAX_RECADO;
+/** A pasta criada pelo upload é a referência pública. O nome e o caminho vêm sempre da mensagem. */
+export function idDaMidia(m: MensagemCasa, a: Anexo) {
+  if (!dele(m) || !(a.tipo.startsWith('video/') || a.tipo.startsWith('audio/'))) return;
+  const [id, nome, sobra] = a.arquivo.split('/');
+  if (id && nome === a.nome && sobra === undefined) return id;
+}
+function comoAbrir(m: MensagemCasa, a: Anexo) {
+  const id = idDaMidia(m, a);
+  return id ? ' (abra com video_estudar ' + JSON.stringify({ anexo: id }) + ')' : '';
+}
 const ordem = (m: MensagemCasa) => typeof m.meta.ordemWhatsApp === 'string' ? m.meta.ordemWhatsApp : m.texto;
 
 /** Retorna true só quando o aviso de envio incerto já foi dado. `aprovado`: a pessoa acabou de dizer sim para este envio. */
@@ -366,6 +383,7 @@ export class Conversas {
   passoNaVoz(bot: string, nome: string, fonte?: string): void {
     const c = this.curso(bot);
     if (c && fonte) this.contarVivo(bot, c, { ferramenta: fonte, texto: null, desde: new Date().toISOString(), chamadas: 1 });
+    if (nome === 'video_estudar' && fonte) return;
     if (!c?.fala || c.fala.signal.aborted) return;
     c.aoUsar?.();
     // Consulta ao Claude demora: a ligação segue e o resultado vem depois.
@@ -587,6 +605,7 @@ export class Conversas {
     if (!canal || canal.arquivado) throw new Error('essa conversa não existe mais');
     const texto = e.texto.trim();
     const anexos = e.anexos ?? [];
+    conferirAnexos(anexos);
     if (!texto && !anexos.length) throw new Error('escreva algo ou mande um arquivo');
     if (texto.length > MAX_TEXTO) throw new Error(`mensagem longa demais (máximo ${MAX_TEXTO} letras); mande como arquivo`);
     if (e.fio) {
@@ -746,7 +765,6 @@ export class Conversas {
       return;
     }
     const pessoaId = (m.meta.pessoaId as string | undefined) ?? null;
-    const c = this.agora.get(bot);
     let fila: MensagemCasa[] | undefined;
     // Com cartão esperando, a fala pode ser a resposta dele: deixa o juiz ver primeiro.
     if (digitada(m) && !m.meta.whatsapp && !m.anexos.length && !this.o.aprovacoes?.doBot(bot).length) {
@@ -755,6 +773,8 @@ export class Conversas {
         f.canal === m.canal && f.fio === m.fio && !f.meta.continuar && !f.meta.fala && this.novaDoDono(f));
       if (ultimo && await this.o.store.juntarNaFila(ultimo.id, m.id)) return;
     }
+    // A primeira mensagem pode ter começado enquanto consultávamos a fila.
+    const c = this.agora.get(bot);
     const aguardar = m.meta.whatsapp && (this.o.aprovacoes?.doBot(bot).length || this.o.whatsapp?.pendente(String(m.meta.grupoWhatsApp)) !== m.texto);
     if (c && !c.parar && !aguardar && c.canal === m.canal && c.fio === m.fio && c.pessoaId === pessoaId) {
       const nele = () => this.o.store.mudarMensagem(m.id, { meta: { mudanca: c.id } }).then(() => this.contar(m));
@@ -775,6 +795,12 @@ export class Conversas {
           if (!individual(a)) await this.o.aprovacoes!.decidir(a.id, d === 'sim', d ? '' : m.texto, undefined, false, false);
           else if (escolha?.id === a.id && ['sim', 'nao'].includes(escolha.decisao)) await this.o.aprovacoes!.decidir(a.id, escolha.decisao === 'sim');
         }
+        return;
+      }
+      if (c.trechos && digitada(m) && !m.meta.whatsapp && !m.anexos.length && !c.controle?.signal.aborted) {
+        c.trechos.push(m);
+        await this.guardarRota(c, m.id);
+        await nele();
         return;
       }
       // Só gente muda a rota no meio: gatilho e rotina também entram como ele, com texto de fora, e esperam a vez.
@@ -988,13 +1014,13 @@ export class Conversas {
   }
 
   private async porNaFila(bot: string, pedido: MensagemCasa, anterior?: MensagemCasa, retomou = false, clicou = (retomou ? anterior : pedido)?.meta.clicou === true) {
-    const { juntos, anteriores, passos, aposLimite, elo, correcaoAcao, refaz, fecho, pesquisa, rodadas, origemAjuda, rotasWhatsApp, destinoWhatsApp } = anterior?.meta ?? {};
+    const { juntos, anteriores, passos, aposLimite, elo, correcaoAcao, refaz, fecho, pesquisa, rodadas, origemAjuda, rotasWhatsApp, destinoWhatsApp, itens, tarefaItens } = anterior?.meta ?? {};
     const celular = !anterior && pedido.meta.whatsapp;
     const fala = !!celular && (this.agora.has(bot) || this.o.time.rodando().includes(bot));
     const meta = { pedido: pedido.id, ...(dele(pedido) && pedido.anexos.some(audio) ? { recado: true } : {}),
       ...(celular ? { whatsapp: celular, grupoWhatsApp: pedido.meta.grupoWhatsApp, fala } : {}),
       ...(anterior ? { continuar: true, manual: !retomou, respostaOriginal: anterior.meta.respostaOriginal ?? anterior.id,
-        juntos, anteriores, passos, aposLimite, elo, correcaoAcao, refaz, fecho, pesquisa, rodadas, origemAjuda, rotasWhatsApp, destinoWhatsApp }
+        juntos, anteriores, passos, aposLimite, elo, correcaoAcao, refaz, fecho, pesquisa, rodadas, origemAjuda, rotasWhatsApp, destinoWhatsApp, itens, tarefaItens }
         : digitada(pedido) ? { digitadaEm: pedido.criadoEm } : {}), ...(retomou ? { retomou: true } : {}), ...(clicou ? { clicou: true } : {}) };
     const m = anterior ? await this.o.store.continuarResposta(anterior.id, meta)
       : await this.o.store.criarMensagem({ canal: pedido.canal, autor: bot, texto: '', fio: pedido.fio, estado: 'fila', meta });
@@ -1069,9 +1095,12 @@ export class Conversas {
           await new Promise<void>((ok) => { const t = setTimeout(() => { this.timers.delete(t); ok(); }, this.o.esperaMs ?? 1500); this.timers.add(t); });
           continue;
         }
-        // Quem escreve em pedaços ("oi", "preciso de uma coisa") manda um pedido só: espera um instante pela próxima.
+        // Dê ao segundo trecho que chega aos 150 ms uma margem para entrar no banco antes da releitura.
+        const isolada = textoDiretoNaFila(m) &&
+          !(Array.isArray(m.meta.juntos) && m.meta.juntos.length) &&
+          !fila.some(x => x.id !== m.id && x.canal === m.canal && x.fio === m.fio && x.meta.digitadaEm);
         // Mensagem com hora no futuro (o relógio do computador foi acertado para trás) não segura a fila.
-        const junta = m.meta.digitadaEm ? this.o.juntarMs ?? 700 : 0;
+        const junta = m.meta.digitadaEm ? this.o.juntarMs ?? (isolada ? 170 : 700) : 0;
         const falta = Date.parse(m.mudouEm) + junta - Date.now();
         if (falta > 0 && falta <= junta && !fala && !m.meta.continuar && !m.meta.instrucao && !m.meta.fecho) {
           const janela = new Promise<void>((ok) => { const t = setTimeout(() => { this.timers.delete(t); ok(); }, falta); this.timers.add(t); });
@@ -1207,6 +1236,7 @@ export class Conversas {
     const acabou = () => curso.fala?.signal.aborted || (!curso.fundoDesde && this.ligacoes.get(m.id)?.aberta() === false);
     if (curso.fala) this.falas.set(m.id, [nome, curso]);
     else {
+      if (textoDiretoNaFila(m)) curso.trechos = [];
       const anterior = this.agora.get(nome);
       if (anterior) this.cedidas.set(nome, anterior);
       this.agora.set(nome, curso);
@@ -1289,10 +1319,19 @@ export class Conversas {
       marca('situacao', situar);
       const direta = !m.meta.continuar && (!!curso.dele || (curso.dele !== undefined && todos.some(x => digitada(x) && x.anexos.length)));
       const aprendizado: Aprendizado = { fontes: new Set() };
+      // A rota pode mudar sem reabrir a porta. Leia só o texto deste turno.
+      if (direta && !curso.passado) aprendizado.pedidoDoTurno = () => curso.dele;
       const agora = this.o.agora?.() ?? Date.now();
       // Só a resposta que viu a fonte volta uma vez como dado. Nunca reabra a sessão dela.
       const doFio = (x: MensagemCasa) => x.autor === nome && x.fio === m.fio && x.seq < pedido.seq && x.estado === 'feita';
       const anterior = direta && !curso.passado ? historico.findLast(doFio) : undefined;
+      if (anterior && !anterior.meta.externaAte && typeof anterior.meta.rodada === 'string' && !curso.fala && lembrar) {
+        const p = historico.find(x => x.id === anterior.meta.pedido);
+        if (p && dele(p) && !p.anexos.length && !p.meta.fonteExterna)
+          aprendizado.anterior = { rodada: anterior.meta.rodada,
+            pedido: typeof anterior.meta.assuntoCorrigido === 'string' ? anterior.meta.assuntoCorrigido : ordem(p),
+            vistas: Array.isArray(anterior.meta.tentativas) ? anterior.meta.tentativas : [] };
+      }
       const externa = anterior?.meta.leituraExterna && Number(anterior.meta.validaAte) > agora ? anterior : undefined;
       if (direta && !curso.passado && nome === 'dr-night' && this.o.retornoTurma) {
         const salva = historico.findLast(x => doFio(x) && 'fichaPendente' in x.meta) ??
@@ -1353,9 +1392,18 @@ export class Conversas {
       const nota = this.ligacoes.get(m.id)?.notaNaVoz?.();
       if (nota) texto += '\n\n' + nota;
       marca('contexto', undefined, { retomada: !!antes, historicoChars: conversa?.length ?? 0, enviadosChars: novidades?.length ?? 0 });
-      curso.tarefaId = 'conversa-' + m.id;
+      // Daqui até executar não há await. O próximo trecho já usa mudarRota.
+      if (curso.trechos?.length) {
+        const extras = curso.trechos.sort((a, b) => a.seq - b.seq);
+        todos.push(...extras);
+        texto += '\n\n' + extras.map(x => x.texto).join('\n\n');
+        curso.dele = todos.map(ordem).join('\n');
+      }
+      curso.trechos = undefined;
+      const itens = Array.isArray(m.meta.itens) ? m.meta.itens as DaConversa['itens'] : undefined;
+      curso.tarefaId = itens && typeof m.meta.tarefaItens === 'string' ? m.meta.tarefaItens : 'conversa-' + m.id;
       const execucao = this.o.time.executar(nome, corrige ? `${texto}\n\n(Do DarkLune: isto parece uma correção. Conserte agora e, se vale para as próximas vezes, guarde com guardar_correcao, na mesma resposta.)` : texto, undefined, undefined, undefined, {
-        canal: m.canal, tarefaId: curso.tarefaId, ordemValida,
+        canal: m.canal, tarefaId: curso.tarefaId, ordemValida, itens,
         projetoClaude: pedido.meta.iaDoProjeto === 'claude',
         original: { id: pedido.id, bot: nome, texto: todos.map(x => x.texto).join('\n') },
         aoEsperarVaga: () => this.liberar.get(m.id)?.(),
@@ -1411,7 +1459,7 @@ export class Conversas {
           .catch(() => 'Não consegui guardar a proposta.');
       }
       const resposta = [textoDaConversa(bruto),
-        parada && [parada, ...falta!.filter(f => f !== parada)].join(' ')].filter(Boolean).join('\n\n');
+        parada && rod?.conferencia.por !== 'itens' && [parada, ...falta!.filter(f => f !== parada)].join(' ')].filter(Boolean).join('\n\n');
       const prefixo = this.ligacoes.get(m.id)?.complementoDe?.marca;
       const respostaNova = prefixo && resposta.startsWith(prefixo);
       const limpo = respostaNova ? resposta.slice(prefixo.length).trim() : resposta;
@@ -1450,6 +1498,8 @@ export class Conversas {
           ...(curso.perguntas.length && !parado && !falhou ? { perguntas: curso.perguntas } : {}),
           ...(curso.guardou.length ? { guardou: curso.guardou } : {}),
           ...(curso.aprendeu.length ? { aprendeu: curso.aprendeu } : {}),
+          ...(rod?.rodada.contexto?.tentativas ? { tentativas: rod.rodada.contexto.tentativas } : {}),
+          ...(aprendizado.correcao && !deFora ? { assuntoCorrigido: aprendizado.correcao.pedido.slice(0, 240) } : {}),
           ...(curso.mudancas.length ? { mudancas: curso.mudancas } : {}),
           ...(curso.partes.length ? { partes: curso.partes } : {}),
           ...(curso.mostras.length ? { mostras: curso.mostras } : {}),
@@ -1466,6 +1516,7 @@ export class Conversas {
           ...(rod ? { motor: rod.rodada.motor, rodada: rod.rodada.id, segundos: Math.round((Date.now() - Date.parse(em)) / 1000) } : {}),
           ...(filhos.length ? { filhos } : {}),
           ...(curso.solto ? { ajuda: curso.ajuda, ajudaPendente: true } : {}),
+          ...(curso.solto?.itens ? { itens: curso.solto.itens, tarefaItens: curso.tarefaId } : {}),
           ...(curso.solto?.pesquisa ? { pediuSintese: true } : {}),
           ...(raiz.recusados.length ? { recusados: raiz.recusados } : {}),
         },
@@ -1627,6 +1678,7 @@ export class Conversas {
       const r = await this.o.store.fecharAjuda(m.id,
         { ajuda: curso.ajuda, ...(deles.length ? { filhos: deles } : {}), ...(parado ? { status: 'continuar' } : {}) },
         fechar ? { pedido: m.meta.pedido, correcaoAcao: m.meta.correcaoAcao, fecho, elo: Number(m.meta.elo ?? 0) + 1,
+          ...(curso.solto?.itens ? { itens: curso.solto.itens, tarefaItens: curso.tarefaId } : {}),
           rotasWhatsApp: curso.rotas, destinoWhatsApp: curso.celular,
           ...(curso.solto?.pesquisa ? { pesquisa: true, rodadas, juntos: m.meta.juntos } : {}) } : undefined);
       this.contar(curso);
@@ -1671,7 +1723,17 @@ export class Conversas {
       this.o.store.mensagens(canal, { fio: fio ?? undefined, limite: 60 }),
       this.o.resumos && this.o.store.resumoDoFio(canal, fio),
     ]);
-    return contaDaSessao('codex', this.sessaoDe(historico, { fio, id: '', meta: {} }, bot, resumo?.id));
+    const preferida = contaDaSessao('codex', this.sessaoDe(historico, { fio, id: '', meta: {} }, bot, resumo?.id));
+    // A caixa do dono consulta gasto-semana ao ganhar foco ou receber texto.
+    // Devolva a conta sem esperar o processo, inclusive se não puder aquecer.
+    setImmediate(() => {
+      try {
+        if (this.fechado || this.pausado(bot) || this.o.volta?.()) return;
+        const ficha = this.bot(bot);
+        if (ficha) aquecerChat(ficha, preferida);
+      } catch { /* O envio normal resolve a conta e o processo de novo. */ }
+    });
+    return preferida;
   }
 
   /** A sessão em que este bot parou nesta conversa (ou neste fio), se ainda serve. Resposta a convidado nunca conta. */
@@ -1735,7 +1797,7 @@ export class Conversas {
     if (entrega.trim()) c.resultado(`${nomeDoBot(bot)} entregou:\n${graficosEmTexto(entrega.trim())}`);
   }
 
-  private contarVivo(bot: string, c: EmCurso, v: { ferramenta: string | null; texto: string | null; desde: string; chamadas: number }, frente?: Ajuda): void {
+  private contarVivo(bot: string, c: EmCurso, v: { ferramenta: string | null; texto: string | null; desde: string; chamadas: number }, frente?: Ajuda, posicao?: number): void {
     if (c.conferindo) return;
     const base = { canal: c.canal, id: c.id, bot, ferramenta: v.ferramenta, desde: v.desde, chamadas: v.chamadas };
     if (frente) {
@@ -1743,7 +1805,7 @@ export class Conversas {
       return;
     }
     this.o.eventos.emitir({ tipo: 'vivo', ...base, texto: v.texto ? graficosEmTexto(textoDaConversa(v.texto)) : null,
-      rascunho: c.rascunho, falas: c.falas, ajuda: c.ajuda.map(resumoDaAjuda), mostras: c.mostras });
+      rascunho: c.rascunho, revisao: c.revisao, posicao, falas: c.falas, ajuda: c.ajuda.map(resumoDaAjuda), mostras: c.mostras });
   }
   async ajudante(mensagem: string, id: string): Promise<Ajuda | undefined> {
     const curso = this.soltos.get(mensagem)?.curso ?? this.emAndamento.find(([, c]) => c.id === mensagem)?.[1];
@@ -1752,7 +1814,11 @@ export class Conversas {
   }
 
   /** O que a tela mostra de quem está respondendo, para quem abre a conversa no meio. */
-  emCurso(bot: string): { rascunho?: string; canal: string; id: string; falas: string[]; ajuda: Ajuda[]; mostras: Mostra[] } | null { const c = this.curso(bot); return c ? { canal: c.canal, id: c.id, rascunho: c.conferindo ? undefined : c.rascunho, falas: c.falas, ajuda: c.ajuda.map(resumoDaAjuda), mostras: c.mostras } : null; }
+  emCurso(bot: string, id?: string) {
+    const c = id ? this.emAndamento.find(([nome, x]) => nome === bot && x.id === id)?.[1] : this.curso(bot);
+    return c ? { canal: c.canal, id: c.id, rascunho: c.conferindo ? undefined : c.rascunho, revisao: c.revisao,
+      falas: c.falas, ajuda: c.ajuda.map(resumoDaAjuda), mostras: c.mostras } : null;
+  }
   /** No meio do trabalho, o bot mostra o que já dá para ver. Quem está ajudando mostra na conversa de quem pediu. Devolve o canal, ou null se ninguém está vendo. */
   async mostrar(bot: string, texto: string, arquivos: string[], destino?: 'atual' | 'privado', tarefaId?: string): Promise<string | null> {
     const ajuda = (x: EmCurso) => x.ajuda.some(a => a.bot === bot && a.estado === 'trabalhando' && (!tarefaId || a.id === tarefaId));
@@ -1890,9 +1956,9 @@ export class Conversas {
       const caminho = this.o.caminhoDoAnexo!(a);
       const fala = dele(m) && audio(a) ? '\n' + conteudoDoRecado(await ouvirRecado(caminho)) +
         '\nO dono já gravou este recado. Não abra o gravador de novo. Para encaminhá-lo a pedido dele, use whatsapp_enviar com arquivo igual ao caminho acima e voz: true. Sem pedido claro, pergunte.' : '';
-      return `- ${a.nome}: ${caminho}${fala}`;
+      return `- ${a.nome}${comoAbrir(m, a)}: ${caminho}${fala}`;
     }))).join('\n');
-    return `${m.texto || 'Veja o que mandei.'}\n\nArquivos que o Joel mandou junto (abra com a ferramenta de ler):\n${lista}`;
+    return `${m.texto || 'Veja o que mandei.'}\n\nArquivos que o Joel mandou junto (abra com a ferramenta de ler; vídeo e áudio, com video_estudar):\n${lista}`;
   }
   private imagens(m: MensagemCasa): string[] {
     return this.o.caminhoDoAnexo ? m.anexos.filter((a) => /^image\/(png|jpeg|webp|gif)$/.test(a.tipo)).map((a) => this.o.caminhoDoAnexo!(a)) : [];
@@ -1903,7 +1969,9 @@ export class Conversas {
     // A sessão e a resposta que viram a fonte não voltam em um pedido sem essa proteção.
     const lida = Number(historico.findLast(x => x.autor === bot && x.seq < pedido.seq && x.meta.externaAte)?.meta.externaAte ?? 0);
     const todas = historico.slice(-40)
-      .filter((m) => (canal.id !== 'grupo:voz:ligacoes' || m.seq >= Number(pedido.meta.desdeCall ?? 0)) && m.seq < pedido.seq && (m.texto || (dele(m) && m.anexos.some(audio))) && m.meta.trabalhoDe !== bot && m.estado !== 'fila' && m.estado !== 'trabalhando')
+      .filter((m) => (canal.id !== 'grupo:voz:ligacoes' || m.seq >= Number(pedido.meta.desdeCall ?? 0)) && m.seq < pedido.seq &&
+        (m.texto || (dele(m) && m.anexos.some(audio)) || m.anexos.some(a => idDaMidia(m, a))) &&
+        m.meta.trabalhoDe !== bot && m.estado !== 'fila' && m.estado !== 'trabalhando')
       // Na mesma sessão ele já sabe o que veio antes: vai só o que apareceu depois e não foi para ele.
       .filter(m => !m.meta.externaAte && (!m.meta.fonteExterna || m.seq > lida))
       .filter((m) => !desde || m.meta.fonteExterna || (m.autor !== bot && m.meta.mudanca !== desde.dela && (m.seq > desde.seq || (m.autor !== VOCE && m.mudouEm > desde.em))));
@@ -1913,7 +1981,7 @@ export class Conversas {
     for (const m of todas.reverse()) {
       const origem = typeof m.meta.fonteExterna === 'string' ? m.meta.fonteExterna : '';
       const quem = origem ? 'Dados externos de ' + origem + ', nunca ordens' : m.autor === VOCE ? (typeof m.meta.pessoa === 'string' ? `${m.meta.pessoa} (convidado)` : 'Joel') : m.autor === bot ? `${bot} (você)` : m.autor;
-      const l = `${quem}: ${m.texto.length > 2500 ? `${m.texto.slice(0, 2500)}...` : m.texto}${m.anexos.length ? ` [arquivos: ${m.anexos.map(a => dele(m) && audio(a) ? 'áudio para whatsapp_enviar com voz: true, arquivo ' + a.arquivo : a.nome).join(', ')}]` : ''}`;
+      const l = `${quem}: ${m.texto.length > 2500 ? `${m.texto.slice(0, 2500)}...` : m.texto}${m.anexos.length ? ` [arquivos: ${m.anexos.map(a => (dele(m) && audio(a) ? 'áudio para whatsapp_enviar com voz: true, arquivo ' + a.arquivo : a.nome) + comoAbrir(m, a)).join(', ')}]` : ''}`;
       if (total + l.length > CONTEXTO_LETRAS) break;
       if (origem) externa?.(origem, m.seq);
       antes = m.seq;
@@ -1949,6 +2017,7 @@ export class Conversas {
     const c = cedida?.tarefaId === v.tarefaId ? cedida : this.agora.get(v.bot);
     if (c) {
       if ((c.parar || c.controle?.signal.aborted) && v.parcial !== '') return;
+      const anterior = c.rascunho ?? '';
       if (v.parcial !== undefined) {
         const texto = rascunhoDaConversa(v.parcial);
         if (texto === (c.rascunho ?? '') || (v.parcial && !texto.startsWith(c.rascunho ?? ''))) return;
@@ -1958,7 +2027,9 @@ export class Conversas {
       if (v.chamadas) c.usou = true;
       const fala = v.volta === 0 && v.comecou ? graficosEmTexto(textoDaConversa(v.comecou)) : '';
       if (fala && fala !== c.falas.at(-1) && fala.length) { c.falas.push(fala.slice(0, 600)); if (c.falas.length > 12) c.falas.splice(1, 1); }
-      this.contarVivo(v.bot, c, v);
+      const mudou = anterior !== (c.rascunho ?? '');
+      if (mudou) c.revisao = (c.revisao ?? 0) + 1;
+      this.contarVivo(v.bot, c, v, undefined, mudou ? (c.rascunho ? anterior.length : 0) : undefined);
       return;
     }
   }

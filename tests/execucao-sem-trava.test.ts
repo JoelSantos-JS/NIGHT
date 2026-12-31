@@ -441,6 +441,15 @@ test('continuar pedido antigo não usa a sessão de outro assunto', async t => {
   assert.equal(args[5]?.sessao?.id, null);
 });
 
+test('a lista do pedido e a tarefa dela atravessam a espera do limite', async () => {
+  const itens = [{ id: '1', pedido: 'cor' }];
+  const r = await store.criarMensagem({ canal, autor: nome, texto: '', estado: 'falhou',
+    meta: { pedido: 'antigo', esperaAte: Date.now() + 60_000, itens, tarefaItens: 'conversa-antiga' } });
+  const volta = (await store.continuarEspera(r.id))!;
+  await store.mudarMensagem(volta.id, { estado: 'parada' });
+  assert.deepEqual([volta.meta.itens, volta.meta.tarefaItens], [itens, 'conversa-antiga']);
+});
+
 test('continuar manualmente depois do limite e da pausa vale como nova ordem', async t => {
   const { c, chamadas } = await montar(() => fala('Feito.'));
   t.after(() => c.parar());

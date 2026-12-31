@@ -25,6 +25,7 @@ describe('conferência na conversa', () => {
     const com = (nome: string, erro = false, mais = {}) => conferirPorRegras(entrada('procura ofertas', fala, mais, [{ nome, alvo: '', erro }])).veredito;
     assert.equal(com('mcp:night/garimpo_comecar'), 'pronto');
     assert.equal(com('mcp__night__aprender_turma'), 'pronto');
+    assert.equal(com('mcp__night__turno_marcar'), 'pronto');
     assert.equal(com('mcp:night/garimpo_ver'), 'continuar');
     assert.notEqual(com('mcp:night/garimpo_comecar', true), 'pronto');
     assert.notEqual(com('mcp:night/garimpo_comecar', false, { modo: 'entrega' }), 'pronto');

@@ -17,6 +17,9 @@ export function faltaEscolha(t: Turma) {
 }
 
 export interface Aprendizado {
+  pedidoDoTurno?(): string | undefined;
+  anterior?: { rodada: string; pedido: string; vistas?: string[] };
+  correcao?: NonNullable<Aprendizado['anterior']> & { texto: string; regra?: string };
   aoEstudar?(pedido: EsperaTurma): Promise<void>;
   aguardando?: string;
   fontes: Set<string>;

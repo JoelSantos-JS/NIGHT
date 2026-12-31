@@ -4,6 +4,8 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { setTimeout as esperar } from 'node:timers/promises';
 import { marca } from './preparo-chat.ts';
+import { capacidade } from './capacidade.ts';
+import { pedidoComEstado, type EstadoDoTurno } from './prompt.ts';
 import { AjudantesCodex } from './ajudantes-codex.ts';
 import type { DaConversa } from './orquestra.ts';
 import { matarArvore } from '../agents/matar.ts';
@@ -19,9 +21,12 @@ export interface PortaChat {
 }
 
 interface Rodada {
+  delegada?: boolean;
   aoPassar?: DaConversa['aoPassar'];
   parcial?(texto: string): void;
   versaoSkills?: string;
+  selecaoSkills?: string;
+  estado?: EstadoDoTurno;
   bin: string; env: NodeJS.ProcessEnv; conta?: string; bot: Bot; pasta: string;
   codexModelo?: string; codexEsforco?: string; prompt: string; pedido: string;
   imagens?: string[]; pastas?: string[]; sessao?: { id: string; retomar: boolean } | null;
@@ -29,6 +34,7 @@ interface Rodada {
   recadoDaParte?(): string;
   sinal: AbortSignal; esperando(): boolean; aoSair(linha: string): void; mudancas: string[]; /** Um turno novo vai continuar o pedido: o que já tinha começado precisa ser conferido antes de repetir. */ aoRetomar?(): void;
 }
+type ProcessoChat = Pick<Rodada, 'bin' | 'env' | 'conta' | 'pasta'>;
 interface Erro { message?: string; codexErrorInfo?: unknown }
 interface Turno { id: string; status: string; error?: Erro }
 interface Uso { inputTokens: number; cachedInputTokens: number; outputTokens: number }
@@ -79,14 +85,17 @@ class Eventos {
   private publicar = () => {
     this.timer = undefined;
     if (this.r.sinal.aborted) return;
-    this.proxima = performance.now() + 125;
     const texto = this.semChave();
+    // O primeiro trecho pode ser só "O" (início de Objetivo) ou parte da chave.
+    // Deixe o filtro da conversa ver o começo antes de agrupar as atualizações.
+    if (texto.length >= 16) this.proxima = performance.now() + 125;
     if (texto) this.mostrar(texto);
   };
 
   limpar() {
     clearTimeout(this.timer);
     this.timer = undefined;
+    this.proxima = 0;
     this.item = undefined;
     if (this.texto) this.mostrar('');
     this.texto = '';
@@ -94,6 +103,8 @@ class Eventos {
   }
 
   constructor(private readonly r: Rodada) {}
+
+  get temResposta() { return !!this.ultima; }
 
   escrever(evento: object, acompanhar = true) {
     const json = JSON.stringify(evento);
@@ -111,6 +122,7 @@ class Eventos {
         this.item = item.id;
       }
     } else if (method === 'item/agentMessage/delta' && this.item && p.itemId === this.item && typeof p.delta === 'string') {
+      if (!this.texto) marca('codex.primeiroDelta');
       this.texto += p.delta;
       const falta = this.proxima - performance.now();
       if (!this.timer) {
@@ -131,7 +143,13 @@ class Eventos {
         commandExecution: 'command_execution', mcpToolCall: 'mcp_tool_call' }[String(i?.type)];
       if (!tipo) return;
       if (tipo === 'agent_message' && typeof i.text === 'string' && i.phase !== 'commentary' && i.phase !== 'partial_answer') {
+        marca('codex.textoCompleto');
         this.ultima = i.text.trim();
+        // Algumas respostas chegam inteiras, sem deltas. Só publique o item final ainda ativo.
+        if (this.item && this.item === i.id && !this.texto && i.phase === 'final_answer') {
+          this.texto = i.text;
+          this.publicar();
+        }
       }
       if (this.item && this.item === i.id) this.item = undefined;
       const { exitCode, aggregatedOutput, ...item } = i;
@@ -158,12 +176,19 @@ class Eventos {
   }
 }
 
+/** Com o PC ocupado o Codex demora a abrir. Desistir cedo só começa outro processo do zero, ainda mais tarde. */
+const ABERTURA_MS = 20_000;
+const RESPOSTA_MS = 15_000;
+/** Bots que conversam ao mesmo tempo na mesma conta. Do seguinte em diante, exec. */
+const POR_CONTA = 3;
+
 class Servidor {
+  get temConversa() { return !!this.quente; }
   private readonly rpc: RpcCliente;
   private readonly pronto: Promise<boolean>;
   private relogio?: NodeJS.Timeout;
   private notificar?: (m?: RpcMensagem) => void;
-  private quente?: { id: string; chave: string; fio: object };
+  private quente?: { id: string; chave: string; fio: object; estado?: EstadoDoTurno; selecao?: string; versao?: string };
   private fechado = false;
   ocupado = false;
   /** O Codex demora a descarregar um fio solto. Só outro processo o abre com a configuração nova. */
@@ -173,7 +198,7 @@ class Servidor {
   /** Ferramentas pessoais de quem usa o computador. O bot usa as da casa, e abrir as outras atrasa e pode travar a conversa. */
   private semMcp?: Promise<Record<string, { enabled: false }>>;
 
-  constructor(r: Rodada, criar: CriarRpc, varPorta: string, private readonly fios: Map<string, Servidor>, private readonly remover: () => void) {
+  constructor(r: ProcessoChat, criar: CriarRpc, varPorta: string, private readonly fios: Map<string, Servidor>, private readonly remover: () => void) {
     const env = { ...r.env };
     for (const k of Object.keys(env)) if (k.toUpperCase() === varPorta) delete env[k];
     const args = ['app-server', '--disable', 'apps', '--disable', 'plugins'];
@@ -183,6 +208,10 @@ class Servidor {
     rpc.on('notificacao', m => {
       const id = m.params?.threadId;
       if (m.method === 'thread/closed' && typeof id === 'string' && fios.get(id) === this) fios.delete(id);
+      if (this.quente && id === this.quente.id && (m.method === 'thread/compacted' ||
+          (m.method === 'item/completed' && (m.params?.item as { type?: string })?.type === 'contextCompaction'))) {
+        this.quente.estado = undefined;
+      }
       this.notificar?.(m);
     });
     rpc.on('saiu', this.fechar);
@@ -190,12 +219,20 @@ class Servidor {
     process.once('exit', this.fechar);
     this.pronto = rpc.pedir('initialize', {
       clientInfo: { name: 'darklune_chat', version: '1.0.0' }, capabilities: { experimentalApi: true },
-    }, 5000).then(() => { rpc.avisar('initialized'); return true; }).catch(() => false);
+    }, ABERTURA_MS).then(() => { rpc.avisar('initialized'); return true; }).catch(() => { this.fechar(); return false; });
+  }
+
+  descansar() {
+    if (this.fechado) return;
+    clearTimeout(this.relogio);
+    this.relogio = setTimeout(this.fechar, 300_000).unref();
+    capacidade.chatLivre(this.fechar);
   }
 
   fechar = () => {
     if (this.fechado) return;
     this.fechado = true;
+    capacidade.retirarChatLivre(this.fechar);
     clearTimeout(this.relogio);
     process.off('exit', this.fechar);
     this.notificar?.();
@@ -230,13 +267,12 @@ class Servidor {
     await Promise.race([this.rpc.fimDoProcesso, esperar(2000, undefined, { ref: false })]);
   }
 
-  /** O processo anterior leva um instante para soltar o arquivo da conversa. */
+  /** O processo anterior leva um instante para soltar o arquivo da conversa: até 4 s pedindo de novo. Um pedido só pode demorar mais, com o PC ocupado. */
   private async retomar(params: object, sinal: AbortSignal) {
     const ate = Date.now() + 4000;
     for (;;) {
-      const resta = ate - Date.now();
-      if (resta <= 0) throw new Error('Tempo esgotado ao retomar a conversa.');
-      try { return await this.rpc.pedir('thread/resume', params, resta); }
+      if (Date.now() >= ate) throw new Error('Tempo esgotado ao retomar a conversa.');
+      try { return await this.rpc.pedir('thread/resume', params, RESPOSTA_MS); }
       catch (erro) {
         const falta = ate - Date.now();
         if (!/active writer/.test((erro as Error).message) || falta <= 0) throw erro;
@@ -245,23 +281,43 @@ class Servidor {
     }
   }
 
-  private pessoais() {
+  private pessoais(delegada?: boolean) {
     return this.semMcp ??= this.rpc.pedir('config/read', { includeLayers: false }, 3000).then(r => {
       const lista = (r.config as { mcp_servers?: unknown } | undefined)?.mcp_servers;
-      return Object.fromEntries(Object.keys(lista && typeof lista === 'object' ? lista : {}).map(nome => [nome, { enabled: false as const }]));
-    }).catch(() => { this.semMcp = undefined; return {}; });
+      return Object.fromEntries(Object.keys(lista && typeof lista === 'object' ? lista : {}).sort().map(nome => [nome, { enabled: false as const }]));
+    }).catch(erro => {
+      this.semMcp = undefined;
+      if (delegada) throw erro;
+      return {};
+    });
   }
 
   private async abrir(r: Rodada) {
     const retomar = r.sessao?.retomar ? r.sessao.id : undefined;
-    if (retomar) this.fios.set(retomar, this);
-    const chave = JSON.stringify([r.bot.nome, r.pasta, r.pastas, r.bot.autonomia, r.bot.web, r.bot.modelo,
-      r.codexModelo, r.codexEsforco, r.prompt, r.porta?.url, r.versaoSkills]);
+    if (retomar) {
+      const outro = this.fios.get(retomar);
+      if (outro && outro !== this) {
+        await outro.soltar(retomar);
+        // Ele não soltou a tempo, ou esta rodada foi parada na espera: a conversa continua sendo dele.
+        if (this.fechado || r.sinal.aborted || this.fios.get(retomar) === outro) return;
+      }
+      this.fios.set(retomar, this);
+    }
+    const cwd = path.resolve(r.pasta);
+    // O exec do delegado recebe os caminhos no pedido, sem adicionar raízes ao cercado.
+    const pastas = r.delegada ? [] : [...new Set(r.pastas?.map(p => path.resolve(p)))].sort();
+    const chave = JSON.stringify([r.bot.nome, r.bot.hash, r.bot.skills.toSorted(), r.bot.podeFalarCom.toSorted(), r.bot.conectores.toSorted(),
+      r.bot.semTerminal, r.bot.navegador, r.bot.criaBots, cwd, pastas, r.bot.autonomia, r.bot.web,
+      r.bot.modelo, r.codexModelo, r.codexEsforco, r.prompt, r.porta?.url]);
     const antes = this.quente;
     this.quente = undefined;
     const inicio = performance.now();
-    if (antes && antes.id === retomar && antes.chave === chave) {
-      const lista = await this.rpc.pedir('thread/loaded/list', {}, 3000);
+    // Com busca, o manifesto cobre só as pastas selecionadas para o pedido.
+    // A mesma seleção com arquivos modificados exige recarregar o fio.
+    if (antes && antes.id === retomar && antes.chave === chave &&
+        (antes.versao === r.versaoSkills ||
+          (antes.selecao !== undefined && r.selecaoSkills !== undefined && antes.selecao !== r.selecaoSkills))) {
+      const lista = await this.rpc.pedir('thread/loaded/list', {}, RESPOSTA_MS);
       if (Array.isArray(lista.data) && lista.data.includes(retomar)) {
         const token = r.porta?.desvincular && r.porta.vincular?.(antes.fio);
         if (!r.porta || token) {
@@ -275,31 +331,33 @@ class Servidor {
     if (antes) await this.rpc.pedir('thread/unsubscribe', { threadId: antes.id }, 2000);
     if (retomar) {
       // Um resume de fio ainda carregado só se reinscreve e pode ignorar os novos overrides.
-      const lista = await this.rpc.pedir('thread/loaded/list', {}, 3000);
+      const lista = await this.rpc.pedir('thread/loaded/list', {}, RESPOSTA_MS);
       this.preso = Array.isArray(lista.data) && lista.data.includes(retomar);
       if (!Array.isArray(lista.data) || this.preso || lista.nextCursor) return;
     }
     marca('fio.descarregar', inicio);
     const fioMcp = {};
-    const token = r.sessao && r.porta?.desvincular && r.porta.vincular?.(fioMcp);
+    // O delegado reaproveita o processo. Mesmo ao retomar a sessão, usa a chave da nova rodada.
+    const token = !r.delegada && r.sessao && r.porta?.desvincular && r.porta.vincular?.(fioMcp);
     if (token && r.porta) r.porta = { ...r.porta, token };
-    const cwd = path.resolve(r.pasta);
     const leitura = r.bot.autonomia === 'investigar';
     const night = r.porta ? {
       url: r.porta.url, http_headers: { Authorization: 'Bearer ' + r.porta.token },
       tool_timeout_sec: 43500, default_tools_approval_mode: 'approve',
     } : undefined;
-    const config = { mcp_servers: { ...await this.pessoais(), ...(night ? { night } : {}) }, ...(r.bot.web ? { web_search: 'live' } : {}),
-      ...(r.codexEsforco ? { model_reasoning_effort: r.codexEsforco } : {}) };
+    const config = { mcp_servers: { ...await this.pessoais(r.delegada), ...(night ? { night } : {}) }, ...(r.bot.web ? { web_search: 'live' } : {}),
+      ...(r.codexEsforco ? { model_reasoning_effort: r.codexEsforco } : {}),
+      // O exec do delegado não lê a configuração da pessoa. Aqui ela existe, mas não abre outras pastas nem a rede.
+      ...(r.delegada ? { sandbox_workspace_write: { writable_roots: [], network_access: false } } : {}) };
     const params = {
       cwd, model: livre(r.bot.modelo ?? r.codexModelo), approvalPolicy: 'never', developerInstructions: r.prompt,
       sandbox: leitura ? 'read-only' : 'workspace-write', config,
-      ...(r.pastas?.length ? { runtimeWorkspaceRoots: [cwd, ...r.pastas.map(p => path.resolve(p))] } : {}),
+      ...(pastas.length ? { runtimeWorkspaceRoots: [cwd, ...pastas] } : {}),
     };
     const abrir = performance.now();
     const res = retomar
       ? await this.retomar({ ...params, threadId: retomar, excludeTurns: true }, r.sinal)
-      : await this.rpc.pedir('thread/start', { ...params, ephemeral: !r.sessao }, 10000);
+      : await this.rpc.pedir('thread/start', { ...params, ephemeral: !r.sessao }, ABERTURA_MS);
     marca(retomar ? 'thread/resume' : 'thread/start', abrir);
     const fio = res.thread as { id: string; ephemeral: boolean; status?: { type: string } };
     if (r.sessao && fio?.id) this.fios.set(fio.id, this);
@@ -308,15 +366,15 @@ class Servidor {
         res.approvalPolicy !== 'never' || sandbox?.type !== (leitura ? 'readOnly' : 'workspaceWrite') ||
         typeof res.cwd !== 'string' || path.relative(cwd, res.cwd)) return;
     // As pastas dos anexos são só para leitura.
-    if (r.pastas?.some(p => sandbox.writableRoots?.some(w => !path.relative(p, w)))) return;
+    if (pastas.some(p => sandbox.writableRoots?.some(w => !path.relative(p, w)))) return;
     if (r.porta) {
       // A lista em cache não comprova que o cliente HTTP usou o token desta rodada.
       const confirmar = performance.now();
-      const ate = Date.now() + 5000;
+      const ate = Date.now() + RESPOSTA_MS;
       while (!this.fechado && !r.sinal.aborted) {
         const status = await this.rpc.pedir('mcpServerStatus/list', {
           threadId: fio.id, serverName: 'night', detail: 'toolsAndAuthOnly',
-        }, 5000);
+        }, RESPOSTA_MS);
         const servidor = Array.isArray(status.data) && status.data.find(s => s.name === 'night');
         if (!servidor || (servidor.httpUrl && servidor.httpUrl !== r.porta.url)) return;
         if (servidor.runtimeStatus !== 'starting' && servidor.runtimeStatus !== 'notStarted') {
@@ -331,12 +389,13 @@ class Servidor {
       }
       return;
     }
-    if (r.sessao) this.quente = { id: fio.id, chave, fio: fioMcp };
+    if (r.sessao && !r.delegada) this.quente = { id: fio.id, chave, fio: fioMcp };
     return fio.id;
   }
 
   async rodar(r: Rodada, tempo: number, ativos: Map<string, TurnoVivo>, silencio: number, refazer: boolean): Promise<SaidaChat | null> {
     this.ocupado = true;
+    capacidade.retirarChatLivre(this.fechar);
     clearTimeout(this.relogio);
     this.relogio = undefined;
     const cancelar = () => this.fechar();
@@ -350,19 +409,28 @@ class Servidor {
       marca('fio.abrir', abrir, { pronto: !!id });
       if (!id || this.fechado || r.sinal.aborted) return null;
       r.sinal.removeEventListener('abort', cancelar);
-      const vivo = new TurnoVivo(this.rpc, id, r, this.fechar);
+      const pedido = r.estado ? pedidoComEstado(r.pedido, r.estado, this.quente?.estado) : r.pedido;
+      // O estado pertence só a este fio. Rodada sem resposta descarta o fio
+      // abaixo, e retomada em outro processo sempre envia o retrato completo.
+      if (this.quente) {
+        this.quente.estado = r.estado;
+        this.quente.selecao = r.selecaoSkills;
+        this.quente.versao = r.versaoSkills;
+      }
+      const vivo = new TurnoVivo(this.rpc, id, { ...r, pedido }, this.fechar);
       this.notificar = AsyncLocalStorage.bind(vivo.receber);
-      ativos.set(r.bot.nome, vivo);
+      // Na delegação a correção para e recomeça com a nota e os anexos, como no exec.
+      if (!r.delegada) ativos.set(r.bot.nome, vivo);
       const saida = await vivo.rodar(tempo, silencio, refazer).finally(() => {
         this.mudo = vivo.mudo;
         this.notificar = undefined;
-        ativos.delete(r.bot.nome);
+        if (!r.delegada) ativos.delete(r.bot.nome);
       });
       if (!saida || this.fechado) return saida;
       if (saida.code !== 0 || !saida.ultima) this.quente = undefined;
       try { if (!this.quente) await this.rpc.pedir('thread/unsubscribe', { threadId: id }, 2000); }
       catch { this.fechar(); }
-      if (!this.fechado) this.relogio = setTimeout(this.fechar, 180_000).unref();
+      this.descansar();
       return saida;
     } finally {
       r.porta?.desvincular?.();
@@ -379,12 +447,15 @@ class TurnoVivo {
   private readonly eventos: Eventos;
   private readonly fim = Promise.withResolvers<Turno | undefined>();
   private terminado = false;
+  private aguardandoTexto?: Turno;
   mudo = false;
   private espera?: NodeJS.Timeout;
   private aberto = false;
   private tropeco?: NodeJS.Timeout;
   private paciencia = 0;
   private retomando = false;
+  /** Já pensou, falou ou usou ferramenta: daqui em diante refazer poderia repetir uma ação. */
+  private agiu = false;
   private retomadas = 0;
   private modelo?: string;
   private cortado = false;
@@ -433,12 +504,22 @@ class TurnoVivo {
     // O readline pode entregar o recibo e os itens no mesmo bloco, antes do .then de turn/start.
     if (!this.id && (p.turnId || turno?.id)) this.adiantadas.push(m);
     if (!this.id || (turno?.id ?? p.turnId) !== this.id) return;
+    if (this.aguardandoTexto) {
+      if (m.method === 'turn/completed' && turno?.status === 'failed') return this.concluir(turno);
+      this.eventos.receber(m.method!, p);
+      if (this.eventos.temResposta || (m.method === 'error' && !p.willRetry)) this.concluir(this.aguardandoTexto);
+      return;
+    }
     if (!this.cortado) this.ajudantes?.doPai(m);
     const item = p.item as { type: string; clientId?: string } | undefined;
     if (m.method === 'error' && p.willRetry) this.vigiarTropeco(avisoDeLotacao(p.error));
     else if (m.method === 'turn/completed' || (m.method!.startsWith('item/') && item?.type !== 'userMessage')) {
       clearTimeout(this.espera);
       clearTimeout(this.tropeco);
+      if (m.method !== 'turn/completed') {
+        if (!this.agiu) marca('codex.primeiroEvento');
+        this.agiu = true;
+      }
     }
     if (item?.type === 'userMessage' && item.clientId === this.recibo) this.recibo = undefined;
     if (m.method === 'turn/completed' && this.retomando) {
@@ -447,12 +528,20 @@ class TurnoVivo {
       if (turno?.status === 'interrupted' && !this.cortado) return this.continuar();
     }
     if (m.method === 'turn/completed' && turno) {
-      this.terminado = true;
       this.ajudantes?.encerrar();
       this.r.porta?.desvincular?.(true);
-      this.fim.resolve(turno);
+      // O fim pode chegar antes do item final. Só o caminho sem texto espera, com prazo.
+      if (this.r.delegada && !this.cortado && turno.status === 'completed' && !this.eventos.temResposta) {
+        this.aguardandoTexto = turno;
+        this.prazo = setTimeout(() => this.concluir(turno), 1000);
+      } else this.concluir(turno);
     } else if (!this.cortado || m.method !== 'item/agentMessage/delta') this.eventos.receber(m.method!, p);
   };
+
+  private concluir(turno: Turno) {
+    this.terminado = true;
+    this.fim.resolve(turno);
+  }
 
   corrigir(texto: string, imagens: string[] | undefined, recusar: Recusar) {
     if (!this.id || this.retomando || this.cortado || this.r.sinal.aborted || (this.terminado && !this.pendentes.length)) return false;
@@ -508,7 +597,11 @@ class TurnoVivo {
       this.retomando = true;
       clearTimeout(this.prazo);
       // Recomeçar do zero em outro processo custa mais que esperar um computador lento confirmar.
-      this.prazo = setTimeout(this.matar, 8000);
+      this.prazo = setTimeout(() => {
+        // Caiu e nem parar ele conseguiu. Sem nada feito, o mesmo pedido recomeça sozinho em outro processo.
+        if (!this.agiu && !this.pendentes.length) this.mudo = true;
+        this.matar();
+      }, 8000);
       this.interromper();
     }, ms);
   }
@@ -539,6 +632,7 @@ class TurnoVivo {
     this.r.porta?.desvincular?.(true);
     if (this.r.sinal.aborted) this.eventos.limpar();
     clearTimeout(this.prazo);
+    if (this.aguardandoTexto) return this.concluir(this.aguardandoTexto);
     this.prazo = setTimeout(this.matar, 3000);
     if (this.id && !this.retomando) this.interromper();
   };
@@ -595,7 +689,7 @@ class TurnoVivo {
 }
 
 export class ChatCodex {
-  private readonly contas = new Map<string, Servidor>();
+  private readonly contas = new Map<string, Set<Servidor>>();
   private readonly fios = new Map<string, Servidor>();
   private readonly ativos = new Map<string, TurnoVivo>();
   private fechado = false;
@@ -611,24 +705,46 @@ export class ChatCodex {
 
   fechar() {
     this.fechado = true;
-    for (const servidor of this.contas.values()) servidor.fechar();
+    for (const daConta of this.contas.values()) for (const servidor of [...daConta]) servidor.fechar();
+  }
+
+  /** Apenas processo e initialize. Nenhum fio, ferramenta ou turno. */
+  aquecer(r: ProcessoChat) {
+    if (this.fechado || !capacidade.podeAquecer()) return;
+    const daConta = this.daConta(r);
+    if (!daConta.size || [...daConta].some(s => !s.ocupado)) this.servidor(r)?.descansar();
+  }
+
+  private daConta(r: ProcessoChat) {
+    const home = Object.keys(r.env).find(k => k.toUpperCase() === 'CODEX_HOME');
+    const chave = JSON.stringify([r.bin, r.conta, home && r.env[home]]);
+    let daConta = this.contas.get(chave);
+    if (!daConta) this.contas.set(chave, daConta = new Set());
+    return daConta;
+  }
+
+  private servidor(r: ProcessoChat, fio?: string | null, delegada?: boolean) {
+    const iniciar = performance.now();
+    const daConta = this.daConta(r);
+    // Cada processo cuida de um turno por vez: o cancelamento forçado de um bot não derruba o trabalho de outro.
+    // O que já está com esta conversa responde antes, com ela aberta.
+    const livres = [...daConta].filter(s => !s.ocupado);
+    // Não descarregue o fio do líder, que vai fechar o pedido logo após receber a resposta.
+    const pronto = livres.find(s => fio && this.fios.get(fio) === s) ?? livres.find(s => !delegada || !s.temConversa);
+    if (pronto) return pronto;
+    if (daConta.size >= POR_CONTA || (daConta.size && !capacidade.podeAquecer())) return null;
+    try {
+      const servidor: Servidor = new Servidor(r, this.criar, this.varPorta, this.fios, () => daConta.delete(servidor));
+      daConta.add(servidor);
+      marca('app-server', iniciar);
+      return servidor;
+    } catch { return null; }
   }
 
   async rodar(r: Rodada, denovo = true): Promise<SaidaChat | null> {
     if (this.fechado || r.sinal.aborted) return { code: null, stdout: '', stderr: '', morto: true, ultima: '' };
-    const home = Object.keys(r.env).find(k => k.toUpperCase() === 'CODEX_HOME');
-    const chave = JSON.stringify([r.bin, r.conta, home && r.env[home]]);
-    const iniciar = performance.now();
-    let servidor = this.contas.get(chave);
-    // O cancelamento forçado de um bot não pode derrubar o trabalho de outro na mesma conta.
-    if (servidor?.ocupado) return null;
-    if (!servidor) {
-      try {
-        servidor = new Servidor(r, this.criar, this.varPorta, this.fios, () => this.contas.delete(chave));
-        this.contas.set(chave, servidor);
-        marca('app-server', iniciar);
-      } catch { return null; }
-    }
+    const servidor = this.servidor(r, r.sessao?.retomar ? r.sessao.id : null, r.delegada);
+    if (!servidor) return null;
     const saida = await servidor.rodar(r, this.tempo, this.ativos, this.silencio, denovo);
     // Só uma vez: na segunda, espera o quanto precisar.
     if (!saida && servidor.mudo && denovo && !this.fechado && !r.sinal.aborted) {

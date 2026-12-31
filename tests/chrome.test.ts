@@ -1704,3 +1704,18 @@ test('desligar interrompe o lote que está esperando o sim sem enviar o clique',
   assert.match(await sair, /desligada/);
   assert.equal(c.ligada, false);
 });
+
+test('aba fechada à mão não prende o próximo abrir', async () => {
+  const criadas: number[] = [];
+  const abas = new Abas({
+    tabs: {
+      get: async (id: number) => { if (id !== 9) throw new Error('No tab with id: ' + id); return { groupId: 2, status: 'complete', url: 'https://8.8.8.8/' }; },
+      create: async () => { criadas.push(9); return { id: 9, windowId: 1 }; }, group: async () => 2, update: async () => {},
+    },
+    tabGroups: { update() {} }, storage: { session: { set() {} } }, scripting: { executeScript: async () => [] },
+  } as any, [5, 6], 2);
+  const r = await abas.agir({ acao: 'abrir', endereco: 'https://8.8.8.8/' });
+  assert.equal(r.aba, 9);
+  assert.deepEqual(criadas, [9]);
+  assert.deepEqual([...abas.ids], [9]);
+});

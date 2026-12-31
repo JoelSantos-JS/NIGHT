@@ -13,7 +13,7 @@ import path from 'node:path';
 import { marca } from './preparo-chat.ts';
 import { ordemDeParar } from './intencao.ts';
 import { ehPapel, instrucoes, type Papel } from './papeis.ts';
-import { MAX_FRENTES } from './prompt.ts';
+import { BLOCO_MANDAR, MAX_FRENTES } from './prompt.ts';
 import { idDoPedido, lerPedidos, semBlocos, textoParaQuemRecebe, type PedidoEntreBots } from './mensagens.ts';
 import type { Bot } from './registry.ts';
 import type { ComColeta, Normal } from './rotinas.ts';
@@ -86,6 +86,9 @@ interface Trecho {
   fontes: Set<string>;
   /** Nasceu de uma ordem do dono, não de rotina nem de continuação. */
   doDono?: boolean;
+  /** Veio de uma conversa, direto ou passado por outro bot. */
+  daConversa?: boolean;
+  chatDelegado?: boolean;
   miniVoz?: boolean;
   cancelados?: Set<string>;
   inicio: number;
@@ -104,6 +107,7 @@ interface Trecho {
 
 /** Trabalho passado a outros bots que segue por trás, enquanto quem passou já respondeu. */
 export interface TrabalhoSolto {
+  itens?: OpcoesDaRodada['itens'];
   pesquisa?: boolean;
   /** O que devolver a quem passou, para ele fechar com o resultado; null = ele não pediu resposta, ou a pessoa parou. */
   fim: Promise<{ fecho: string | null; rodadas?: number; parado: boolean; filhos: Trabalho[] }>;
@@ -113,6 +117,8 @@ export interface TrabalhoSolto {
 
 /** Extras de um pedido que veio da conversa (src/casa/conversas.ts). */
 export interface DaConversa {
+  turno?: OpcoesDaRodada['turno'];
+  itens?: OpcoesDaRodada['itens'];
   original?: PedidoOriginal;
   resumoId?: string;
   /** Os dados prontos vieram da leitura do programa, não de outro bot. */
@@ -133,6 +139,7 @@ export interface DaConversa {
   antesDaSintese?: number;
   direta?: boolean;
   daVezDoDono?: boolean;
+  voltaAQuemPediu?: boolean;
   agendada?: OpcoesDaRodada['agendada'];
   sinal?: AbortSignal;
   modo?: ModoDaRodada; imagens?: string[]; pastas?: string[]; contexto?: string; convidado?: boolean;
@@ -192,6 +199,9 @@ export class Orquestra implements BotsLike {
   bots() { return this.runner.bots().map((b) => ({ nome: b.nome, titulo: b.titulo })); }
   /** Voz por bot: a voz e a personalidade do BOT.md de cada um (chat de voz e reunião). */
   comVoz() { return this.runner.bots().map((b) => ({ nome: b.nome, titulo: b.titulo, voz: b.voz, personalidade: b.secoes.Personalidade ?? null })); }
+  julgarVersoes(nome: string, pedido: string, sinal: AbortSignal) {
+    return this.runner.curtaRotina(this.runner.bot(nome)!, pedido, sinal, async () => {}, undefined, undefined, 'pedido');
+  }
   rodando() { return this.runner.rodando(); }
   cedeAoDono(nome: string) { return this.runner.cedeAoDono(nome); }
   rodarObra(bot: string, pedido: string, parteDe: 'claude' | 'codex', revisao: boolean, obra: NonNullable<import('./runner.ts').OpcoesDaRodada['obra']>) {
@@ -512,8 +522,10 @@ export class Orquestra implements BotsLike {
   /** Roda o pedido inteiro: o bot, os bots que ele acordar e a resposta de fechamento. */
   async executar(nome: string, pedido: string, rotina?: string, dadosProntos?: string, existente?: TarefaBot, conversa: DaConversa = {}): Promise<RelatorioDoPedido> {
     // Entra na lista antes de qualquer espera: "para tudo" dito enquanto ele se prepara também vale para este pedido.
-    const trecho: Trecho = { rotina, canal: conversa.canal, fontes: new Set(conversa.fonteExterna ? [conversa.fonteExterna] : []), inicio: Date.now(), rodadas: conversa.antesDaSintese ?? 0, freio: null, ativos: new Map(), pais: new Map(), frentes: new Set(), ...(conversa.direta ? { doDono: true } : {}) };
-    if (existente) trecho.ativos.set(existente.id, conversa.pesquisa ? vagaDaFrente(nome, existente.id) : nome);
+    const trecho: Trecho = { rotina, canal: conversa.canal, fontes: new Set(conversa.fonteExterna ? [conversa.fonteExterna] : []), inicio: Date.now(), rodadas: conversa.antesDaSintese ?? 0, freio: null, ativos: new Map(), pais: new Map(), frentes: new Set(), ...(conversa.direta ? { doDono: true } : {}), daConversa: !!conversa.direta || (conversa.modo === 'conversa' && !conversa.entrega) };
+    trecho.chatDelegado = conversa.modo === 'conversa' && !rotina && !conversa.agendada && !conversa.semChat &&
+      !conversa.voz && !conversa.convidado && !conversa.entrega && !conversa.pesquisa;
+    if (existente) trecho.ativos.set(existente.id, conversa.pesquisa || conversa.turno ? vagaDaFrente(nome, existente.id) : nome);
     this.trechos.add(trecho);
     // Durante a preparação ainda não existe processo para cancelar pelo nome.
     const parar = () => {
@@ -570,7 +582,7 @@ export class Orquestra implements BotsLike {
       lido: trecho.lido?.bot === nome ? trecho.lido.texto : undefined });
     if (conversa.estudo) trecho.fontes.add('aprender_turma');
     for (const link of conversa.entrega?.links ?? []) trecho.fontes.add(link);
-    const extras = { aprendizado, selecao: { abertas: new Set<string>() }, direta: !!conversa.direta, daVezDoDono: conversa.daVezDoDono, agendada: conversa.agendada, semChat: conversa.semChat, projetoClaude: conversa.projetoClaude, sintese, ...(trecho.miniVoz ? { miniVoz: true } : {}), esperarLimite: !conversa.entrega && !conversa.voz && !conversa.convidado && conversa.modo !== 'conversa', ...(dados ? { dados } : {}), ...(conversa.modo ? { modo: conversa.modo } : {}), ...(conversa.voz ? { voz: true, fala: conversa.fala } : {}), ...(conversa.imagens?.length ? { imagens: conversa.imagens } : {}), ...(conversa.pastas?.length ? { pastas: conversa.pastas } : {}), ...(conversa.convidado ? { convidado: true } : {}), ...(conversa.sessao ? { sessao: conversa.sessao } : {}) };
+    const extras = { aprendizado, selecao: { abertas: new Set<string>() }, direta: !!conversa.direta, daVezDoDono: conversa.daVezDoDono, voltaAQuemPediu: conversa.voltaAQuemPediu, daConversa: trecho.daConversa, agendada: conversa.agendada, semChat: conversa.semChat, projetoClaude: conversa.projetoClaude, sintese, ...(trecho.miniVoz ? { miniVoz: true } : {}), esperarLimite: !conversa.entrega && !conversa.voz && !conversa.convidado && conversa.modo !== 'conversa', ...(dados ? { dados } : {}), ...(conversa.modo ? { modo: conversa.modo } : {}), ...(conversa.voz ? { voz: true, fala: conversa.fala } : {}), ...(conversa.imagens?.length ? { imagens: conversa.imagens } : {}), ...(conversa.pastas?.length ? { pastas: conversa.pastas } : {}), ...(conversa.convidado ? { convidado: true } : {}), ...(conversa.sessao ? { sessao: conversa.sessao } : {}) };
     /** Na conversa, a rodada seguinte segue na sessão desta: vai só o que é novo. */
     const seguir = (x: ResultadoDaRodada | undefined, novo: string, inteiro: string): [string, typeof extras] => (x?.sessao && conversa.sessao
       ? [novo, { ...extras, dados: undefined, sessao: { ...x.sessao, completo: `${conversa.sessao.completo ?? dados ?? ''}\n\nO pedido em andamento: ${texto}` } }] : [inteiro, extras]);
@@ -585,7 +597,7 @@ export class Orquestra implements BotsLike {
     trecho.rodadas += 1;
     const mover = performance.now();
     if (!trecho.ativos.has(tarefa.id)) trecho.ativos.set(tarefa.id, nome);
-    await this.store.moverTarefa(tarefa.id, 'working', nome);
+    const emCurso = await this.store.moverTarefa(tarefa.id, 'working', nome);
     marca('banco.trabalhando', mover);
     const esperar = performance.now();
     const vaga = trecho.ativos.get(tarefa.id) ?? nome;
@@ -599,10 +611,32 @@ export class Orquestra implements BotsLike {
       await this.livre(vaga, trecho, tarefa.id, {}, Infinity);
       return !trecho.parado && !trecho.cancelados?.has(tarefa.id) && this.podeSeguir(nome, trecho.inicio);
     };
-    const rodar = async (pedido: string, opcoes: OpcoesDaRodada) => {
+    const lerDestinos = (resposta: string) => {
+      // A ficha de agora, não a do começo: o bot que ele acabou de criar já entra na lista de quem pode receber.
+      const agora = this.runner.bot(nome) ?? bot;
+      const leitura = lerPedidos(resposta, nome === 'olheiro' || conversa.convidado || conversa.semPedidos ? { ...agora, web: false, podeFalarCom: [] } : conversa.modo === 'conversa' ? { ...agora, podeFalarCom: this.runner.bots().map((b) => b.nome) } : agora, (n) => this.runner.bot(n) !== null);
+      // Sem laço: ninguém pede a quem já está acima na cadeia (inclui devolver o pedido a quem mandou).
+      const pedidos = conversa.fala?.signal.aborted || (!this.podeSeguir(nome, trecho.inicio) && !(trecho.doDono && this.liberarPeloDono(nome, trecho.inicio))) ? [] : leitura.pedidos.filter((p) => !acima.includes(p.para));
+      const recusados = [
+        ...leitura.recusados,
+        ...leitura.pedidos.filter((p) => acima.includes(p.para)).map((p) => `${nome} não pode devolver trabalho a ${p.para}, que pediu antes na cadeia`),
+      ];
+      return { pedidos, recusados };
+    };
+    const podeDelegar = (resposta: string, volta: number) => {
+      if (trecho.parado || prof >= this.maxProfundidade || !resposta.includes('```' + BLOCO_MANDAR)) return false;
+      const { pedidos } = lerDestinos(resposta);
+      const saldo = this.maxRodadas - trecho.rodadas - volta - (r ? 1 : 0);
+      // Quem recebe usa uma rodada, e a lista ainda precisa de outra para fechar.
+      return pedidos.length > 0 && saldo > 1;
+    };
+    const rodar = async (pedido: string, opcoes: OpcoesDaRodada, itens = r ? r.conferencia.itens : conversa.itens) => {
       try {
-        return await this.runner.rodar(nome, pedido, { ...opcoes, pedidoOriginal: trecho.original, rotina: trecho.rotina, resumoId: conversa.resumoId, canal: trecho.canal, tarefaId: tarefa.id, retomar,
-          aoEsperarVaga: conversa.aoEsperarVaga, aoPassar: conversa.aoPassar });
+        return await this.runner.rodar(nome, pedido, { ...opcoes,
+          ...(conversa.turno ? { turno: conversa.turno, daConversa: true, esperarLimite: false } : {}),
+          chatDelegado: prof > 0 && trecho.chatDelegado && !conversa.pesquisa,
+          pedidoOriginal: trecho.original, rotina: trecho.rotina, resumoId: conversa.resumoId, canal: trecho.canal, tarefaId: tarefa.id, retomar,
+          itens, aoEsperarVaga: conversa.aoEsperarVaga, aoPassar: conversa.aoPassar });
       } catch (e) {
         if (!(e instanceof VagaCedida)) throw e;
       }
@@ -618,7 +652,7 @@ export class Orquestra implements BotsLike {
       const opcoes = conversa.pesquisa
         ? { modo: 'opiniao' as const, consulta: 'pesquisa' as const, exclusiva: true, miniVoz: trecho.miniVoz, frente: { propria, indice } }
         : extras;
-      r = await rodar(texto, { ...opcoes, saldo: this.maxRodadas - trecho.rodadas + 1 }).catch(naFila);
+      r = await rodar(texto, { ...opcoes, podeDelegar, saldo: this.maxRodadas - trecho.rodadas + 1 }).catch(naFila);
       trecho.rodadas += (r?.rodadas ?? 0) - 1;
       // Mudança de rota no meio: a rodada foi parada de propósito; recomeça com a nota, com os arquivos já feitos na pasta.
       for (let fila = conversa.voz || conversa.pesquisa ? undefined : this.notas.get(tarefa.id); fila && !trecho.parado && trecho.rodadas < this.maxRodadas; fila = this.notas.get(tarefa.id)) {
@@ -632,7 +666,7 @@ export class Orquestra implements BotsLike {
           `${texto}\n\n--- Mudança pedida pelo Joel no meio do trabalho ---\n${nota}\nOs arquivos que você já fez continuam na sua pasta: siga de onde parou, com a mudança.`);
         const aviso = r?.avisoCorrecao;
         const pedido = aviso ? `A correção anterior ficou sem confirmação. Não repita ações anteriores. Atenda apenas à nova mensagem:\n${nota}` : t;
-        const nova = await rodar(pedido, { ...x, imagens: imagens.length || aviso ? imagens : x.imagens, pastas, saldo: this.maxRodadas - trecho.rodadas }).catch(naFila);
+        const nova = await rodar(pedido, { ...x, podeDelegar, imagens: imagens.length || aviso ? imagens : x.imagens, pastas, saldo: this.maxRodadas - trecho.rodadas }, aviso ? [] : undefined).catch(naFila);
         if (!nova) {
           if (!this.notas.has(tarefa.id)) return parado();
           this.notas.get(tarefa.id)?.unshift(...fila);
@@ -660,28 +694,22 @@ export class Orquestra implements BotsLike {
     }
     if (r.conferencia.por === 'interrompida') return { ...await parado(), status: null, resultado: r.resultado, rodada: r };
     if (trecho.cancelados?.has(tarefa.id) || (propria && trecho.parado)) return parado();
-    // A ficha de agora, não a do começo: o bot que ele acabou de criar já entra na lista de quem pode receber.
-    const agora = this.runner.bot(nome) ?? bot;
-    const leitura = lerPedidos(r.transcricao.resultado, nome === 'olheiro' || conversa.convidado || conversa.semPedidos ? { ...agora, web: false, podeFalarCom: [] } : conversa.modo === 'conversa' ? { ...agora, podeFalarCom: this.runner.bots().map((b) => b.nome) } : agora, (n) => this.runner.bot(n) !== null);
-    // Sem laço: ninguém pede a quem já está acima na cadeia (inclui devolver o pedido a quem mandou).
-    const pedidos = conversa.fala?.signal.aborted || (!this.podeSeguir(nome, trecho.inicio) && !(trecho.doDono && this.liberarPeloDono(nome, trecho.inicio))) ? [] : leitura.pedidos.filter((p) => !acima.includes(p.para));
-    const recusados = [
-      ...leitura.recusados,
-      ...leitura.pedidos.filter((p) => acima.includes(p.para)).map((p) => `${nome} não pode devolver trabalho a ${p.para}, que pediu antes na cadeia`),
-    ];
+    const { pedidos, recusados } = lerDestinos(r.transcricao.resultado);
     for (const p of pedidos) {
       if (p.papel !== 'revisar') continue;
       const pasta = this.runner.pastaDoBot(bot);
       const arquivos = p.arquivos.length ? p.arquivos : r.transcricao.arquivosEscritos;
       p.arquivos = [...new Set(arquivos.map(a => path.resolve(pasta, a)))].slice(-20);
     }
+    const delegou = r.conferencia.por === 'delegacao';
+    if (delegou) for (const p of pedidos) p.esperaResposta = true;
     const pesquisa = pedidos.some(p => p.pesquisa);
     const filhos: Trabalho[] = [];
     let atual: ResultadoDaRodada = r;
     // Parou no meio: não passa trabalho a ninguém nem fecha com mais uma rodada.
     const solta = !trecho.parado && conversa.soltar && prof === 0 && r.status !== 'bloqueado' && r.rodada.estado !== 'falhou';
     // Só quem terminou a parte dele delega. Com pergunta ao Joel pendente, os pedidos esperam (na conversa seguem: o que não depende da resposta anda).
-    if (trecho.parado) { /* fica no que já fez */ } else if (r.status !== 'pronto' && !solta && pedidos.length) {
+    if (trecho.parado) { /* fica no que já fez */ } else if (r.status !== 'pronto' && !delegou && !solta && pedidos.length) {
       recusados.push(...pedidos.map((p) => `pedido a ${p.para} esperando a resposta do Joel`));
     } else if (pedidos.length) {
       if (prof >= this.maxProfundidade) {
@@ -696,9 +724,13 @@ export class Orquestra implements BotsLike {
         trecho.miniVoz = conversa.voz;
         const iniciar = () => this.passar(bot, pedidos, tarefa, trecho, acima, prof, conversa.aoPassar, conversa.pastas);
         const fim = (conversa.foraDaFala ? conversa.foraDaFala(iniciar) : iniciar()).then(({ feitos, falha }) => ({
-          rodadas: trecho.rodadas, parado: !!trecho.parado, fecho: trecho.parado ? null : this.fecho(pedidos, feitos, falha), filhos: pedidos.flatMap((p) => feitos.get(p) ?? []),
-        })).finally(() => this.trechos.delete(trecho));
+          rodadas: trecho.rodadas, parado: !!trecho.parado, fecho: trecho.parado ? null : this.fecho(pedidos, feitos, falha, delegou), filhos: pedidos.flatMap((p) => feitos.get(p) ?? []),
+        })).then(async volta => {
+          if (delegou && !volta.fecho) await this.store.moverTarefa(tarefa.id, 'blocked', 'freio', 'A parte delegada não voltou.');
+          return volta;
+        }).finally(() => this.trechos.delete(trecho));
         conversa.soltar!({
+          ...(delegou ? { itens: r.conferencia.itens } : {}),
           pesquisa,
           fim, parar: () => { trecho.parado = true; for (const [id, vaga] of trecho.ativos) this.runner.cancelar(vaga, id); },
           pararMini: id => this.pararMini(trecho, id),
@@ -709,7 +741,7 @@ export class Orquestra implements BotsLike {
         if (trecho.parado || trecho.cancelados?.has(tarefa.id)) return { ...await parado(), filhos };
         if (falha && !pedidos.every(p => p.pesquisa)) throw falha;
         // Fechamento: quem pediu recebe as respostas e fecha o trabalho. Pedido novo nesta volta fica de fora.
-        const respostas = this.fecho(pedidos, feitos, falha);
+        const respostas = this.fecho(pedidos, feitos, falha, delegou);
         if (respostas && trecho.rodadas < this.maxRodadas) {
           await this.store.moverTarefa(tarefa.id, 'working', nome).catch(() => undefined);
           const fecho = `${respostas}\nNão mande pedido novo agora.`;
@@ -731,7 +763,7 @@ export class Orquestra implements BotsLike {
       }
     }
     const status = atual.status;
-    const final = conversa.fala?.signal.aborted
+    const final = delegou && solta && trecho.solto ? emCurso : conversa.fala?.signal.aborted
       ? await this.store.moverTarefa(tarefa.id, 'blocked', 'freio', motivoDaParada(conversa))
       : await this.fechar(tarefa, status, nome, atual);
     const trabalho = {
@@ -756,7 +788,8 @@ export class Orquestra implements BotsLike {
     while (!trecho.parado && !trecho.cancelados?.has(id) && this.podeSeguir(nome, trecho.inicio) && ((this.rodando().includes(vaga) && !((direta || daVezDoDono) && this.cedeAoDono(vaga))) ||
       (pesquisa && trecho.frentes.size >= MAX_FRENTES) || (trecho.miniVoz && this.minis.get(vaga) !== id && ((!pesquisa && this.minis.size >= 3) || this.minis.has(vaga))))) {
       if (Date.now() > ate) throw new Error(`o bot ${nome} ficou ocupado com outro trabalho por mais de uma hora`);
-      await new Promise((ok) => setTimeout(ok, this.o.esperaMs ?? 500));
+      const prazo = this.o.esperaMs ?? 500;
+      await (this.runner.aoLiberar?.(vaga, prazo) ?? new Promise(ok => setTimeout(ok, prazo)));
     }
     // Reserve antes de devolver a vez ao chamador. Vários podem acordar juntos.
     if (trecho.miniVoz && vaga === nome && !trecho.parado && !trecho.cancelados?.has(id) && this.podeSeguir(nome, trecho.inicio)) this.minis.set(vaga, id);
@@ -809,11 +842,12 @@ export class Orquestra implements BotsLike {
   }
 
   /** As respostas que voltam a quem pediu, inteiras e como dado. null = ninguém para responder. */
-  private fecho(pedidos: PedidoEntreBots[], feitos: Map<PedidoEntreBots, Trabalho>, falha: Error | null): string | null {
-    const esperando = pedidos.filter(p => !feitos.get(p)?.encaminhou && (p.esperaResposta || feitos.get(p)?.status === 'bloqueado'));
+  private fecho(pedidos: PedidoEntreBots[], feitos: Map<PedidoEntreBots, Trabalho>, falha: Error | null, delegou: boolean): string | null {
+    const esperando = pedidos.filter(p => feitos.get(p)?.encaminhou ? delegou : p.esperaResposta || feitos.get(p)?.status === 'bloqueado');
     if (!esperando.length) return null;
     const respostas = esperando.map((p) => {
       const f = feitos.get(p);
+      if (f?.encaminhou) return `- ${p.para} encaminhou a entrega.`;
       if (f?.rodada?.conferencia.por === 'interrompida') return `- ${p.para} (rodada interrompida)`;
       if (p.pesquisa) {
         const dados = f && f.rodada?.rodada.estado !== 'falhou' ? semBlocos(f.rodada?.transcricao.resultado ?? '') || inteira(f) : 'Não conseguiu pesquisar.';
@@ -886,7 +920,7 @@ export class Orquestra implements BotsLike {
     }
     if (passo.fila) aoPassar?.({ ...passo, fila: false });
     const t = await this.trabalhar(p.para, p.pesquisa ? p.objetivo : textoParaQuemRecebe(de, p, trecho.original?.texto), tarefa, trecho, acima, prof, undefined,
-      { semPedidos: trecho.miniVoz, aoPassar, ...(p.opiniao ? { modo: 'opiniao' as const } : {}), ...modoDoPapel(p.papel), pastas: ler })
+      { semPedidos: trecho.miniVoz, voltaAQuemPediu: p.esperaResposta && !trecho.miniVoz && trecho.rodadas + 2 < this.maxRodadas, aoPassar, ...(p.opiniao ? { modo: 'opiniao' as const } : {}), ...modoDoPapel(p.papel), pastas: ler })
       .catch(async (err: Error) => {
         aoPassar?.({ ...passo, fim: { status: 'bloqueado', texto: err.message } });
         await this.store.moverTarefa(id, 'blocked', 'freio', p.pesquisa ? 'Não conseguiu pesquisar.' : err.message);

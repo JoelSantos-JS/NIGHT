@@ -1,5 +1,5 @@
 // Ferramentas conectadas (cada bot só usa as que você ligar nele) e o navegador dos bots, ao vivo.
-import { icone, h, ler, fazer, acao, avatar, cabeca, campo, texto, escolha, varias, janela, confirmar, quando, vazio, recado, trocar, juntar, nomeDe } from './nucleo.js';
+import { icone, h, naVista, ler, fazer, acao, avatar, cabeca, campo, texto, escolha, varias, janela, confirmar, quando, vazio, recado, trocar, juntar, nomeDe } from './nucleo.js';
 import { lerConfig } from './config-mcp.js';
 import { marca, alvoDoServidor, alvoDoConector, alvoDoCorreio } from './marcas.js';
 import { app } from './app.js';
@@ -186,7 +186,7 @@ export async function ferramentas(v) {
 const SEM_BOT = { garimpo: 'Tela do garimpo', reuniao: 'Na reunião' };
 export async function navegador(v, bot) {
   let vivo = true; let est = null;
-  const img = h('img', { alt: SEM_BOT[bot] || `Tela do navegador de ${bot}`, draggable: false }); const tela = h('div.nav-tela', { tabIndex: 0 }, img); const barra = h('form.em-linha'); const end = texto('', { placeholder: 'Endereço', 'aria-label': 'Endereço' }); const aviso = h('p.sub');
+  const img = h('img', { alt: SEM_BOT[bot] || `Tela do navegador de ${bot}`, draggable: false, width: 1280, height: 800 }); const tela = h('div.nav-tela', { tabIndex: 0 }, img); const barra = h('form.em-linha'); const end = texto('', { placeholder: 'Endereço', 'aria-label': 'Endereço' }); const aviso = h('p.sub');
   const passos = h('section.quadro.solto', { hidden: true });
   const ensina = () => { const q = texto('', { maxLength: 200, placeholder: 'Lançar uma venda na planilha da loja' }); const j = janela('O que você ensinou?', [campo('Em uma frase', q), h('div.acoes.fim', acao('b.forte', 'Pronto', async () => { if (!q.value.trim()) throw new Error('Diga o que é.'); await fazer('ensinar-pronto', { bot, oque: q.value.trim() }); j.fechar(); location.hash = `#/conversa/${encodeURIComponent(`bot:${bot}`)}`; return null; }))]); q.focus(); };
   let comandos = Promise.resolve();
@@ -240,6 +240,7 @@ export async function navegador(v, bot) {
       if (!est?.assumido) limparPendencias();
       pinta();
       if (!est?.aberto) { ocultarImagem(); return; }
+      if (!naVista(tela)) return;
       const r = await fetch(`/api/casa/navegador-tela?bot=${encodeURIComponent(bot)}`, { cache: 'no-store' });
       if (!vivo || numero !== ultimaLeitura) return;
       if (!r.ok) { ocultarImagem(); trocar(aviso, 'A imagem do navegador está indisponível.'); return; }

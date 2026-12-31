@@ -79,6 +79,20 @@ describe('bots no PostgreSQL (migração 014)', () => {
     } finally { await c.end(); }
   });
 
+  test('mover consulta a tarefa separadamente só para explicar uma recusa', async t => {
+    const bot = carregarBots(join(RAIZ, 'bots')).bots.get('chefe')!;
+    await store.registrar(bot);
+    const { tarefa } = await store.criarTarefa({ titulo: 'Exemplo', dono: bot.nome });
+    const ler = t.mock.method(store, 'tarefa');
+    await store.moverTarefa(tarefa.id, 'working', bot.nome);
+    await store.moverTarefa(tarefa.id, 'review', bot.nome);
+    await store.moverTarefa(tarefa.id, 'done', 'checker');
+    assert.equal(ler.mock.callCount(), 0);
+    await assert.rejects(store.moverTarefa(tarefa.id, 'working', bot.nome), /não volta/);
+    await assert.rejects(store.moverTarefa('ausente', 'working', bot.nome), /não existe/);
+    assert.equal(ler.mock.callCount(), 2);
+  });
+
   test('quadro e caixa: id estável não duplica, done só pelo checker depois de review', async () => {
     const bots = carregarBots(join(RAIZ, 'bots')).bots;
     for (const b of bots.values()) await store.registrar(b);

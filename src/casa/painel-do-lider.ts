@@ -95,6 +95,7 @@ export const CATALOGO: Entrada[] = [
   }),
   ver('contexto', 'Memória', 'O que entrou na resposta', id, 'nunca', 'Só o dono vê as fontes da resposta.'),
   ver('mensagem', 'Conversas', 'Abrir uma mensagem', id),
+  ver('rascunho', 'Conversas', 'Texto parcial da resposta que um bot está escrevendo', { ...canal, ...id, ...bot }),
   ver('ajudante', 'Conversas', 'Passos e entrega de um ajudante', { mensagem: 'id da mensagem', id: 'id do ajudante' }),
   ver('bot', 'Equipe', 'Ficha, regras, memória, versões e uso do bot', nome),
   ver('principios', 'Memória', 'Princípios e metas, diário e prova', {}, 'nunca', 'O diário com as respostas é privado do dono.'),
@@ -103,6 +104,7 @@ export const CATALOGO: Entrada[] = [
     ...nome, id: 'identificador da versão',
   }),
   ver('tarefas', 'Tarefas', 'Quadro de tarefas, mensagens e bots trabalhando'),
+  ver('turno', 'Turno da noite', 'Fila, relatório e turnos anteriores, com o id de cada item'),
   ver('rotinas', 'Automações', 'Agenda, gatilhos, prazos, vigias e painéis'),
   ver('arquivos', 'Arquivos', 'Listar arquivos, notas abertas e compartilhamentos'),
   ver('arquivo', 'Arquivos', 'Abrir arquivo, texto, versões, notas e testes de clientes', {
@@ -302,6 +304,26 @@ export const CATALOGO: Entrada[] = [
     ...id, nota: '?orientação de até 2000 caracteres',
   }),
   fazer('tarefa-dispensar', 'Tarefas', 'Dispensar tarefa', id),
+
+  // Turno da noite
+  fazer('turno-marcar', 'Turno da noite', 'Montar o turno ou somar itens a ele. Prefira a ferramenta turno_marcar', {
+    inicio: '?HH:MM, sem ele começa agora', ate: 'HH:MM', desligar: '?booleano para desligar o computador no fim, só a pedido dele',
+    itens: 'lista de itens com titulo, bot, pronto, limites, prova, minutos e tentativas (1 ou 3)',
+  }),
+  fazer('turno-item', 'Turno da noite', 'Pôr um item no fim da fila ou mudar um que ainda não começou', {
+    id: '?item que vai mudar', titulo: '?pedido', bot: '?nome do bot', pronto: '?o que deve existir no fim',
+    limites: '?o que não pode mudar', prova: '?como conferir', minutos: '?número de minutos', tentativas: '?1 ou 3 versões',
+  }),
+  fazer('turno-tirar', 'Turno da noite', 'Tirar da fila um item', id),
+  fazer('turno-subir', 'Turno da noite', 'Adiantar um item na fila', id),
+  fazer('turno-horario', 'Turno da noite', 'Mudar o começo, o fim ou se o computador desliga', {
+    inicio: '?HH:MM', ate: '?HH:MM', desligar: '?booleano',
+  }),
+  fazer('turno-responder', 'Turno da noite', 'Dar a resposta dele a um item que espera e devolver o item à fila', {
+    ...id, resposta: 'a resposta dele',
+  }),
+  fazer('turno-de-novo', 'Turno da noite', 'Repetir um item travado ou sem tempo', id),
+  fazer('turno-parar', 'Turno da noite', 'Parar o turno ou cancelar o desligamento'),
 
   // Rotinas e gatilhos
   fazer('rotina-salvar', 'Automações', 'Criar ou editar rotina agendada', {
@@ -553,6 +575,7 @@ const sinonimos: Record<string, string> = {
   Equipe: 'bot bots funcionário agente equipe cargo contratar editar ficha',
   Conversas: 'chat mensagem mensagens conversar responder grupo canal fio',
   Tarefas: 'trabalho tarefa tarefas quadro kanban coluna responsável',
+  'Turno da noite': 'madrugada dormir noite fila relatório manhã desligar',
   Automações: 'automação agenda agendar horário rotina lembrete acompanhar monitorar',
   Documentos: 'documento documentos texto escrever rascunho histórico',
   Arquivos: 'arquivo arquivos pasta entrega peça comentário versão cliente',
@@ -669,12 +692,12 @@ function numero(v: unknown): boolean {
 const booleanos = new Set([
   'primeira', 'resumoManha',
   'sim', 'ligar', 'pausar', 'pular', 'todos', 'arquivado',
-  'ligada', 'aceita', 'sempre', 'ateFim', 'reforca',
+  'ligada', 'aceita', 'sempre', 'ateFim', 'reforca', 'desligar',
 ]);
 
 const numericos = new Set([
   'tokens', 'hz', 'dias', 'antes', 'versao', 'numero',
-  'minutos', 'buscas', 'x', 'y', 'segundo',
+  'minutos', 'tentativas', 'buscas', 'x', 'y', 'segundo',
 ]);
 
 const listas = new Set(['bots', 'nomes', 'canais', 'args', 'ids']);
@@ -716,6 +739,8 @@ function conferir(e: Entrada, dados: unknown): string[] {
     } else if (k === 'pecas') {
       valido = Array.isArray(v) && v.length >= 1 && v.length <= 30
         && v.every((p) => objeto(p) && texto(p.bot) && texto(p.arquivo));
+    } else if (k === 'itens') {
+      valido = Array.isArray(v) && v.length > 0 && v.every(objeto);
     } else if (k === 'anexos') {
       valido = Array.isArray(v) && v.length <= 10
         && v.every((a) => objeto(a) && texto(a.arquivo));

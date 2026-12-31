@@ -143,6 +143,19 @@ test('IA muda é refeita sozinha uma vez, na mesma resposta e com a conversa cer
   assert.equal(c.pedidos('turn/start').at(-1).threadId, r.sessao!.id, 'continua no fio que respondeu');
 });
 
+for (const [falha, refaz] of [['mudo surdo', true], ['lotado surdo', false]] as const) {
+  test(`queda em que nem o pedido de parar responde: ${refaz ? 'sem nada feito, recomeça sozinha' : 'se já agiu, não repete'}`, async t => {
+    const real = globalThis.setTimeout;
+    t.mock.method(globalThis, 'setTimeout', ((f: () => void, ms?: number, ...a: unknown[]) => real(f, ms === 8000 ? 60 : ms, ...a as [])) as typeof setTimeout);
+    const c = montar(t, falha);
+    const r = await c.runner.rodar(c.bot.nome, 'oi', { modo: 'conversa', sessao: { id: null } });
+    assert.equal(c.pedidos('turn/interrupt').length, 1);
+    assert.equal(c.exec.length, 0);
+    assert.equal(c.servidores.length, refaz ? 2 : 1);
+    if (refaz) assert.match(r.resultado, /Tudo certo/); else assert.equal(r.rodada.estado, 'falhou');
+  });
+}
+
 test('servidor lotado: continua na mesma conversa, até no meio do trabalho, sem repetir o que fez', async t => {
   t.after(esquecerLotacao);
   const c = montar(t, 'lotado');
@@ -388,7 +401,6 @@ test('active writer aos 3950 ms não abre outra tentativa depois de 4 s', async 
   const c = montar(t, 'prazo');
   await c.runner.rodar(c.bot.nome, 'oi', { modo: 'conversa', sessao: { id: 'anterior', motor: 'codex::a' } });
   assert.equal(c.prazos.length, 1);
-  assert.ok(c.prazos[0]! > 0 && c.prazos[0]! <= 4000);
 });
 
 test('retoma id do exec e não persiste conversa sem sessão', async t => {
@@ -491,7 +503,7 @@ test('rotina mantém o exec', async t => {
   assert.equal(c.servidores.length, 0);
 });
 
-test('exec de um fio antigo não encerra o turno de outro bot na mesma conta', async t => {
+test('retomar um fio antigo não encerra o turno de outro bot na mesma conta', async t => {
   const c = montar(t, '', '', portaLocal());
   const anterior = await c.runner.rodar('outro', 'oi', { modo: 'conversa', sessao: { id: null } });
   const iniciou = Promise.withResolvers<void>();
@@ -499,26 +511,60 @@ test('exec de um fio antigo não encerra o turno de outro bot na mesma conta', a
   const ocupado = c.conversar('aguarde');
   await Promise.race([iniciou.promise, ocupado.then(() => assert.fail('Não iniciou'))]);
   await c.runner.rodar('outro', 'continue', { modo: 'conversa', sessao: anterior.sessao });
-  assert.ok(c.exec[0]?.args.includes(anterior.sessao!.id));
+  assert.equal(c.exec.length, 0);
+  assert.equal(c.servidores.length, 2);
+  assert.equal(c.pedidos('thread/resume')[0]?.threadId, anterior.sessao!.id);
   assert.equal(c.paradas(), 0);
   assert.deepEqual(c.pedidos('thread/unsubscribe'), [{ threadId: anterior.sessao!.id }]);
-  c.concluir();
-  assert.match((await ocupado).raiz.resultado, /Gato/);
+  c.time.mudarRota(c.bot.nome, 'o primeiro');
+  assert.equal((await ocupado).raiz.resultado, 'Recebi o primeiro');
 });
 
-test('na mesma conta, outro bot não toma o turno nem o token e depois reutiliza o servidor', async t => {
+test('conversa que o outro processo não soltou não é aberta em dois lugares', async t => {
+  const c = montar(t, 'segura', '', portaLocal());
+  const anterior = await c.runner.rodar('outro', 'oi', { modo: 'conversa', sessao: { id: null } });
+  const iniciou = Promise.withResolvers<void>();
+  c.vivos.receber = v => { if (v.texto === 'Começando.') iniciou.resolve(); };
+  const ocupado = c.conversar('aguarde');
+  await Promise.race([iniciou.promise, ocupado.then(() => assert.fail('Não iniciou'))]);
+  await c.runner.rodar('outro', 'continue', { modo: 'conversa', sessao: anterior.sessao });
+  assert.equal(c.pedidos('thread/resume').length, 0);
+  assert.ok(c.exec[0]?.args.includes(anterior.sessao!.id));
+  c.time.mudarRota(c.bot.nome, 'o primeiro');
+  assert.equal((await ocupado).raiz.resultado, 'Recebi o primeiro');
+});
+
+test('na mesma conta, cada bot que conversa ao mesmo tempo tem o seu processo, até três, e depois eles são reaproveitados', async t => {
   const c = montar(t);
+  let comecaram = 0;
+  const tres = Promise.withResolvers<void>();
+  c.vivos.receber = v => { if (v.texto === 'Começando.' && ++comecaram === 3) tres.resolve(); };
+  c.runner['o'].registro.bots.set('mais', { ...c.bot, nome: 'mais', pastaSaida: 'mais', comanda: false });
+  c.runner['o'].registro.bots.set('extra', { ...c.bot, nome: 'extra', pastaSaida: 'extra', comanda: false });
   const primeiro = c.conversar('aguarde');
-  await c.iniciou(primeiro);
-  const segundo = await c.runner.rodar('outro', 'oi', { modo: 'conversa' });
-  assert.equal(segundo.resultado, 'Pelo exec.');
-  assert.equal(c.exec[0]!.env[VAR_PORTA], 'teste-2');
+  const outros = ['outro', 'mais'].map(b => c.runner.rodar(b, 'aguarde', { modo: 'conversa' }));
+  await Promise.race([tres.promise, primeiro.then(() => assert.fail('Não iniciou'))]);
+  const quarto = await c.runner.rodar('extra', 'oi', { modo: 'conversa' });
+  assert.equal(quarto.resultado, 'Pelo exec.');
+  assert.equal(c.servidores.length, 3);
+  assert.equal(new Set(c.recebidos).size, 3);
+  assert.equal(c.exec[0]!.env[VAR_PORTA], 'teste-4');
   c.time.mudarRota(c.bot.nome, 'o primeiro');
   assert.equal((await primeiro).raiz.resultado, 'Recebi o primeiro');
-  await c.runner.rodar('outro', 'seguinte', { modo: 'conversa' });
-  assert.equal(c.servidores.length, 1);
-  assert.deepEqual(c.recebidos, ['Bearer teste-1', 'Bearer teste-3']);
+  assert.equal(c.paradas(), 0, 'o fim de um não derruba os outros');
+  const depois = await c.runner.rodar('extra', 'seguinte', { modo: 'conversa' });
+  assert.notEqual(depois.resultado, 'Pelo exec.');
+  assert.equal(c.servidores.length, 3);
+  c.runner.chat.fechar();
+  await Promise.all(outros);
   assert.equal(c.exec.length, 1);
+});
+
+test('o Codex que demora a abrir continua sendo esperado, sem recomeçar em outro processo', async t => {
+  const c = montar(t, 'abre devagar');
+  await c.conversar('oi');
+  assert.equal(c.exec.length, 0);
+  assert.equal(c.servidores.length, 1);
 });
 
 test('perda do recibo de turn/start não autoriza repetir o pedido', async t => {

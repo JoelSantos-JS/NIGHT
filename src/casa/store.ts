@@ -104,11 +104,22 @@ export class CasaStore {
     return (await this.canal(c.id))!;
   }
   async canal(id: string): Promise<Canal | null> { const r = await this.q('SELECT * FROM casa_canais WHERE id=$1', [id]); return r[0] ? canal(r[0]) : null; }
-  async canais(): Promise<(Canal & { ultima: MensagemCasa | null; novas: number })[]> {
-    const cs = (await this.q('SELECT * FROM casa_canais ORDER BY criado_em')).map(canal);
-    const ultimas = new Map((await this.q(`SELECT DISTINCT ON (canal) * FROM casa_mensagens WHERE fio IS NULL AND ${visivel} ORDER BY canal, seq DESC`)).map((r) => [r.canal as string, mensagem(r)]));
-    const novas = new Map((await this.q(`SELECT m.canal, count(*)::int AS n FROM casa_mensagens m JOIN casa_canais c ON c.id=m.canal WHERE m.seq > c.lido_seq AND m.autor <> 'voce' AND m.estado IN ('feita','falhou') GROUP BY m.canal`)).map((r) => [r.canal as string, r.n as number]));
-    return cs.map((c) => ({ ...c, ultima: ultimas.get(c.id) ?? null, novas: novas.get(c.id) ?? 0 }));
+  async canais(): Promise<(Canal & { ultima: Pick<MensagemCasa, 'id' | 'texto' | 'autor' | 'estado' | 'criadoEm'> | null; novas: number })[]> {
+    // O índice (canal, seq DESC) leva à primeira mensagem visível. Fios contam como
+    // não lidos, mas não viram prévia. Preserve blocos para graficosEmTexto antes do corte.
+    const linhas = await this.q(`SELECT c.id, c.tipo, c.nome, c.topico, c.bots, c.lido_seq, c.arquivado, c.criado_em,
+      u.id AS ultima_id, u.autor, u.estado, u.criado_em AS ultima_em,
+      CASE WHEN strpos(left(u.texto,122), '\`\`\`') > 0 OR strpos(left(u.texto,122), '~~~') > 0
+        THEN u.texto ELSE left(u.texto,120) END AS texto,
+      (SELECT count(*)::int FROM casa_mensagens m WHERE m.canal=c.id AND m.seq > c.lido_seq
+        AND m.autor <> 'voce' AND m.estado IN ('feita','falhou')) AS novas
+      FROM casa_canais c LEFT JOIN LATERAL (
+        SELECT id, autor, estado, criado_em, texto FROM casa_mensagens
+        WHERE canal=c.id AND fio IS NULL AND ${visivel} ORDER BY seq DESC LIMIT 1
+      ) u ON true ORDER BY c.criado_em`);
+    return linhas.map(r => ({ ...canal(r), novas: r.novas, ultima: r.ultima_id == null ? null : {
+      id: r.ultima_id, texto: r.texto, autor: r.autor, estado: r.estado, criadoEm: iso(r.ultima_em)!,
+    } }));
   }
   async mudarCanal(id: string, m: { nome?: string; topico?: string; bots?: string[]; arquivado?: boolean }): Promise<void> {
     await this.q('UPDATE casa_canais SET nome=COALESCE($2,nome), topico=COALESCE($3,topico), bots=COALESCE($4,bots), arquivado=COALESCE($5,arquivado) WHERE id=$1',
@@ -385,6 +396,7 @@ export class CasaStore {
         'pedido',meta->'pedido','juntos',COALESCE(meta->'juntos','[]'::jsonb) ||
           CASE WHEN $3::text IS NULL THEN '[]'::jsonb ELSE jsonb_build_array($3::text) END,'fecho',meta->'fecho','elo',meta->'elo',
         'pesquisa',meta->'pesquisa','rodadas',meta->'rodadas','origemAjuda',meta->'origemAjuda',
+        'itens',meta->'itens','tarefaItens',meta->'tarefaItens',
         'respostaOriginal',COALESCE(meta->>'respostaOriginal',id::text),'manual',$4::boolean,
         'rotasWhatsApp',meta->'rotasWhatsApp','destinoWhatsApp',meta->'destinoWhatsApp',
         'refaz',meta->'refaz','correcaoAcao',meta->'correcaoAcao','continuar',true,'aposLimite',true,'anteriores',meta->'passos'))

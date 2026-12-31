@@ -9,11 +9,13 @@ import { DEFAULT_DATABASE_URL, migrate } from '../memory/pg-memory.ts';
 import type { Conferencia } from './checagem.ts';
 import type { Bot } from './registry.ts';
 import type { Transcricao } from './transcricao.ts';
+import { chaves, type Tentativa } from './tentativas.ts';
 
 export type EstadoRodada = 'rodando' | 'terminou' | 'falhou';
 export type Veredito = 'pronto' | 'continuar' | 'perguntar' | 'bloqueado';
 
 export interface ContextoDaRodada {
+  tentativas?: string[];
   memorias: string[];
   regras: string[];
   habilidades: string[];
@@ -126,6 +128,8 @@ export interface BotStore {
   iniciarRodada(nova: NovaRodada): Promise<Rodada>;
   terminarRodada(id: string, fim: FimDaRodada): Promise<Rodada>;
   rodada(id: string): Promise<Rodada | null>;
+  tentativas?(bot: string, termos: string[]): Promise<Tentativa[]>;
+  guardarTentativa?(bot: string, registro: Tentativa, retirar: string[]): Promise<void>;
   /** Mais nova primeiro. */
   rodadas(filtro?: { bot?: string; limite?: number; desde?: string; tarefaId?: string }): Promise<Rodada[]>;
   /** O que o Joel corrigiu depois da entrega: é o sinal mais forte para o Dr. Lune. */
@@ -169,6 +173,16 @@ export class MemoriaBotStore implements BotStore {
   }
   readonly bots = new Map<string, { nome: string; hash: string }>();
   private readonly lista: Rodada[] = [];
+  private readonly historico = new Map<string, Tentativa & { bot: string }>();
+
+  async guardarTentativa(bot: string, r: Tentativa, retirar: string[]) {
+    for (const id of retirar) if (this.historico.get(id)?.bot === bot) this.historico.delete(id);
+    this.historico.set(r.rodada, { ...r, bot });
+  }
+
+  async tentativas(bot: string, termos: string[]) {
+    return [...this.historico.values()].reverse().filter(r => r.bot === bot && chaves(r.pedido).some(k => termos.includes(k)));
+  }
 
   async registrar(bot: Bot): Promise<void> {
     this.bots.set(bot.nome, { nome: bot.nome, hash: bot.hash });
@@ -205,6 +219,7 @@ export class MemoriaBotStore implements BotStore {
     const r = this.lista.find((x) => x.id === id);
     if (!r) throw new Error(`rodada ${id} não existe`);
     r.correcaoDoDono = correcao;
+    this.historico.delete(id);
   }
 
   private readonly quadro: TarefaBot[] = [];
@@ -364,6 +379,30 @@ export class PgBotStore implements BotStore {
     return rows[0] ? paraRodada(rows[0]) : null;
   }
 
+  async guardarTentativa(bot: string, r: Tentativa, retirar: string[]) {
+    await this.pool.query(`WITH antigas AS (
+      UPDATE bots_tentativas SET ativa=false WHERE bot=$1 AND rodada=ANY($7::text[])
+    ), nova AS (
+      INSERT INTO bots_tentativas(bot,rodada,pedido,falha,desfecho,regra)
+      VALUES ($1,$2,$3,$4,$5,$6) RETURNING rodada,bot,em
+    ) INSERT INTO bots_tentativas_termos(rodada,bot,em,termo)
+      SELECT rodada,bot,em,unnest($8::text[]) FROM nova`,
+    [bot, r.rodada, r.pedido, r.falha, r.desfecho, r.regra ?? null, retirar, chaves(r.pedido)]);
+  }
+
+  async tentativas(bot: string, termos: string[]) {
+    // Limite por termo antes de juntar as linhas. Uma palavra comum não varre o histórico.
+    const { rows } = await this.pool.query<Tentativa>(`WITH ids AS (
+      SELECT DISTINCT t.rodada FROM unnest($2::text[]) AS q(palavra)
+      CROSS JOIN LATERAL (SELECT rodada FROM bots_tentativas_termos
+        WHERE bot=$1 AND termo=q.palavra ORDER BY em DESC LIMIT 12) t
+    ) SELECT r.rodada,r.pedido,r.falha,r.desfecho,r.regra FROM ids
+      JOIN bots_tentativas r USING(rodada)
+      JOIN bots_rodadas b ON b.id=r.rodada
+      WHERE r.bot=$1 AND r.ativa AND b.correcao_do_dono IS NULL ORDER BY r.em DESC`, [bot, termos]);
+    return rows;
+  }
+
   // Agrupa uma vez na abertura. Cada conclusão atualiza só a combinação que acabou de rodar.
   private usos = new Map<string, UsoDeHabilidades>();
   private contar(r: UsoDeHabilidades) {
@@ -414,7 +453,8 @@ export class PgBotStore implements BotStore {
   }
 
   async corrigir(id: string, correcao: string): Promise<void> {
-    const r = await this.pool.query('UPDATE bots_rodadas SET correcao_do_dono = $2 WHERE id = $1', [id, correcao]);
+    const r = await this.pool.query(`WITH antiga AS (UPDATE bots_tentativas SET ativa=false WHERE rodada=$1)
+      UPDATE bots_rodadas SET correcao_do_dono = $2 WHERE id = $1`, [id, correcao]);
     if (r.rowCount === 0) throw new Error(`rodada ${id} não existe`);
   }
 
@@ -443,16 +483,18 @@ export class PgBotStore implements BotStore {
   }
 
   async moverTarefa(id: string, estado: EstadoTarefa, por: string, motivo: string | null = null): Promise<TarefaBot> {
+    // A subconsulta fixa o estado anterior mesmo se o UPDATE esperar outro escritor.
+    // Só precisamos ler a tarefa à parte para explicar uma recusa.
+    const permitidos = ESTADOS_TAREFA.filter(de => !podeMover(de, estado, por));
+    const { rows } = await this.pool.query(
+      `UPDATE bots_tarefas SET estado = $2, motivo = $3, atualizado_em = now()
+       WHERE id = $1 AND estado = (SELECT estado FROM bots_tarefas WHERE id = $1 AND estado = ANY($4::text[])) RETURNING *`,
+      [id, estado, motivo, permitidos],
+    );
+    if (rows[0]) return paraTarefa(rows[0]);
     const atual = await this.tarefa(id);
     if (!atual) throw new Error(`tarefa ${id} não existe`);
-    const erro = podeMover(atual.estado, estado, por);
-    if (erro) throw new Error(erro);
-    const { rows } = await this.pool.query(
-      `UPDATE bots_tarefas SET estado = $2, motivo = $3, atualizado_em = now() WHERE id = $1 AND estado = $4 RETURNING *`,
-      [id, estado, motivo, atual.estado],
-    );
-    if (!rows[0]) throw new Error(`tarefa ${id} mudou enquanto eu movia; leia de novo`);
-    return paraTarefa(rows[0]);
+    throw new Error(podeMover(atual.estado, estado, por) ?? `tarefa ${id} mudou enquanto eu movia; leia de novo`);
   }
 
   async tarefa(id: string): Promise<TarefaBot | null> {

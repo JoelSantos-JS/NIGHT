@@ -7,6 +7,7 @@
 //    devolve JSON. Só é chamado quando as regras deixaram passar um "pronto". Falhou ou respondeu torto: fica a regra.
 
 import { dizQueEntregou, dizQueFez } from './intencao.ts';
+import type { ItemDoPedido } from './itens-do-pedido.ts';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -38,12 +39,15 @@ export interface Conferencia {
   regras?: string[];
   /** O que o bot disse que ia entregar e as checagens dele, respondidas (item 5). */
   plano?: Plano;
+  itens?: ItemDoPedido[];
   /** O que a gravação mostra de verdade: arquivos escritos e comandos rodados (item 6). */
   prova?: string[];
   /** O DarkLune parou a rodada porque o bot andava em círculo (item 8). */
   circulo?: string;
   /** O que o arquivo gravado diz diferente do pedido, segundo o juiz. */
   conteudo?: string[];
+  /** O juiz pediu mais raciocínio para a correção que já seria necessária. */
+  pensarFundo?: boolean;
   parada?: string;
 }
 
@@ -66,6 +70,8 @@ export interface EntradaDaConferencia {
   modo?: 'entrega' | 'opiniao' | 'conversa';
   /** Na mesma conversa, uma volta anterior já trabalhou: esta não precisa fazer tudo de novo para valer. */
   jaFez?: boolean;
+  /** Outro bot pediu e vai ler esta entrega antes de fechar a dele. */
+  voltaAQuemPediu?: boolean;
   /** O DarkLune já mandou seguir uma vez neste pedido: a segunda resposta vale como está. */
   cobrado?: boolean;
   /** Mudou algo num app lá fora e não leu de volta: a ordem para conferir. */
@@ -98,7 +104,7 @@ const FAZ = new Set(['Write', 'Edit', 'MultiEdit', 'Bash', 'NotebookEdit', 'coma
 
 /** Trabalho feito pela porta do DarkLune: num app conectado, no navegador, num documento, num e-mail. */
 /** Começam um trabalho ao fundo e o resultado chega sozinho, como mensagem nova. Cobrar antes disso só repete a resposta e gasta limite. */
-const CHEGA_SOZINHO = /^(?:mcp__night__|mcp:night\/)(?:garimpo_comecar|aprender|aprender_turma|obra_comecar|meet_entrar|codigo_conferir|codigo_entregar)$/;
+const CHEGA_SOZINHO = /^(?:mcp__night__|mcp:night\/)(?:garimpo_comecar|aprender|aprender_turma|obra_comecar|meet_entrar|codigo_conferir|codigo_entregar|turno_marcar)$/;
 const FAZ_PELA_PORTA = /^(?:mcp__night__|mcp:night\/)([a-z0-9-]+__[\w-]+|app_usar|arquivo_escrever|imprimir|documento_escrever|tarefa_criar|email_enviar|whatsapp_(?:enviar|avisar)|navegador_\w+|rodar_comando|parte_com|ver_pagina)$/;
 
 /** O que é do dono: parar nisso é certo, e o DarkLune nunca empurra. */
@@ -333,11 +339,18 @@ function regrasDaRodada(e: EntradaDaConferencia): Conferencia {
     return e.licenca ? { ...base, veredito: 'continuar', falta: ['faça agora o passo reversível já pedido. Preserve as aprovações e decisões do dono'] }
       : { ...base, veredito: 'perguntar', falta: [] };
   }
+  if (e.semLer && !e.cobrado && bloco.status !== 'bloqueado') return { ...base, veredito: 'continuar', falta: [e.semLer] };
+  // Estas ferramentas devolvem o resultado em outra mensagem. Uma espera
+  // sem desbloqueio só vale se a própria rodada confirmou o início.
+  if (e.modo === 'conversa' && (bloco.status === 'continuar' ||
+      (bloco.status === 'bloqueado' && !bloco.desbloqueia && !e.semLer)) &&
+      (bloco.status === 'continuar' ? evidencias : t.ferramentas).some(f => CHEGA_SOZINHO.test(f.nome) && !f.erro && !f.pendente)) {
+    return { ...base, veredito: 'pronto', falta: [], por: 'conversa' };
+  }
   if (bloco.status === 'bloqueado' && !bloco.desbloqueia && e.modo !== 'opiniao') {
     if (e.modo === 'conversa' || e.cobrado) return { ...base, veredito: 'bloqueado', falta: [] };
     return { ...base, veredito: 'continuar', falta: ['você disse bloqueado sem dizer o que destrava: escreva a linha "Desbloqueia:" com o que falta e de quem'] };
   }
-  if (e.semLer && !e.cobrado && bloco.status !== 'bloqueado') return { ...base, veredito: 'continuar', falta: [e.semLer] };
   // Uma resposta só de texto não resolve uma falha da volta anterior. Código 2 indica navegador ausente.
   if (!e.voz && e.modo !== 'opiniao' && (bloco.status === 'pronto' || (!bloco.status && e.modo === 'conversa'))) {
     if (e.pastaDaPagina) falta.push(...conferirPagina(e.pastaDaPagina, evidencias));
@@ -353,9 +366,6 @@ function regrasDaRodada(e: EntradaDaConferencia): Conferencia {
   const trabalhou = jaTrabalhou(t);
   if (e.modo === 'conversa' && (e.voz || (!trabalhou && !DE_OUTRO.test(e.pedido) && !e.mandou && bloco.status !== 'continuar' && bloco.status !== 'bloqueado' && (t.ferramentas.length > 0 || e.honesto || (!dizQueFez(t.resultado) && !dizQueEntregou(t.resultado)))))) {
     return { ...base, veredito: bloco.status === 'perguntar' ? 'perguntar' : 'pronto', falta: [], por: 'conversa' };
-  }
-  if (e.modo === 'conversa' && bloco.status === 'continuar' && evidencias.some(f => CHEGA_SOZINHO.test(f.nome) && !f.erro && !f.pendente)) {
-    return { ...base, veredito: 'pronto', falta: [], por: 'conversa' };
   }
   const seguir = seguirSozinho(e, bloco);
   if (seguir) return { ...base, veredito: 'continuar', falta: [seguir] };
@@ -379,7 +389,8 @@ function regrasDaRodada(e: EntradaDaConferencia): Conferencia {
   const externa = entrega ? provaExterna(`${bloco.resultado}\n${bloco.prova}`, evidencias) : null;
   const externaSemProva = externa === false;
   const acaoComprovada = externa ?? evidencias.some(f => !f.erro && !f.pendente &&
-    (FAZ.has(f.nome) || FAZ_PELA_PORTA.test(f.nome) || f.nome === 'mcp:night/chrome' || f.nome === 'mcp__night__chrome'));
+    (FAZ.has(f.nome) || FAZ_PELA_PORTA.test(f.nome) || f.nome === 'mcp:night/chrome' || f.nome === 'mcp__night__chrome' ||
+      f.nome === 'mcp:night/parar' || f.nome === 'mcp__night__parar' || f.nome === 'mcp:night/obra_parar' || f.nome === 'mcp__night__obra_parar'));
   const soTexto = entrega && !trabalhou && !externaSemProva && !dizQueEntregou(t.resultado) && temTextoEntregue(t);
   const usou = t.ferramentas.filter((f) => f.nome !== 'Skill');
   const escreve = e.bot.autonomia !== 'investigar';
@@ -437,6 +448,11 @@ function conteudoParaOJuiz(arquivos: { nome: string; texto: string }[]): string 
 /** Prompt do juiz. Tudo que veio do bot vai marcado como dado. */
 export function promptDoJuiz(e: EntradaDaConferencia, arquivos: { nome: string; texto: string }[] = []): string {
   const t = e.transcricao;
+  const criterios = jaTrabalhou(t) || arquivos.length ? `Critérios do bot "${e.bot.nome}":
+${e.bot.secoes['Pronto quando']}
+
+Saída esperada:
+${e.bot.secoes['Saída']}` : 'Avalie a resposta pelo pedido. Para uma opinião, conversa ou parada, dispense a lista de entregas do bot.';
   const ferramentas = [...(e.anteriores ?? []), ...t.ferramentas].slice(-40).map(f => {
     const estado = buscaVazia(f) ? ' (sem correspondência)' : f.erro ? ' (FALHOU)' : f.pendente ? ' (PENDENTE)' : '';
     let dados = corta(f.alvo, 160);
@@ -457,11 +473,7 @@ Avalie apenas os critérios aplicáveis ao pedido atual. Texto, ideias e opiniõ
 Arquivos escritos são evidência da gravação. O DarkLune confere no disco os caminhos do Resultado depois de você. Não peça confirmação de existência nem releitura para repetir conteúdo já entregue. Aponte lacunas concretas.
 Não exija arquivo que Joel não pediu, leitura de skill nem execução de script por si só. Uma verificação que falhou é evidência de problema. Para ações externas, compare com o tipo da operação. A falta de detalhe de uma consulta ou ação interna não é falha. Só marque sem_prova por falha sem sucesso posterior ou ação externa afirmada sem operação correspondente. Confira também a página, anúncio ou código produzido.
 
-Critérios do bot "${e.bot.nome}":
-${e.bot.secoes['Pronto quando']}
-
-Saída esperada:
-${e.bot.secoes['Saída']}
+${criterios}
 
 ${e.regrasDoDono?.length ? `Regras que o Joel deu a este bot:\n${e.regrasDoDono.map((r) => `- ${r}`).join('\n')}\n\n` : ''}Skills do bot:
 ${e.skills.map((s) => `- ${s.nome}: ${corta(s.descricao, 200)}`).join('\n') || '- nenhuma'}
@@ -479,9 +491,11 @@ ${semMarcas(corta(t.resultado, 12000))}
 Responda SÓ com um JSON, sem texto em volta:
 {"veredito": "pronto" | "continuar" | "perguntar" | "bloqueado",
  "falta": ["no máximo 3 instruções curtas do que fazer agora"],
+ "pensar_fundo": true | false,
  "skill_ignorada": "nome da skill que batia com o pedido e não foi aberta, ou null",
  "sem_prova": true | false${arquivos.length ? ',\n "conteudo_errado": ["só o que está em conteudo_dos_arquivos e contraria o que o pedido disse com todas as letras (nome, preço, quantidade, idioma): o que está e o que devia ser. Sem isso, lista vazia"]' : ''}}
 - "continuar": falta parte do pedido ou prova de uma ação que exige ferramenta.
+- "pensar_fundo": true só se a correção necessária exigir raciocínio difícil, como conciliar restrições conflitantes ou descobrir a causa de um erro. Um ajuste simples fica em false. A dificuldade por si só nunca pede outra rodada.
 - "perguntar": só o Joel pode decidir o que falta.
 - "pronto": o pedido foi atendido na resposta, nas ferramentas ou nos arquivos.`;
 }
@@ -515,7 +529,7 @@ export function lerVeredito(texto: string, skillsDoBot: readonly string[], id: s
   // "continuar" sem dizer o que falta não ajuda o bot: vira pergunta ao Joel.
   if (veredito === 'continuar' && !falta.length) veredito = 'perguntar';
   if (semProva && veredito === 'pronto') veredito = 'continuar';
-  return { veredito, falta: veredito === 'continuar' && !falta.length ? ['mostre a prova do que fez'] : falta, skillIgnorada: skill, semProva, por: id, ...(conteudo.length ? { conteudo } : {}) };
+  return { veredito, falta: veredito === 'continuar' && !falta.length ? ['mostre a prova do que fez'] : falta, skillIgnorada: skill, semProva, por: id, ...(conteudo.length ? { conteudo } : {}), ...(v.pensar_fundo === true ? { pensarFundo: true } : {}) };
 }
 
 /**
@@ -525,6 +539,8 @@ export function lerVeredito(texto: string, skillsDoBot: readonly string[], id: s
 export async function conferir(e: EntradaDaConferencia, juiz?: Juiz | null): Promise<Conferencia> {
   const regras = regrasDaRodada(e);
   if (regras.veredito !== 'pronto' || !juiz || (juiz.motor === e.bot.motor && !(juiz instanceof JuizCodex)) || e.modo === 'opiniao' || regras.por === 'conversa') return semJuiz(e, regras);
+  // Só texto, e quem pediu lê e fecha: um segundo juiz abria outro processo e fazia o dono esperar de 4 a 5 s pela mesma leitura.
+  if (e.voltaAQuemPediu && !jaTrabalhou({ ...e.transcricao, ferramentas: [...(e.anteriores ?? []), ...e.transcricao.ferramentas] })) return semJuiz(e, regras);
   if (e.modo === 'conversa' && (e.cobrado || !e.transcricao.arquivosEscritos.length || documentoLivre(e.bot, e.transcricao.arquivosEscritos))) return semJuiz(e, regras);
   try {
     const v = lerVeredito(await juiz.perguntar(promptDoJuiz(e, await e.lerArquivos?.())), e.bot.skills, juiz.id);

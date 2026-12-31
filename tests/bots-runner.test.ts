@@ -1,6 +1,6 @@
 import { pastaBots } from './bots-de-teste.ts';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { describe, test } from 'node:test';
@@ -47,6 +47,193 @@ function criar(cmd: Comando, rel: string) {
   mkdirSync(join(cmd.cwd, dirname(rel)), { recursive: true });
   writeFileSync(join(cmd.cwd, rel), 'x');
 }
+
+describe('fim da rodada e esforço', () => {
+  const item = (item: object) => linha({ type: 'item.completed', item });
+  const fala = (text: string) => item({ type: 'agent_message', text });
+  const porta = (tool: string, args = {}, isError = false) => item({ type: 'mcp_tool_call', server: 'night', tool, arguments: args, result: { isError } });
+  const modelos = { de: () => 'gpt-6.3-astra', sobe: () => true };
+  const pronto = 'O título mais claro é o segundo.\nStatus: pronto\nResultado: Segundo título.\nProva: comparação acima.';
+
+  test('erro transitório só se recupera com fim confirmado e resposta final', async () => {
+    const falha = linha({ type: 'error', message: 'reconectando' });
+    const fim = linha({ type: 'turn.completed' });
+    const perdeu = linha({ type: 'turn.failed' });
+    for (const [eventos, ok] of [
+      [[falha, fala(pronto), fim], true], [[falha, fala(pronto)], false],
+      [[falha, fim], false], [[fala(pronto), fim, perdeu], false],
+    ] as const) {
+      const { runner } = montar(falso(() => ({ stdout: eventos.join('\n') })).executar);
+      const r = await runner.rodar('produto', 'Compare os títulos', { modo: 'conversa' });
+      assert.equal(r.rodada.estado, ok ? 'terminou' : 'falhou');
+      assert.equal(r.transcricao.erro, !ok);
+      assert.ok(!r.conferencia.falta.join().includes('código 0'));
+    }
+  });
+
+  test('saudação e opinião curta encerram na primeira sem chamar o juiz', async () => {
+    let juizes = 0;
+    for (const modo of ['conversa', 'opiniao'] as const) {
+      const f = falso(() => ({ stdout: fala(modo === 'conversa' ? 'Olá!\nStatus: pronto' : pronto) }));
+      const { runner } = montar(f.executar, 'codex', { id: 'teste', motor: 'claude', perguntar: async () => { juizes++; return '{}'; } });
+      Object.assign(runner.bot('produto')!, { motor: 'codex', auto: false });
+      const r = await runner.rodar('produto', modo === 'conversa' ? 'Saudações' : 'Compare os títulos', { modo });
+      assert.equal(r.status, 'pronto');
+      assert.equal(f.chamadas.length, 1);
+    }
+    assert.equal(juizes, 0);
+  });
+
+  test('a ferramenta de parada confirmada basta mesmo na entrega de um especialista', async () => {
+    for (const erro of [false, true]) {
+      const stdout = [porta('parar', {}, erro), fala('Parei.\nStatus: pronto\nResultado: Pausa.\nProva: comando de pausa.')].join('\n');
+      const { runner } = montar(falso(() => ({ stdout })).executar);
+      Object.assign(runner.bot('marketing')!, { motor: 'codex', auto: false });
+      const r = await runner.rodar('marketing', 'Suspenda a atividade');
+      assert.equal(r.status, erro ? 'bloqueado' : 'pronto');
+      assert.equal(r.rodadas, 1);
+    }
+  });
+
+  test('resposta em texto do especialista é julgada pelo pedido, sem anexar o roteiro de arquivos', async () => {
+    const f = falso(() => ({ stdout: fala(pronto) }));
+    let pergunta = '';
+    const { runner } = montar(f.executar, 'codex', { id: 'teste', motor: 'claude', perguntar: async p => {
+      pergunta = p;
+      return '{"veredito":"pronto"}';
+    } });
+    const bot = runner.bot('produto')!;
+    Object.assign(bot, { motor: 'codex', auto: false });
+    bot.secoes['Saída'] = 'original.md e oferta.md';
+    const r = await runner.rodar('produto', 'Qual título é mais claro?');
+    assert.equal(r.status, 'pronto');
+    assert.ok(pergunta.includes('Qual título é mais claro?'));
+    assert.ok(!pergunta.includes('original.md'));
+  });
+
+  test('o juiz recebe a gravação no disco mesmo com argumentos cortados ou escrita por comando', async () => {
+    for (const uso of [porta('arquivo_escrever', { texto: 'a'.repeat(500), arquivo: 'nota.md' }), item({ type: 'command_execution', command: 'gerar nota.md', exit_code: 0 })]) {
+      let visto = '';
+      const f = falso(cmd => {
+        writeFileSync(join(cmd.cwd, 'nota.md'), 'Versão lida do disco.');
+        return { stdout: [uso, fala('Salvei a nota.\nStatus: pronto\nResultado: nota.md\nProva: conteúdo revisado.')].join('\n') };
+      });
+      const { runner } = montar(f.executar, 'codex', { id: 'teste', motor: 'claude', perguntar: async p => {
+        visto = p;
+        return p.includes('Versão lida do disco.') ? '{"veredito":"pronto"}' : '{"veredito":"continuar","falta":["falta a leitura"]}';
+      } });
+      Object.assign(runner.bot('produto')!, { motor: 'codex', auto: false });
+      const r = await runner.rodar('produto', 'Escreva a nota');
+      assert.ok(visto.includes('Versão lida do disco.'));
+      assert.equal(r.status, 'pronto');
+      assert.equal(f.chamadas.length, 1);
+    }
+  });
+
+  test('o Resultado de um comando não traz ao juiz arquivo antigo ou de fora da pasta', async () => {
+    let perguntas = 0;
+    for (const nome of ['antigo.md', '../fora.md']) {
+      const f = falso(cmd => {
+        const arquivo = join(cmd.cwd, nome);
+        writeFileSync(arquivo, 'Texto alheio à rodada.');
+        if (nome === 'antigo.md') utimesSync(arquivo, 1, 1);
+        return { stdout: [item({ type: 'command_execution', command: 'listar', exit_code: 0 }),
+          fala('Status: pronto\nResultado: ' + nome + '\nProva: consulta.')].join('\n') };
+      });
+      const { runner } = montar(f.executar, 'codex', { id: 'teste', motor: 'claude', perguntar: async p => {
+        if (!p.includes('Texto alheio à rodada.')) perguntas++;
+        return '{"veredito":"bloqueado"}';
+      } });
+      Object.assign(runner.bot('produto')!, { motor: 'codex', auto: false });
+      await runner.rodar('produto', 'Confira a lista');
+    }
+    assert.equal(perguntas, 2);
+  });
+
+  test('sem parte registrada a espera declarada não cria trabalho em andamento', async () => {
+    const f = falso(() => ({ stdout: fala('A produção continua.\nStatus: continuar') }));
+    const r = await montar(f.executar).runner.rodar('produto', 'Prepare o material', { modo: 'conversa' });
+    assert.equal(r.status, 'bloqueado');
+    assert.equal(f.chamadas.length, 1);
+  });
+
+  test('retorno por outra mensagem exige início confirmado e preserva bloqueio explícito', async () => {
+    for (const [erro, depende, esperado] of [[false, false, 'pronto'], [true, false, 'bloqueado'], [false, true, 'bloqueado']] as const) {
+      const espera = 'Estudo em andamento.\nStatus: bloqueado' + (depende ? '\nDesbloqueia: acesso ao documento' : '');
+      const f = falso(() => ({ stdout: [porta('aprender_turma', {}, erro), fala(espera)].join('\n') }));
+      const r = await montar(f.executar).runner.rodar('produto', 'Estude o tema', { modo: 'conversa' });
+      assert.equal(r.status, esperado);
+      assert.equal(f.chamadas.length, 1);
+    }
+  });
+
+  test('parte em andamento mantém a tarefa viva até a retomada com o resultado', async () => {
+    let partes: import('../src/bots/quem-faz.ts').PartesDaTarefa;
+    let terminou = false;
+    const f = falso(cmd => {
+      if (!terminou) {
+        void partes.pedir('pdf', 'material', async sinal => {
+          await new Promise(resolve => setTimeout(resolve, 25));
+          terminou = !sinal.aborted;
+          return { ok: true, texto: 'Material pronto.' };
+        });
+        return { stdout: fala('A produção continua.\nStatus: continuar') };
+      }
+      const recibo = porta('parte_com', { tipo: 'pdf', pedido: 'material' });
+      cmd.aoSair?.(recibo + '\n');
+      return { stdout: [recibo, fala(pronto)].join('\n') };
+    });
+    const { runner, store } = montar(f.executar);
+    runner['o'].casa = { porta: async (_b, _id, o) => { partes = o!.partes!; return null; } };
+    const r = await runner.rodar('produto', 'Prepare o material', { modo: 'conversa' });
+    assert.equal(r.status, 'pronto');
+    assert.equal(f.chamadas.length, 2);
+    assert.ok(f.chamadas[1]!.cmd.args.at(-1)!.includes('parte 1'));
+    assert.ok((await store.rodadas()).every(r => r.veredito !== 'bloqueado'));
+  });
+
+  test('pensar_fundo e correção difícil do juiz retomam o fio mesmo sem sessão fornecida', async () => {
+    for (const via of ['ferramenta', 'juiz', 'simples', 'sem texto']) {
+      const pediu = via === 'ferramenta' || via === 'sem texto';
+      let n = 0, julgamentos = 0;
+      const f = falso(cmd => {
+        cmd.aoSair?.(linha({ type: 'thread.started', thread_id: 'fio-local' }) + '\n');
+        n++;
+        if (via === 'sem texto' && n === 1) return { stdout: porta('pensar_fundo') };
+        return { stdout: pediu && n === 1 ? [porta('pensar_fundo'), fala('Vou comparar.')].join('\n') : fala(pronto) };
+      });
+      const { runner } = montar(f.executar, 'codex', { id: 'teste', motor: 'claude', perguntar: async () =>
+        ++julgamentos === 1 && !pediu ? linha({ veredito: 'continuar', falta: ['Compare outra opção'], pensar_fundo: via === 'juiz' }) : '{"veredito":"pronto"}' });
+      Object.assign(runner.bot('campanha')!, { motor: 'codex', auto: false });
+      runner['o'].modelos = modelos;
+      runner['o'].casa = { unica: () => true, porta: async (_bot, _id, o) => ({
+        url: 'local', token: '', ferramentas: [], fechar() {}, subiu: () => pediu && !!o?.podeSubir && n === 1,
+      }) };
+      const r = await runner.rodar('campanha', 'Compare os títulos', { dados: 'Rascunho inicial' });
+      assert.equal(r.status, 'pronto');
+      assert.equal(f.chamadas.length, 2);
+      const [a, b] = f.chamadas.map(c => c.cmd.args);
+      assert.ok(a!.includes('gpt-6.2-sol') && a!.includes('model_reasoning_effort="medium"'));
+      assert.ok(b!.includes('resume') && b!.includes('fio-local'));
+      assert.ok(!b!.at(-1)!.includes('Rascunho inicial'));
+      assert.ok(b!.includes(via === 'simples' ? 'model_reasoning_effort="medium"' : 'model_reasoning_effort="high"'));
+      assert.equal(julgamentos, pediu ? 1 : 2);
+    }
+  });
+
+  test('voz e conversa simples usam uma chamada e só o chat oferece pensar_fundo', async () => {
+    const f = falso(() => ({ stdout: fala('Olá!') }));
+    const { runner } = montar(f.executar);
+    const ofertas: boolean[] = [];
+    runner['o'].modelos = modelos;
+    runner['o'].casa = { unica: () => true, porta: async (_bot, _id, o) => { ofertas.push(!!o?.podeSubir); return null; } };
+    for (const voz of [true, false]) await runner.rodar('dr-night', 'Saudações', { modo: 'conversa', voz });
+    assert.deepEqual(ofertas, [false, true]);
+    assert.equal(f.chamadas.length, 2);
+    assert.ok(f.chamadas[0]!.cmd.args.includes('model_reasoning_effort="low"'));
+    assert.ok(f.chamadas[1]!.cmd.args.includes('model_reasoning_effort="medium"'));
+  });
+});
 
 describe('runtime dos bots', () => {
   test('o sistema ensina o comando do cercado ao Codex que implementa a obra', async () => {

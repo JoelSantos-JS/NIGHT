@@ -17,16 +17,17 @@ createInterface({ input: process.stdin }).on('line', linha => {
   const ok = result => enviar({ id, result });
   const recusar = () => enviar({ id, error: { code: -32602, message: 'Recusado' } });
   if (method === 'initialized') return;
+  if (method === 'initialize' && process.env.FALHA === 'abre devagar') return setTimeout(() => ok({}), 5500);
   if (method === 'teste/fim') {
     if (texto.includes('falhar')) return fim('failed', { message: 'sem resposta' });
     item({ type: 'agentMessage', id: 'final', phase: 'final_answer', text: 'Gato.\n```night_mandar\n[]\n```\nStatus: pronto\nProva: interna' });
     return fim('completed');
   }
   if (method === 'config/read') return ok({ config: { mcp_servers: { pessoal: { command: 'x' } } } });
-  if (method === 'thread/loaded/list') return ok({ data: threadId ? [threadId] : [] });
+  if (method === 'thread/loaded/list') return ok({ data: process.env.FALHA === 'segura' ? ['fio1', 'fio2'] : threadId ? [threadId] : [] });
   if (method === 'thread/unsubscribe') {
     // O Codex real continua listando o fio por um bom tempo depois de soltá-lo.
-    if (process.env.FALHA !== 'preso') threadId = undefined;
+    if (process.env.FALHA !== 'preso' && p.threadId === threadId) threadId = undefined;
     return ok({ status: 'unsubscribed' });
   }
   if (method === 'thread/start' || method === 'thread/resume') {
@@ -51,6 +52,11 @@ createInterface({ input: process.stdin }).on('line', linha => {
     evento('turn/started', { turn: { id: turnId } });
     item({ type: 'userMessage', clientId: 'eco' });
     if (process.env.FALHA === 'mudo') return;
+    // A conexão caiu, e ele não responde nem ao pedido de parar.
+    if (/surdo/.test(process.env.FALHA)) {
+      if (process.env.FALHA === 'lotado surdo') item({ type: 'commandExecution', command: 'node uma-vez.mjs', exitCode: 0 });
+      return evento('error', { willRetry: true, error: { message: 'Reconnecting... 1/5' } });
+    }
     if (process.env.FALHA === 'lotado e mudo' && lotado++) return;
     if (process.env.FALHA === 'lotado e mudo') return evento('error', { willRetry: true, error: { codexErrorInfo: 'serverOverloaded' } });
     if (process.env.FALHA === 'lotado' && ++lotado < 3) {
@@ -110,6 +116,7 @@ createInterface({ input: process.stdin }).on('line', linha => {
     return ok({ turnId });
   }
   if (method === 'turn/interrupt') {
+    if (/surdo/.test(process.env.FALHA)) return;
     ok({});
     if (!texto.includes('trave')) fim('interrupted');
     return;

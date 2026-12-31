@@ -16,7 +16,7 @@ const vistas = new Set();
 function foto(o, alt = '') {
   if (!o.foto && !o.img) return null;
   let reserva = o.foto && o.img;
-  return h('img', { alt, loading: 'lazy', referrerPolicy: 'no-referrer', src: o.foto || o.img,
+  return h('img', { alt, width: 300, height: 390, miniatura: !alt && o.foto?.startsWith('/api/casa/garimpo-foto?'), loading: 'lazy', referrerPolicy: 'no-referrer', src: o.foto || o.img,
     onload: ({ currentTarget: img }) => { if (!vistas.has(img.src)) { vistas.add(img.src); img.classList.add('pronta'); } },
     onerror: ({ currentTarget: img }) => { if (reserva) { img.src = reserva; reserva = ''; } else img.remove(); } });
 }

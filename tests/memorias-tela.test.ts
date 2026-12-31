@@ -56,7 +56,7 @@ test('a tela filtra a memória, abre as fontes sob demanda e avisa sem travar o 
   const js = readFileSync('src/app/tela/conversa.js', 'utf8');
   const compositor = runInNewContext(js.slice(js.indexOf('function compositor('), js.indexOf('function fotoDaTela(')) + '\ncompositor', {
     h, trocar, avisoDoPlano, app: { resumo: {} }, rascunhos: new Map(), matchMedia: () => ({ matches: true }),
-    requestAnimationFrame() {}, ditado() {}, fotoDaTela() {}, icone() {}, $: () => new Elemento(),
+    requestAnimationFrame() {}, ditado() {}, fotoDaTela() {}, icone() {}, erroDosAnexos: () => '', recado(texto: string) { throw new Error(texto); }, $: () => new Elemento(),
   });
   const enviados: string[] = [];
   const form = compositor({ tipo: 'direto', nome: 'design', id: 'bot:design' }, null, (d: any) => enviados.push(d.texto)).e;

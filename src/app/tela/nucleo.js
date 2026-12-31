@@ -18,16 +18,53 @@ const dizer = (t) => {
 export const semTraduzir = (f) => { cru++; try { return f(); } finally { cru--; } };
 const DITOS = new Set(['title', 'placeholder', 'alt', 'aria-label']);
 
+export function naVista(el) {
+  if (!el?.isConnected || document.visibilityState !== 'visible') return false;
+  const r = el.getBoundingClientRect();
+  return r.width && r.height && r.top < innerHeight && r.bottom > 0 && r.left < innerWidth && r.right > 0;
+}
+
+// Chrome adianta até imagens lazy. Só entregamos o endereço quando a caixa entra na vista.
+const fontes = new WeakMap();
+let observador;
+function aoAparecer(img, fonte, miniatura) {
+  fontes.set(img, async () => {
+    const pixels = img.clientWidth * devicePixelRatio;
+    const largura = [160, 480, 640, 960].find(n => n >= pixels) || 960;
+    try {
+      if (typeof fonte === 'function') {
+        const url = await fonte();
+        // A pessoa pode ter rolado enquanto o servidor assinava o endereço.
+        if (img.isConnected) aoAparecer(img, url, miniatura);
+        return;
+      }
+      img.src = miniatura ? fonte + (fonte.includes('?') ? '&' : '?') + 'largura=' + largura : fonte;
+    } catch { img.remove(); }
+  });
+  observador ??= new IntersectionObserver(entradas => {
+    for (const e of entradas) {
+      if (!e.isIntersecting || !e.intersectionRatio || !e.target.isConnected) continue;
+      observador.unobserve(e.target);
+      fontes.get(e.target)?.();
+      fontes.delete(e.target);
+    }
+  }, { threshold: 0.001 });
+  observador.observe(img);
+}
+
 /** h('button.sim', { onclick }, 'Texto', filho...). Nunca recebe HTML. */
 export function h(tag, props, ...filhos) {
   const [nome, ...classes] = tag.split('.');
   const e = document.createElement(nome || 'div');
+  if (nome === 'img') { e.loading = 'lazy'; e.decoding = 'async'; }
   if (classes.length) e.className = classes.join(' ');
   if (props && (typeof props !== 'object' || props instanceof Node || Array.isArray(props))) { filhos.unshift(props); props = null; }
   for (const [k, v0] of Object.entries(props || {})) {
     if (v0 === undefined || v0 === null || v0 === false) continue;
     const v = DITOS.has(k) ? dizer(v0) : v0;
-    if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    if (nome === 'img' && k === 'src' && props.width && props.height) aoAparecer(e, v, props.miniatura);
+    else if (nome === 'img' && k === 'miniatura') continue;
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
     else if (k === 'class') e.className += ` ${v}`;
     else if (k === 'dados') Object.assign(e.dataset, v);
     else if (k === 'style') for (const [a, b] of Object.entries(v)) e.style.setProperty(a, b);
@@ -43,6 +80,7 @@ export const juntar = (e, ...filhos) => por(e, filhos);
 export function por(e, filhos) { for (const f of filhos.flat(9)) if (f !== null && f !== undefined && f !== false && f !== '') e.append(f instanceof Node ? f : dizer(String(f))); return e; }
 
 const I = {
+  turno: '<path d="M20.5 14A9 9 0 0 1 10 3.5 9 9 0 1 0 20.5 14Z"/><path d="M17 3v6m-3-3h6"/>',
   principios: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',
   escritorio: '<path d="M3 14h18M5 14v6m14-6v6M7 4h10v7H7zM12 11v3M5 17h14"/>',
   inicio: '<path d="M4 11.5 12 5l8 6.5V19a1 1 0 0 1-1 1h-4v-5H9v5H5a1 1 0 0 1-1-1z"/>',
@@ -180,7 +218,7 @@ export function pintarTime(bots) {
 export const nomeDe = (n) => nomesDoTime.get(n) || ACENTO[n] || ( (n === 'night' || n === 'NIGHT' || n === 'DarkLune' ? 'DarkLune' : n === 'dr-night' ? 'Dr. Lune' : String(n || '').split('-').map((x, i) => (i ? x : x.charAt(0).toUpperCase() + x.slice(1))).join(' ')));
 /** A lua do bot. `fase`: 'anda' (trabalhando) ou 'pede' (esperando você); vazio = parado. */
 export function avatar(b, tam = '', fase = '') {
-  if (nomeDe(b.nome) === 'DarkLune') return h('span.av.night', { class: tam, 'aria-hidden': 'true' }, h('img', { src: '/icone.svg', alt: '' }));
+  if (nomeDe(b.nome) === 'DarkLune') return h('span.av.night', { class: tam, 'aria-hidden': 'true' }, h('img', { src: '/icone.svg', alt: '', width: 42, height: 42 }));
   const n = soma(b.nome);
   return h('span.av', { class: `${tam} ${b.comanda ? 'eclipse' : `r${(n >>> 3) % 5}`} ${fase}`, style: { '--c': b.cor || cores[n % cores.length] }, 'aria-hidden': 'true' }, b.icone && !b.comanda ? h('span', b.icone) : null);
 }

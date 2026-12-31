@@ -8,6 +8,7 @@ import { carregarBots } from '../src/bots/registry.ts';
 import { regrasDuras } from '../src/bots/runner.ts';
 import { conferirLinks } from '../src/bots/conferir-arquivos.ts';
 import { lerJsonCodex } from '../src/bots/transcricao.ts';
+import { camposDas } from '../src/casa/porta-de-ferramentas.ts';
 
 const bots = carregarBots(join(import.meta.dirname, '..', 'bots')).bots;
 function entrega(nome: string, pedido: string, texto: string, resultado: string, arquivo?: string): EntradaDaConferencia {
@@ -255,4 +256,31 @@ test('juiz pode devolver uma resposta longa incompleta', async () => {
   const e = entrega('marketing', 'Escreva três ganchos', '1. Uma panela só.\n2. Cozinhe em dez minutos.', 'Dois ganchos acima.');
   const c = await conferir(e, { id: 'teste', motor: 'claude', perguntar: async () => '{"veredito":"continuar","falta":["Falta o terceiro gancho"]}' });
   assert.deepEqual(c.falta, ['Falta o terceiro gancho']);
+});
+
+test('texto que volta a quem pediu dispensa o segundo juiz, trabalho no computador não', async () => {
+  let vezes = 0;
+  const juiz = { id: 'juiz', motor: 'claude' as const, perguntar: async () => { vezes++; return '{"veredito":"pronto"}'; } };
+  const texto = () => ({ ...entrega('marketing', 'Escreva duas chamadas', '1. Abra um livro com ela hoje.\n2. Qual será a próxima história?', 'Duas chamadas.'), voltaAQuemPediu: true });
+  assert.equal((await conferir(texto(), juiz)).veredito, 'pronto');
+  assert.equal(vezes, 0);
+  await conferir({ ...texto(), voltaAQuemPediu: false }, juiz);
+  assert.equal(vezes, 1);
+  const usou = texto();
+  usou.transcricao.ferramentas = [{ nome: 'comando', alvo: 'node gerar.mjs', codigo: 0 }];
+  await conferir(usou, juiz);
+  assert.equal(vezes, 2);
+  // O trabalho pode ter sido feito na volta anterior.
+  await conferir({ ...texto(), anteriores: usou.transcricao.ferramentas }, juiz);
+  assert.equal(vezes, 3);
+});
+
+test('a lista de ferramentas já traz os campos, em linhas que o prompt não corta', () => {
+  const campo = { type: 'string' };
+  const lista = Array.from({ length: 40 }, (_, i) => ({ name: 'ferramenta_' + i, inputSchema: { type: 'object', properties: { texto: campo, limite: campo }, required: ['texto'] } }));
+  const linhas = camposDas([...lista, { name: 'sem_campos' }]);
+  assert.ok(linhas[0]!.startsWith('Campos: ferramenta_0(texto, limite?) '));
+  assert.ok(linhas.every(l => l.length < 300));
+  assert.equal(linhas.join(' ').match(/ferramenta_\d+\(texto, limite\?\)/g)!.length, 40);
+  assert.ok(linhas.at(-1)!.endsWith('sem_campos()'));
 });

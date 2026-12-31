@@ -34,13 +34,18 @@ const O_QUE_EXISTE = `- Conversas: uma com cada bot, grupos com vários, fio em 
 - Time: ficha de cada bot, habilidades, ferramentas e apps conectados, navegador de cada bot, e-mail, anotador do Google Meet.
 - Dono: Início, avisos, aprovações, Gasto, e Ajustes (contas do Claude e do ChatGPT, modelos, vozes, cofre, celular, pessoas).`;
 
+// O relógio pertence ao pedido. O chat compara as instruções inteiras para reaproveitar o fio.
+export function dadosComHora(dados?: string): string {
+  const agora = new Date().toLocaleString('pt-BR', { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  return [dados, 'Agora, ' + agora + '.'].filter(Boolean).join('\n\n');
+}
+
 export function mapaDoPrograma(e: EstadoAgora): string {
   const curto = (t: string, n: number) => { const x = t.replace(/\s+/g, ' ').trim(); return x.length > n ? `${x.slice(0, n - 1)}…` : x; };
   // A lista de contatos já leva os cargos inteiros. Preserve títulos diferentes (apelidos).
   const outros = e.bots.filter(b => !e.contatos?.some(c => c.nome === b.nome && c.titulo === b.titulo));
   return [
     O_QUE_EXISTE,
-    `Agora, ${new Date().toLocaleString('pt-BR', { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}:`,
     `- Time (${e.bots.length}): ${outros.length < e.bots.length ? 'ver contatos. Também: ' : ''}${outros.map((b) => `${b.nome} (${curto(b.titulo, 60)})`).join('; ')}.`,
     `- Trabalhando: ${e.trabalhando.length ? e.trabalhando.map((x) => `${x.bot} em "${curto(x.pedido, 80)}"`).join('; ') : 'ninguém'}.`,
     `- Ligação de voz: ${e.ligacao ? `aberta, com ${e.ligacao.join(', ')}${tempoDeLigacao(e.inicioLigacao)}` : 'nenhuma aberta'}.`,

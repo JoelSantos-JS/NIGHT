@@ -70,7 +70,7 @@ export async function rotaDoConvidado(casa: Casa, quem: Pessoa, req: IncomingMes
           // Só anexo de mensagem dos grupos dele: o nome da pasta é aleatório, mas o caminho não vira chave.
           const a = g('arquivo');
           if (!(await store.anexoEstaEm(a, quem.canais))) throw new Recusa(404, 'esse arquivo não existe');
-          return mandarAnexo(casa, req, res, a, url.searchParams.has('baixar'));
+          return await mandarAnexo(casa, req, res, a, url.searchParams);
         }
         default: throw new Recusa(403, 'isso é só com quem convidou você');
       }

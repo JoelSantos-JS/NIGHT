@@ -78,7 +78,7 @@ export function pedeGenero(v: unknown): Genero | null { return typeof v === 'str
 
 /** A linha do prompt: como o bot fala de si e dos colegas. */
 export function linhaDoGenero(eu: { nome: string; genero: Genero | null }, colegas: { nome: string; genero: Genero | null }[] = []): string {
-  const sei = colegas.filter((c) => c.genero && c.nome !== eu.nome);
+  const sei = colegas.filter((c) => c.genero && c.nome !== eu.nome).sort((a, b) => a.nome.localeCompare(b.nome));
   const lista = (g: Genero) => sei.filter((c) => c.genero === g).map((c) => nomeDoBot(c.nome)).join(', ');
   const linhas = [
     eu.genero === 'feminino' ? 'Sua voz é feminina. Fale de você no feminino, no texto e na voz ("eu mesma", "fiquei preocupada", "obrigada").'

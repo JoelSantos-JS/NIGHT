@@ -6,7 +6,7 @@ import { traduzir } from './idioma.js';
 import { app, mudarGrupo, rosto, nomeDaConversa } from './app.js';
 import { cartaoDeAprovacao } from './inicio.js';
 import { botaoDeVoz, gravarNaLigacao } from './voz.js';
-import { enviarGravado, gravado, gravarRecado, liberar, prepararAnexo } from './recado.js';
+import { enviarGravado, erroDosAnexos, gravado, gravarRecado, liberar, prepararAnexo } from './recado.js';
 import { contextoDaResposta } from './memorias.js';
 import { avisoDoPlano } from './consumo.js';
 import { barraDoProjeto } from './comeco.js';
@@ -20,8 +20,8 @@ const anexoUrl = (a, baixar) => `/api/casa/anexo?arquivo=${encodeURIComponent(a.
 
 function anexos(l) {
   return l.length ? h('div.anexos', l.map((a) => (a.tipo.startsWith('image/') && a.tipo !== 'image/svg+xml'
-    ? h('button.anexo-img', { type: 'button', 'aria-label': `Abrir ${a.nome}`, onclick: () => janela(a.nome, h('img.inteira', { src: anexoUrl(a), alt: a.nome }), { larga: true }) }, h('img', { src: anexoUrl(a), alt: a.nome, loading: 'lazy' }))
-    : a.tipo.startsWith('audio/') ? h('audio', { src: anexoUrl(a), controls: true }) : a.tipo.startsWith('video/') ? h('video', { src: anexoUrl(a), controls: true, preload: 'metadata' })
+    ? h('button.anexo-img', { type: 'button', 'aria-label': `Abrir ${a.nome}`, onclick: () => janela(a.nome, h('img.inteira', { src: anexoUrl(a), alt: a.nome }), { larga: true }) }, h('img', { src: anexoUrl(a), alt: a.nome, width: 280, height: 210, miniatura: true }))
+    : a.tipo.startsWith('audio/') ? h('audio', { src: anexoUrl(a), controls: true }) : a.tipo.startsWith('video/') ? h('video', { preload: 'none', controls: true, width: 320, height: 180, src: anexoUrl(a) })
       : h('a.anexo', { href: anexoUrl(a, true) }, icone('arquivos'), h('span', a.nome), h('small', tamanho(a.bytes)))))) : null;
 }
 const IA = { claude: 'Claude', codex: 'ChatGPT' };
@@ -40,18 +40,22 @@ export const passoCurto = (f, simples) => {
 
 const caminhoNaPasta = (bot, a) => { const p = a.replace(/\\/g, '/'); return p.startsWith('/') || /^[a-z]:/i.test(p) ? p.split(new RegExp(`/bots/${bot}/`)).at(-1) : p.replace(/^\.\//, ''); };
 /** Arquivos de um bot, para abrir com um toque. */
-const chipsDe = (bot, arquivos) => h('div.chips', arquivos.map((a) => { const rel = caminhoNaPasta(bot, a); return h('a.chip', app.resumo.pessoa ? { href: '#', onclick: async (x) => { x.preventDefault(); const j = open('', '_blank'); try { j.location = (await ler('arquivo', { bot, caminho: rel })).url; } catch (y) { j.close(); recado(y.message, true); } } } : { href: `#/arquivo/${bot}/${rel.split('/').map(encodeURIComponent).join('/')}`, title: rel }, icone('docs'), rel.split('/').at(-1)); }));
+const chipsDe = (bot, arquivos) => h('div.chips', arquivos.map((a) => { const rel = caminhoNaPasta(bot, a); return h('a.chip', app.resumo.pessoa ? { href: '#', onclick: async (x) => { x.preventDefault(); const j = open('', '_blank'); try { j.location = (await ler('arquivo', { bot, caminho: rel })).url; } catch (y) { j.close(); recado(y.message, true); } } } : { href: `#/arquivo/${bot}/${rel.split('/').map(encodeURIComponent).join('/')}`, title: rel }, icone('docs'), /^turno-.*\/resposta\.md$/.test(rel) ? 'Texto completo' : rel.split('/').at(-1)); }));
 /** O que ele mostrou no meio do trabalho: a imagem aparece ali, o resto abre com um toque. */
 function mostra(x) {
   const fotos = x.arquivos.filter((a) => /\.(png|jpe?g|webp|gif)$/i.test(a));
-  return h('div.mostra', h('p', h('strong', `${nomeDe(x.bot)}: `), x.print ? traduzir('Print da tela') : x.texto), fotos.map((a) => { const i = h('img', { alt: a.split('/').at(-1), loading: 'lazy' }); ler('arquivo', { bot: x.bot, caminho: caminhoNaPasta(x.bot, a) }).then((r) => { i.src = r.url; }, () => i.remove()); return i; }), x.arquivos.length ? chipsDe(x.bot, x.arquivos) : null);
+  return h('div.mostra', h('p', h('strong', `${nomeDe(x.bot)}: `), x.print ? traduzir('Print da tela') : x.texto), fotos.map(a =>
+    h('img', { alt: a.split('/').at(-1), width: 480, height: 320, miniatura: true,
+      src: async () => (await ler('arquivo', { bot: x.bot, caminho: caminhoNaPasta(x.bot, a) })).url })), x.arquivos.length ? chipsDe(x.bot, x.arquivos) : null);
 }
 
 function detalhe(m) {
   const x = m.meta; const partes = [];
   if (x.arquivos?.length) partes.push(chipsDe(m.autor, x.arquivos));
   const anteriores = x.mostras?.filter((a) => !a.print);
-  if (anteriores?.length) partes.push(h('details.passos', h('summary', 'O que foi mostrado no caminho'), anteriores.map(mostra)));
+  // De manhã a entrega fica à vista, item por item, sem abrir nada.
+  if (x.turno) partes.push(...(anteriores || []).map(mostra), h('a.b', { href: '#/turno' }, icone('turno'), 'Ver o turno inteiro'));
+  else if (anteriores?.length) partes.push(h('details.passos', h('summary', 'O que foi mostrado no caminho'), anteriores.map(mostra)));
   const linhas = [
     x.prova ? ['Como conferiu', x.prova] : null, x.falta ? ['O que faltou', x.falta.join('; ')] : null, x.gravado?.length ? ['Na gravação', x.gravado.join('; ')] : null,
     x.erro ? ['O que o programa disse', x.erro] : null, x.tokens ? ['Gastou', `${mil(x.tokens)} tokens`] : null, x.recusados?.length ? ['Recusado', x.recusados.join('; ')] : null].filter(Boolean);
@@ -154,39 +158,200 @@ function painel(raiz, canal, fio) {
   let msgs = []; let maisAntigas = true; let carregando = null;
   const lista = h('div.msgs', { role: 'log', 'aria-label': 'Mensagens' }); const rola = h('div.rola', lista);
   const noFim = () => rola.scrollHeight - rola.scrollTop - rola.clientHeight < 120;
-  const pinta = (forcar) => {
-    const restaurar = guardarLeitura(lista, rola);
-    const fim = forcar || noFim(); const abertos = new Set([...lista.querySelectorAll('details[open]')].map((d) => d.closest('.msg').id)); const topo = rola.scrollTop; const alt = rola.scrollHeight;
-    const out = []; let ant = null; ctx.meus = new Set(msgs.filter((m) => m.autor === 'voce' && m.meta.pessoa === app.resumo.pessoa).map((m) => m.id));
-    for (const m of msgs) {
-      // Recebeu a palavra na ligação e não tinha nada a acrescentar.
-      if (!m.meta.ajuda?.length && !m.meta.filhos?.length && (m.meta.passado || m.meta.fala) && /^[\s\-–—.]*(?:[-–—]\s*ok[.!]?)?$/i.test(m.texto || '-') && m.estado === 'feita') continue;
-      if (!ant || new Date(ant.criadoEm).toDateString() !== new Date(m.criadoEm).toDateString()) { out.push(h('div.dia', h('span', dia(m.criadoEm)))); ant = null; }
-      out.push(linhaDeMensagem(m, ctx, ant && ant.autor === m.autor && ant.meta.pessoa === m.meta.pessoa && new Date(m.criadoEm) - new Date(ant.criadoEm) < 300_000 && !m.meta.rotina)); ant = m;
-    }
-    trocar(lista, ...(msgs.length ? out : [boasVindas(canal)]));
-    for (const id of abertos) { const d = document.getElementById(id)?.querySelector('details'); if (d) d.open = true; }
-    rola.scrollTop = fim ? rola.scrollHeight : topo + (carregando === 'antes' ? rola.scrollHeight - alt : 0);
-    restaurar(!forcar && carregando !== 'antes');
+  const pagina = 60, abertas = new Map(), linhas = new Map();
+  // As ativas preservadas antes da janela contínua não são o cursor da paginação.
+  let fixas = 0;
+  let repouso, pendente = false, saiu = false;
+  // Recebeu a palavra na ligação e não tinha nada a acrescentar.
+  const oculta = m => m.meta.semNovidade || (!m.meta.ajuda?.length && !m.meta.filhos?.length && (m.meta.passado || m.meta.fala) && /^[\s\-–—.]*(?:[-–—]\s*ok[.!]?)?$/i.test(m.texto || '-') && m.estado === 'feita');
+  const selecionada = el => {
+    const s = document.getSelection?.();
+    return s && !s.isCollapsed && s.containsNode(el, true);
   };
-  const li = () => { if (document.visibilityState === 'visible') fazer('li', { canal: canal.id }).catch(() => {}); };
+  const guardarDetalhes = (id, el) => {
+    const estados = [...el.querySelectorAll('details')].map(d => d.open);
+    if (estados.some(Boolean)) abertas.set(id, estados); else abertas.delete(id);
+  };
+  const montar = (m, junto) => {
+    const el = linhaDeMensagem(m, ctx, junto);
+    const estados = abertas.get(m.id);
+    if (estados) el.querySelectorAll('details').forEach((d, i) => { d.open = !!estados[i]; });
+    return { el, m, junto, fios: ctx.fios[m.id], vivo: ctx.vivos.get(m.id) };
+  };
+  // Não desmonte texto selecionado nem um formulário que está sendo preenchido.
+  const emUso = el => selecionada(el) || (el.contains(document.activeElement) && !document.activeElement.closest('[data-leitura]'));
+  const agendar = () => {
+    if (msgs.length - fixas <= pagina || saiu) return;
+    clearTimeout(repouso);
+    repouso = setTimeout(() => {
+      if (!noFim() || carregando || msgs.length - fixas <= pagina) return;
+      const antigas = msgs.slice(0, -pagina);
+      const foco = document.activeElement;
+      if (antigas.some(m => {
+        const el = linhas.get(m.id)?.el;
+        return el && (el.contains(foco) || selecionada(el));
+      })) {
+        pendente = true;
+        return;
+      }
+      const manter = antigas.filter(ativa);
+      fixas = manter.length;
+      msgs = [...manter, ...msgs.slice(-pagina)];
+      maisAntigas = true;
+      pinta(false, 'reduzir');
+    }, 350);
+  };
+  const pinta = (forcar, modo) => {
+    const restaurar = guardarLeitura(lista, rola);
+    const fim = forcar || (!modo && noFim() && !selecionada(lista)), topo = rola.scrollTop, alt = rola.scrollHeight;
+    const out = [], presentes = new Set();
+    let ant = null;
+    ctx.meus = new Set(msgs.filter(m => m.autor === 'voce' && m.meta.pessoa === app.resumo.pessoa).map(m => m.id));
+    for (const m of msgs) {
+      if (oculta(m)) continue;
+      let linha = linhas.get(m.id);
+      if (!ant || new Date(ant.criadoEm).toDateString() !== new Date(m.criadoEm).toDateString()) {
+        out.push(linha?.data || h('div.dia', h('span', dia(m.criadoEm))));
+        ant = null;
+      }
+      const junto = !!ant && ant.autor === m.autor && ant.meta.pessoa === m.meta.pessoa && new Date(m.criadoEm) - new Date(ant.criadoEm) < 300_000 && !m.meta.rotina;
+      if (!linha || linha.m !== m || linha.junto !== junto || linha.fios !== ctx.fios[m.id] || linha.vivo !== ctx.vivos.get(m.id)) {
+        if (linha?.el && emUso(linha.el)) pendente = true;
+        else {
+          if (linha?.el) guardarDetalhes(m.id, linha.el);
+          linha = montar(m, junto);
+          linhas.set(m.id, linha);
+        }
+      }
+      linha.data = ant ? null : out.at(-1);
+      out.push(linha.el);
+      presentes.add(m.id);
+      ant = m;
+    }
+    for (const [id, linha] of linhas) if (!presentes.has(id)) {
+      guardarDetalhes(id, linha.el);
+      linhas.delete(id);
+      ctx.vivos.delete(id);
+    }
+    if (!msgs.length) out.push(boasVindas(canal));
+    if (!lista.firstChild) trocar(lista, ...out);
+    else {
+      // A ordem por sequência nunca muda. Insira só os novos nós entre os antigos.
+      const manter = new Set(out);
+      for (let el = lista.firstChild, prox; el; el = prox) {
+        prox = el.nextSibling;
+        if (!manter.has(el)) el.remove();
+      }
+      let ref = lista.firstChild;
+      for (const el of out) {
+        if (el === ref) ref = ref.nextSibling;
+        else lista.insertBefore(el, ref);
+      }
+    }
+    rola.scrollTop = fim ? rola.scrollHeight : topo + (modo ? rola.scrollHeight - alt : 0);
+    restaurar(!forcar && !modo);
+    if (fim) agendar();
+  };
+  const substituir = (el, novo) => {
+    const fim = noFim() && !selecionada(lista), topo = rola.scrollTop;
+    const acima = !fim && el.getBoundingClientRect().bottom <= rola.getBoundingClientRect().top;
+    const alt = acima ? rola.scrollHeight : 0;
+    el.replaceWith(novo);
+    rola.scrollTop = fim ? rola.scrollHeight : topo + (acima ? rola.scrollHeight - alt : 0);
+    return acima;
+  };
+  const atualizar = m => {
+    const linha = linhas.get(m.id);
+    if (!linha?.el) return pinta();
+    if (emUso(linha.el)) { pendente = true; return; }
+    if (oculta(m)) return pinta();
+    const restaurar = guardarLeitura(lista, rola);
+    guardarDetalhes(m.id, linha.el);
+    const nova = montar(m, linha.junto);
+    nova.data = linha.data;
+    linhas.set(m.id, nova);
+    const acima = substituir(linha.el, nova.el);
+    restaurar(!acima);
+    if (noFim()) agendar();
+  };
+  const retomar = () => {
+    if (!pendente || saiu || selecionada(lista)) return;
+    pendente = false;
+    pinta();
+  };
+  document.addEventListener('selectionchange', retomar);
+  lista.addEventListener('focusout', () => { if (pendente) queueMicrotask(retomar); });
+  let relendo = 0;
+  const li = () => { if (!saiu && !relendo && document.visibilityState === 'visible') fazer('li', { canal: canal.id }).catch(() => {}); };
+  const ativa = m => m.estado === 'trabalhando' || m.estado === 'fila' || andando(m);
+  const reler = async id => {
+    relendo++;
+    try {
+      const m = await ler('mensagem', { canal: canal.id, id });
+      const i = msgs.findIndex(x => x.id === id);
+      if (saiu || i < 0 || m.mudouEm < msgs[i].mudouEm) return;
+      msgs[i] = m;
+      if (!ativa(m)) ctx.vivos.delete(m.id);
+      atualizar(m);
+    } finally { relendo--; }
+    li();
+  };
+  const cursosDaPagina = r => {
+    for (const c of r.cursos || []) {
+      if (!msgs.some(m => m.id === c.id && m.estado === 'trabalhando')) continue;
+      const vivo = ctx.vivos.get(c.id);
+      if (!vivo || (c.revisao ?? 0) > (vivo.revisao ?? 0)) {
+        ctx.vivos.set(c.id, { ...r.vivos.find(v => v.bot === c.bot && !v.frente), ...c });
+      }
+    }
+  };
+  const mesclarPagina = (recebidas, anteriores) => recebidas.map(m => {
+    const anterior = anteriores.get(m.id);
+    const igual = anterior && anterior.mudouEm === m.mudouEm && anterior.estado === m.estado && anterior.texto === m.texto;
+    const atual = igual || anterior?.mudouEm > m.mudouEm ? anterior : m;
+    if (!ativa(atual)) ctx.vivos.delete(atual.id);
+    return atual;
+  });
   let leitura = 0, aplicada = 0;
-  const carregar = async (forcar) => {
+  const carregar = async (forcar, inicial, reconectou) => {
     const vez = ++leitura;
-    const r = await ler('mensagens', { canal: canal.id, fio });
-    if (vez < aplicada) return;
+    if (reconectou) ctx.vivos.clear();
+    const r = inicial ?? await ler('mensagens', { canal: canal.id, fio });
+    if (saiu || vez < aplicada) return;
     aplicada = vez;
-    const novas = new Map(r.mensagens.map((m) => [m.id, m]));
-    msgs = [...msgs.filter((m) => r.mensagens[0] && m.seq < r.mensagens[0].seq), ...novas.values()]; if (msgs.length < 60) maisAntigas = false;
-    ctx.fios = r.fios;
-    for (const m of novas.values()) if (m.estado !== 'trabalhando' && m.estado !== 'fila' && !andando(m)) ctx.vivos.delete(m.id);
-    for (const c of r.cursos || []) if (novas.get(c.id)?.estado === 'trabalhando' && !ctx.vivos.has(c.id)) ctx.vivos.set(c.id, { ...r.vivos.find((v) => v.bot === c.bot && !v.frente), ...c });
+    const anteriores = new Map(msgs.map(m => [m.id, m]));
+    const novas = mesclarPagina(r.mensagens, anteriores);
+    let antigas = novas.length < pagina ? [] : msgs.filter(m => m.seq < novas[0].seq);
+    if (novas.length < pagina || !anteriores.has(novas[0].id)) {
+      // Sem sobreposição, volte a paginar a partir da página nova.
+      antigas = antigas.filter(ativa);
+      fixas = antigas.length;
+      maisAntigas = novas.length === pagina;
+    }
+    msgs = [...antigas, ...novas];
+    ctx.fios = r.fios || {};
+    cursosDaPagina(r);
+    if (reconectou) for (const m of antigas) if (ativa(m) && !ctx.vivos.has(m.id)) reler(m.id).catch(() => {});
     pinta(forcar); li();
+    return r.cursos;
   };
   rola.addEventListener('scroll', async () => {
+    agendar();
     if (rola.scrollTop > 80 || !maisAntigas || carregando || !msgs.length) return;
     carregando = 'antes';
-    try { const r = await ler('mensagens', { canal: canal.id, fio, antes: msgs[0].seq }); if (r.mensagens.length < 60) maisAntigas = false; msgs = [...r.mensagens, ...msgs]; pinta(); } finally { carregando = null; }
+    const antes = msgs[fixas].seq;
+    try {
+      const r = await ler('mensagens', { canal: canal.id, fio, antes });
+      if (saiu || msgs[fixas]?.seq !== antes || noFim()) return;
+      maisAntigas = r.mensagens.length === pagina;
+      const preservadas = msgs.slice(0, fixas);
+      const fora = preservadas.filter(m => maisAntigas && m.seq < r.mensagens[0].seq);
+      const recebidas = fixas ? mesclarPagina(r.mensagens, new Map(preservadas.map(m => [m.id, m]))) : r.mensagens;
+      msgs.splice(0, fixas, ...fora, ...recebidas);
+      fixas = fora.length;
+      cursosDaPagina(r);
+      pinta(false, 'antes');
+    } finally { carregando = null; if (noFim()) agendar(); }
   });
   const relogio = setInterval(() => { for (const t of lista.querySelectorAll('.tempo')) t.textContent = duracao(t.dataset.desde); }, 1000);
   document.addEventListener('visibilitychange', li);
@@ -200,20 +365,16 @@ function painel(raiz, canal, fio) {
   const aprovacoes = async () => { if (app.resumo.pessoa) return; const l = (await ler('inicio')).aprovacoes.filter((a) => (a.canal ? a.canal === canal.id : canal.bots.includes(a.bot))); const fim = noFim(); if (pedidos.contains(document.activeElement) && l.length === pedidos.childElementCount) return; trocar(pedidos, l.map((a) => cartaoDeAprovacao(a))); caixa.dica(l.length ? 'Sim, não ou o que mudar' : null); if (fim) rola.scrollTop = rola.scrollHeight; };
   if (!fio) aprovacoes().catch(() => {});
   return {
-    carregar, foco: caixa.foco,
+    carregar, reconectar: () => carregar(false, null, true), foco: caixa.foco,
     ouvir: (e) => {
+      if (saiu) return;
       if (!fio && e.tipo === 'mudou' && e.o === 'aprovacoes') aprovacoes().catch(() => {});
       if (e.tipo === 'mensagem' && e.canal === canal.id) {
         const atual = msgs.find(m => m.id === e.id);
-        if (atual && (atual.estado === 'trabalhando' || atual.estado === 'fila' || andando(atual))) {
-          ler('mensagem', { canal: canal.id, id: e.id }).then(m => {
-            const i = msgs.findIndex(x => x.id === e.id);
-            if (i < 0 || m.mudouEm < msgs[i].mudouEm) return;
-            msgs[i] = m;
-            if (m.estado !== 'trabalhando' && m.estado !== 'fila' && !andando(m)) ctx.vivos.delete(m.id);
-            pinta(); li();
-          }).catch(() => {});
-        } else carregar().catch(() => {});
+        // Rascunho de outro fio não tem linha aqui, então a limpeza da lista não o alcança.
+        if (!atual) ctx.vivos.delete(e.id);
+        if (atual && ativa(atual)) reler(e.id).catch(() => {});
+        else carregar().catch(() => {});
       }
       if (e.tipo === 'resumo') {
         const atual = app.resumo.canais.find(x => x.id === canal.id);
@@ -222,29 +383,30 @@ function painel(raiz, canal, fio) {
       }
       if (e.tipo === 'mudou' && e.o === 'canais') {
         msgs = [];
+        fixas = 0;
         ctx.vivos.clear();
         carregar().catch(() => {});
       }
       if (e.tipo === 'vivo' && e.canal === canal.id) {
-        const m = msgs.find(x => x.id === e.id);
-        if (m && m.estado !== 'trabalhando' && m.estado !== 'fila' && !andando(m)) return;
-        const atual = juntarAtualizacao(ctx.vivos.get(e.id), e);
+        const linha = linhas.get(e.id);
+        const m = linha?.m;
+        if (m && !ativa(m)) return;
+        const anterior = ctx.vivos.get(e.id);
+        if (e.revisao < anterior?.revisao) return;
+        const atual = e.posicao > 0 ? { ...anterior, ...e } : juntarAtualizacao(anterior, e);
         ctx.vivos.set(e.id, atual);
-        if (m && e.ajuda?.length && !app.resumo.pessoa) {
-          if (!ctx.ajudantes?.atualizar(lista, rola, m, atual)) return pinta();
-          if (e.frente) return;
+        if (!linha) return;
+        if (selecionada(linha.el)) { pendente = true; return; }
+        if (e.ajuda?.length && !app.resumo.pessoa) {
+          if (!ctx.ajudantes?.atualizar(lista, rola, m, atual)) return atualizar(m);
         }
-        const el = lista.querySelector(`#m-${CSS.escape(e.id)} .vivo-c`);
-        if (m && el) {
-          const restaurar = guardarLeitura(lista, rola);
-          const fim = noFim(), topo = rola.scrollTop;
-          el.replaceWith(vivo(m, e));
-          rola.scrollTop = fim ? rola.scrollHeight : topo;
-          restaurar();
-        }
+        linha.vivo = atual;
+        if (e.frente) return;
+        const el = linha.el.querySelector('.vivo-c');
+        if (el) substituir(el, vivo(m, atual));
       }
     },
-    sair: () => { clearInterval(relogio); document.removeEventListener('visibilitychange', li); caixa.sair(); },
+    sair: () => { saiu = true; clearTimeout(repouso); document.removeEventListener('selectionchange', retomar); clearInterval(relogio); document.removeEventListener('visibilitychange', li); caixa.sair(); },
   };
 }
 /** Pedidos que mostram do que o Dr. Lune é capaz, para quem ainda não sabe o que pedir. */
@@ -280,7 +442,9 @@ export function compositor(canal, fio, enviar, mensagens) {
     altura();
   };
   const por = (fs) => {
-    for (const f of fs.slice(0, 10 - arqs.length - (gravacao ? 1 : 0))) arqs.push(prepararAnexo(f, pintaArqs));
+    const erro = erroDosAnexos(arqs, fs, gravacao ? 1 : 0, !!app.resumo.pessoa);
+    if (erro) return recado(erro, true);
+    for (const f of fs) arqs.push(prepararAnexo(f, pintaArqs));
     pintaArqs();
   };
   const ditar = ditado(ta, altura);
@@ -318,12 +482,16 @@ export function compositor(canal, fio, enviar, mensagens) {
     if (f.dataset.indo || gravacao) return; const t = ta.value.trim(); if (!t && !arqs.length) return;
     f.dataset.indo = '1';
     try {
+      const erro = erroDosAnexos(arqs);
+      if (erro) throw new Error(erro);
       if (arqs.some(a => a.tocador)) {
         const antes = arqs; ta.value = ''; arqs = []; pintaArqs();
         return await enviarGravado(t, antes, enviar);
       }
       await Promise.all(arqs.map(a => a.espera));
-      if (arqs.some(a => a.erro)) throw new Error('Tire o arquivo que não subiu e envie de novo.');
+      const falhou = arqs.find(a => a.erro || !a.anexo?.arquivo);
+      if (falhou) throw new Error(falhou.erro || 'Tire o arquivo que não subiu e envie de novo.');
+      if (!t && !arqs.length) return;
       const antes = arqs; ta.value = ''; arqs = []; pintaArqs();
       try { await enviar({ texto: t, anexos: antes.map(a => a.anexo) }); }
       catch (er) { ta.value = t; arqs = antes; pintaArqs(); throw er; }
@@ -358,30 +526,103 @@ function ditado(ta, altura) {
   return b;
 }
 
+// Uma sequência por mensagem, compartilhada pela conversa e pelo fio. Posições em UTF-16.
+export function recomporRascunhos(ouvir, canal, cursos = []) {
+  const estados = new Map(), buscando = new Map();
+  const sincronizar = cursos => {
+    for (const c of cursos || []) {
+      const anterior = estados.get(c.id);
+      if (!anterior || c.revisao > anterior.revisao) estados.set(c.id, c);
+    }
+  };
+  sincronizar(cursos);
+  const receber = e => {
+    if (e.tipo === 'mensagem') { estados.delete(e.id); buscando.delete(e.id); }
+    if (e.tipo !== 'vivo' || e.revisao === undefined) return ouvir(e);
+    if (canal && e.canal !== canal) return;
+    const fila = buscando.get(e.id);
+    if (fila) { fila.push(e); return; }
+    const anterior = estados.get(e.id);
+    const texto = anterior?.rascunho ?? '', revisao = anterior?.revisao ?? 0;
+    const mudou = e.posicao !== undefined;
+    if (e.revisao < revisao || (mudou && e.revisao === revisao)) return;
+    if (e.revisao !== revisao + Number(mudou) || (e.posicao > 0 && e.posicao !== texto.length)) {
+      const pendentes = [];
+      buscando.set(e.id, pendentes);
+      // O convidado só tem acesso ao estado filtrado dos grupos dele.
+      const lerEstado = app.resumo.pessoa
+        ? ler('mensagens', { canal: e.canal }).then(r => r.cursos.find(c => c.id === e.id))
+        : ler('rascunho', { canal: e.canal, id: e.id, bot: e.bot });
+      lerEstado.then(c => {
+        if (buscando.get(e.id) !== pendentes) return;
+        buscando.delete(e.id);
+        if (!c) return ouvir({ tipo: 'mensagem', canal: e.canal, id: e.id });
+        const inteiro = { ...e, ...c, posicao: 0, revisao: c.revisao ?? e.revisao };
+        estados.set(e.id, inteiro);
+        ouvir(inteiro);
+        pendentes.forEach(receber);
+      }, () => { if (buscando.get(e.id) === pendentes) buscando.delete(e.id); });
+      return;
+    }
+    const rascunho = mudou ? (e.posicao ? texto : '') + e.trecho : texto;
+    estados.set(e.id, { revisao: e.revisao, rascunho });
+    ouvir({ ...e, rascunho });
+  };
+  return { ouvir: receber, sincronizar, limpar() { estados.clear(); buscando.clear(); } };
+}
+
 export async function conversa(v, id, fio) {
-  const { canal } = await ler('mensagens', { canal: id || 'night' });
+  const inicial = await ler('mensagens', { canal: id || 'night' });
+  if (!v.isConnected) return;
+  const { canal } = inicial;
   const b = canal.tipo === 'direto' ? app.bot(canal.nome) : null;
   const topo = h('header.topo.fina', h('button.ib.so-cel', { type: 'button', 'aria-label': 'Conversas', onclick: () => app.ir('#/conversas') }, icone('volta')), rosto(canal),
     h('div.topo-t', h('h1', nomeDaConversa(canal)), h('p.sub.uma', canal.id === 'night' ? 'Conversa, pesquisa e o que está acontecendo' : b?.titulo || canal.topico || canal.bots.map(nomeDe).join(', '))),
     app.resumo.pessoa ? null : h('div.acoes', botaoDeVoz(canal), canal.tipo === 'grupo' ? iconeBtn('ajustes', 'Mudar o grupo', () => { mudarGrupo(canal); }) : canal.id !== 'night' ? h('a.ib', { href: `#/bot/${canal.nome}`, title: 'Página do bot', 'aria-label': 'Página do bot' }, icone('ajustes')) : null));
   juntar(v, topo, b?.comanda && !app.resumo.pessoa ? linhaDaObra() : null);
   const p = painel(v, canal);
-  await p.carregar(true); p.foco();
+  await p.carregar(true, inicial); p.foco();
   if (fio) abrirFio({ canal: canal.id, id: fio });
-  return { ouvir: (e) => {
+  const vivos = recomporRascunhos(e => {
     if (e.tipo === 'resumo') {
       topo.querySelector('h1').textContent = nomeDaConversa(canal);
       if (canal.tipo === 'direto' && canal.id !== 'night' && !app.resumo.bots.some(b => b.nome === canal.nome)) app.ir('#/equipe');
     }
-    p.ouvir(e); fioAberto?.ouvir(e); }, sair: () => { p.sair(); fioAberto?.sair(); fioAberto = null; } };
+    p.ouvir(e); fioAberto?.ouvir(e);
+  }, canal.id, inicial.cursos);
+  return {
+    ouvir: vivos.ouvir,
+    reconectar: async () => {
+      vivos.limpar();
+      const cursos = await Promise.all([p.reconectar(), fioAberto?.reconectar()]);
+      cursos.forEach(vivos.sincronizar);
+    },
+    sair: () => { vivos.limpar(); p.sair(); vezDoFio++; fioAberto?.sair(); fioAberto = null; },
+  };
 }
 
-let fioAberto = null;
+let fioAberto = null, vezDoFio = 0;
 export async function abrirFio({ canal: id, id: raiz }) {
+  const vez = ++vezDoFio;
   const lado = $('#fio'); fioAberto?.sair(); lado.replaceChildren();
-  const { canal } = await ler('mensagens', { canal: id });
+  const pendentes = [];
+  let caiu = false;
+  fioAberto = {
+    ouvir: e => { if (e.canal === id) pendentes.push(e); },
+    sair() {}, reconectar() { caiu = true; },
+  };
+  let inicial;
+  try { inicial = await ler('mensagens', { canal: id, fio: raiz }); }
+  finally { if (vez === vezDoFio) fioAberto = null; }
+  if (vez !== vezDoFio) return;
+  const { canal } = inicial;
   lado.hidden = false; $('#app').classList.add('com-fio');
   juntar(lado, h('header.topo.fina', h('div.topo-t', h('h1', 'Fio')), h('div.acoes', iconeBtn('x', 'Fechar o fio', () => { fioAberto?.sair(); fioAberto = null; lado.hidden = true; $('#app').classList.remove('com-fio'); }))));
   fioAberto = painel(lado, canal, raiz);
-  await fioAberto.carregar(true); fioAberto.foco();
+  await fioAberto.carregar(true, inicial);
+  if (vez !== vezDoFio || !fioAberto) return;
+  pendentes.forEach(fioAberto.ouvir);
+  // A conexão caiu enquanto o fio abria: o que chegou nesse meio-tempo só aparece relendo.
+  if (caiu) fioAberto.reconectar().catch(() => {});
+  fioAberto.foco();
 }

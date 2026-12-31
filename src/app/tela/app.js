@@ -1,21 +1,10 @@
 // A casca da tela: barra do lado, endereços (#/...), o que muda sozinho (eventos) e a busca rápida.
 import { graficosEmTexto } from './grafico-dados.js';
 import { $, h, por, ler, fazer, subir, icone, avatar, quando, recado, janela, texto, campo, varias, acao, confirmar, menu, trocar, nomeDe, duracao, pintarTime } from './nucleo.js';
-import { conversa, abrirFio, passoCurto } from './conversa.js';
-import { escritorio } from './escritorio.js';
+import { conversa, abrirFio, passoCurto, recomporRascunhos } from './conversa.js';
 import { inicio } from './inicio.js';
 import { comeco } from './comeco.js';
 import { idioma, usarIdioma } from './idioma.js';
-import { equipe, paginaDoBot, novoBot } from './equipe.js';
-import { resultados } from './resultados.js';
-import { tarefas } from './tarefas.js';
-import { arquivos, arquivo } from './arquivos.js';
-import { docs, doc } from './docs.js';
-import { ferramentas, navegador } from './ferramentas.js';
-import { garimpo } from './garimpo.js';
-import { habilidades } from './habilidades.js';
-import { principios } from './principios.js';
-import { gasto, ajustes, avisos } from './ajustes.js';
 import { sessaoDaVoz } from './voz.js';
 import { receberRecorte } from './recorte.js';
 import { RECORTE } from './en.js';
@@ -29,9 +18,35 @@ window.aoRecorte?.(receberRecorte(() => ({
   tema: document.documentElement.dataset.tema, frases: idioma() === 'en' ? RECORTE : {},
   sessao: sessaoDaVoz(),
 }), subir, fazer));
-const TELAS = { resultados: v => resultados(v, app), inicio, escritorio: (v) => escritorio(v, app, passoCurto, resumo), comeco, conversa: (v, a) => conversa(v, a[0], a[1]), conversas: telaDeConversas, equipe, bot: (v, a) => paginaDoBot(v, a[0], a[1]), 'novo-bot': novoBot, tarefas, arquivos, arquivo: (v, a) => arquivo(v, a[0], a.slice(1).join('/')), garimpo, docs, doc: (v, a) => doc(v, a[0]), ferramentas, navegador: (v, a) => (a[0] ? navegador(v, a[0]) : ferramentas(v)), habilidades, principios: v => principios(v, app.resumo), gasto, ajustes, avisos, mais: telaMais };
+// Só as rotas conhecidas escolhem módulos. Se a pessoa já saiu, nem inicie a tela.
+const sobDemanda = (carregar, abrir) => async (v, a) => {
+  const modulo = await carregar();
+  if (v.isConnected) return abrir(modulo, v, a);
+};
+const TELAS = {
+  inicio, comeco, conversa: (v, a) => conversa(v, a[0], a[1]), conversas: telaDeConversas, mais: telaMais,
+  resultados: sobDemanda(() => import('./resultados.js'), (m, v) => m.resultados(v, app)),
+  escritorio: sobDemanda(() => import('./escritorio.js'), (m, v) => m.escritorio(v, app, passoCurto, resumo)),
+  equipe: sobDemanda(() => import('./equipe.js'), (m, v) => m.equipe(v)),
+  bot: sobDemanda(() => import('./equipe.js'), (m, v, a) => m.paginaDoBot(v, a[0], a[1])),
+  'novo-bot': sobDemanda(() => import('./equipe.js'), (m, v) => m.novoBot(v)),
+  tarefas: sobDemanda(() => import('./tarefas.js'), (m, v, a) => m.tarefas(v, a)),
+  turno: sobDemanda(() => import('./turno.js'), (m, v) => m.turno(v, app)),
+  arquivos: sobDemanda(() => import('./arquivos.js'), (m, v) => m.arquivos(v)),
+  arquivo: sobDemanda(() => import('./arquivos.js'), (m, v, a) => m.arquivo(v, a[0], a.slice(1).join('/'))),
+  garimpo: sobDemanda(() => import('./garimpo.js'), (m, v) => m.garimpo(v)),
+  docs: sobDemanda(() => import('./docs.js'), (m, v) => m.docs(v)),
+  doc: sobDemanda(() => import('./docs.js'), (m, v, a) => m.doc(v, a[0])),
+  ferramentas: sobDemanda(() => import('./ferramentas.js'), (m, v) => m.ferramentas(v)),
+  navegador: sobDemanda(() => import('./ferramentas.js'), (m, v, a) => a[0] ? m.navegador(v, a[0]) : m.ferramentas(v)),
+  habilidades: sobDemanda(() => import('./habilidades.js'), (m, v) => m.habilidades(v)),
+  principios: sobDemanda(() => import('./principios.js'), (m, v) => m.principios(v, app.resumo)),
+  gasto: sobDemanda(() => import('./ajustes.js'), (m, v) => m.gasto(v)),
+  ajustes: sobDemanda(() => import('./ajustes.js'), (m, v, a) => m.ajustes(v, a)),
+  avisos: sobDemanda(() => import('./ajustes.js'), (m, v) => m.avisos(v)),
+};
 const MENU = [['inicio', 'Início'], ['escritorio', 'Escritório', 'Veja o time na base lunar'], ['tarefas', 'Tarefas'], ['arquivos', 'Arquivos'], ['docs', 'Documentos', 'Textos seus que os bots leem e escrevem']];
-const MAIS = [['resultados', 'Resultados', 'O que o time entregou e onde travou'], ['garimpo', 'Garimpo', 'O que parece vender bem nos anúncios'], ['equipe', 'Equipe', 'Quem está no time, e criar um bot'], ['principios', 'Princípios e metas', 'Como decidir e medir resultados'], ['habilidades', 'Habilidades', 'O que os bots sabem fazer passo a passo'], ['ferramentas', 'Ferramentas', 'Contas e programas que eles podem usar'], ['gasto', 'Gasto', 'Quanto cada um usou do seu plano'], ['ajustes', 'Ajustes', 'Seu nome, contas, avisos e celular']];
+const MAIS = [['turno', 'Turno da noite', 'Deixe a lista agora e veja o resultado de manhã'], ['resultados', 'Resultados', 'O que o time entregou e onde travou'], ['garimpo', 'Garimpo', 'O que parece vender bem nos anúncios'], ['equipe', 'Equipe', 'Quem está no time, e criar um bot'], ['principios', 'Princípios e metas', 'Como decidir e medir resultados'], ['habilidades', 'Habilidades', 'O que os bots sabem fazer passo a passo'], ['ferramentas', 'Ferramentas', 'Contas e programas que eles podem usar'], ['gasto', 'Gasto', 'Quanto cada um usou do seu plano'], ['ajustes', 'Ajustes', 'Seu nome, contas, avisos e celular']];
 
 /** O que o bot está fazendo agora: 'anda', 'pede' ou nada. */
 export const faseDe = (n) => (app.resumo.pedindo?.includes(n) ? 'pede' : app.resumo.vivos.some((v) => v.bot === n && !v.frente) ? 'anda' : '');
@@ -45,12 +60,15 @@ const linhaDoBot = (c) => { const v = c.tipo === 'direto' && app.resumo.vivos.fi
 export function doAviso(onde) {
   if (!onde || onde === 'inicio') return '#/inicio';
   if (onde === 'rotinas' || onde === 'whatsapp') return '#/ajustes/' + onde;
-  if (onde === 'garimpo' || onde === 'equipe') return '#/' + onde;
+  if (onde === 'garimpo' || onde === 'equipe' || onde === 'turno') return '#/' + onde;
   return onde.startsWith('arquivo:') ? `#/arquivo/${onde.slice(8)}` : `#/conversa/${encodeURIComponent(onde)}`;
 }
 
 let atual = null;
-export async function desenhar() {
+export async function desenhar(reconectou) {
+  if (reconectou === true && atual?.reconectar) {
+    try { await atual.reconectar(); return; } catch { /* a conversa pode ter deixado de existir */ }
+  }
   const [nome, ...args] = (location.hash.replace(/^#\/?/, '') || 'inicio').split('/').map((x) => { try { return decodeURIComponent(x); } catch { return x; } });
   if (nome === 'rotinas') { location.replace('#/ajustes/rotinas'); return; }
   if (nome === 'ir') { location.replace(doAviso(args.join('/'))); return; }
@@ -59,7 +77,11 @@ export async function desenhar() {
   $('#fio').hidden = true; $('#fio').replaceChildren(); $('#app').classList.remove('com-fio');
   document.querySelectorAll('.menu, .recado').forEach((e) => e.remove());
   const v = $('#vista');
-  const minha = { ouvir: null, sair: null };
+  // Uma resposta pode terminar entre a leitura da primeira página e a montagem do painel.
+  const pendentes = [];
+  const minha = { ouvir: nome === 'conversa' ? e => {
+    if (e.canal === (args[0] || 'night')) pendentes.push(e);
+  } : null, sair: null };
   atual = minha;
   app.tela = nome; app.args = args;
   // Cada tela desenha num pedaço próprio: a que demorou e já não é a da vez não escreve por cima.
@@ -71,8 +93,12 @@ export async function desenhar() {
   try {
     // Tela que desenha na hora não devolve promessa: o await cobre as duas.
     let r; try { r = await fn(palco, args); } finally { clearTimeout(demora); }
-    if (atual === minha && r) Object.assign(minha, r); else r?.sair?.();
-  } catch (e) { if (atual === minha) trocar(palco, h('div.vazio', h('p.vazio-t', 'Não abriu.'), h('p.sub', e.message), h('div.acoes', acao('b', 'Tentar de novo', desenhar), h('a.b', { href: '#/inicio' }, 'Ir para o Início')))); }
+    if (atual === minha && r) {
+      Object.assign(minha, r);
+      if (nome === 'comeco' && r.ouvir) minha.ouvir = recomporRascunhos(r.ouvir).ouvir;
+      pendentes.forEach(e => minha.ouvir(e));
+    } else r?.sair?.();
+  } catch (e) { minha.ouvir = null; if (atual === minha) trocar(palco, h('div.vazio', h('p.vazio-t', 'Não abriu.'), h('p.sub', e.message), h('div.acoes', acao('b', 'Tentar de novo', desenhar), h('a.b', { href: '#/inicio' }, 'Ir para o Início')))); }
 }
 
 function itemDeConversa(c, classe = '') {
@@ -191,17 +217,23 @@ function faixaDaTela(estado, som) {
   document.body.prepend(h('div.tela-ao-vivo', { role: 'status' }, h('span', mensagem), parar));
 }
 
-let pedindo = null, versaoResumo = 0;
-export async function resumo() {
-  pedindo ??= (async () => { await new Promise((ok) => setTimeout(ok, 60)); pedindo = null;
-    const vez = ++versaoResumo;
-    const dados = await ler('resumo');
-    if (vez !== versaoResumo) return;
-    const anterior = app.resumo.idioma;
-    app.resumo = dados;
-    // Uma mudança pelo painel já vale na próxima pintura, sem interromper a ligação.
-    if (anterior && anterior !== app.resumo.idioma && !app.resumo.pessoa) usarIdioma(app.resumo.idioma);
-    pintarTime(app.resumo.bots); faixaDaTela(app.resumo.telaAoVivo, app.resumo.somAoVivo); lado(); atual?.ouvir?.({ tipo: 'resumo' }); })();
+let pedindo = null, lendo = null;
+export function resumo() {
+  // Uma leitura em andamento e, se algo mudou, uma única próxima leitura compartilhada.
+  pedindo ??= (async () => {
+    if (lendo) await lendo.catch(() => {});
+    await new Promise(ok => setTimeout(ok, 60));
+    pedindo = null;
+    try {
+      lendo = ler('resumo');
+      const dados = await lendo;
+      const anterior = app.resumo.idioma;
+      app.resumo = dados;
+      // Uma mudança pelo painel já vale na próxima pintura, sem interromper a ligação.
+      if (anterior && anterior !== dados.idioma && !dados.pessoa) usarIdioma(dados.idioma);
+      pintarTime(dados.bots); faixaDaTela(dados.telaAoVivo, dados.somAoVivo); lado(); atual?.ouvir?.({ tipo: 'resumo' });
+    } finally { lendo = null; }
+  })();
   return pedindo;
 }
 let avisou = 0;
@@ -215,10 +247,11 @@ async function avisoDaAba() {
 }
 function ligarEventos(caiu = false) {
   const es = new EventSource('/api/casa/eventos');
-  es.onopen = () => { document.body.classList.remove('sem-conexao'); if (caiu) { caiu = false; resumo().then(desenhar, () => {}); } };
+  es.onopen = () => { document.body.classList.remove('sem-conexao'); if (caiu) { caiu = false; resumo().then(() => desenhar(true), () => desenhar(true)); } };
   es.onerror = () => { caiu = true; document.body.classList.add('sem-conexao'); if (es.readyState === 2) setTimeout(() => ligarEventos(true), 3000); };
   es.onmessage = (m) => {
     const e = JSON.parse(m.data);
+    if (e.posicao > 0 && app.tela !== 'conversa' && app.tela !== 'comeco') return;
     if (e.tipo === 'ligar') return void import('./voz.js').then((x) => x.tocar(e));
     if (e.tipo === 'mensagem' || (e.tipo === 'mudou' && ['canais', 'avisos', 'aprovacoes', 'bots', 'tarefas', 'sugestoes', 'conectores'].includes(e.o))) resumo().catch(() => {});
     if (e.tipo === 'mudou' && e.o === 'avisos') avisoDaAba().catch(() => {});

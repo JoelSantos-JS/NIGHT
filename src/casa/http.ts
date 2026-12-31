@@ -26,7 +26,8 @@ import { TODOS } from '../bots/regras-do-dono.ts';
 import { estudarEscolhas, trazerEscolhas } from './principios.ts';
 import { situacao } from '../bots/metas.ts';
 import { evidencia } from '../bots/decisoes.ts';
-import { MAX_ANEXO, tipoDe } from './arquivos.ts';
+import { AnexoGrande, conferirAnexos, MAX_ANEXOS_MENSAGEM, tipoDe } from './arquivos.ts';
+import { larguraDaPrevia } from './miniaturas.ts';
 import { perguntarRecorte } from './recorte.ts';
 import { ouvirRecado } from './recado.ts';
 import { VOCE } from './conversas.ts';
@@ -94,13 +95,37 @@ function mandarArquivo(req: IncomingMessage, res: ServerResponse, caminho: strin
 /** Página, SVG ou script que um bot fez nunca roda com o acesso do painel: abre isolado. */
 const ISOLADO = { 'Content-Security-Policy': "sandbox allow-scripts allow-forms allow-popups allow-modals; frame-ancestors 'self'", 'Access-Control-Allow-Origin': '*', 'Referrer-Policy': 'no-referrer' };
 
-export function mandarAnexo(casa: Casa, req: IncomingMessage, res: ServerResponse, a: string, baixar: boolean): void {
-  mandarArquivo(req, res, casa.arquivos.caminhoDoAnexo(a), a, { ...ISOLADO, ...(baixar ? { 'Content-Disposition': nomeSeguro(path.basename(a)) } : {}) });
+async function previa(casa: Casa, req: IncomingMessage, res: ServerResponse, origem: string | Buffer, q: URLSearchParams) {
+  const largura = larguraDaPrevia(q);
+  if (!largura) { json(res, 400, { texto: 'largura inválida' }); return true; }
+  if (q.has('baixar')) return false;
+  // Sem conversor ou com foto estranha, vai a imagem original.
+  const foto = await casa.arquivos.miniaturas.obter(origem, largura).catch(() => null);
+  if (!foto) return false;
+  res.writeHead(200, { ...ISOLADO, 'Content-Type': 'image/webp', 'Cache-Control': 'private, no-cache',
+    'Content-Length': String(foto.length), 'X-Content-Type-Options': 'nosniff' });
+  res.end(req.method === 'HEAD' ? undefined : foto);
+  return true;
 }
-export const lerAnexos = (casa: Casa, v: unknown): Anexo[] => (Array.isArray(v) ? v : []).slice(0, 10).map((a: D): Anexo => {
-  const arquivo = precisa(s(a, 'arquivo', 300), 'o arquivo');
-  return { arquivo, nome: path.basename(arquivo), tipo: tipoDe(arquivo).split(';')[0]!, bytes: statSync(casa.arquivos.caminhoDoAnexo(arquivo)).size };
-});
+
+async function mandarPeca(casa: Casa, req: IncomingMessage, res: ServerResponse, real: string, nome: string, q: URLSearchParams) {
+  if (q.has('largura') && await previa(casa, req, res, real, q)) return;
+  mandarArquivo(req, res, real, nome, { ...ISOLADO, ...(q.has('baixar') ? { 'Content-Disposition': nomeSeguro(path.basename(nome)) } : {}) });
+}
+
+export function mandarAnexo(casa: Casa, req: IncomingMessage, res: ServerResponse, a: string, q: URLSearchParams) {
+  return mandarPeca(casa, req, res, casa.arquivos.caminhoDoAnexo(a), a, q);
+}
+export function lerAnexos(casa: Casa, v: unknown): Anexo[] {
+  if (!Array.isArray(v)) return [];
+  if (v.length > MAX_ANEXOS_MENSAGEM) throw new AnexoGrande();
+  const anexos = v.map((a: D): Anexo => {
+    const arquivo = precisa(s(a, 'arquivo', 300), 'o arquivo');
+    return { arquivo, nome: path.basename(arquivo), tipo: tipoDe(arquivo).split(';')[0]!, bytes: statSync(casa.arquivos.caminhoDoAnexo(arquivo)).size };
+  });
+  conferirAnexos(anexos);
+  return anexos;
+}
 
 /** Um app que o bot fez, no endereço dele (nome.localhost): outra origem, sem acesso ao painel. */
 export function rotaDoSite(casa: Casa, nome: string, req: IncomingMessage, res: ServerResponse, url: URL): void {
@@ -166,7 +191,8 @@ export async function rotaDeFora(casa: Casa, req: IncomingMessage, res: ServerRe
     try {
       const caminho = decodeURIComponent(peca[3]!);
       const versao = url.searchParams.get('versao');
-      mandarArquivo(req, res, versao ? casa.arquivos.caminhoDaVersao(peca[2]!, caminho, versao) : casa.arquivos.doBot(peca[2]!, caminho), caminho, { ...ISOLADO, ...(url.searchParams.has('baixar') ? { 'Content-Disposition': nomeSeguro(path.basename(caminho)) } : {}) });
+      const real = versao ? casa.arquivos.caminhoDaVersao(peca[2]!, caminho, versao) : casa.arquivos.doBot(peca[2]!, caminho);
+      await mandarPeca(casa, req, res, real, caminho, url.searchParams);
     } catch (err) { json(res, 404, { texto: (err as Error).message }); }
     return true;
   }
@@ -252,9 +278,15 @@ export function abrirEventos(casa: Casa, req: IncomingMessage, res: ServerRespon
 }
 
 const vivosDe = (casa: Casa) => casa.o.orquestra.aoVivo().map((v) => ({
-  curso: v.frentePropria ? null : casa.conversas.emCurso(v.bot), frente: v.frentePropria ? v.tarefaId : undefined,
+  curso: v.frentePropria ? null : cursoSemRascunho(casa, v.bot), frente: v.frentePropria ? v.tarefaId : undefined,
   bot: v.bot, pedido: v.pedido, desde: v.desde, ferramenta: v.ferramenta && passoDoAjudante(v.ferramenta), chamadas: v.chamadas,
 }));
+
+// O texto completo só vai no estado inicial do canal ou na recuperação de uma revisão.
+function cursoSemRascunho(casa: Casa, bot: string) {
+  const curso = casa.conversas.emCurso(bot);
+  return curso && { id: curso.id, canal: curso.canal, ajuda: curso.ajuda };
+}
 
 /** Bytes livres e total do disco de uma pasta. Sem resposta do sistema, null: Ajustes abre do mesmo jeito. */
 export async function espacoEmDisco(pasta: string): Promise<{ livre: number; total: number } | null> {
@@ -282,6 +314,8 @@ async function ler(casa: Casa, oque: string, q: URLSearchParams, local = false, 
     case 'saude':
       if (!local && !lider) throw new Recusa(403, 'só neste computador');
       return saude(casa);
+    case 'turno':
+      return casa.turno.ler();
     case 'limites': return limitesDoPainel();
     case 'principios': return { principios: casa.principios.listar(), metas: casa.metas.listar().map(m => ({ ...m, situacao: situacao(m) })), ...casa.decisoes.painel() };
     case 'bots-guardados': return casa.equipe.guardados().map(nome => ({ nome, nomeExibicao: casa.equipe.exibicao(nome) }));
@@ -314,6 +348,10 @@ async function ler(casa: Casa, oque: string, q: URLSearchParams, local = false, 
         rotinas: rotinas.filter((r) => r.situacao === 'ligada').map((r) => ({ id: r.id, bot: r.bot, nome: r.titulo || r.nome, quando: r.quando, hora: r.hora, dias: r.dias, diaDoMes: r.diaDoMes, problema: r.problema })), pausada: await o.agenda.pausadaTudo() };
     }
     case 'ajudante': return await casa.conversas.ajudante(g('mensagem'), g('id')) ?? null;
+    case 'rascunho': {
+      const c = casa.conversas.emCurso(g('bot'), g('id'));
+      return c && c.id === g('id') && c.canal === g('canal') ? c : null;
+    }
     case 'mensagens': {
       const canal = await store.canal(g('canal'));
       if (!canal) throw new Recusa(404, 'Essa conversa não existe.');
@@ -837,6 +875,9 @@ async function fazer(casa: Casa, acao: string, d: D, endereco: string, local: bo
     case 'painel-parar': casa.paineis.ligar(s(d, 'id'), d.ligar === true); mudou('rotinas'); return { texto: d.ligar === true ? 'Ligado.' : 'Desligado: a página fica como está.' };
     case 'painel-tirar': casa.paineis.tirar(s(d, 'id')); mudou('rotinas'); return { texto: 'Ele não se atualiza mais. A página continua em Arquivos.' };
     case 'vigia-ligar': casa.vigias.ligar(s(d, 'id'), d.ligar === true); mudou('rotinas'); return { texto: d.ligar === true ? 'Ligada.' : 'Desligada.' };
+    case 'turno-marcar': case 'turno-item': case 'turno-tirar': case 'turno-subir':
+    case 'turno-horario': case 'turno-parar': case 'turno-de-novo': case 'turno-responder':
+      return casa.turno.fazer(acao, d);
     case 'prazo-tirar': casa.prazos.tirar(s(d, 'id', 20)); return { texto: 'Tirei. Ele não vai conferir isso.' };
     case 'vigia-tirar': casa.vigias.tirar(s(d, 'id')); mudou('rotinas'); return { texto: 'Vigia tirada.' };
     case 'sugestao': return { texto: await casa.ronda.decidir(s(d, 'id', 20), d.aceita === true) };
@@ -1129,10 +1170,11 @@ export async function rotaDaCasa(casa: Casa, req: IncomingMessage, res: ServerRe
     if (req.method === 'GET') {
       const q = url.searchParams;
       if (oque === 'eventos') { abrirEventos(casa, req, res); return true; }
-      if (oque === 'anexo') { mandarAnexo(casa, req, res, q.get('arquivo') ?? '', q.has('baixar')); return true; }
+      if (oque === 'anexo') { await mandarAnexo(casa, req, res, q.get('arquivo') ?? '', q); return true; }
       if (oque === 'navegador-tela' || oque === 'garimpo-foto') {
         const b = oque === 'garimpo-foto' ? casa.garimpo.foto(q.get('id') ?? '') : await casa.navegadores?.tela(q.get('bot') ?? '');
         if (!b) { json(res, 404, { texto: 'fechado' }); return true; }
+        if (oque === 'garimpo-foto' && q.has('largura') && await previa(casa, req, res, b, q)) return true;
         res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store' }); res.end(b);
         return true;
       }
@@ -1159,7 +1201,10 @@ export async function rotaDaCasa(casa: Casa, req: IncomingMessage, res: ServerRe
     // Só a tela do painel: origem conferida pelo servidor, e o token deste início num cabeçalho que outro site não manda.
     if (req.headers.origin === undefined || !o.tokenVale(String(req.headers['x-night'] ?? ''))) throw new Recusa(403, 'token inválido; recarregue o painel');
     if (oque === 'anexo') {
-      const a = casa.arquivos.guardarAnexo(url.searchParams.get('nome') ?? 'arquivo', await lerCorpoInteiro(req, MAX_ANEXO + 1));
+      const tamanho = req.headers['content-length'];
+      // Uma recusa por tamanho precisa chegar à tela antes de fechar a conexão.
+      const a = await casa.arquivos.guardarAnexoEmFluxo(url.searchParams.get('nome') ?? 'arquivo',
+        req.iterator({ destroyOnReturn: false }), tamanho === undefined ? undefined : Number(tamanho));
       if (a.tipo.startsWith('audio/')) void ouvirRecado(casa.arquivos.caminhoDoAnexo(a.arquivo));
       json(res, 200, a);
       return true;
@@ -1173,10 +1218,11 @@ export async function rotaDaCasa(casa: Casa, req: IncomingMessage, res: ServerRe
     const resultado = await fazer(casa, oque, d as D, o.endereco, o.local, aparelho, fim?.signal);
     if (!res.destroyed) json(res, 200, resultado ?? { texto: 'Pronto.' });
   } catch (err) {
+    if (oque === 'anexo' && req.method === 'POST') req.resume();
     if (res.destroyed) return true;
     if (res.headersSent) { res.destroy(); return true; }
     // Erro de regra (Error simples) é recado para o Joel; o resto também aparece, sem pilha.
-    json(res, err instanceof Recusa ? err.status : 400, { texto: comONome((err as Error).message) });
+    json(res, err instanceof Recusa ? err.status : err instanceof AnexoGrande ? 413 : 400, { texto: comONome((err as Error).message) });
   }
   return true;
 }

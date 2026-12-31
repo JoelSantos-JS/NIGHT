@@ -203,9 +203,12 @@ test('um resumo atrasado não desfaz a parada mais recente', async () => {
   await Promise.resolve();
   const novo = resumo();
   await Promise.resolve();
+  assert.equal(fila.length, 1);
+  fila[0]!({ vivos: ['arte'] });
+  await new Promise(ok => setImmediate(ok));
+  assert.equal(fila.length, 2);
   fila[1]!({ vivos: [] });
   await novo;
-  fila[0]!({ vivos: ['arte'] });
   await antigo;
   assert.deepEqual(app.resumo.vivos, []);
 });
