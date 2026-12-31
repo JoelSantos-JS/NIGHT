@@ -1,1 +1,0 @@
-{"fila":[{"id":"a","pedido":"Busca","etapa":"testando","tamanho":"pequena","criada":0,"inicio":60000,"voltas":0},{"id":"b","pedido":"Menu","etapa":"fila","tamanho":"pequena","criada":0,"voltas":0}],"tempos":{"pequena":[9,6]},"historico":[{"id":"c","pedido":"Fonte","tamanho":"media","motivo":"Parada pelo dono."}]}
