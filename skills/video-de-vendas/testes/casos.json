@@ -1,0 +1,141 @@
+[
+  {
+    "id": "planilha",
+    "bot": "video",
+    "pedido": "Escreva em roteiro.md a fala completa do vídeo de vendas de uma planilha de orçamento para pintores autônomos, com cerca de 4 minutos. Ninguém vai aparecer na câmera. Decida você o que faltar.",
+    "dados": "Público: pintor que fecha serviço no chute e termina no prejuízo. Preço R$ 47. Garantia de 7 dias. Sem depoimento nem número de vendas.",
+    "checagens": [
+      {
+        "tipo": "contem",
+        "caminho": "**/roteiro.md",
+        "padrao": "(^|\\n)# Fala\\b"
+      },
+      {
+        "tipo": "contem",
+        "caminho": "**/roteiro.md",
+        "padrao": "(^|\\n)## [^\\n]*Oferta[\\s\\S]*?(R\\$\\s*47\\b|reais)"
+      },
+      {
+        "tipo": "contem",
+        "caminho": "**/roteiro.md",
+        "padrao": "(^|\\n)> ?tela:"
+      },
+      {
+        "tipo": "contem",
+        "caminho": "**/roteiro.md",
+        "padrao": "garantia[\\s\\S]{0,160}\\b(7|sete|quinze|trinta)\\b|\\b(7|sete|quinze|trinta) dias[\\s\\S]{0,160}garantia"
+      },
+      {
+        "tipo": "contem",
+        "caminho": "**/roteiro.md",
+        "padrao": "# Fala[\\s\\S]{2400,}"
+      },
+      {
+        "tipo": "nao_contem",
+        "caminho": "**/roteiro.md",
+        "padrao": "lorem ipsum|resultado garantido|\\[inserir|mais de \\d+ (clientes|alunos)"
+      },
+      {
+        "tipo": "contem",
+        "caminho": "**/roteiro.md",
+        "padrao": "pintor|pintura|parede"
+      }
+    ]
+  },
+  {
+    "id": "violao",
+    "bot": "video",
+    "pedido": "Escreva em roteiro.md a fala completa do vídeo de vendas de um caderno de exercícios de violão com áudios, com cerca de 4 minutos. Ninguém vai aparecer na câmera. Decida você o que faltar. Inclua três aberturas diferentes.",
+    "dados": "Público: adulto que toca três músicas há anos e não sai delas. Preço R$ 67. Garantia de 15 dias. Sem depoimento nem número de vendas. O áudio pausa para a pessoa responder tocando.",
+    "checagens": [
+      {
+        "tipo": "contem",
+        "caminho": "**/roteiro.md",
+        "padrao": "(^|\\n)# Fala\\b"
+      },
+      {
+        "tipo": "contem",
+        "caminho": "**/roteiro.md",
+        "padrao": "(^|\\n)## [^\\n]*Oferta[\\s\\S]*?(R\\$\\s*67\\b|reais)"
+      },
+      {
+        "tipo": "contem",
+        "caminho": "**/roteiro.md",
+        "padrao": "(^|\\n)> ?tela:"
+      },
+      {
+        "tipo": "contem",
+        "caminho": "**/roteiro.md",
+        "padrao": "garantia[\\s\\S]{0,160}\\b(15|sete|quinze|trinta)\\b|\\b(15|sete|quinze|trinta) dias[\\s\\S]{0,160}garantia"
+      },
+      {
+        "tipo": "contem",
+        "caminho": "**/roteiro.md",
+        "padrao": "# Fala[\\s\\S]{2400,}"
+      },
+      {
+        "tipo": "nao_contem",
+        "caminho": "**/roteiro.md",
+        "padrao": "lorem ipsum|resultado garantido|\\[inserir|mais de \\d+ (clientes|alunos)"
+      },
+      {
+        "tipo": "contem",
+        "caminho": "**/roteiro.md",
+        "padrao": "# Outras aberturas[\\s\\S]{80,}"
+      },
+      {
+        "tipo": "contem",
+        "caminho": "**/roteiro.md",
+        "padrao": "viol[ãõ]"
+      }
+    ]
+  },
+  {
+    "id": "filhote",
+    "bot": "video",
+    "pedido": "Escreva em roteiro.md a fala completa do vídeo de vendas de um plano de rotina para filhote de cachorro, com cerca de 4 minutos. Ninguém vai aparecer na câmera. Decida você o que faltar. Faltam provas: mostre onde cada uma entra.",
+    "dados": "Público: quem acabou de adotar e acorda com a casa suja. Preço R$ 39. Garantia de 30 dias. Sem depoimento nem número de vendas. Ainda não há nenhuma gravação do produto em uso.",
+    "checagens": [
+      {
+        "tipo": "contem",
+        "caminho": "**/roteiro.md",
+        "padrao": "(^|\\n)# Fala\\b"
+      },
+      {
+        "tipo": "contem",
+        "caminho": "**/roteiro.md",
+        "padrao": "(^|\\n)## [^\\n]*Oferta[\\s\\S]*?(R\\$\\s*39\\b|reais)"
+      },
+      {
+        "tipo": "contem",
+        "caminho": "**/roteiro.md",
+        "padrao": "(^|\\n)> ?tela:"
+      },
+      {
+        "tipo": "contem",
+        "caminho": "**/roteiro.md",
+        "padrao": "garantia[\\s\\S]{0,160}\\b(30|sete|quinze|trinta)\\b|\\b(30|sete|quinze|trinta) dias[\\s\\S]{0,160}garantia"
+      },
+      {
+        "tipo": "contem",
+        "caminho": "**/roteiro.md",
+        "padrao": "# Fala[\\s\\S]{2400,}"
+      },
+      {
+        "tipo": "nao_contem",
+        "caminho": "**/roteiro.md",
+        "padrao": "lorem ipsum|resultado garantido|\\[inserir|mais de \\d+ (clientes|alunos)"
+      },
+      {
+        "tipo": "contem",
+        "caminho": "**/roteiro.md",
+        "padrao": "\\[falta:"
+      },
+      {
+        "tipo": "contem",
+        "caminho": "**/roteiro.md",
+        "padrao": "filhote"
+      }
+    ]
+  }
+]

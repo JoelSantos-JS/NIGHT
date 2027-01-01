@@ -18,10 +18,12 @@ lista uma skill, o DarkLune procura primeiro aqui e depois em `openbot/skills`, 
 | `transformar-em-webapp` | produto, dr-night | Decide se um PDF que vende vira programa, corta a primeira versão e escreve quando parar |
 | `conta-da-assinatura` | campanha, trafego, produto | Máximo por cliente, renovação e onde o dinheiro some |
 | `modelar-oferta` | produto | Desmonta uma oferta que já vende e monta a nossa inteira, mais forte, com texto nosso |
+| `ideia-propria` | produto | Chega a uma oferta com mecanismo nosso, uma pergunta por vez, e testa antes de gastar |
 | `modelar-pagina` | marketing, design | Página de vendas na ordem de blocos da que vende |
 | `montar-pagina` | design | Página de vendas com imagens do produto, feita pelo ChatGPT |
 | `modelar-criativo` | marketing, video | Desmonta os anúncios há mais tempo no ar e faz os nossos |
 | `editar-video` | video | Edita gravação bruta neste computador: corta silêncio e erro, anima abertura e fechamento |
+| `video-de-vendas` | video, marketing | Escreve a fala inteira do vídeo de vendas, liga promessa e prova e diz quando o botão aparece |
 | `roteiro-ugc` | video | Roteiro de vídeo com cara de gente, pronto para gravar |
 
 Regra: uma skill de verificação que nunca rodou de ponta a ponta é rascunho.

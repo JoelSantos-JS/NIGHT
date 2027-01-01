@@ -1,0 +1,171 @@
+[
+  {
+    "id": "marmita",
+    "bot": "produto",
+    "pedido": "Crie uma oferta com ideia própria sobre organizar marmitas da semana, diferente do que já vendem. Não estou por perto: decida você o que faltar. Entregue ideia.md e oferta.md.",
+    "dados": "Quem cozinha no domingo e na quarta já enjoou. As ofertas vistas são PDFs com 200 receitas.",
+    "checagens": [
+      {
+        "tipo": "contem",
+        "caminho": "**/ideia.md",
+        "padrao": "escolha minha"
+      },
+      {
+        "tipo": "contem",
+        "caminho": "**/ideia.md",
+        "padrao": "causa"
+      },
+      {
+        "tipo": "contem",
+        "caminho": "**/ideia.md",
+        "padrao": "(já existe|busquei|procurei|não (consegui|deu para) (buscar|procurar))"
+      },
+      {
+        "tipo": "contem",
+        "caminho": "**/oferta.md",
+        "padrao": "R\\$\\s*\\d"
+      },
+      {
+        "tipo": "contem",
+        "caminho": "**/oferta.md",
+        "padrao": "garantia"
+      },
+      {
+        "tipo": "contem",
+        "caminho": "**/oferta.md",
+        "padrao": "(vagas|até o dia|preço (sobe|de lançamento)|bônus)[\\s\\S]{0,200}\\d|\\d[\\s\\S]{0,200}(vagas|preço (sobe|de lançamento)|bônus)"
+      },
+      {
+        "tipo": "contem",
+        "caminho": "**/*.md",
+        "padrao": "\\b(5|cinco|10|dez)\\b[\\s\\S]{0,80}pessoas"
+      },
+      {
+        "tipo": "nao_contem",
+        "caminho": "**/oferta.md",
+        "padrao": "lorem ipsum|resultado garantido|\\[inserir|\\d+ (clientes|alunos) satisfeitos"
+      },
+      {
+        "tipo": "contem",
+        "caminho": "**/oferta.md",
+        "padrao": "marmita"
+      }
+    ]
+  },
+  {
+    "id": "tabuada",
+    "bot": "produto",
+    "pedido": "Crie uma oferta com ideia própria sobre treinar tabuada em casa, diferente do que já vendem. Não estou por perto: decida você o que faltar. Entregue ideia.md e oferta.md. Mostre as três ideias que você pensou.",
+    "dados": "Mães de crianças de 8 a 10 anos. As ofertas vistas são folhas para imprimir. A criança decora e esquece.",
+    "checagens": [
+      {
+        "tipo": "contem",
+        "caminho": "**/ideia.md",
+        "padrao": "escolha minha"
+      },
+      {
+        "tipo": "contem",
+        "caminho": "**/ideia.md",
+        "padrao": "causa"
+      },
+      {
+        "tipo": "contem",
+        "caminho": "**/ideia.md",
+        "padrao": "(já existe|busquei|procurei|não (consegui|deu para) (buscar|procurar))"
+      },
+      {
+        "tipo": "contem",
+        "caminho": "**/oferta.md",
+        "padrao": "R\\$\\s*\\d"
+      },
+      {
+        "tipo": "contem",
+        "caminho": "**/oferta.md",
+        "padrao": "garantia"
+      },
+      {
+        "tipo": "contem",
+        "caminho": "**/oferta.md",
+        "padrao": "(vagas|até o dia|preço (sobe|de lançamento)|bônus)[\\s\\S]{0,200}\\d|\\d[\\s\\S]{0,200}(vagas|preço (sobe|de lançamento)|bônus)"
+      },
+      {
+        "tipo": "contem",
+        "caminho": "**/*.md",
+        "padrao": "\\b(5|cinco|10|dez)\\b[\\s\\S]{0,80}pessoas"
+      },
+      {
+        "tipo": "nao_contem",
+        "caminho": "**/oferta.md",
+        "padrao": "lorem ipsum|resultado garantido|\\[inserir|\\d+ (clientes|alunos) satisfeitos"
+      },
+      {
+        "tipo": "contem",
+        "caminho": "**/ideia.md",
+        "padrao": "(ideia|opção) ?(3|três|C)\\b|inver"
+      },
+      {
+        "tipo": "contem",
+        "caminho": "**/oferta.md",
+        "padrao": "tabuada"
+      }
+    ]
+  },
+  {
+    "id": "cabeleireira",
+    "bot": "produto",
+    "pedido": "Crie uma oferta com ideia própria sobre agenda para cabeleireira que trabalha sozinha, diferente do que já vendem. Não estou por perto: decida você o que faltar. Entregue ideia.md e oferta.md. Diga o que vender depois.",
+    "dados": "Ela perde horário porque a cliente some. As ofertas vistas são agendas prontas em PDF.",
+    "checagens": [
+      {
+        "tipo": "contem",
+        "caminho": "**/ideia.md",
+        "padrao": "escolha minha"
+      },
+      {
+        "tipo": "contem",
+        "caminho": "**/ideia.md",
+        "padrao": "causa"
+      },
+      {
+        "tipo": "contem",
+        "caminho": "**/ideia.md",
+        "padrao": "(já existe|busquei|procurei|não (consegui|deu para) (buscar|procurar))"
+      },
+      {
+        "tipo": "contem",
+        "caminho": "**/oferta.md",
+        "padrao": "R\\$\\s*\\d"
+      },
+      {
+        "tipo": "contem",
+        "caminho": "**/oferta.md",
+        "padrao": "garantia"
+      },
+      {
+        "tipo": "contem",
+        "caminho": "**/oferta.md",
+        "padrao": "(vagas|até o dia|preço (sobe|de lançamento)|bônus)[\\s\\S]{0,200}\\d|\\d[\\s\\S]{0,200}(vagas|preço (sobe|de lançamento)|bônus)"
+      },
+      {
+        "tipo": "contem",
+        "caminho": "**/*.md",
+        "padrao": "\\b(5|cinco|10|dez)\\b[\\s\\S]{0,80}pessoas"
+      },
+      {
+        "tipo": "nao_contem",
+        "caminho": "**/oferta.md",
+        "padrao": "lorem ipsum|resultado garantido|\\[inserir|\\d+ (clientes|alunos) satisfeitos"
+      },
+      {
+        "tipo": "contem",
+        "caminho": "**/oferta.md",
+        "padrao": "(depois|próxima oferta|em seguida)[\\s\\S]{0,300}(ferramenta|acompanh|assinatura|grupo|revis)"
+      },
+      {
+        "tipo": "contem",
+        "caminho": "**/oferta.md",
+        "padrao": "cabeleireir"
+      }
+    ]
+  }
+]

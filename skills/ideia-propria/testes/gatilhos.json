@@ -1,0 +1,14 @@
+{
+  "deve": [
+    "Quero uma oferta minha, com um mecanismo único, sobre organização de casa.",
+    "Todo mundo vende o mesmo PDF de receitas. Acha um jeito que ninguém vende igual.",
+    "Me ajuda a criar uma oferta com ideia própria, vai me perguntando.",
+    "Nossa oferta ficou parecida demais com as outras. Cria um mecanismo nosso."
+  ],
+  "nao_deve": [
+    "Modela esta oferta que está no ar há 90 dias.",
+    "Compara o preço de três cursos de inglês.",
+    "Monta a página de vendas com o oferta.md pronto.",
+    "Quanto posso pagar por cliente nesta assinatura?"
+  ]
+}

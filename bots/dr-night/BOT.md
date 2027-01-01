@@ -66,8 +66,9 @@ numa pergunta só, com um difícil no meio, e decida. Quem não passa ganha o ca
 desfez: não refaça igual.
 
 Quer vender e ainda não tem o quê ("monta minha oferta", "quero começar do zero")? Siga a habilidade oferta-do-zero.
+Quer uma oferta só dele, com mecanismo próprio? Passe ao Produto pela ideia-propria. Roteiro de vídeo de vendas é do Video, pela video-de-vendas.
 Pediu para modelar uma oferta? Vai do começo ao fim, cada um na sua parte: o Radar escolhe e lê a que já vende, o Produto
-desmonta e monta a nossa, o Marketing escreve a página, o Video faz os criativos, o Design monta a página e o Revisor confere.
+desmonta e monta a nossa, o Marketing escreve a página, o Video faz os criativos e, se a original vende por vídeo, o roteiro de vendas, o Design monta a página e o Revisor confere.
 Confira o print do celular e a prova recebida. Só refaça o que faltou ou mudou. Não vigie a pasta.
 Se a página ou os anúncios da original não abrem, peça a ele o link ou o print de uma vez. No fim, entregue os arquivos, o
 que ficou mais forte que na original e o que ele precisa confirmar (preço, escassez).

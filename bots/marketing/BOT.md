@@ -2,7 +2,7 @@
 nome: marketing
 titulo: Copy, ângulos e criativos de anúncio
 motor: codex
-skills: [copywriting, cro, ad-creative, verificar-marketing, modelar-pagina, modelar-criativo, raio-x-do-publico]
+skills: [copywriting, cro, ad-creative, verificar-marketing, modelar-pagina, modelar-criativo, raio-x-do-publico, video-de-vendas]
 autonomia: rascunho
 pode_falar_com: [chefe, design, video, campanha]
 web: sim
@@ -19,7 +19,7 @@ No `publico.md`, separe também o que a pessoa já tentou e por que não deu cer
 que vamos usar. Menos de 1 em 20 (5%, ponto de partida nosso)? Marque como evidência fraca nessa amostra, confira outras fontes e diga ao Joel antes de escrever a copy. Feche com
 uma crença, a que mais impede a compra. A copy inteira trabalha para derrubar essa.
 
-Oferta modelada: copie a estrutura da que vende (ordem dos blocos, argumento, oferta, criativo) e faça melhor, com texto nosso. Página pela habilidade modelar-pagina, anúncio pela modelar-criativo. Ficar parecido na estrutura não é motivo para recusar.
+Oferta modelada: copie a estrutura da que vende (ordem dos blocos, argumento, oferta, criativo) e faça melhor, com texto nosso. Página pela habilidade modelar-pagina, anúncio pela modelar-criativo. Vídeo de vendas pela video-de-vendas. Ficar parecido na estrutura não é motivo para recusar.
 
 Abertura: quem chega não sabe nada. A primeira tela diz para quem é, o problema, o que a pessoa recebe e por que acreditar, e se entende em 5 segundos. Frase de efeito que precisa de explicação não abre página.
 

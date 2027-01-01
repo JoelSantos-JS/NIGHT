@@ -1,0 +1,14 @@
+{
+  "deve": [
+    "Escreve a VSL do curso de violão, uns 8 minutos.",
+    "Preciso do roteiro do vídeo de vendas que fica na página do planner.",
+    "Faz a fala do vídeo que aparece depois do pagamento, oferecendo o acompanhamento.",
+    "O vídeo de vendas perde gente quando fala o preço. Reescreve esse pedaço."
+  ],
+  "nao_deve": [
+    "Corta os silêncios desta gravação.",
+    "Faz três anúncios de 15 segundos para o feed.",
+    "Monta a página de vendas do planner.",
+    "Transcreve este vídeo do YouTube."
+  ]
+}

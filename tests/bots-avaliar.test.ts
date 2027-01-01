@@ -69,9 +69,9 @@ describe('teste de skill (fase 5)', () => {
     for (const s of ['verificar-design', 'verificar-marketing']) assert.equal(lerCasos(join(RAIZ, 'skills', s, 'testes', 'casos.json')).length, 3);
   });
 
-  test('as sete habilidades de oferta e página têm provas de entrega e estão ligadas nos bots dos casos', () => {
+  test('as nove habilidades de oferta, página e vídeo de vendas têm provas de entrega e estão ligadas nos bots dos casos', () => {
     const { bots } = carregarBots(join(RAIZ, 'bots'));
-    for (const nome of ['oferta-do-zero', 'oferta-la-fora', 'modelar-oferta', 'pesquisa-de-oferta', 'modelar-pagina', 'montar-pagina', 'desenhar-tela']) {
+    for (const nome of ['oferta-do-zero', 'oferta-la-fora', 'modelar-oferta', 'pesquisa-de-oferta', 'modelar-pagina', 'montar-pagina', 'desenhar-tela', 'ideia-propria', 'video-de-vendas']) {
       const casos = lerCasos(join(RAIZ, 'skills', nome, 'testes', 'casos.json'));
       assert.equal(new Set(casos.map(c => c.id)).size, 3, nome);
       for (const c of casos) {

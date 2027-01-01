@@ -1,12 +1,13 @@
 ---
 name: modelar-oferta
-description: Use quando pedirem para modelar, adaptar ou criar uma oferta ou produto a partir de algo que já vende. Desmonta a oferta original inteira (promessa, blocos da página, argumento, preço, extras, garantia, escassez), mantém o que faz vender e entrega a nossa versão, mais forte e com as nossas palavras.
+description: Use quando pedirem para modelar, adaptar ou criar uma oferta ou produto a partir de algo que já vende. Desmonta a oferta original inteira (promessa, blocos da página, argumento, preço, extras, garantia, escassez), mantém o que faz vender e entrega a nossa versão, mais forte e com as nossas palavras. Para criar um mecanismo próprio do zero, por perguntas, use ideia-propria.
 ---
 
 # Modelar oferta
 
 Antes de criar a oferta, consulte `especialistas_buscar` e cite o canal, o minuto e o link da ideia que usar.
 Modelar é fazer a nossa versão de uma oferta que já vende: a mesma estrutura, do começo ao fim, melhor que a original. Ficar parecido na estrutura é o objetivo, não um defeito. O que é nosso é o texto, a imagem, o vídeo, o nome e a marca.
+O mecanismo da original está gasto, ou o dono quer um só dele? Siga os passos 2 e 3 da ideia-propria para essa peça e mantenha o resto da estrutura.
 
 ## Precisa receber
 - A oferta original lida de verdade: a página inteira e, se houver, os anúncios. Falta a página? Peça o link ou os prints ao Joel.
@@ -20,7 +21,7 @@ Uma linha por item, com o trecho curto ou NÃO APARECE:
 - cada bloco da página, na ordem, com a função dele (prender, provar, explicar, ofertar, fechar);
 - argumento principal: a crença que ela derruba e a causa que ela aponta;
 - o que a pessoa recebe, extras e qual objeção cada extra derruba;
-- preço, planos, extra no checkout, oferta depois da compra;
+- preço, planos, extra no checkout, oferta depois da compra e como é vendida (texto ou vídeo);
 - garantia, escassez, provas mostradas;
 - o que ela promete e não explica, e do que quem comprou reclama.
 
@@ -32,7 +33,8 @@ Mantenha a espinha: a ordem dos blocos, o tipo de promessa, o caminho do argumen
 - resolver o que ela promete e não explica;
 - preço menor por algo visto como caro, ou dois planos em que o maior tem mais de verdade;
 - extra que nasce de pergunta de cliente, um para cada objeção;
-- garantia mais clara, na língua de gente.
+- garantia mais clara, na língua de gente;
+- oferta depois da compra que poupa trabalho (ferramenta, acompanhamento, assinatura), não outro curso.
 
 Escreva: nome provisório, promessa em uma frase, mecanismo em até 3 palavras, o que a pessoa recebe, extras, preço e planos, garantia, escassez, prova.
 - **Escassez, sempre, sem esperar pedido:** o que é abundante ninguém corre para comprar. Uma ou duas que combinem: vagas, prazo, preço de lançamento que sobe, bônus que acaba. Já com número ou data, e como é cumprida (o checkout fecha nas 50, o preço muda no dia 10).
