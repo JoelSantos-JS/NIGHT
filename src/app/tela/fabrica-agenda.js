@@ -93,7 +93,7 @@ export async function agenda(v, topo) {
       pede.length ? h('section.fb-secao', h('div.bloco-t', h('h2', 'Precisa de você', h('small', String(pede.length)))), pede.map(cartaoHora)) : null,
       h('section.fb-secao', h('div.bloco-t', h('h2', 'Próximos 14 dias')), h('ol.fb-dias', porDia(d.posts.filter((p) => p.estado === 'marcado'), d.agora).map(({ dia, posts }) => h('li', { class: posts.length ? '' : 'livre' }, literal('time', extenso(dia), { dateTime: dia }), posts.length ? h('ul', posts.map(item)) : h('span.sub', 'Livre'))))),
       livres.length ? h('section.fb-secao', h('div.bloco-t', h('h2', 'Prontos sem data', h('small', String(livres.length)))), h('ol.fb-fila', livres.map((x) => h('li.fb-linha', h('div', literal('strong', x.titulo)), acao('b.p', 'Marcar', () => editar(null, x)))))) : null,
-      foram.length ? h('section.fb-secao', h('div.bloco-t', h('h2', 'Postados', h('small', String(foram.length)))), h('p.sub', 'A nota compara com os seus outros vídeos na mesma rede, a partir de 5 medidos.'), h('ol.fb-fila', foram.map(postado))) : null, m);
+      foram.length ? h('section.fb-secao', h('div.bloco-t', h('h2', 'Postados', h('small', String(foram.length)))), h('p.sub', 'A nota compara com os seus outros vídeos na mesma rede, a partir de 5 medidos.'), d.pararAte ? h('p.fb-aviso', 'O site pediu uma pausa. O DarkLune espera algumas horas.') : null, h('ol.fb-fila', foram.map(postado))) : null, m);
   }
   await atualizar();
   return { ouvir(e) { if (e.tipo === 'mudou' && e.o === 'fabrica') return atualizar(); }, reconectar: atualizar, sair() { vivo = false; aberta?.fechar(); } };

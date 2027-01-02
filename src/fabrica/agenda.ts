@@ -18,12 +18,14 @@ export interface Post {
   link?: string; postadoEm?: string; numeros: Foto[]; erro?: string;
 }
 export interface Meta { ligada: boolean; horarios: string[] }
-interface Dados { posts: Post[]; metas: Record<Rede, Meta> }
+interface Dados { posts: Post[]; metas: Record<Rede, Meta>; pararAte?: number }
 export interface Proposta { video: string; rede: Rede; quando: string; titulo: string; legenda: string }
 
 const MIN = 60_000, DIA = 24 * 60 * MIN;
 /** Passou disso com o programa fechado, a hora foi perdida: ele decide de novo, nada é remarcado sozinho. */
 const TOLERANCIA = 2 * 60 * MIN;
+/** O site pediu calma: nenhum número é lido neste tempo, de post nenhum. */
+const PAUSA = 6 * 60 * MIN;
 const MAX_DIAS = 14;
 const LEITURAS = [1, 3, 7, 28];
 
@@ -59,7 +61,7 @@ export class Agenda {
     this.agora = o.agora ?? Date.now;
     this.guarda = new Guarda<Dados>(o.arquivo, inicial);
     const l = this.guarda.ler();
-    this.d = { posts: Array.isArray(l.posts) ? l.posts : [], metas: { ...inicial().metas, ...l.metas } };
+    this.d = { posts: Array.isArray(l.posts) ? l.posts : [], metas: { ...inicial().metas, ...l.metas }, ...(l.pararAte ? { pararAte: l.pararAte } : {}) };
   }
 
   iniciar() { this.timer = setInterval(() => void this.tick(), MIN); this.timer.unref(); void this.tick(); }
@@ -72,7 +74,7 @@ export class Agenda {
       return { rede: r, ligada: this.d.metas[r].ligada, marcados: l.length, ate: l.at(-1) ?? null };
     });
     const posts = [...this.d.posts].sort((a, b) => a.quando.localeCompare(b.quando));
-    return { posts: structuredClone(posts), metas: structuredClone(this.d.metas), cobertura, agora: new Date(agora).toISOString(), desempenho: this.desempenho(), leNumeros: !!this.o.numeros };
+    return { posts: structuredClone(posts), metas: structuredClone(this.d.metas), cobertura, agora: new Date(agora).toISOString(), desempenho: this.desempenho(), leNumeros: !!this.o.numeros, pararAte: this.pausada() ? new Date(this.d.pararAte!).toISOString() : null };
   }
 
   metas(r: unknown, e: { ligada?: unknown; horarios?: unknown }) {
@@ -155,13 +157,23 @@ export class Agenda {
   async ler(id: string) {
     const p = this.postado(id);
     if (!this.o.numeros) throw new Invalido('Esta janela não lê números. Digite você.');
+    if (this.pausada()) throw new Invalido('O site pediu uma pausa. Tente mais tarde.');
     try {
       const n = await this.o.numeros(p.link!, AbortSignal.any([this.corte.signal, AbortSignal.timeout(90_000)]));
       if (n.views === null) throw new Error('A página não mostrou as visualizações. Digite você.');
       delete p.erro;
       this.foto(p, { ...n, de: 'lido' });
-    } catch (e) { p.erro = (e instanceof Error ? e.message : String(e)).slice(0, 300); this.gravar(); throw new Invalido(p.erro); }
+    } catch (e) {
+      if ((e as { tipo?: string }).tipo === 'limite') {
+        // O limite é do site, não do post: pausa todos, e este volta a ser lido depois.
+        this.d.pararAte = this.agora() + PAUSA;
+        this.gravar();
+        throw new Invalido('O site pediu uma pausa. Tente mais tarde.');
+      }
+      p.erro = (e instanceof Error ? e.message : String(e)).slice(0, 300); this.gravar(); throw new Invalido(p.erro);
+    }
   }
+  private pausada() { return (this.d.pararAte ?? 0) > this.agora(); }
   private foto(p: Post, f: Omit<Foto, 'em'>) { p.numeros = [...p.numeros, { em: new Date(this.agora()).toISOString(), ...f }].slice(-40); this.gravar(); }
   private postado(id: string) { const p = this.achar(id); if (p.estado !== 'postado' || !p.link) throw new Invalido('Este ainda não foi postado.'); return p; }
 
@@ -196,7 +208,7 @@ export class Agenda {
       this.o.avisar?.(structuredClone(p), p.estado === 'perdido' ? `A hora de postar no ${NOME_DA_REDE[p.rede]} passou com o DarkLune fechado.` : `Está na hora de postar no ${NOME_DA_REDE[p.rede]}. O pacote está pronto.`);
     }
     if (mudou) this.gravar();
-    if (!this.o.numeros || this.lendo) return;
+    if (!this.o.numeros || this.lendo || this.pausada()) return;
     const devido = this.d.posts.find((p) => {
       if (p.estado !== 'postado' || !p.postadoEm || p.erro) return false;
       const dias = (agora - Date.parse(p.postadoEm)) / DIA, marco = LEITURAS.findLast((x) => dias >= x);

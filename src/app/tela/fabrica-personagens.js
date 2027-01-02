@@ -14,7 +14,6 @@ export async function personagens(v, topo) {
   const n = await import('./nucleo.js'), { pessoa } = await import('./desenhos.js');
   const { h, ler, fazer, trocar, acao, icone, iconeBtn, campo, texto, area, escolha, janela, menu, semTraduzir, vazio } = n;
   const literal = (tag, valor, p) => semTraduzir(() => h(tag, p || null, valor));
-  const desenho = (ficha, mais) => { const t = document.createElement('template'); t.innerHTML = pessoa(ficha, mais); return t.content.firstChild; };
   const corpo = h('div.fb');
   let d = null, vivo = true, vez = 0, aberta = null, som = null;
   trocar(v, topo(n, 'personagens', acao('b.forte', [icone('mais'), 'Novo personagem'], () => editar())), corpo);
@@ -30,9 +29,9 @@ export async function personagens(v, topo) {
     try { await som.play(); } catch { throw new Error('A voz não saiu. Confira a voz do DarkLune neste computador.'); }
   }
   function editar(p) {
-    const x = structuredClone(p || novo(d.personagens.map((q) => q.visual.roupa))), id = p?.id || 'novo';
+    const x = structuredClone(p || novo(d.personagens.map((q) => q.visual.roupa)));
     const palco = h('div.fb-palco'), erro = h('p.fb-erro', { role: 'alert' });
-    const pinta = () => trocar(palco, desenho({ id, visual: x.visual }));
+    const pinta = () => trocar(palco, pessoa({ id: 'rascunho', visual: x.visual }));
     const parte = (rotulo, k, l) => h('div.campo', h('span', rotulo), h('div.fb-quem', { role: 'group', 'aria-label': rotulo }, l.map((o) => h('button.b.p', { type: 'button', dados: { parte: k }, 'aria-pressed': String(x.visual[k] === o), onclick: (e) => {
       x.visual[k] = o; for (const b of e.currentTarget.parentNode.children) b.setAttribute('aria-pressed', String(b === e.currentTarget)); pinta();
     } }, PARTES[o] || o))));
@@ -58,7 +57,7 @@ export async function personagens(v, topo) {
     }))], { larga: true });
     nome.focus();
   }
-  const cartao = (p) => h('article.fb-pessoa', { class: p.aposentado ? 'aposentado' : '' }, h('div.fb-palco', desenho(p)), h('div.fb-nome', literal('strong', p.nome), iconeBtn('pontos', 'Mais opções', (b) => { menu(b, [
+  const cartao = (p) => h('article.fb-pessoa', { class: p.aposentado ? 'aposentado' : '' }, h('div.fb-palco', pessoa(p)), h('div.fb-nome', literal('strong', p.nome), iconeBtn('pontos', 'Mais opções', (b) => { menu(b, [
     !p.aposentado && { texto: 'Mudar', fn: () => editar(p) }, d.fala && !p.aposentado && { texto: 'Ouvir em inglês', fn: () => ouvir(p.id, 'en') },
     { texto: p.aposentado ? 'Trazer de volta' : 'Aposentar', fn: async () => { await fazer('fabrica-personagem-aposentar', { id: p.id, aposentar: !p.aposentado }); await atualizar(); } }]); })),
   literal('p', p.jeito, { class: 'sub' }), h('p.sub', p.total ? [String(p.total), ' ', p.total === 1 ? 'vídeo' : 'vídeos'] : 'Ainda não apareceu', p.canais.length ? [' · ', literal('span', p.canais.join(', '))] : null),

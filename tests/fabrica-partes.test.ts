@@ -73,9 +73,27 @@ test('o personagem criado chega ao roteirista com o jeito e volta com a nossa fi
 
 test('o desenho da tela é o mesmo do estúdio', () => {
   assert.equal(readFileSync(new URL('../src/app/tela/desenhos.js', import.meta.url), 'utf8'), gerarDesenhos(), 'rode scripts/gerar-desenhos.ts');
-  const s = pessoa({ id: 'x"<b>', visual: { ...gente.visual, roupa: '"><script>' } });
-  assert.match(s, /^<svg/); assert.doesNotMatch(s, /<script|<b>|undefined|NaN/);
-  for (const c of ['sala', 'cozinha', 'rua', 'escritorio', 'loja']) assert.doesNotMatch(cenario(c), /undefined|NaN|\[object/);
+  // Um documento mínimo: guarda o que foi criado, para provar que texto de fora nunca vira elemento.
+  type No = { tag: string; attrs: Record<string, string>; filhos: (No | { texto: string })[] };
+  const criados: No[] = [];
+  const antes = globalThis.document;
+  globalThis.document = {
+    createElementNS: (ns: string, tag: string) => {
+      assert.equal(ns, 'http://www.w3.org/2000/svg');
+      const no = { tag, attrs: {} as Record<string, string>, filhos: [] as No['filhos'], setAttribute(k: string, v: string) { this.attrs[k] = v; }, append(f: No) { this.filhos.push(f); } };
+      criados.push(no); return no;
+    },
+    createTextNode: (texto: string) => ({ texto }),
+  } as never;
+  try {
+    const ruim = '"><script>alert(1)</script>';
+    const svg = pessoa({ id: ruim, visual: { ...gente.visual, roupa: ruim } }) as unknown as No;
+    assert.equal(svg.tag, 'svg'); assert.equal(svg.attrs.viewBox, '-230 -720 460 620');
+    assert.ok(criados.some(n => n.attrs.fill === ruim)); assert.ok(criados.some(n => 'stroke-width' in n.attrs));
+    for (const c of ['sala', 'cozinha', 'rua', 'escritorio', 'loja']) cenario(c);
+    assert.ok(criados.every(n => /^(svg|g|defs|clipPath|path|circle|ellipse|rect|line)$/.test(n.tag)), [...new Set(criados.map(n => n.tag))].join());
+    assert.ok(criados.every(n => Object.values(n.attrs).every(v => !/undefined|NaN|\[object/.test(v))));
+  } finally { globalThis.document = antes; }
 });
 
 const short = (i: number, views: number, m: Partial<Achado> = {}): Achado => ({ id: `video-${i}`, titulo: `t${i}`, views, duracao: 30, tipo: 'short', ...m });
@@ -180,6 +198,24 @@ test('números: lê em 1, 3 e 7 dias, erro não repete sozinho, e a nota só sai
   assert.throws(() => m.a.digitar(posts[1]!.id, { views: -1 }), /inteiros/); assert.throws(() => m.a.digitar(posts[1]!.id, {}), /visualizações/);
   assert.deepEqual(m.a.desempenho()[posts[4]!.id], { views: 3000, nota: 10, quantos: 5 });
   assert.match(m.a.aprendido(videos), /observação[^]*Foram melhor:\n- Vídeo e .*10x/);
+});
+
+test('números: limite do site pausa a leitura de todos por 6 horas, também depois de reabrir, e depois continua', async t => {
+  let lidas = 0, limite = true;
+  const videos = ['a', 'b', 'c'].map(id => pronto(id));
+  const m = mesa(t, videos, async () => { lidas++; if (limite) throw new FalhaDoYtDlp('limite', 'Limite de acesso'); return { views: 10, curtidas: null, comentarios: null }; });
+  const posts = m.a.marcar(videos.map(v => ({ video: v.id, rede: 'youtube', quando: new Date(m.agora() + 60_000).toISOString() })));
+  posts.forEach((p, i) => m.a.postei(p.id, `https://youtu.be/${i}`));
+  m.passar(DIA + 1);
+  for (let i = 0; i < 3; i++) { await m.a.tick(); m.passar(60_000); }
+  assert.equal(lidas, 1);
+  const de = m.abrir(); await de.tick();
+  await assert.rejects(de.ler(posts[1]!.id), /pausa/);
+  assert.equal(lidas, 1); assert.ok(de.ver().pararAte); assert.ok(de.ver().posts.every(p => !p.erro));
+  limite = false; m.passar(6 * 3_600_000);
+  for (let i = 0; i < 4; i++) await de.tick();
+  assert.equal(lidas, 4); assert.equal(de.ver().pararAte, null);
+  assert.ok(de.ver().posts.every(p => p.numeros.length === 1));
 });
 
 test('variedade: ideia parecida avisa, terceira cara igual avisa, e o roteirista sabe o que já saiu', t => {
