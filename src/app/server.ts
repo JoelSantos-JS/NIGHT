@@ -52,14 +52,14 @@ const FOCO_TELA: Record<Tela, string> = {
   produto: 'PDFs, bônus e página de vendas da oferta aprovada.',
   campanha: 'Campanha na Meta, sempre criada pausada.',
   codigo: 'Tarefas de código com Claude e Codex, com revisão.',
-  video: 'Vídeos (parado por decisão do Joel).',
+  video: 'Vídeos: a fila e os prontos ficam na Fábrica, no painel.',
   design: 'Página de vendas e telas do produto low-ticket.',
   marketing: 'Copy, ângulos e criativos de anúncio.',
   executor: 'Faz junto com o DarkLune cada pedido de trabalho (pesquisa, Radar, código).',
 };
 
 const FOCO_CURTO: Record<Tela, string> = {
-  night: 'Conversa e pesquisa', radar: 'Ofertas', produto: 'Low-ticket', campanha: 'Meta Ads', codigo: 'Claude e Codex', video: 'Parado',
+  night: 'Conversa e pesquisa', radar: 'Ofertas', produto: 'Low-ticket', campanha: 'Meta Ads', codigo: 'Claude e Codex', video: 'Fábrica de vídeos',
   design: 'Landing page', marketing: 'Copy e criativos', executor: 'Segunda frente',
 };
 

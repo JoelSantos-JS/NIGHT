@@ -16,7 +16,7 @@ Acione quando o usuário pedir para: criar Shorts/Reels/TikTok, gerar animação
 - `brief`: assunto/objetivo (ou referência com permissão de acesso).
 - `duration_seconds`: padrão 45; permitir 15–180 quando tecnicamente compatível.
 - `language`: padrão `pt-BR`.
-- `style`: `stickman-2d` (padrão), `motion-graphics`, `3d-stylized`, `tech-em-obras` (tecnologia com humor seco; ver `references/tech-em-obras.md`).
+- `style`: `stickman-2d` (padrão), `motion-graphics`, `3d-stylized`, `tech-em-obras` (tecnologia com humor seco; ver `references/tech-em-obras.md`), `conversa-2d` (personagens da casa conversando, com boca e voz; ver `references/conversa-2d.md`).
 - `targets`: dentre `instagram_reels`, `facebook_reels`, `tiktok`, `youtube_shorts`.
 - `approval_mode`: por padrão `review_before_publish`.
 - `reference_url` ou `reference_file`: opcional.
@@ -113,6 +113,7 @@ Parâmetros configuráveis: `max_cost_per_video`, `max_llm_turns_per_video`, `ma
 - `references/publishing.md` — publicação com governança
 - `references/efeitos-sonoros.md` — quais sons usar, quando e em que volume
 - `references/tech-em-obras.md` — estilo de tecnologia com humor seco
+- `references/conversa-2d.md` — diálogo animado com personagens da casa
 - `references/installation.md` — instruções de uso em OpenBot
 - `schemas/storyboard.schema.json` — contrato estruturado
 - `scripts/validate_storyboard.py` — validação básica offline

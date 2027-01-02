@@ -12,6 +12,7 @@
 
 import { createHash } from 'node:crypto';
 import { validateBrief, type IdiomaVideo, type VideoBrief } from './brief.ts';
+import { conferirConversa, juntarFalas, validarFalas, validarPersonagens, type Fala, type Personagem } from './conversa.ts';
 import { MAX_SONS_POR_CENA, SONS, ehSom, momentoDaPalavra, type SomDaCena } from './sons.ts';
 import {
   CAMPAIGN_VIDEO_MODES,
@@ -76,6 +77,8 @@ export interface Scene {
   videoStartSec?: number;
   /** Efeitos sonoros; só o estúdio Remotion toca. */
   sons?: SomDaCena[];
+  /** Diálogo (conversa-2d). Com falas, narracao é sempre a junção delas. */
+  falas?: Fala[];
 }
 
 export interface VideoManifest {
@@ -95,6 +98,8 @@ export interface VideoManifest {
   videoBase?: string | null;
   videoBaseAutorizado?: boolean;
   mutarVideoBase?: boolean;
+  /** Quem aparece no diálogo; a ficha vai junto para o vídeo antigo não mudar com o elenco. */
+  personagens?: Personagem[];
 }
 
 export interface ManifestProblem {
@@ -326,7 +331,8 @@ export function validateManifest(
         erro(`${campo}.n`, `deve ser ${i + 1}: cenas em sequência, sem buraco`); okCena = false;
       }
 
-      const narracao = item.narracao;
+      const falas = validarFalas(item.falas, `${campo}.falas`, erro);
+      const narracao = falas?.length ? juntarFalas(falas) : item.narracao;
       if (typeof narracao !== 'string' || narracao.trim() === '') {
         erro(`${campo}.narracao`, 'não pode ser vazia'); okCena = false;
       }
@@ -475,6 +481,7 @@ export function validateManifest(
           ...(sceneVideoBase !== undefined ? { videoBase: sceneVideoBase as string | null } : {}),
           ...(videoStartSec !== undefined ? { videoStartSec: videoStartSec as number } : {}),
           ...(sons !== undefined ? { sons } : {}),
+          ...(falas !== undefined ? { falas } : {}),
         });
         totalSeg += duracao as number;
       }
@@ -500,6 +507,9 @@ export function validateManifest(
   }
 
   const styleRecipe = validateStyleRecipe(raw.styleRecipe, erro);
+
+  const personagens = validarPersonagens(raw.personagens, brief?.idioma, erro);
+  conferirConversa(personagens, cenas, templateVisual, erro);
 
   let trilhaAudio: string | null | undefined;
   if (raw.trilhaAudio !== undefined) {
@@ -583,6 +593,7 @@ export function validateManifest(
     ...(videoBase !== undefined ? { videoBase } : {}),
     ...(videoBaseAutorizado !== undefined ? { videoBaseAutorizado } : {}),
     ...(mutarVideoBase !== undefined ? { mutarVideoBase } : {}),
+    ...(personagens !== undefined ? { personagens } : {}),
   };
 
   // Avisos: não bloqueiam a montagem, mas ficam visíveis para o Joel.

@@ -31,7 +31,7 @@ const HALLUCINATIONS = [
 // A voz já existe antes do DarkLune porque os vídeos usam o mesmo Kokoro para narrar.
 const speech = new SpeechService();
 const { memory, aviso, night, tasks, stuck, runsTasks, close, makeCoordinator, radar, connections, openbot, bots, dr, transcricoes, rotinas, casa } = await createNight({
-  synth: (text, language, file) => speech.synthesizeToFile(text, language, file),
+  synth: (text, language, file, opcoes) => speech.synthesizeToFile(text, language, file, opcoes),
 });
 if (!runsTasks) console.log('Outra janela do DarkLune já cuida das tarefas de código; esta conversa, pesquisa e salva ideias.');
 if (aviso) console.error(`${RED}${aviso}${RESET}`);

@@ -80,6 +80,7 @@ export const juntar = (e, ...filhos) => por(e, filhos);
 export function por(e, filhos) { for (const f of filhos.flat(9)) if (f !== null && f !== undefined && f !== false && f !== '') e.append(f instanceof Node ? f : dizer(String(f))); return e; }
 
 const I = {
+  fabrica: '<rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="M3 10.5h18M7.5 6l-2 4.5M13 6l-2 4.5M18.5 6l-2 4.5"/><path d="m10.5 13 4 2-4 2z"/>',
   turno: '<path d="M20.5 14A9 9 0 0 1 10 3.5 9 9 0 1 0 20.5 14Z"/><path d="M17 3v6m-3-3h6"/>',
   principios: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',
   escritorio: '<path d="M3 14h18M5 14v6m14-6v6M7 4h10v7H7zM12 11v3M5 17h14"/>',

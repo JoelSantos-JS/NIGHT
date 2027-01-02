@@ -17,7 +17,7 @@ export type Evento =
   | { tipo: 'vivo'; frente?: string; rascunho?: string; revisao?: number; posicao?: number; canal: string; id: string; bot: string; ferramenta: string | null; texto: string | null; desde: string; chamadas: number; falas?: string[]; ajuda?: Ajuda[]; mostras?: Mostra[] }
   /** O bot principal chama a pessoa para uma ligação: a tela toca e ela atende. */
   | { tipo: 'ligar'; lead: string; com: string[] }
-  | { tipo: 'mudou'; o: 'turno' | 'canais' | 'avisos' | 'tarefas' | 'aprovacoes' | 'bots' | 'docs' | 'arquivos' | 'clientes' | 'conectores' | 'rotinas' | 'memorias' | 'navegador' | 'garimpo' | 'sugestoes' | 'celular'; bot?: string };
+  | { tipo: 'mudou'; o: 'turno' | 'fabrica' | 'canais' | 'avisos' | 'tarefas' | 'aprovacoes' | 'bots' | 'docs' | 'arquivos' | 'clientes' | 'conectores' | 'rotinas' | 'memorias' | 'navegador' | 'garimpo' | 'sugestoes' | 'celular'; bot?: string };
 
 type Ouvinte = (e: Evento, dados: () => string) => void;
 

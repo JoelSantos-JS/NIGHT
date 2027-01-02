@@ -31,6 +31,7 @@ const TELAS = {
   bot: sobDemanda(() => import('./equipe.js'), (m, v, a) => m.paginaDoBot(v, a[0], a[1])),
   'novo-bot': sobDemanda(() => import('./equipe.js'), (m, v) => m.novoBot(v)),
   tarefas: sobDemanda(() => import('./tarefas.js'), (m, v, a) => m.tarefas(v, a)),
+  fabrica: sobDemanda(() => import('./fabrica.js'), (m, v) => m.fabrica(v, app)),
   turno: sobDemanda(() => import('./turno.js'), (m, v) => m.turno(v, app)),
   arquivos: sobDemanda(() => import('./arquivos.js'), (m, v) => m.arquivos(v)),
   arquivo: sobDemanda(() => import('./arquivos.js'), (m, v, a) => m.arquivo(v, a[0], a.slice(1).join('/'))),
@@ -46,7 +47,7 @@ const TELAS = {
   avisos: sobDemanda(() => import('./ajustes.js'), (m, v) => m.avisos(v)),
 };
 const MENU = [['inicio', 'Início'], ['escritorio', 'Escritório', 'Veja o time na base lunar'], ['tarefas', 'Tarefas'], ['arquivos', 'Arquivos'], ['docs', 'Documentos', 'Textos seus que os bots leem e escrevem']];
-const MAIS = [['turno', 'Turno da noite', 'Deixe a lista agora e veja o resultado de manhã'], ['resultados', 'Resultados', 'O que o time entregou e onde travou'], ['garimpo', 'Garimpo', 'O que parece vender bem nos anúncios'], ['equipe', 'Equipe', 'Quem está no time, e criar um bot'], ['principios', 'Princípios e metas', 'Como decidir e medir resultados'], ['habilidades', 'Habilidades', 'O que os bots sabem fazer passo a passo'], ['ferramentas', 'Ferramentas', 'Contas e programas que eles podem usar'], ['gasto', 'Gasto', 'Quanto cada um usou do seu plano'], ['ajustes', 'Ajustes', 'Seu nome, contas, avisos e celular']];
+const MAIS = [['fabrica', 'Fábrica', 'As ideias de vídeo e em que etapa cada uma está'], ['turno', 'Turno da noite', 'Deixe a lista agora e veja o resultado de manhã'], ['resultados', 'Resultados', 'O que o time entregou e onde travou'], ['garimpo', 'Garimpo', 'O que parece vender bem nos anúncios'], ['equipe', 'Equipe', 'Quem está no time, e criar um bot'], ['principios', 'Princípios e metas', 'Como decidir e medir resultados'], ['habilidades', 'Habilidades', 'O que os bots sabem fazer passo a passo'], ['ferramentas', 'Ferramentas', 'Contas e programas que eles podem usar'], ['gasto', 'Gasto', 'Quanto cada um usou do seu plano'], ['ajustes', 'Ajustes', 'Seu nome, contas, avisos e celular']];
 
 /** O que o bot está fazendo agora: 'anda', 'pede' ou nada. */
 export const faseDe = (n) => (app.resumo.pedindo?.includes(n) ? 'pede' : app.resumo.vivos.some((v) => v.bot === n && !v.frente) ? 'anda' : '');
@@ -60,7 +61,7 @@ const linhaDoBot = (c) => { const v = c.tipo === 'direto' && app.resumo.vivos.fi
 export function doAviso(onde) {
   if (!onde || onde === 'inicio') return '#/inicio';
   if (onde === 'rotinas' || onde === 'whatsapp') return '#/ajustes/' + onde;
-  if (onde === 'garimpo' || onde === 'equipe' || onde === 'turno') return '#/' + onde;
+  if (onde === 'garimpo' || onde === 'equipe' || onde === 'turno' || onde === 'fabrica') return '#/' + onde;
   return onde.startsWith('arquivo:') ? `#/arquivo/${onde.slice(8)}` : `#/conversa/${encodeURIComponent(onde)}`;
 }
 

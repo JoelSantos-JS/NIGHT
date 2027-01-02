@@ -28,7 +28,7 @@ import { readyForFinalRender, validateManifest, type Scene, type VideoManifest }
 import type { NarrateAllResult } from './narrate.ts';
 import type { Narrator } from './narrate.ts';
 import { renderWithRemotion } from './remotion-render.ts';
-import { generateManifest, type ScriptGenerator } from './script.ts';
+import { GeradorIndisponivel, generateManifest, type ScriptGenerator } from './script.ts';
 import {
   planRender,
   renderVideo,
@@ -96,6 +96,8 @@ export interface VideoAgentDeps {
   advisor?: AdvisorService;
   /** Gerador do roteiro (V02); sem ele, um pedido só com tema espera 'gerador'. */
   generator?: ScriptGenerator;
+  /** Cada etapa nova de um trabalho, para a fábrica mostrar onde ele está. */
+  aoAndar?: (jobId: string, mensagem: string) => void;
 }
 
 /** Nome do JSON com a revisão da prévia reaproveitada na retomada. */
@@ -297,6 +299,7 @@ export class VideoAgent implements JobWorker {
   private readonly workDir: string;
   private readonly advisor: AdvisorService | null;
   private readonly generator: ScriptGenerator | null;
+  private readonly aoAndar: (jobId: string, mensagem: string) => void;
 
   /** runId da execução mais recente por jobId; ver start() para quando ele muda. */
   private readonly runIdByJob = new Map<string, string>();
@@ -316,6 +319,7 @@ export class VideoAgent implements JobWorker {
     this.workDir = deps.workDir;
     this.advisor = deps.advisor ?? null;
     this.generator = deps.generator ?? null;
+    this.aoAndar = deps.aoAndar ?? (() => undefined);
   }
 
   async start(request: WorkerRequest): Promise<{ runId: string }> {
@@ -332,10 +336,13 @@ export class VideoAgent implements JobWorker {
 
     this.contador += 1;
     const runId = `video-${this.contador}`;
+    let mensagem = 'começando';
+    const aoAndar = this.aoAndar;
     const run: Run = {
       jobId: request.jobId,
       state: 'running',
-      message: 'começando',
+      get message() { return mensagem; },
+      set message(nova) { mensagem = nova; if (this.state === 'running') aoAndar(this.jobId, nova); },
       result: null,
       cancelled: false,
     };
@@ -544,6 +551,14 @@ export class VideoAgent implements JobWorker {
     // Retomada: o roteiro gerado antes é reaproveitado, sem chamar o modelo de novo.
     const armazenado = await this.manifestoArmazenado(request.jobId);
     if (armazenado !== null) return armazenado;
+    // Nova tentativa de um trabalho que falhou depois do roteiro: aproveita o texto, com o id deste.
+    const de = request.params.roteiroDe;
+    const outro = typeof de === 'string' ? await this.manifestoArmazenado(de) : null;
+    if (outro !== null) {
+      const manifest = { ...outro, jobId: request.jobId };
+      await this.store.add(request.jobId, { name: MANIFESTO_JSON, data: `${JSON.stringify(manifest, null, 2)}\n`, origin: 'roteirista', kind: 'manifesto' });
+      return manifest;
+    }
 
     const tema = typeof request.params.topic === 'string' ? request.params.topic.trim() : '';
     if (tema === '') {
@@ -571,10 +586,17 @@ export class VideoAgent implements JobWorker {
       return null;
     }
 
-    const gerado = await generateManifest(
-      { generator: this.generator, advisor: this.advisor ?? undefined },
-      { jobId: request.jobId, brief },
-    );
+    let gerado: Awaited<ReturnType<typeof generateManifest>>;
+    try {
+      gerado = await generateManifest(
+        { generator: this.generator, advisor: this.advisor ?? undefined },
+        { jobId: request.jobId, brief },
+      );
+    } catch (error) {
+      if (!(error instanceof GeradorIndisponivel) || run.cancelled) throw error;
+      await this.finish(run, 'waiting', error.message, null, 'conta');
+      return null;
+    }
     if (gerado.status === 'invalido') {
       const detalhe = gerado.errors.map((e) => `${e.campo}: ${e.problema}`).join('; ');
       await this.finish(run, 'failed', 'roteiro inválido', `roteiro inválido: ${detalhe}`);
@@ -844,7 +866,7 @@ export class VideoAgent implements JobWorker {
       },
       audioFor: (n) => {
         const audio = audios.get(n);
-        return audio ? { path: audio.file, durationSec: audio.durationSec } : null;
+        return audio ? { path: audio.file, durationSec: audio.durationSec, ...(audio.falas ? { falas: audio.falas } : {}) } : null;
       },
     };
   }

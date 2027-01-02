@@ -149,8 +149,8 @@ export class SpeechService extends EventEmitter<{ auto: [AutoEvent] }> implement
   }
 
   /** Testes: gera um WAV sem tocar. */
-  async synthesizeToFile(text: string, language: Language, file: string): Promise<{ audioSeconds: number }> {
-    const r = await this.request({ type: 'synth_file', text, lang: language, path: file });
+  async synthesizeToFile(text: string, language: Language, file: string, opcoes: { voz?: string } = {}): Promise<{ audioSeconds: number }> {
+    const r = await this.request({ type: 'synth_file', text, lang: language, path: file, ...(opcoes.voz ? { voice: opcoes.voz } : {}) });
     return { audioSeconds: Number(r.audio_s) };
   }
 

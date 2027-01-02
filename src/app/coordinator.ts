@@ -329,7 +329,7 @@ export interface HandleOptions {
 
 /**
  * Pedidos de trabalho que também vão para o executor do OpenBot (Joel, 20/11). Conversa, status, decisões, rodar
- * projeto, campanha (dinheiro) e vídeo (parado) ficam só no DarkLune.
+ * projeto, campanha (dinheiro) e vídeo (fila da Fábrica) ficam só no DarkLune.
  */
 const ESPELHO_EXECUTOR: ReadonlySet<Intent['kind']> = new Set(['research', 'radar-search', 'coding-task']);
 /** O mesmo pedido de novo dentro deste tempo não vai outra vez ao executor. */

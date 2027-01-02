@@ -41,6 +41,13 @@ VOICES = {
     "pt-BR": os.environ.get("NIGHT_VOICE_PT", "pm_santa"),
     "en": os.environ.get("NIGHT_VOICE_EN", "pm_santa"),
 }
+# Cada personagem de vídeo tem a sua voz. Lista fechada, igual à de src/video/conversa.ts.
+VIDEO_VOICES = {
+    "pt-BR": {"pm_santa", "pm_alex", "pf_dora"},
+    "en": {"am_michael", "am_puck", "am_fenrir", "af_heart", "af_bella", "bf_emma", "bm_george"},
+}
+# Só narrar vídeo: sobe sem o Whisper e sem microfone nem caixa de som.
+SPEAK_ONLY = os.environ.get("NIGHT_SPEECH_SO_FALA") == "1"
 KOKORO_LANG = {"pt-BR": "p", "en": "a"}
 WHISPER_MODEL = os.environ.get("NIGHT_WHISPER_MODEL", "small")
 # Frase natural, não lista de palavras: com a lista ("pesquisa pra mim, pesquisar, pesquisando, ...") o Whisper
@@ -93,8 +100,8 @@ class Speaker:
         for lang in self.pipes:  # aquece: a 1ª síntese é bem mais lenta
             list(self._synth("ok", lang))
 
-    def _synth(self, text: str, lang: str):
-        for part in self.pipes[lang](text, voice=VOICES[lang], speed=1):
+    def _synth(self, text: str, lang: str, voice: str | None = None):
+        for part in self.pipes[lang](text, voice=voice or VOICES[lang], speed=1):
             if part.audio is not None:
                 yield part.audio.numpy()
 
@@ -315,6 +322,32 @@ def load_wav_16k(path: str) -> np.ndarray:
     return mono
 
 
+def synth_file(speaker: Speaker, msg: dict) -> None:
+    """Gera WAV sem tocar: narração de vídeo e testes."""
+    import soundfile as sf
+
+    lang, voice = msg.get("lang", "pt-BR"), msg.get("voice")
+    if voice is not None and voice not in VIDEO_VOICES.get(lang, set()):
+        raise ValueError(f"voz desconhecida para {lang}: {voice}")
+    audio = np.concatenate(list(speaker._synth(msg["text"], lang, voice)))
+    sf.write(msg["path"], audio, SAMPLE_RATE_OUT, subtype="PCM_16")
+    send({"id": msg.get("id"), "type": "synthesized", "path": msg["path"], "audio_s": round(len(audio) / SAMPLE_RATE_OUT, 2)})
+
+
+def only_files(speaker: Speaker) -> None:
+    for line in sys.stdin:
+        msg: dict = {}
+        try:
+            msg = json.loads(line)
+            if msg.get("type") == "shutdown":
+                return
+            if msg.get("type") != "synth_file":
+                raise ValueError("este serviço de voz só narra vídeo")
+            synth_file(speaker, msg)
+        except Exception as e:  # noqa: BLE001
+            send({"id": msg.get("id") if isinstance(msg, dict) else None, "type": "error", "message": str(e)})
+
+
 def main() -> None:
     if "--mics" in sys.argv:
         for i, d in enumerate(sd.query_devices()):
@@ -324,6 +357,11 @@ def main() -> None:
         return
     t = time.perf_counter()
     speaker = Speaker()
+    if SPEAK_ONLY:
+        send({"type": "ready", "load_ms": round((time.perf_counter() - t) * 1000), "voices": VOICES,
+              "whisper": "desligado", "input": "nenhum", "output": "nenhuma"})
+        only_files(speaker)
+        return
     listener = Listener()
     send({"type": "ready", "load_ms": round((time.perf_counter() - t) * 1000), "voices": VOICES,
           "whisper": listener.engine, "input": sd.query_devices(input_device() if input_device() is not None else sd.default.device[0])["name"],
@@ -412,12 +450,7 @@ def main() -> None:
             elif kind == "transcribe_file":
                 send({"id": mid, "type": "final", **listener.transcribe(load_wav_16k(msg["path"]), msg.get("lang"))})
             elif kind == "synth_file":
-                # Gera WAV sem tocar (testes).
-                import soundfile as sf
-                lang = msg.get("lang", "pt-BR")
-                audio = np.concatenate(list(speaker._synth(msg["text"], lang)))
-                sf.write(msg["path"], audio, SAMPLE_RATE_OUT)
-                send({"id": mid, "type": "synthesized", "path": msg["path"], "audio_s": round(len(audio) / SAMPLE_RATE_OUT, 2)})
+                synth_file(speaker, msg)
             elif kind == "shutdown":
                 break
             else:

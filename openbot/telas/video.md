@@ -1,6 +1,6 @@
 # Tela Vídeo do NIGHT
 
-**Foco desta tela:** Vídeos: roteiro, imagens do Flow, narração e render. (O vídeo está parado por decisão do Joel; só mexa se ele pedir.)
+**Foco desta tela:** Vídeos: roteiro, imagens do Flow, narração e render. A fila, o andamento e os prontos ficam na Fábrica, no painel.
 
 Exemplos de pedido:
 - "Cria um vídeo sobre café gelado"

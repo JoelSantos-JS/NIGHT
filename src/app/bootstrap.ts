@@ -31,9 +31,13 @@ import { PgRadarStore } from '../radar/store.ts';
 import { PlanejadorComPesquisa } from '../radar/nichos.ts';
 import { RadarWorker } from '../radar/worker.ts';
 import { NightRouter } from '../router/router.ts';
-import { VideoAgent, VoiceUnavailableError, type ImageProvider } from '../video/agent.ts';
+import { VideoAgent, type ImageProvider } from '../video/agent.ts';
 import { FlowFolderProvider } from '../video/flow-folder.ts';
 import type { Scene, VideoManifest } from '../video/manifest.ts';
+import { geradorDaAssinatura } from '../video/gerador-da-assinatura.ts';
+import { vozSobDemanda } from '../video/voz-sob-demanda.ts';
+import { oficinaDaCasa } from '../fabrica/oficina.ts';
+import { SpeechService } from '../speech/speech-service.ts';
 import { Narrator, type Synth } from '../video/narrate.ts';
 import { GitWorktreeManager } from '../workspaces/worktree-manager.ts';
 import { nightDataRoot, NightCoordinator, type CoordinatorOptions } from './coordinator.ts';
@@ -187,11 +191,6 @@ export function escolherFonteRadar(opts: FonteRadarOptions): FonteRadar {
   if (opts.metaReadTools.length > 0) return criarCodex();
   return { source: null, descricao: 'sem fonte: instale playwright-core ou configure NIGHT_META_READ_TOOLS' };
 }
-
-/** Modo texto: não há Kokoro carregado; o erro marcado faz o vídeo esperar o modo voz. */
-const synthSemVoz: Synth = async () => {
-  throw new VoiceUnavailableError();
-};
 
 /** Junta as mensagens do roteirista/proposta num prompt só da API de texto do DeepSeek. */
 function deepSeekTextGenerator(api: DeepSeekApi) {
@@ -473,10 +472,16 @@ export async function createNight(opts: CreateNightOptions = {}) {
   // Trabalhadores de Radar e vídeo: só a janela com a trava executa; a outra só registra pedidos.
   let retomados = 0;
   const jobRunners: Partial<Record<'radar' | 'video' | 'lowticket', JobRunner>> = {};
+  const vozDosVideos = vozSobDemanda(() => new SpeechService({ NIGHT_SPEECH_SO_FALA: '1' }));
+  const iaDoRoteiro = (ia: Ia, quem: { perguntar(p: string): Promise<string> }) => ({
+    nome: ia, perguntar: (p: string) => quem.perguntar(p),
+    livre: () => { const c = contasDeIA.escolher(ia, null, id => consumo.usado(id)); return !!c && !consumo.volta(c.id); },
+    volta: () => contasDeIA.volta(ia, id => consumo.volta(id)),
+  });
   // As rotinas do Dr. Lune só rodam na janela que tem a trava de execução.
   if (unlock && process.env.NIGHT_DR !== 'off') agenda.iniciar();
   if (unlock) {
-    const narrator = new Narrator(opts.synth ?? synthSemVoz, artifacts, { workDir: paths.videoWork });
+    const narrator = new Narrator(opts.synth ?? vozDosVideos.synth, artifacts, { workDir: paths.videoWork });
     const images = new FlowImagesPorNumero(
       paths.flowImages,
       async (jobId) => (await memory.getJob(jobId))?.number ?? null,
@@ -487,7 +492,12 @@ export async function createNight(opts: CreateNightOptions = {}) {
       images,
       workDir: paths.videoWork,
       advisor,
-      generator: textGenerator,
+      // Com a chave do DeepSeek, ele escreve. Sem ela, escreve a assinatura do dono.
+      generator: textGenerator ?? geradorDaAssinatura([
+        iaDoRoteiro('codex', new JuizCodex(process.env.NIGHT_VIDEO_CODEX_MODEL ?? 'gpt-6.2-sol', undefined, 8 * 60_000, 'video', contaDo('codex'))),
+        iaDoRoteiro('claude', new JuizClaude(process.env.NIGHT_VIDEO_CLAUDE_MODEL ?? 'sonnet', undefined, 8 * 60_000, 'video', contaDo('claude'))),
+      ]),
+      aoAndar: (id, mensagem) => casa?.trabalhador?.andou(id, mensagem),
     });
     // Sem fonte, o Radar espera 'fonte' em vez de inventar anúncio.
     const radar = new RadarWorker({
@@ -581,6 +591,7 @@ export async function createNight(opts: CreateNightOptions = {}) {
   const quemEscolhe = new JuizCodex(undefined, undefined, 40_000, 'escolha', contaDo('codex'));
   casa = new Casa({
     store: await CasaStore.open(), botStore, orquestra, agenda: agendaDosBots, uso: usoStore, limites, regras: regrasDosBots,
+    ...(jobRunners.video ? { oficina: oficinaDaCasa(memory, jobRunners.video, artifacts) } : {}),
     data: nightPaths().data, pastaBots: join(equipe, 'bots'), habilidadesProntas, raizDoPrograma: raizNight, videos: transcricoes,
     leitores: leitoresDaCasa(lerVideo, contasDeIA, consumo, claudeDoOlheiro),
     recarregar: () => bots.recarregar(), erros: () => bots.erros(), pastaDoBot: (b) => bots.pastaDoBot(b),
@@ -618,6 +629,7 @@ export async function createNight(opts: CreateNightOptions = {}) {
   // Só a janela com a trava mexe na fila; a outra só lê.
   if (unlock) {
     const garimpo = await casa.abrir();
+    casa.trabalhador?.iniciar();
     if (process.env.NIGHT_ROTINAS !== 'off') agendaDosBots.iniciar();
     casa.iniciarSozinhos(async n => {
       const texto = recuperacao(casa.conversas.interrompidas, n + casa.conversas.turmasNaFila, stuck.length, retomados, garimpo);
@@ -636,6 +648,7 @@ export async function createNight(opts: CreateNightOptions = {}) {
     agendaDosBots.parar();
     bots.chat.fechar();
     await casa?.fechar();
+    await vozDosVideos.fechar();
     await Promise.allSettled([
       rotinaStore.close(),
       revisaoStore.close(),

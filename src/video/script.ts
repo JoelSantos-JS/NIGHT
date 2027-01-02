@@ -7,6 +7,7 @@
 // ou é marcada como dúvida. Imagem gerada por IA é sempre ilustração: nunca finge ser
 // registro real. Prometer renda/lucro é proibido, como nas regras do projeto.
 
+import { dicasDaConversa, elencoPadrao } from './conversa.ts';
 import { getDecisionPoint } from '../advisor/matrix.ts';
 import type { AdvisorEvidence, AdvisorInput } from '../advisor/opinion.ts';
 import type { AdvisorService, ConsultResult } from '../advisor/service.ts';
@@ -22,6 +23,11 @@ import {
 } from './manifest.ts';
 import { dicaDeSons } from './sons.ts';
 import { resolveTemplateForStyle } from './templates.ts';
+
+/** A conta do gerador chegou ao limite ou caiu: é espera, não roteiro ruim. */
+export class GeradorIndisponivel extends Error {
+  constructor(message: string, readonly volta?: number) { super(message); this.name = 'GeradorIndisponivel'; }
+}
 
 export interface ScriptMessage {
   role: 'system' | 'user';
@@ -109,6 +115,7 @@ export function buildScriptPrompt(input: GenerateManifestInput): ScriptMessage[]
         ...(template.motorPadrao === 'remotion' ? [`- ${dicaDeSons()}`] : []),
         '- A cena 1 deve abrir com gancho forte nos primeiros 3 segundos.',
         ...template.dicasDeRoteiro.map((dica) => `- ${dica}`),
+        ...(template.id === 'conversa-2d' ? dicasDaConversa(elencoPadrao(input.brief.idioma)).map((dica) => `- ${dica}`) : []),
       ];
 
   const promptImagemRegra = template?.imagens === 'none'
@@ -166,7 +173,12 @@ function lerManifesto(resposta: string): { ok: true; raw: unknown } | { ok: fals
  */
 function comPedidoDoInput(raw: unknown, input: GenerateManifestInput): unknown {
   if (!isRecord(raw)) return raw;
-  return { ...raw, jobId: input.jobId, brief: input.brief };
+  const daConversa = resolveTemplateForStyle(input.brief.estilo)?.id === 'conversa-2d';
+  return {
+    ...raw, jobId: input.jobId, brief: input.brief,
+    // A ficha do elenco é nossa: o modelo escolhe quem fala, não muda rosto nem voz.
+    ...(daConversa ? { templateVisual: 'conversa-2d', motorVisual: 'remotion', personagens: elencoPadrao(input.brief.idioma) } : {}),
+  };
 }
 
 /** Devolve os erros ao gerador numa nova tentativa, como o validador os juntou. */

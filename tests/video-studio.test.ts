@@ -87,6 +87,7 @@ describe('registro de templates visuais (src/video/templates.ts)', () => {
       'dark-philosophy-16x9',
       'psych-explainer-16x9',
       'tech-em-obras',
+      'conversa-2d',
     ]);
 
     assert.equal(getVideoTemplate('stickman-2d')?.imagens, 'none');

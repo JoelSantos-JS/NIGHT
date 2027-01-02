@@ -4,7 +4,9 @@
 import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
+import type { Fala, Personagem } from './conversa.ts';
 import type { VideoManifest } from './manifest.ts';
+import type { FalaNoTempo } from './narrate.ts';
 import { buildSrt, type RenderPlan, type RenderResult } from './render.ts';
 import { VOLUME_SOM_PADRAO, caminhoDoSom, fracaoDoSom, gravarSons } from './sons.ts';
 import {
@@ -39,6 +41,7 @@ export interface RemotionStudioScene {
   audioUrl?: string | null;
   sons?: { url: string; emSec: number; volume: number }[];
   cta?: boolean;
+  falas?: (Fala & FalaNoTempo)[];
 }
 
 export interface RemotionStudioProps {
@@ -54,6 +57,7 @@ export interface RemotionStudioProps {
   baseVideoUrl?: string | null;
   muteBaseVideo?: boolean;
   scenes: RemotionStudioScene[];
+  personagens?: Personagem[];
 }
 
 export type RemotionRunner = (bin: string, args: string[]) => Promise<{ code: number; stderr: string }>;
@@ -138,6 +142,9 @@ export function buildRemotionProps(plan: RenderPlan, manifest: VideoManifest): R
             })),
           }
         : {}),
+      ...(origem?.falas?.length && scene.falas?.length === origem.falas.length
+        ? { falas: origem.falas.map((f, i) => ({ ...f, ...scene.falas![i]! })) }
+        : {}),
       ...(template.id === 'ad-creative' && idx === totalCenas - 1 ? { cta: true } : {}),
     };
   });
@@ -155,6 +162,7 @@ export function buildRemotionProps(plan: RenderPlan, manifest: VideoManifest): R
     baseVideoUrl: manifestBaseVideo,
     muteBaseVideo: manifest.mutarVideoBase ?? true,
     scenes,
+    ...(manifest.personagens ? { personagens: manifest.personagens } : {}),
   };
 }
 

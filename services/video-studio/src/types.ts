@@ -9,6 +9,7 @@ export type VisualTemplateId =
   | 'dark-philosophy-16x9'
   | 'psych-explainer-16x9'
   | 'tech-em-obras'
+  | 'conversa-2d'
   | string;
 
 export type SceneTransition = 'cut' | 'fade' | 'slide' | 'zoom';
@@ -20,6 +21,24 @@ export interface StudioTheme {
   accent: string;
   text: string;
   fontMood: FontMood;
+}
+
+export interface StudioPersonagem {
+  id: string;
+  nome: string;
+  visual: { cabeca: string; cabelo: string; acessorio: string; pele: string; corCabelo: string; roupa: string };
+}
+
+export interface StudioFala {
+  de: string;
+  texto: string;
+  emocao: string;
+  gesto: string;
+  camera: string;
+  inicioSec: number;
+  fimSec: number;
+  /** Um algarismo por quadro a 30 fps: 0 fechada, 1 pouco aberta, 2 aberta, 3 bem aberta, 4 redonda. */
+  boca: string;
 }
 
 export interface StudioScene {
@@ -39,6 +58,7 @@ export interface StudioScene {
   audioUrl?: string | null;
   sons?: { url: string; emSec: number; volume: number }[];
   cta?: boolean;
+  falas?: StudioFala[];
 }
 
 export interface StudioProps extends Record<string, unknown> {
@@ -54,6 +74,7 @@ export interface StudioProps extends Record<string, unknown> {
   baseVideoUrl?: string | null;
   muteBaseVideo?: boolean;
   scenes: StudioScene[];
+  personagens?: StudioPersonagem[];
 }
 
 export interface TemplateComponentProps {
@@ -64,6 +85,7 @@ export interface TemplateComponentProps {
   theme: StudioTheme;
   titulo: string;
   muteBaseVideo?: boolean;
+  personagens?: StudioPersonagem[];
 }
 
 export const FONT_STACKS: Record<FontMood, string> = {

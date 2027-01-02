@@ -74,6 +74,33 @@ type D = Record<string, any>;
 const s = (d: D, k: string, max = 200): string => (typeof d[k] === 'string' ? (d[k] as string).trim().slice(0, max) : '');
 const precisa = (v: string, oque: string): string => { if (!v) throw new Recusa(400, `falta ${oque}`); return v; };
 
+/** As ações da fábrica de vídeos. Nenhuma publica, gasta ou apaga arquivo. */
+async function naFabrica(casa: Casa, acao: string, d: D) {
+  const f = casa.fabrica, id = s(d, 'id', 60);
+  const { titulo, ideia, canal, idioma, formato, modelo, segundos, nota, notaDe, link } = d;
+  const entrada = { titulo, ideia, canal, idioma, formato, modelo, segundos, nota, notaDe, link };
+  switch (acao) {
+    case 'fabrica-criar': { const v = f.criar(entrada); return { id: v.id, numero: v.numero, texto: `Vídeo ${v.numero} na fila.` }; }
+    case 'fabrica-mudar': f.mudar(id, entrada); break;
+    case 'fabrica-mover': f.mover(id, d.para === 'baixo' ? 'baixo' : 'cima'); break;
+    case 'fabrica-ordenar': f.ordenarPorNota(); break;
+    case 'fabrica-pausar': f.pausar(id); break;
+    case 'fabrica-retomar': f.retomar(id); break;
+    case 'fabrica-de-novo': f.tentarDeNovo(id); break;
+    case 'fabrica-arquivar': f.arquivar(id); break;
+    case 'fabrica-desarquivar': f.desarquivar(id); break;
+    case 'fabrica-aprovar': f.aprovar(id); break;
+    case 'fabrica-pedir-mudanca': f.pedirMudanca(id, d.nota); break;
+    case 'fabrica-mandar': await f.mandar(id); return { texto: 'Mandei para o bot Vídeo.', canal: 'bot:video' };
+    case 'fabrica-ligar':
+      if (d.ligada === true && !casa.trabalhador) throw new Recusa(400, 'Esta janela não roda trabalhos. Ligue a fábrica na outra.');
+      f.ligar(d.ligada === true); break;
+  }
+  // Pausar e ligar valem na hora, sem esperar o próximo relógio.
+  void casa.trabalhador?.tick();
+  return { texto: '' };
+}
+
 /** Manda um arquivo do disco, com pedaços (vídeo precisa) e o tipo certo. */
 function mandarArquivo(req: IncomingMessage, res: ServerResponse, caminho: string, nome: string, extra: Record<string, string> = {}): void {
   const { size } = statSync(caminho);
@@ -314,6 +341,7 @@ async function ler(casa: Casa, oque: string, q: URLSearchParams, local = false, 
     case 'saude':
       if (!local && !lider) throw new Recusa(403, 'só neste computador');
       return saude(casa);
+    case 'fabrica': return { ...casa.fabrica.ver(), trabalha: !!casa.trabalhador };
     case 'turno':
       return casa.turno.ler();
     case 'limites': return limitesDoPainel();
@@ -875,6 +903,10 @@ async function fazer(casa: Casa, acao: string, d: D, endereco: string, local: bo
     case 'painel-parar': casa.paineis.ligar(s(d, 'id'), d.ligar === true); mudou('rotinas'); return { texto: d.ligar === true ? 'Ligado.' : 'Desligado: a página fica como está.' };
     case 'painel-tirar': casa.paineis.tirar(s(d, 'id')); mudou('rotinas'); return { texto: 'Ele não se atualiza mais. A página continua em Arquivos.' };
     case 'vigia-ligar': casa.vigias.ligar(s(d, 'id'), d.ligar === true); mudou('rotinas'); return { texto: d.ligar === true ? 'Ligada.' : 'Desligada.' };
+    case 'fabrica-criar': case 'fabrica-mudar': case 'fabrica-mover': case 'fabrica-ordenar': case 'fabrica-pausar': case 'fabrica-retomar':
+    case 'fabrica-de-novo': case 'fabrica-arquivar': case 'fabrica-desarquivar': case 'fabrica-aprovar': case 'fabrica-pedir-mudanca':
+    case 'fabrica-mandar': case 'fabrica-ligar':
+      return await naFabrica(casa, acao, d);
     case 'turno-marcar': case 'turno-item': case 'turno-tirar': case 'turno-subir':
     case 'turno-horario': case 'turno-parar': case 'turno-de-novo': case 'turno-responder':
       return casa.turno.fazer(acao, d);
@@ -1176,6 +1208,16 @@ export async function rotaDaCasa(casa: Casa, req: IncomingMessage, res: ServerRe
         if (!b) { json(res, 404, { texto: 'fechado' }); return true; }
         if (oque === 'garimpo-foto' && q.has('largura') && await previa(casa, req, res, b, q)) return true;
         res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store' }); res.end(b);
+        return true;
+      }
+      if (oque === 'fabrica-video') {
+        const v = casa.fabrica.um(q.get('id') ?? '');
+        const versao = q.get('versao');
+        const trabalho = versao === null ? v.trabalho : v.versoes[Number(versao)]?.trabalho;
+        const s = trabalho ? await casa.o.oficina?.saida(trabalho) : null;
+        if (!s) throw new Recusa(404, 'Este vídeo ainda não tem arquivo.');
+        const nome = `${v.numero}-${v.titulo.normalize('NFD').replace(/[^\w ]/g, '').trim().replace(/ +/g, '-').toLowerCase() || 'video'}.mp4`;
+        mandarArquivo(req, res, s.caminho, 'video.mp4', q.has('baixar') ? { 'Content-Disposition': nomeSeguro(nome) } : {});
         return true;
       }
       if (oque === 'doc-pdf' || oque === 'doc-word') {

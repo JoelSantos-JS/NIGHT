@@ -7,6 +7,7 @@ import type { ComponentType } from 'react';
 import type { TemplateComponentProps } from '../types';
 import { AdCreativeTemplate } from './AdCreativeTemplate';
 import { ComicExplainerTemplate } from './ComicExplainerTemplate';
+import { ConversaTemplate } from './ConversaTemplate';
 import { CozyStoryTemplate } from './CozyStoryTemplate';
 import { DarkPhilosophyTemplate } from './DarkPhilosophyTemplate';
 import { DarkScienceTemplate } from './DarkScienceTemplate';
@@ -27,6 +28,7 @@ export const TEMPLATE_REGISTRY: Readonly<Record<string, ComponentType<TemplateCo
   'dark-philosophy-16x9': DarkPhilosophyTemplate,
   'psych-explainer-16x9': PsychExplainerTemplate,
   'tech-em-obras': TechEmObrasTemplate,
+  'conversa-2d': ConversaTemplate,
 };
 
 export function resolveStudioTemplate(id: string): ComponentType<TemplateComponentProps> {

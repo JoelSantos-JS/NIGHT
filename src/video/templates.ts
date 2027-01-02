@@ -248,6 +248,25 @@ export const VIDEO_TEMPLATES: Readonly<Record<string, VideoTemplateSpec>> = {
       'Não cite nem imite canal, personagem ou bordão de outra pessoa.',
     ],
   },
+  'conversa-2d': {
+    id: 'conversa-2d',
+    nome: 'Conversa 2D',
+    descricao:
+      'Historinha de humor ou explicação em diálogo: personagens desenhados em código, cada um com a sua voz, boca que segue o som, gestos, cortes de câmera e legenda com a cor de quem fala.',
+    motorPadrao: 'remotion',
+    imagens: 'none',
+    formatos: ['vertical', 'horizontal'],
+    temaPadrao: {
+      background: '#14121F',
+      primary: '#F4F3EF',
+      accent: '#FFC857',
+      text: '#FFFFFF',
+      fontMood: 'bold-sans',
+    },
+    dicasDeRoteiro: [
+      'O título aparece nos primeiros 3 segundos: de 2 a 6 palavras, que criam a dúvida sem contar o final.',
+    ],
+  },
 };
 
 const ALIASES: Readonly<Record<string, string>> = {
@@ -310,6 +329,10 @@ const ALIASES: Readonly<Record<string, string>> = {
   tech: 'tech-em-obras',
   programacao: 'tech-em-obras',
   'humor-tech': 'tech-em-obras',
+  'conversa-2d': 'conversa-2d',
+  conversa: 'conversa-2d',
+  dialogo: 'conversa-2d',
+  esquete: 'conversa-2d',
 };
 
 function normalizarTexto(valor: string): string {

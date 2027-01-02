@@ -15,6 +15,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { FormatoVideo } from './brief.ts';
 import type { Scene, VideoManifest } from './manifest.ts';
+import type { FalaNoTempo } from './narrate.ts';
 
 export const FPS_RENDER = 30 as const;
 /** Zoom máximo do movimento leve de câmera: 1.0 → 1.06 ao longo da cena. */
@@ -30,6 +31,8 @@ export interface RenderScene {
   audioPath: string | null;
   durationSec: number;
   caption: string;
+  /** Tempo e boca de cada fala, na ordem das falas da cena. */
+  falas?: FalaNoTempo[];
 }
 
 export interface RenderPlan {
@@ -45,7 +48,7 @@ export interface RenderPlan {
 /** Fontes de assets do job; o manifesto só guarda a referência, não o caminho. */
 export interface RenderAssets {
   imagePathFor(n: number): string;
-  audioFor(n: number): { path: string; durationSec: number } | null;
+  audioFor(n: number): { path: string; durationSec: number; falas?: FalaNoTempo[] } | null;
 }
 
 export interface PlanRenderOptions {
@@ -123,6 +126,7 @@ export function planRender(
       audioPath: audio?.path ?? null,
       durationSec,
       caption: cena.narracao,
+      ...(audio?.falas ? { falas: audio.falas } : {}),
     };
   });
 

@@ -3,22 +3,26 @@
 // cena (sceneCacheKey) com o texto que vai de fato para a voz (depois do léxico), então
 // mudar uma cena ou a pronúncia de uma palavra não regera as outras cenas.
 //
-// A voz (Kokoro) é a mesma do serviço de voz do DarkLune. Voz diferente por canal
-// exige outro parâmetro no serviço Python; fica como pendência registrada, não
-// é implementado aqui.
+// A voz (Kokoro) é a mesma do serviço de voz do DarkLune. No diálogo cada personagem
+// tem a dele: cada fala é sintetizada sozinha, e a cena junta todas num WAV só.
 
 import { createHash } from 'node:crypto';
-import { mkdir, readFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ArtifactStore } from '../artifacts/store.ts';
 import { sceneCacheKey, type Scene, type VideoManifest } from './manifest.ts';
 import type { VideoBrief } from './brief.ts';
+import { bocaDaFala } from './boca.ts';
+import type { Personagem } from './conversa.ts';
+import { mudarTom } from './tom.ts';
+import { escreverWav, juntar, lerWav, nivelar, semPontas } from './wav.ts';
 
 /** Injetável nos testes; em produção é speechService.synthesizeToFile. */
 export type Synth = (
   text: string,
   language: 'pt-BR' | 'en',
   file: string,
+  opcoes?: { voz?: string },
 ) => Promise<{ audioSeconds: number }>;
 
 /** Léxico de pronúncia separado da voz do DarkLune: chave = como está escrito. */
@@ -32,7 +36,12 @@ export interface PronunciationNote {
 export interface NarratorOptions {
   lexicon?: VideoLexicon;
   workDir: string;
+  /** Injetável nos testes; o padrão usa o ffmpeg. */
+  tom?: (entrada: string, saida: string, semitons: number, taxa: number) => Promise<void>;
 }
+
+/** Quando uma fala começa e termina dentro da cena, e a boca quadro a quadro. */
+export interface FalaNoTempo { inicioSec: number; fimSec: number; boca: string }
 
 export interface SceneNarration {
   n: number;
@@ -42,6 +51,7 @@ export interface SceneNarration {
   /** Chave do áudio: cena + texto efetivamente sintetizado (depois do léxico). */
   cacheKey: string;
   reused: boolean;
+  falas?: FalaNoTempo[];
 }
 
 export interface NarrateAllResult {
@@ -54,6 +64,7 @@ interface NarrationSidecar {
   n: number;
   cacheKey: string;
   durationSec: number;
+  falas?: FalaNoTempo[];
 }
 
 /** Palavras em inglês comuns num texto pt-BR que a pronúncia costuma errar. */
@@ -133,15 +144,17 @@ export class Narrator {
   private readonly store: ArtifactStore;
   private readonly lexicon: VideoLexicon;
   private readonly workDir: string;
+  private readonly tom: NonNullable<NarratorOptions['tom']>;
 
   constructor(synth: Synth, store: ArtifactStore, opts: NarratorOptions) {
     this.synth = synth;
     this.store = store;
     this.lexicon = opts.lexicon ?? {};
     this.workDir = opts.workDir;
+    this.tom = opts.tom ?? mudarTom;
   }
 
-  async narrateScene(jobId: string, scene: Scene, brief: VideoBrief): Promise<SceneNarration> {
+  async narrateScene(jobId: string, scene: Scene, brief: VideoBrief, elenco: readonly Personagem[] = []): Promise<SceneNarration> {
     const texto = scene.narracao.trim();
     if (texto === '') {
       // Áudio mudo "escondido" enganaria a montagem: melhor falhar alto.
@@ -152,10 +165,15 @@ export class Narrator {
     // sintetizado entra na chave: trocar o léxico de uma palavra regera só a cena onde
     // ela aparece, em vez de reaproveitar o áudio com a pronúncia antiga.
     const entrada = applyLexicon(texto, this.lexicon);
+    const vozes = (scene.falas ?? []).map((f) => {
+      const p = elenco.find((x) => x.id === f.de);
+      return [applyLexicon(f.texto, this.lexicon), f.pausa ?? null, p?.voz ?? null, p?.tom ?? 0] as const;
+    });
     const cacheKey = createHash('sha256')
       .update(sceneCacheKey(scene, brief))
       .update('\0')
       .update(entrada)
+      .update(vozes.length ? '\0' + JSON.stringify(vozes) : '')
       .digest('hex');
     const chave12 = cacheKey.slice(0, 12);
     const nome = `narracao-${scene.n}-${chave12}.wav`;
@@ -165,7 +183,7 @@ export class Narrator {
     const reaproveitada = await this.reuse(jobId, scene.n, cacheKey, nome, nomeSidecar);
     const file = join(this.store.root, jobId, nome);
     if (reaproveitada !== null) {
-      return { n: scene.n, file, durationSec: reaproveitada.durationSec, cacheKey, reused: true };
+      return { n: scene.n, file, durationSec: reaproveitada.durationSec, cacheKey, reused: true, ...(reaproveitada.falas ? { falas: reaproveitada.falas } : {}) };
     }
 
     // Subpasta pelo hash do job: nomes de artefato não colidem entre trabalhos.
@@ -174,13 +192,14 @@ export class Narrator {
     await mkdir(dirTrabalho, { recursive: true });
     const bruto = join(dirTrabalho, nome);
 
-    const { audioSeconds } = await this.synth(entrada, brief.idioma, bruto);
+    const dialogo = vozes.length ? await this.dialogo(jobId, vozes, brief.idioma, dirTrabalho, bruto) : null;
+    const { audioSeconds } = dialogo ?? await this.synth(entrada, brief.idioma, bruto);
     if (!Number.isFinite(audioSeconds) || audioSeconds <= 0) {
       throw new Error(`cena ${scene.n}: duração de áudio inválida (${audioSeconds})`);
     }
 
     await this.store.addFile(jobId, bruto, { name: nome, origin: 'kokoro', kind: 'audio' });
-    const sidecar: NarrationSidecar = { n: scene.n, cacheKey, durationSec: audioSeconds };
+    const sidecar: NarrationSidecar = { n: scene.n, cacheKey, durationSec: audioSeconds, ...(dialogo ? { falas: dialogo.falas } : {}) };
     await this.store.add(jobId, {
       name: nomeSidecar,
       data: `${JSON.stringify(sidecar, null, 2)}\n`,
@@ -188,7 +207,45 @@ export class Narrator {
       kind: 'narracao-meta',
     });
 
-    return { n: scene.n, file, durationSec: audioSeconds, cacheKey, reused: false };
+    return { n: scene.n, file, durationSec: audioSeconds, cacheKey, reused: false, ...(dialogo ? { falas: dialogo.falas } : {}) };
+  }
+
+  /** Uma voz por fala. Cada fala fica guardada: mudar uma linha do roteiro não refaz as outras. */
+  private async dialogo(
+    jobId: string, vozes: readonly (readonly [texto: string, pausa: number | null, voz: string | null, tom: number])[],
+    idioma: VideoBrief['idioma'], pasta: string, saida: string,
+  ): Promise<{ audioSeconds: number; falas: FalaNoTempo[] }> {
+    const trechos: Parameters<typeof juntar>[0] = [];
+    for (const [i, [texto, pausa, voz, tom]] of vozes.entries()) {
+      const nome = `fala-${createHash('sha256').update(JSON.stringify([idioma, voz, tom, texto])).digest('hex').slice(0, 16)}.wav`;
+      let arquivo = join(this.store.root, jobId, nome);
+      if (!(await this.intacto(jobId, nome))) {
+        const bruto = join(pasta, nome);
+        await this.synth(texto, idioma, bruto, voz ? { voz } : undefined);
+        if (tom) {
+          const original = join(pasta, `original-${nome}`);
+          const audio = await readFile(bruto);
+          await writeFile(original, audio);
+          await this.tom(original, bruto, tom, lerWav(audio).taxa);
+        }
+        await this.store.addFile(jobId, bruto, { name: nome, origin: 'kokoro', kind: 'audio-fala' });
+        arquivo = bruto;
+      }
+      trechos.push({ audio: nivelar(semPontas(lerWav(await readFile(arquivo)))), antes: pausa ?? (i === 0 ? 0.12 : 0.14) });
+    }
+    const { audio, tempos } = juntar(trechos, 0.28);
+    await writeFile(saida, escreverWav(audio));
+    return {
+      audioSeconds: audio.amostras.length / audio.taxa,
+      falas: tempos.map((t, i) => ({ inicioSec: t.inicio, fimSec: t.fim, boca: bocaDaFala(trechos[i]!.audio, vozes[i]![0]) })),
+    };
+  }
+
+  private async intacto(jobId: string, nome: string): Promise<boolean> {
+    const manifesto = await this.store.manifest(jobId);
+    if (!manifesto?.items.some((item) => item.name === nome)) return false;
+    const r = await this.store.verify(jobId);
+    return !r.missing.includes(nome) && !r.changed.includes(nome);
   }
 
   async narrateAll(jobId: string, manifest: VideoManifest): Promise<NarrateAllResult> {
@@ -197,7 +254,7 @@ export class Narrator {
     for (const scene of manifest.cenas) {
       let narracao: SceneNarration;
       try {
-        narracao = await this.narrateScene(jobId, scene, manifest.brief);
+        narracao = await this.narrateScene(jobId, scene, manifest.brief, manifest.personagens);
       } catch (error) {
         const motivo = error instanceof Error ? error.message : String(error);
         // Já prontas ficam no store; a retomada reaproveita e segue daqui.
@@ -220,7 +277,7 @@ export class Narrator {
     cacheKey: string,
     nome: string,
     nomeSidecar: string,
-  ): Promise<{ durationSec: number } | null> {
+  ): Promise<{ durationSec: number; falas?: FalaNoTempo[] } | null> {
     const manifesto = await this.store.manifest(jobId);
     if (manifesto === null) return null;
 
@@ -239,7 +296,7 @@ export class Narrator {
       if (typeof meta.durationSec !== 'number' || !Number.isFinite(meta.durationSec) || meta.durationSec <= 0) {
         return null;
       }
-      return { durationSec: meta.durationSec };
+      return { durationSec: meta.durationSec, ...(Array.isArray(meta.falas) ? { falas: meta.falas } : {}) };
     } catch {
       // Sidecar ilegível: sintetiza de novo em vez de adivinhar a duração.
       return null;

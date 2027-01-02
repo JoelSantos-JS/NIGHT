@@ -55,6 +55,7 @@ const CLEAN_CHROME_TEMPLATES = new Set([
   'dark-philosophy-16x9',
   'psych-explainer-16x9',
   'tech-em-obras',
+  'conversa-2d',
 ]);
 
 export function VideoComposition(props: StudioProps) {
@@ -89,6 +90,7 @@ export function VideoComposition(props: StudioProps) {
                   theme={props.theme}
                   titulo={props.titulo}
                   muteBaseVideo={props.muteBaseVideo ?? true}
+                  personagens={props.personagens}
                 />
               </SceneTransitionWrapper>
               {scene.audioUrl ? <Audio src={scene.audioUrl} /> : null}

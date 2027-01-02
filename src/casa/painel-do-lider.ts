@@ -104,6 +104,7 @@ export const CATALOGO: Entrada[] = [
     ...nome, id: 'identificador da versão',
   }),
   ver('tarefas', 'Tarefas', 'Quadro de tarefas, mensagens e bots trabalhando'),
+  ver('fabrica', 'Fábrica', 'Fila de vídeos: etapa, estado, pergunta, tempos e modelos disponíveis, com o id de cada vídeo'),
   ver('turno', 'Turno da noite', 'Fila, relatório e turnos anteriores, com o id de cada item'),
   ver('rotinas', 'Automações', 'Agenda, gatilhos, prazos, vigias e painéis'),
   ver('arquivos', 'Arquivos', 'Listar arquivos, notas abertas e compartilhamentos'),
@@ -324,6 +325,25 @@ export const CATALOGO: Entrada[] = [
   }),
   fazer('turno-de-novo', 'Turno da noite', 'Repetir um item travado ou sem tempo', id),
   fazer('turno-parar', 'Turno da noite', 'Parar o turno ou cancelar o desligamento'),
+
+  // Fábrica de vídeos
+  fazer('fabrica-criar', 'Fábrica', 'Pôr uma ideia de vídeo na fila. Não começa sozinho com a fábrica desligada', {
+    titulo: 'título de até 120 caracteres', ideia: '?o que acontece no vídeo, até 4000 caracteres', canal: '?nome do canal', idioma: '?pt ou en',
+    formato: '?em-pe ou deitado', modelo: '?id de um modelo listado na leitura fabrica', segundos: '?de 15 a 180', nota: '?força da ideia, número de 0 para cima',
+    notaDe: '?de onde veio a nota', link: '?endereço da referência',
+  }),
+  fazer('fabrica-mudar', 'Fábrica', 'Mudar uma ideia que ainda não começou', { ...id, titulo: '?novo título', ideia: '?nova ideia', canal: '?canal', idioma: '?pt ou en', formato: '?em-pe ou deitado', modelo: '?id do modelo', segundos: '?de 15 a 180', nota: '?número' }),
+  fazer('fabrica-mover', 'Fábrica', 'Subir ou descer um vídeo na fila', { ...id, para: 'cima ou baixo' }),
+  fazer('fabrica-ordenar', 'Fábrica', 'Ordenar a fila pela nota das ideias'),
+  fazer('fabrica-pausar', 'Fábrica', 'Pausar um vídeo', id),
+  fazer('fabrica-retomar', 'Fábrica', 'Voltar um vídeo pausado para a fila', id),
+  fazer('fabrica-de-novo', 'Fábrica', 'Tentar de novo um vídeo que falhou ou esperava algo', id),
+  fazer('fabrica-pedir-mudanca', 'Fábrica', 'Pedir outra versão de um vídeo pronto', { ...id, nota: 'o que ele quer mudar' }),
+  fazer('fabrica-arquivar', 'Fábrica', 'Arquivar um vídeo sem apagar o arquivo', id),
+  fazer('fabrica-desarquivar', 'Fábrica', 'Trazer de volta um vídeo arquivado', id),
+  fazer('fabrica-mandar', 'Fábrica', 'Entregar uma ideia da fila ao bot Vídeo, pela conversa', id),
+  fazer('fabrica-ligar', 'Fábrica', 'Ligar ou desligar a produção automática, só a pedido dele', { ligada: 'booleano' }),
+  fazer('fabrica-aprovar', 'Fábrica', 'Aprovar o vídeo conferido', id, 'nunca', 'Quem confere e aprova o vídeo é o dono.'),
 
   // Rotinas e gatilhos
   fazer('rotina-salvar', 'Automações', 'Criar ou editar rotina agendada', {
@@ -591,6 +611,7 @@ const sinonimos: Record<string, string> = {
   Acesso: 'convite convidado permissão pessoa celular acesso',
   Navegador: 'janela browser navegador ensinar demonstração',
   Reuniões: 'meet reunião chamada',
+  Fábrica: 'vídeo vídeos esteira produção fila ideia roteiro animação short reel',
   Garimpo: 'pesquisa oportunidade prospectar busca garimpo',
   Estudo: 'aprender aprendizagem treinamento estudo',
   Ajustes: 'configuração preferência idioma aparelho',

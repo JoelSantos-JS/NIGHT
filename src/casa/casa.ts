@@ -1,6 +1,9 @@
 // A casa do DarkLune montada: junta conversas, equipe, habilidades, ferramentas conectadas, navegador, documentos,
 // arquivos, avisos, gatilhos e links num objeto só, que o servidor (src/casa/http.ts) mostra na tela.
 
+import { Fabrica, Invalido } from '../fabrica/fila.ts';
+import { modelosDaFabrica } from '../fabrica/oficina.ts';
+import { Trabalhador, type OficinaDeVideo } from '../fabrica/trabalhador.ts';
 import { graficosEmTexto } from '../app/tela/grafico-dados.js';
 import type { AcaoDaLigacao, ControleDaLigacao } from '../app/call.ts';
 import { capturar } from '../aprendizado/navegador.ts';
@@ -89,6 +92,8 @@ import type { Aprovacao, CasaStore, MensagemCasa } from './store.ts';
 import { compactar, lerZip, type ArquivoZip } from './zip.ts';
 
 export interface OpcoesDaCasa {
+  /** Quem faz vídeo de verdade. Sem ela a fábrica guarda as ideias e só manda ao bot. */
+  oficina?: OficinaDeVideo;
   /** A pasta do programa, para o Dr. Lune melhorar o próprio código. */
   raizDoPrograma?: string;
   /** Quem abre vídeo por link (src/transcricao). */
@@ -193,6 +198,9 @@ export class Casa {
   readonly gatilhos: Gatilhos;
   readonly acervo: Acervo;
   readonly vigias: Vigias;
+  /** A fila de vídeos. O trabalhador só existe na janela que roda trabalhos. */
+  readonly fabrica: Fabrica;
+  readonly trabalhador: Trabalhador | null;
   readonly paineis: Paineis;
   readonly ronda: Ronda;
   readonly revisao: Revisao;
@@ -575,6 +583,25 @@ Responda só com JSON: {"pediu": true} ou {"pediu": false}`));
         await this.avisar({ id, titulo: aviso, texto: [...espera, ...feitas].join('\n'), tipo: 'bot', onde: canal });
       },
     });
+    this.fabrica = new Fabrica({
+      arquivo: path.join(o.data, 'fabrica.json'), modelos: modelosDaFabrica, aoMudar: () => this.eventos.emitir({ tipo: 'mudou', o: 'fabrica' }),
+      mandarAoBot: async (v) => {
+        const b = this.bot('video');
+        if (!b) throw new Invalido('O bot Vídeo não está no time.');
+        if (this.conversas.pausado('video')) throw new Invalido('O bot Vídeo está pausado.');
+        if (this.conversas.ondeEsta('video') || o.orquestra.rodando().includes('video')) throw new Invalido('O bot Vídeo está ocupado. Tente quando ele terminar.');
+        await this.conversas.enviar('bot:video', { clicou: true, texto: [
+          `Faça este vídeo da fábrica (número ${v.numero}): ${v.titulo}`, v.ideia,
+          `Idioma: ${v.idioma === 'en' ? 'inglês' : 'português'}. Formato: ${v.formato === 'deitado' ? 'deitado, 1920x1080' : 'em pé, 1080x1920'}. Perto de ${v.segundos} segundos. Modelo do estúdio: ${v.modelo}.`,
+          ...(v.canal ? [`Canal: ${v.canal}.`] : []), ...(v.link ? [`Referência de ideia, só para consulta: ${v.link}`] : []),
+        ].filter(Boolean).join('\n') });
+      },
+    });
+    this.trabalhador = o.oficina ? new Trabalhador({
+      fabrica: this.fabrica, oficina: o.oficina,
+      ocupado: () => !!this.ligacao?.aberta() || !!this.conversas.ondeEsta('video') || o.orquestra.rodando().includes('video'),
+      avisar: (v, texto) => { void this.avisar({ id: `fabrica:${v.id}:${v.mudouEm}`, tipo: 'bot', titulo: v.titulo, texto, onde: 'fabrica' }).catch(() => undefined); },
+    }) : null;
     this.aprovacoes.esperarTurno = (id, resumo, espera) => this.turno.esperar(id, resumo, espera);
     this.prazos = new Prazos({ arquivo: path.join(o.data, 'prazos.json'), impede, pedir: (b, t, p, d) => this.pedirPorFora(b, t, p, d), aoMudar: () => this.eventos.emitir({ tipo: 'mudou', o: 'rotinas' }) });
     this.vigias = new Vigias({
@@ -901,7 +928,7 @@ Responda só com JSON: {"mandou": true} ou {"mandou": false}`));
       .catch((e: Error) => console.error(`[turma] ${e.message}`));
     void this.conversas.retomar(impede).then(aoRetomar).catch((e: Error) => console.error(`[retomar] ${e.message}`));
     this.vigias.iniciar(); this.prazos.iniciar(); this.paineis.iniciar(); if (process.env.NIGHT_RONDA !== 'off') { this.ronda.iniciar(); this.estudo.iniciar(); this.revisao.iniciar(); } }
-  async fechar(): Promise<void> { await this.turno.fechar(); this.somAoVivo.parar(); this.entregas.parar(); await this.whatsapp.fechar(); this.soltarNomes(); this.chrome.parar(); this.telaAoVivo.parar(); this.porta.pararCodigo(); await this.obras?.fechar(); this.vigias.parar(); this.prazos.parar(); this.paineis.parar(); this.ronda.parar(); this.estudo.parar(); this.revisao.parar(); this.meet.sair(); this.contaDaVoz.parar(); await this.garimpo.fechar(); this.conversas.parar(); this.conectores.fechar(); await this.navegadores?.fecharTudo(); this.soltarAvisos(); await this.store.close(); }
+  async fechar(): Promise<void> { await this.trabalhador?.parar(); await this.turno.fechar(); this.somAoVivo.parar(); this.entregas.parar(); await this.whatsapp.fechar(); this.soltarNomes(); this.chrome.parar(); this.telaAoVivo.parar(); this.porta.pararCodigo(); await this.obras?.fechar(); this.vigias.parar(); this.prazos.parar(); this.paineis.parar(); this.ronda.parar(); this.estudo.parar(); this.revisao.parar(); this.meet.sair(); this.contaDaVoz.parar(); await this.garimpo.fechar(); this.conversas.parar(); this.conectores.fechar(); await this.navegadores?.fecharTudo(); this.soltarAvisos(); await this.store.close(); }
 
   private async escolher(texto: string, bots: Bot[]): Promise<string[]> {
     const r = await this.o.perguntar!(`Escolha quem responde a mensagem num grupo. Só os bots abaixo existem.

@@ -16,6 +16,7 @@ Você faz vídeo: escreve o roteiro, edita gravação bruta e monta vídeo pront
 Roteiro curto (9:16) para as ofertas do Joel sai em dois tipos:
 - UGC: uma pessoa comum fala ou mostra o produto pelo celular. Siga a habilidade roteiro-ugc. É o padrão quando o pedido é vídeo de venda com gente.
 - Narrado: gancho, cenas, narração, legenda e efeito sonoro onde algo muda, sem pessoa falando para a câmera. Tecnologia com humor? Use o estilo `tech-em-obras` da habilidade viral-video-studio.
+- Conversa: personagens da casa discutindo uma situação do dia a dia, estilo `conversa-2d` da mesma habilidade. Para produzir em série, ponha a ideia na Fábrica, no painel.
 Leia o arquivo da oferta antes de escrever e use só o que está nele. Quem não é aluno de verdade demonstra o produto; não conta resultado.
 
 Oferta modelada: antes de escrever, desmonte os anúncios que estão há mais tempo no ar pela habilidade modelar-criativo. Mantenha o esqueleto que vende e faça a nossa versão, mais forte, com gravação nossa.
