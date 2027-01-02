@@ -2,6 +2,7 @@
 // Aqui só mora o estado. Quem produz é o trabalhador (trabalhador.ts) ou o bot Vídeo, a pedido.
 import { randomUUID } from 'node:crypto';
 import { Guarda } from '../casa/guarda.ts';
+import { ideiaParecida, mesmaCara } from './variedade.ts';
 
 export const ETAPAS = ['ideia', 'roteiro', 'cenas', 'voz', 'animacao', 'revisao', 'pronto'] as const;
 export type Etapa = (typeof ETAPAS)[number];
@@ -14,6 +15,16 @@ export interface Video {
   id: string; numero: number; titulo: string; ideia: string;
   canal?: string; idioma: 'pt' | 'en'; formato: 'em-pe' | 'deitado'; modelo: string; segundos: number;
   nota?: number; notaDe?: string; link?: string;
+  /** Personagens escolhidos para este vídeo. Vazio: a fábrica escolhe. */
+  elenco?: string[];
+  /** Segundos de verdade do vídeo pronto. */
+  duracao?: number;
+  /** O que saiu no vídeo, para não repetir depois. */
+  resumo?: { quem: string[]; onde: string[]; final: string; em: string };
+  /** Aviso de repetição. Não impede nada. */
+  aviso?: string;
+  /** O que a IA gastou no roteiro, somando as versões. */
+  consumo?: { tokens: number; chamadas: number };
   etapa: Etapa; estado: Estado;
   /** Quem está fazendo: a fábrica sozinha ou o bot Vídeo, pela conversa. */
   motor?: Motor;
@@ -37,7 +48,7 @@ const limpo = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().sli
 
 export interface Entrada {
   titulo?: unknown; ideia?: unknown; canal?: unknown; idioma?: unknown; formato?: unknown;
-  modelo?: unknown; segundos?: unknown; nota?: unknown; notaDe?: unknown; link?: unknown;
+  modelo?: unknown; segundos?: unknown; nota?: unknown; notaDe?: unknown; link?: unknown; elenco?: unknown;
 }
 
 function lerLink(v: unknown): string | undefined {
@@ -56,6 +67,8 @@ export interface OpcoesDaFabrica {
   modelos: () => { id: string; nome: string; formatos: ('em-pe' | 'deitado')[] }[];
   /** Entrega o pedido ao bot Vídeo. Falha aqui deixa o vídeo como estava. */
   mandarAoBot?: (v: Video) => Promise<void>;
+  /** Recusa personagem que não existe ou está aposentado. */
+  conferirElenco?: (ids: string[]) => void;
 }
 
 export class Fabrica {
@@ -129,6 +142,8 @@ export class Fabrica {
     }
     if (e.ideia !== undefined) copia.ideia = limpo(e.ideia, 4000);
     this.preencher(copia, e);
+    // O que ele apagou no formulário também some daqui.
+    for (const k of Object.keys(v) as (keyof Video)[]) if (!(k in copia)) delete v[k];
     Object.assign(v, copia);
     this.mudou(v);
     return structuredClone(v);
@@ -162,6 +177,13 @@ export class Fabrica {
       }
     }
     if (e.notaDe !== undefined) { const t = limpo(e.notaDe, 120); if (t) v.notaDe = t; else delete v.notaDe; }
+    if (e.elenco !== undefined) {
+      const ids = [...new Set((Array.isArray(e.elenco) ? e.elenco : []).filter((x): x is string => typeof x === 'string'))];
+      this.o.conferirElenco?.(ids);
+      if (ids.length) v.elenco = ids; else delete v.elenco;
+    }
+    const igual = ideiaParecida(v, this.d.videos);
+    if (igual) v.aviso = `Parece com o vídeo ${igual.numero}: ${igual.titulo}`; else delete v.aviso;
     if (e.link !== undefined) { const l = lerLink(e.link); if (l) v.link = l; else delete v.link; }
   }
 
@@ -336,12 +358,25 @@ export class Fabrica {
     this.mudou(v, `Não deu certo: ${v.erro.slice(0, 200)}`);
     return denovo;
   }
-  concluir(id: string, arquivo: string, aviso = 'O vídeo está pronto para você conferir.'): void {
+  /** Tokens de roteiro deste trabalho. */
+  gastou(trabalho: string, m: { tokens: number; chamadas: number }): void {
+    const v = this.d.videos.find((x) => x.trabalho === trabalho);
+    if (!v || !m.chamadas) return;
+    v.consumo = { tokens: (v.consumo?.tokens ?? 0) + m.tokens, chamadas: (v.consumo?.chamadas ?? 0) + m.chamadas };
+    this.salvar();
+  }
+  todos(): Video[] { return structuredClone(this.d.videos); }
+  concluir(id: string, arquivo: string, aviso = 'O vídeo está pronto para você conferir.', saiu: { duracao?: number; resumo?: Omit<NonNullable<Video['resumo']>, 'em'> } = {}): void {
     const v = this.achar(id);
     if (v.estado !== 'fazendo') return;
     this.contar(v);
     delete v.desde; delete v.erro;
     v.arquivo = arquivo;
+    if (saiu.duracao) v.duracao = Math.round(saiu.duracao * 10) / 10;
+    if (saiu.resumo) {
+      v.resumo = { ...saiu.resumo, em: this.iso() };
+      if (mesmaCara(v, this.d.videos)) v.aviso = 'É o terceiro seguido com as mesmas pessoas nos mesmos lugares. Troque um dos dois no próximo.';
+    }
     v.etapa = 'revisao';
     v.estado = 'esperando';
     v.pergunta = aviso;

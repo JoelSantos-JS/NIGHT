@@ -77,10 +77,10 @@ const precisa = (v: string, oque: string): string => { if (!v) throw new Recusa(
 /** As ações da fábrica de vídeos. Nenhuma publica, gasta ou apaga arquivo. */
 async function naFabrica(casa: Casa, acao: string, d: D) {
   const f = casa.fabrica, id = s(d, 'id', 60);
-  const { titulo, ideia, canal, idioma, formato, modelo, segundos, nota, notaDe, link } = d;
-  const entrada = { titulo, ideia, canal, idioma, formato, modelo, segundos, nota, notaDe, link };
+  const { titulo, ideia, canal, idioma, formato, modelo, segundos, nota, notaDe, link, elenco } = d;
+  const entrada = { titulo, ideia, canal, idioma, formato, modelo, segundos, nota, notaDe, link, elenco };
   switch (acao) {
-    case 'fabrica-criar': { const v = f.criar(entrada); return { id: v.id, numero: v.numero, texto: `Vídeo ${v.numero} na fila.` }; }
+    case 'fabrica-criar': { const v = f.criar(entrada); return { id: v.id, numero: v.numero, texto: `Vídeo ${v.numero} na fila.`, ...(v.aviso ? { aviso: v.aviso } : {}) }; }
     case 'fabrica-mudar': f.mudar(id, entrada); break;
     case 'fabrica-mover': f.mover(id, d.para === 'baixo' ? 'baixo' : 'cima'); break;
     case 'fabrica-ordenar': f.ordenarPorNota(); break;
@@ -92,6 +92,24 @@ async function naFabrica(casa: Casa, acao: string, d: D) {
     case 'fabrica-aprovar': f.aprovar(id); break;
     case 'fabrica-pedir-mudanca': f.pedirMudanca(id, d.nota); break;
     case 'fabrica-mandar': await f.mandar(id); return { texto: 'Mandei para o bot Vídeo.', canal: 'bot:video' };
+    case 'fabrica-personagem': { const p = casa.elenco.salvar(d); return { id: p.id, texto: `${p.nome} está no elenco.` }; }
+    case 'fabrica-personagem-aposentar': casa.elenco.aposentar(id, d.aposentar !== false); break;
+    case 'fabrica-canal': { const c = casa.garimpoDeVideos.adicionar(d.link); return { id: c.id }; }
+    case 'fabrica-canal-tirar': casa.garimpoDeVideos.remover(id); break;
+    case 'fabrica-canais-ler': void casa.garimpoDeVideos.lerTudo().catch(() => undefined); return { texto: 'Lendo os canais, um por vez.' };
+    case 'fabrica-virar-ideia': {
+      const ideia = casa.garimpoDeVideos.virarIdeia(id, d.denovo === true);
+      const v = f.criar({ ...entrada, ...ideia, ...(s(d, 'titulo', 120) ? { titulo } : {}) });
+      casa.garimpoDeVideos.marcarUsado(id);
+      return { id: v.id, numero: v.numero, texto: `Vídeo ${v.numero} na fila.` };
+    }
+    case 'fabrica-agenda-propor': return { propostas: casa.agenda.propor(Number(d.dias) || undefined) };
+    case 'fabrica-agenda-marcar': return { posts: casa.agenda.marcar(d.posts, d.repetir === true) };
+    case 'fabrica-agenda-mudar': casa.agenda.mudar(id, { quando: d.quando, titulo, legenda: d.legenda }); break;
+    case 'fabrica-agenda-tirar': casa.agenda.desmarcar(id); break;
+    case 'fabrica-agenda-postei': casa.agenda.postei(id, d.link); break;
+    case 'fabrica-agenda-meta': casa.agenda.metas(d.rede, d); break;
+    case 'fabrica-numeros': if (d.views === undefined) await casa.agenda.ler(id); else casa.agenda.digitar(id, d); break;
     case 'fabrica-ligar':
       if (d.ligada === true && !casa.trabalhador) throw new Recusa(400, 'Esta janela não roda trabalhos. Ligue a fábrica na outra.');
       f.ligar(d.ligada === true); break;
@@ -341,7 +359,10 @@ async function ler(casa: Casa, oque: string, q: URLSearchParams, local = false, 
     case 'saude':
       if (!local && !lider) throw new Recusa(403, 'só neste computador');
       return saude(casa);
-    case 'fabrica': return { ...casa.fabrica.ver(), trabalha: !!casa.trabalhador };
+    case 'fabrica': return { ...casa.fabrica.ver(), trabalha: !!casa.trabalhador, pessoas: casa.elenco.ver().personagens.filter((p) => !p.aposentado).map(({ id, nome, visual }) => ({ id, nome, visual })) };
+    case 'fabrica-elenco': return { ...casa.elenco.ver(), fala: !!casa.o.oficina?.amostra };
+    case 'fabrica-canais': return casa.garimpoDeVideos.ver();
+    case 'fabrica-agenda': return { ...casa.agenda.ver(), videos: casa.fabrica.todos().filter((v) => v.arquivo).map(({ id, numero, titulo, formato, segundos, duracao, estado, consumo, tempos, trabalho, canal }) => ({ id, numero, titulo, formato, segundos, duracao, estado, consumo, tempos, trabalho, canal })) };
     case 'turno':
       return casa.turno.ler();
     case 'limites': return limitesDoPainel();
@@ -905,7 +926,8 @@ async function fazer(casa: Casa, acao: string, d: D, endereco: string, local: bo
     case 'vigia-ligar': casa.vigias.ligar(s(d, 'id'), d.ligar === true); mudou('rotinas'); return { texto: d.ligar === true ? 'Ligada.' : 'Desligada.' };
     case 'fabrica-criar': case 'fabrica-mudar': case 'fabrica-mover': case 'fabrica-ordenar': case 'fabrica-pausar': case 'fabrica-retomar':
     case 'fabrica-de-novo': case 'fabrica-arquivar': case 'fabrica-desarquivar': case 'fabrica-aprovar': case 'fabrica-pedir-mudanca':
-    case 'fabrica-mandar': case 'fabrica-ligar':
+    case 'fabrica-mandar': case 'fabrica-ligar': case 'fabrica-personagem': case 'fabrica-personagem-aposentar': case 'fabrica-canal': case 'fabrica-canal-tirar': case 'fabrica-canais-ler':
+    case 'fabrica-virar-ideia': case 'fabrica-agenda-propor': case 'fabrica-agenda-marcar': case 'fabrica-agenda-mudar': case 'fabrica-agenda-tirar': case 'fabrica-agenda-postei': case 'fabrica-agenda-meta': case 'fabrica-numeros':
       return await naFabrica(casa, acao, d);
     case 'turno-marcar': case 'turno-item': case 'turno-tirar': case 'turno-subir':
     case 'turno-horario': case 'turno-parar': case 'turno-de-novo': case 'turno-responder':
@@ -1208,6 +1230,14 @@ export async function rotaDaCasa(casa: Casa, req: IncomingMessage, res: ServerRe
         if (!b) { json(res, 404, { texto: 'fechado' }); return true; }
         if (oque === 'garimpo-foto' && q.has('largura') && await previa(casa, req, res, b, q)) return true;
         res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store' }); res.end(b);
+        return true;
+      }
+      if (oque === 'fabrica-voz') {
+        const idioma = q.get('idioma') === 'en' ? 'en' as const : 'pt' as const;
+        const p = casa.elenco.paraVideo({ idioma, elenco: [q.get('id') ?? ''] }).find((x) => x.id === q.get('id'));
+        if (!p || !casa.o.oficina?.amostra) throw new Recusa(404, 'A voz não está disponível aqui.');
+        const b = await casa.o.oficina.amostra(p, idioma);
+        res.writeHead(200, { 'Content-Type': 'audio/wav', 'Cache-Control': 'no-store', 'Content-Length': String(b.length) }); res.end(b);
         return true;
       }
       if (oque === 'fabrica-video') {

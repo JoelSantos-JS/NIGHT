@@ -22,7 +22,9 @@ import type { AdvisorService, ConsultResult } from '../advisor/service.ts';
 import type { ArtifactItem, ArtifactStore } from '../artifacts/store.ts';
 import type { JobWorker, WorkerRequest, WorkerResult, WorkerState } from '../jobs/worker.ts';
 import { WORKER_CONTRACT } from '../jobs/worker.ts';
+import { medirUso } from '../agents/uso.ts';
 import { buildBrief, type VideoBrief } from './brief.ts';
+import { validarPersonagens } from './conversa.ts';
 import { FlowFolderProvider, writePromptSheet } from './flow-folder.ts';
 import { readyForFinalRender, validateManifest, type Scene, type VideoManifest } from './manifest.ts';
 import type { NarrateAllResult } from './narrate.ts';
@@ -98,6 +100,8 @@ export interface VideoAgentDeps {
   generator?: ScriptGenerator;
   /** Cada etapa nova de um trabalho, para a fábrica mostrar onde ele está. */
   aoAndar?: (jobId: string, mensagem: string) => void;
+  /** Tokens gastos no roteiro deste trabalho. */
+  aoGastar?: (jobId: string, medida: { tokens: number; chamadas: number }) => void;
 }
 
 /** Nome do JSON com a revisão da prévia reaproveitada na retomada. */
@@ -187,6 +191,12 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
   const proto = Object.getPrototypeOf(value);
   return proto === Object.prototype || proto === null;
+}
+
+/** A ficha vem da biblioteca da fábrica; aqui ela é conferida de novo antes de chegar ao roteirista. */
+function elencoDoPedido(raw: unknown, idioma: VideoBrief['idioma']) {
+  const fichas = validarPersonagens(raw, idioma, (campo, problema) => { throw new Error(`elenco inválido: ${campo} ${problema}`); });
+  return fichas?.map((p, i) => ({ ...p, jeito: String((raw as { jeito?: unknown }[])[i]?.jeito ?? '').slice(0, 600) }));
 }
 
 /** Junta os padrões do canal (brief opcional nos params) com o tema falado no pedido. */
@@ -300,6 +310,7 @@ export class VideoAgent implements JobWorker {
   private readonly advisor: AdvisorService | null;
   private readonly generator: ScriptGenerator | null;
   private readonly aoAndar: (jobId: string, mensagem: string) => void;
+  private readonly aoGastar: NonNullable<VideoAgentDeps['aoGastar']>;
 
   /** runId da execução mais recente por jobId; ver start() para quando ele muda. */
   private readonly runIdByJob = new Map<string, string>();
@@ -320,6 +331,7 @@ export class VideoAgent implements JobWorker {
     this.advisor = deps.advisor ?? null;
     this.generator = deps.generator ?? null;
     this.aoAndar = deps.aoAndar ?? (() => undefined);
+    this.aoGastar = deps.aoGastar ?? (() => undefined);
   }
 
   async start(request: WorkerRequest): Promise<{ runId: string }> {
@@ -588,10 +600,14 @@ export class VideoAgent implements JobWorker {
 
     let gerado: Awaited<ReturnType<typeof generateManifest>>;
     try {
-      gerado = await generateManifest(
-        { generator: this.generator, advisor: this.advisor ?? undefined },
-        { jobId: request.jobId, brief },
-      );
+      const generator = this.generator;
+      const elenco = elencoDoPedido(request.params.elenco, brief.idioma);
+      const r = await medirUso(() => generateManifest(
+        { generator, advisor: this.advisor ?? undefined },
+        { jobId: request.jobId, brief, ...(elenco ? { elenco } : {}) },
+      ));
+      gerado = r.valor;
+      this.aoGastar(request.jobId, r.medida);
     } catch (error) {
       if (!(error instanceof GeradorIndisponivel) || run.cancelled) throw error;
       await this.finish(run, 'waiting', error.message, null, 'conta');

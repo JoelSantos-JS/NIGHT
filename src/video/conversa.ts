@@ -138,12 +138,13 @@ export const JEITOS: Record<string, string> = {
 };
 
 /** O que o roteirista precisa saber para escrever um diálogo. */
-export function dicasDaConversa(elenco: readonly Personagem[]): string[] {
+export function dicasDaConversa(elenco: readonly (Personagem & { jeito?: string })[]): string[] {
   return [
     'Este vídeo é um DIÁLOGO. Não existe narrador. Cada cena tem "falas"; "narracao" é a junção dos textos das falas, na ordem.',
-    `Copie "personagens" exatamente assim: ${JSON.stringify(elenco)}`,
-    `Jeito de cada um: ${elenco.map((p) => `${p.id}: ${JEITOS[p.id] ?? 'decida um jeito claro e mantenha'}`).join('; ')}.`,
-    'Formato de cada fala: { "de": "nilo", "texto": "...", "emocao": "...", "gesto": "...", "camera": "auto", "pausa": 0 }.',
+    `Copie "personagens" exatamente assim: ${JSON.stringify(elenco.map(({ jeito: _, ...p }) => p))}`,
+    elenco.length > 2 ? 'Nem todo mundo precisa aparecer: use só quem a história pede.' : elenco.length === 2 ? 'Use os dois.' : 'Só existe uma pessoa em cena: ela fala com quem assiste.',
+    `Jeito de cada um: ${elenco.map((p) => `${p.id}: ${p.jeito || JEITOS[p.id] || 'decida um jeito claro e mantenha'}`).join('; ')}.`,
+    `Formato de cada fala: { "de": "${elenco[0]?.id ?? 'nilo'}", "texto": "...", "emocao": "...", "gesto": "...", "camera": "auto", "pausa": 0 }.`,
     `emocao: ${EMOCOES.join(', ')}. gesto: ${GESTOS.join(', ')}. camera: auto na maioria; "perto" na reação que importa. pausa: 0.4 a 0.9 só antes da virada.`,
     `Em cada cena, "cenario" é um de: ${CENARIOS_CONVERSA.join(', ')}. No máximo 2 personagens por cena. Troque de cena só quando muda o lugar ou o tempo.`,
     'Comece já no conflito, na primeira frase, sem cumprimento. Falas de 2 a 14 palavras. Uma coisa que um quer e o outro atrapalha. A situação piora, vira no meio e a graça fica na última fala.',

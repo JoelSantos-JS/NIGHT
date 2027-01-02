@@ -1,7 +1,11 @@
 // A casa do DarkLune montada: junta conversas, equipe, habilidades, ferramentas conectadas, navegador, documentos,
 // arquivos, avisos, gatilhos e links num objeto só, que o servidor (src/casa/http.ts) mostra na tela.
 
+import { Agenda, NOME_DA_REDE } from '../fabrica/agenda.ts';
+import { Elenco } from '../fabrica/elenco.ts';
 import { Fabrica, Invalido } from '../fabrica/fila.ts';
+import { GarimpoDeVideos, type LerCanal } from '../fabrica/garimpo.ts';
+import type { Numeros } from '../fabrica/ler-youtube.ts';
 import { modelosDaFabrica } from '../fabrica/oficina.ts';
 import { Trabalhador, type OficinaDeVideo } from '../fabrica/trabalhador.ts';
 import { graficosEmTexto } from '../app/tela/grafico-dados.js';
@@ -94,6 +98,9 @@ import { compactar, lerZip, type ArquivoZip } from './zip.ts';
 export interface OpcoesDaCasa {
   /** Quem faz vídeo de verdade. Sem ela a fábrica guarda as ideias e só manda ao bot. */
   oficina?: OficinaDeVideo;
+  /** Leitura pública de canais e de posts, sem conta. */
+  lerCanal?: LerCanal;
+  lerNumeros?: (link: string, sinal: AbortSignal) => Promise<Numeros>;
   /** A pasta do programa, para o Dr. Lune melhorar o próprio código. */
   raizDoPrograma?: string;
   /** Quem abre vídeo por link (src/transcricao). */
@@ -200,6 +207,9 @@ export class Casa {
   readonly vigias: Vigias;
   /** A fila de vídeos. O trabalhador só existe na janela que roda trabalhos. */
   readonly fabrica: Fabrica;
+  readonly elenco: Elenco;
+  readonly garimpoDeVideos: GarimpoDeVideos;
+  readonly agenda: Agenda;
   readonly trabalhador: Trabalhador | null;
   readonly paineis: Paineis;
   readonly ronda: Ronda;
@@ -583,7 +593,16 @@ Responda só com JSON: {"pediu": true} ou {"pediu": false}`));
         await this.avisar({ id, titulo: aviso, texto: [...espera, ...feitas].join('\n'), tipo: 'bot', onde: canal });
       },
     });
+    const mudouFabrica = () => this.eventos.emitir({ tipo: 'mudou', o: 'fabrica' });
+    this.elenco = new Elenco({ arquivo: path.join(o.data, 'elenco.json'), aoMudar: mudouFabrica });
+    this.garimpoDeVideos = new GarimpoDeVideos({ arquivo: path.join(o.data, 'fabrica-canais.json'), aoMudar: mudouFabrica, ...(o.lerCanal ? { ler: o.lerCanal } : {}) });
+    this.agenda = new Agenda({
+      arquivo: path.join(o.data, 'fabrica-agenda.json'), aoMudar: mudouFabrica, prontos: () => this.fabrica.todos().filter((v) => v.estado === 'pronto' && !!v.arquivo),
+      ...(o.lerNumeros ? { numeros: o.lerNumeros } : {}),
+      avisar: (p, texto) => { void this.avisar({ id: `fabrica-agenda:${p.id}:${p.estado}:${p.quando}`, tipo: 'bot', titulo: `${NOME_DA_REDE[p.rede]}: ${p.titulo}`, texto, onde: 'fabrica' }).catch(() => undefined); },
+    });
     this.fabrica = new Fabrica({
+      conferirElenco: (ids) => this.elenco.conferir(ids),
       arquivo: path.join(o.data, 'fabrica.json'), modelos: modelosDaFabrica, aoMudar: () => this.eventos.emitir({ tipo: 'mudou', o: 'fabrica' }),
       mandarAoBot: async (v) => {
         const b = this.bot('video');
@@ -598,7 +617,7 @@ Responda só com JSON: {"pediu": true} ou {"pediu": false}`));
       },
     });
     this.trabalhador = o.oficina ? new Trabalhador({
-      fabrica: this.fabrica, oficina: o.oficina,
+      fabrica: this.fabrica, oficina: o.oficina, elenco: this.elenco, aprendido: () => this.agenda.aprendido(this.fabrica.todos()),
       ocupado: () => !!this.ligacao?.aberta() || !!this.conversas.ondeEsta('video') || o.orquestra.rodando().includes('video'),
       avisar: (v, texto) => { void this.avisar({ id: `fabrica:${v.id}:${v.mudouEm}`, tipo: 'bot', titulo: v.titulo, texto, onde: 'fabrica' }).catch(() => undefined); },
     }) : null;
@@ -928,7 +947,7 @@ Responda só com JSON: {"mandou": true} ou {"mandou": false}`));
       .catch((e: Error) => console.error(`[turma] ${e.message}`));
     void this.conversas.retomar(impede).then(aoRetomar).catch((e: Error) => console.error(`[retomar] ${e.message}`));
     this.vigias.iniciar(); this.prazos.iniciar(); this.paineis.iniciar(); if (process.env.NIGHT_RONDA !== 'off') { this.ronda.iniciar(); this.estudo.iniciar(); this.revisao.iniciar(); } }
-  async fechar(): Promise<void> { await this.trabalhador?.parar(); await this.turno.fechar(); this.somAoVivo.parar(); this.entregas.parar(); await this.whatsapp.fechar(); this.soltarNomes(); this.chrome.parar(); this.telaAoVivo.parar(); this.porta.pararCodigo(); await this.obras?.fechar(); this.vigias.parar(); this.prazos.parar(); this.paineis.parar(); this.ronda.parar(); this.estudo.parar(); this.revisao.parar(); this.meet.sair(); this.contaDaVoz.parar(); await this.garimpo.fechar(); this.conversas.parar(); this.conectores.fechar(); await this.navegadores?.fecharTudo(); this.soltarAvisos(); await this.store.close(); }
+  async fechar(): Promise<void> { await this.trabalhador?.parar(); this.agenda.fechar(); this.garimpoDeVideos.fechar(); await this.turno.fechar(); this.somAoVivo.parar(); this.entregas.parar(); await this.whatsapp.fechar(); this.soltarNomes(); this.chrome.parar(); this.telaAoVivo.parar(); this.porta.pararCodigo(); await this.obras?.fechar(); this.vigias.parar(); this.prazos.parar(); this.paineis.parar(); this.ronda.parar(); this.estudo.parar(); this.revisao.parar(); this.meet.sair(); this.contaDaVoz.parar(); await this.garimpo.fechar(); this.conversas.parar(); this.conectores.fechar(); await this.navegadores?.fecharTudo(); this.soltarAvisos(); await this.store.close(); }
 
   private async escolher(texto: string, bots: Bot[]): Promise<string[]> {
     const r = await this.o.perguntar!(`Escolha quem responde a mensagem num grupo. Só os bots abaixo existem.

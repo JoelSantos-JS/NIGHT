@@ -36,7 +36,9 @@ import { FlowFolderProvider } from '../video/flow-folder.ts';
 import type { Scene, VideoManifest } from '../video/manifest.ts';
 import { geradorDaAssinatura } from '../video/gerador-da-assinatura.ts';
 import { vozSobDemanda } from '../video/voz-sob-demanda.ts';
-import { oficinaDaCasa } from '../fabrica/oficina.ts';
+import { amostraDaVoz, oficinaDaCasa } from '../fabrica/oficina.ts';
+import { lerCanalDoYouTube, lerNumeros } from '../fabrica/ler-youtube.ts';
+import { sondar } from '../transcricao/midia.ts';
 import { SpeechService } from '../speech/speech-service.ts';
 import { Narrator, type Synth } from '../video/narrate.ts';
 import { GitWorktreeManager } from '../workspaces/worktree-manager.ts';
@@ -498,6 +500,7 @@ export async function createNight(opts: CreateNightOptions = {}) {
         iaDoRoteiro('claude', new JuizClaude(process.env.NIGHT_VIDEO_CLAUDE_MODEL ?? 'sonnet', undefined, 8 * 60_000, 'video', contaDo('claude'))),
       ]),
       aoAndar: (id, mensagem) => casa?.trabalhador?.andou(id, mensagem),
+      aoGastar: (id, medida) => casa?.fabrica.gastou(id, medida),
     });
     // Sem fonte, o Radar espera 'fonte' em vez de inventar anúncio.
     const radar = new RadarWorker({
@@ -591,7 +594,10 @@ export async function createNight(opts: CreateNightOptions = {}) {
   const quemEscolhe = new JuizCodex(undefined, undefined, 40_000, 'escolha', contaDo('codex'));
   casa = new Casa({
     store: await CasaStore.open(), botStore, orquestra, agenda: agendaDosBots, uso: usoStore, limites, regras: regrasDosBots,
-    ...(jobRunners.video ? { oficina: oficinaDaCasa(memory, jobRunners.video, artifacts) } : {}),
+    ...(jobRunners.video ? { oficina: oficinaDaCasa(memory, jobRunners.video, artifacts, {
+      duracao: async (arquivo) => (await sondar(lerVideo, arquivo, AbortSignal.timeout(30_000))).durationSec,
+      amostra: amostraDaVoz(opts.synth ?? vozDosVideos.synth, paths.videoWork),
+    }), lerCanal: lerCanalDoYouTube(lerVideo, nightPaths().data), lerNumeros: lerNumeros(lerVideo, nightPaths().data) } : {}),
     data: nightPaths().data, pastaBots: join(equipe, 'bots'), habilidadesProntas, raizDoPrograma: raizNight, videos: transcricoes,
     leitores: leitoresDaCasa(lerVideo, contasDeIA, consumo, claudeDoOlheiro),
     recarregar: () => bots.recarregar(), erros: () => bots.erros(), pastaDoBot: (b) => bots.pastaDoBot(b),
@@ -630,6 +636,7 @@ export async function createNight(opts: CreateNightOptions = {}) {
   if (unlock) {
     const garimpo = await casa.abrir();
     casa.trabalhador?.iniciar();
+    casa.agenda.iniciar();
     if (process.env.NIGHT_ROTINAS !== 'off') agendaDosBots.iniciar();
     casa.iniciarSozinhos(async n => {
       const texto = recuperacao(casa.conversas.interrompidas, n + casa.conversas.turmasNaFila, stuck.length, retomados, garimpo);

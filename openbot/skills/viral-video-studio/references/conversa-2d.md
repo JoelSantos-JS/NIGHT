@@ -2,7 +2,7 @@
 
 Duas ou três pessoas da casa discutem uma situação comum. A graça vem do diálogo: cada fala piora a situação e a última vira o jogo.
 
-**Elenco próprio:** `nilo` (calmo e sem noção), `bia` (direta, perde a paciência), `tonho` (fala pouco e vence a discussão). A ficha, com roupa e voz, sai de `src/video/conversa.ts`; o roteiro só usa os nomes. Não imite personagem, áudio ou bordão de outra pessoa.
+**Elenco de partida:** `nilo` (calmo e sem noção), `bia` (direta, perde a paciência), `tonho` (fala pouco e vence a discussão). A ficha, com roupa e voz, sai de `src/video/conversa.ts`; o roteiro só usa os nomes. Não imite personagem, áudio ou bordão de outra pessoa.
 
 | Campo da cena | Valores |
 |---|---|
@@ -17,4 +17,5 @@ Duas ou três pessoas da casa discutem uma situação comum. A graça vem do di�
 - De 15 a 45 segundos costuma bastar. Uma ideia por vídeo.
 - A voz de cada linha é gravada separada e a boca segue o volume do áudio. Mudar uma linha refaz só aquela linha.
 - Peça o estilo `conversa-2d` ou ponha a ideia na Fábrica do painel. O vídeo para na conferência do dono; nada é publicado.
+- O dono cria outros personagens em Fábrica, Personagens. Quando o pedido trouxer um elenco, use só quem está nele e siga o jeito de cada um.
 - Exemplo completo, com roteiro: `scripts/demo-conversa.ts`.

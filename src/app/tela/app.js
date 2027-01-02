@@ -31,7 +31,7 @@ const TELAS = {
   bot: sobDemanda(() => import('./equipe.js'), (m, v, a) => m.paginaDoBot(v, a[0], a[1])),
   'novo-bot': sobDemanda(() => import('./equipe.js'), (m, v) => m.novoBot(v)),
   tarefas: sobDemanda(() => import('./tarefas.js'), (m, v, a) => m.tarefas(v, a)),
-  fabrica: sobDemanda(() => import('./fabrica.js'), (m, v) => m.fabrica(v, app)),
+  fabrica: sobDemanda(() => import('./fabrica.js'), (m, v, a) => m.fabrica(v, app, a)),
   turno: sobDemanda(() => import('./turno.js'), (m, v) => m.turno(v, app)),
   arquivos: sobDemanda(() => import('./arquivos.js'), (m, v) => m.arquivos(v)),
   arquivo: sobDemanda(() => import('./arquivos.js'), (m, v, a) => m.arquivo(v, a[0], a.slice(1).join('/'))),
